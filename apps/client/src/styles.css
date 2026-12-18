@@ -1309,7 +1309,7 @@ button {
 }
 
 .compose-card {
-	width: min(680px, 100%);
+	width: min(960px, 100%);
 	overflow: hidden;
 	border: 1px solid var(--modal-edge);
 	border-radius: 22px;
@@ -1374,8 +1374,8 @@ button {
 .compose-body {
 	display: block;
 	width: calc(100% - 44px);
-	min-height: 240px;
-	max-height: 46vh;
+	min-height: 280px;
+	max-height: 52vh;
 	margin: 10px 22px 0;
 	padding: 0;
 	overflow-y: auto;
