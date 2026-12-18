@@ -27,6 +27,7 @@ import { MailSynchronizer } from "./services/mail-synchronizer.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
 import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
 import { ScheduledMessageRepository } from "./database/scheduled-message-repository.ts";
+import { CloudflareTurnstile } from "./services/turnstile.ts";
 import { EncryptedSentMessageArchive } from "./services/sent-message-archive.ts";
 import { MailUsageRepository } from "./database/mail-usage-repository.ts";
 import { AdminRepository } from "./database/admin-repository.ts";
@@ -352,6 +353,7 @@ const app = createServerApp(config, {
 		importCipher.encrypt(accountId, `import:${importId}`, { imapPassword: password, smtpPassword: password }),
 	senderIcons: new SenderIconService(),
 	openPgpKeys: new OpenPgpKeyRepository(database),
+	...(config.turnstile && { turnstile: new CloudflareTurnstile(config.turnstile.siteKey, config.turnstile.secretKey) }),
 	allowPrivateKeyServers: config.allowPrivateMailServers,
 	senderIconsEnabled: () => live.senderIcons,
 	mailApps,

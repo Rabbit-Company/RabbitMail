@@ -1,4 +1,5 @@
 import type { CalendarOccurrence, EncryptedVaultObject, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
+import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
 import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders } from "./native.ts";
 
 export type MailboxMode = "standard" | "zero-access";
@@ -309,12 +310,29 @@ export interface LicenseEntitlements {
 export class ApiError extends Error {
 	readonly status: number;
 	readonly twoFactorRequired: boolean;
+	readonly turnstileRequired: boolean;
 
-	constructor(status: number, message: string, twoFactorRequired = false) {
+	constructor(status: number, message: string, twoFactorRequired = false, turnstileRequired = false) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
 		this.twoFactorRequired = twoFactorRequired;
+		this.turnstileRequired = turnstileRequired;
+	}
+}
+
+async function withTurnstile<T>(serverUrl: string, action: TurnstileAction, send: (fields: { turnstileToken?: string }) => Promise<T>): Promise<T> {
+	const fields = await turnstileFields(serverUrl, action);
+
+	try {
+		return await send(fields);
+	} catch (error) {
+		if (!(error instanceof ApiError) || !error.turnstileRequired || fields.turnstileToken) {
+			throw error;
+		}
+
+		markTurnstileRequired(serverUrl);
+		return await send({ turnstileToken: await solveTurnstile(serverUrl, action) });
 	}
 }
 
@@ -345,6 +363,7 @@ async function request<T>(serverUrl: string, path: string, options: RequestInit 
 			response.status,
 			typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`,
 			body.twoFactorRequired === true,
+			body.turnstileRequired === true,
 		);
 	}
 
@@ -406,10 +425,12 @@ export async function currentAccount(serverUrl: string): Promise<ServerAccount |
 }
 
 export async function login(serverUrl: string, email: string, authenticationPassword: string, code = ""): Promise<ServerAccount> {
-	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/login", {
-		method: "POST",
-		body: JSON.stringify(code.trim() ? { email, authenticationPassword, code: code.trim() } : { email, authenticationPassword }),
-	});
+	const response = await withTurnstile(serverUrl, "login", (fields) =>
+		request<AccountResponse>(serverUrl, "/api/v1/auth/login", {
+			method: "POST",
+			body: JSON.stringify(code.trim() ? { email, authenticationPassword, code: code.trim(), ...fields } : { email, authenticationPassword, ...fields }),
+		}),
+	);
 	return response.account;
 }
 
@@ -495,16 +516,19 @@ export async function register(
 	vaultKey?: string,
 ): Promise<ServerAccount> {
 	const accessCode = invitationCode.trim();
-	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/register", {
-		method: "POST",
-		body: JSON.stringify({
-			email,
-			authenticationPassword,
-			vaultRegistration,
-			...(vaultKey && { vaultKey }),
-			...(accessCode.startsWith("rmd_") ? { managerInvitationCode: accessCode } : accessCode ? { invitationCode: accessCode } : {}),
+	const response = await withTurnstile(serverUrl, "register", (fields) =>
+		request<AccountResponse>(serverUrl, "/api/v1/auth/register", {
+			method: "POST",
+			body: JSON.stringify({
+				email,
+				authenticationPassword,
+				vaultRegistration,
+				...(vaultKey && { vaultKey }),
+				...(accessCode.startsWith("rmd_") ? { managerInvitationCode: accessCode } : accessCode ? { invitationCode: accessCode } : {}),
+				...fields,
+			}),
 		}),
-	});
+	);
 	return response.account;
 }
 

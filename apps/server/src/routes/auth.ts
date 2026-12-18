@@ -15,6 +15,8 @@ import {
 	InvalidDomainLicenseError,
 	type DomainAccessRepository,
 } from "../database/domain-access-repository.ts";
+import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
+import type { TurnstileAction, TurnstileVerifier } from "../services/turnstile.ts";
 import {
 	TwoFactorAlreadyEnabledError,
 	TwoFactorNotPendingError,
@@ -32,6 +34,7 @@ export const NATIVE_APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost"
 export interface AuthServices {
 	accounts: AccountRepository;
 	sessions: SessionRepository;
+	turnstile?: TurnstileVerifier;
 	invitations?: InvitationRepository;
 	mailboxes?: MailboxRepository;
 	serverSettings?: ServerSettingsRepository;
@@ -185,6 +188,36 @@ export function originAllowed(context: Context, config: AuthRouteConfig): boolea
 	} catch {
 		return false;
 	}
+}
+
+export function withoutTurnstileToken(value: unknown): { value: unknown; token: unknown } {
+	if (typeof value === "object" && value !== null && !Array.isArray(value) && Object.hasOwn(value, "turnstileToken")) {
+		const { turnstileToken, ...rest } = value as Record<string, unknown>;
+		return { value: rest, token: turnstileToken };
+	}
+
+	return { value, token: undefined };
+}
+
+export async function turnstileRejection(
+	context: Context,
+	verifier: TurnstileVerifier | undefined,
+	token: unknown,
+	action: TurnstileAction,
+): Promise<Response | null> {
+	if (!verifier) {
+		return null;
+	}
+
+	const result = await verifier.verify(token, action, new URL(context.req.url).hostname, getClientIp(context));
+
+	if (result === "valid") {
+		return null;
+	}
+
+	return result === "unavailable"
+		? context.json({ error: "The check that you are not a robot is unavailable. Try again in a moment", turnstileRequired: true }, 503)
+		: context.json({ error: "The check that you are not a robot did not pass. Try again", turnstileRequired: true }, 403);
 }
 
 export async function requestBody(context: Context): Promise<unknown> {
@@ -415,7 +448,8 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 			return context.json({ error: "Content-Type must be application/json" }, 415);
 		}
 
-		const submitted = await requestBody(context);
+		const checked = withoutTurnstileToken(await requestBody(context));
+		const submitted = checked.value;
 		let vaultKey: unknown;
 		let value = submitted;
 
@@ -436,6 +470,12 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 
 		if (!body || typeof body.email !== "string" || typeof body.authenticationPassword !== "string") {
 			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		const rejected = await turnstileRejection(context, services.turnstile, checked.token, "register");
+
+		if (rejected) {
+			return rejected;
 		}
 
 		const invitationCode = typeof body.invitationCode === "string" ? body.invitationCode.trim() : "";
@@ -565,10 +605,17 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 			return context.json({ error: "Content-Type must be application/json" }, 415);
 		}
 
-		const parsed = credentials(await requestBody(context));
+		const submitted = withoutTurnstileToken(await requestBody(context));
+		const parsed = credentials(submitted.value);
 
 		if (!parsed) {
 			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		const rejected = await turnstileRejection(context, services.turnstile, submitted.token, "login");
+
+		if (rejected) {
+			return rejected;
 		}
 
 		const account = await services.accounts.authenticate(parsed.email, parsed.authenticationPassword);

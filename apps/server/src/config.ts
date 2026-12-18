@@ -29,6 +29,7 @@ export interface ServerConfig {
 	receiveMemoryBytes: number;
 	smtpMaxConnectionsPerIp: number;
 	smtpTls: { certPath: string; keyPath: string } | undefined;
+	turnstile: { siteKey: string; secretKey: string } | undefined;
 	smtpOutboundEnabled: boolean;
 	smtpOutboundPort: number;
 	smtpSubmissionEnabled: boolean;
@@ -155,6 +156,13 @@ function baseConfig() {
 		throw new Error("RABBITMAIL_SMTP_HOSTNAME is invalid");
 	}
 
+	const turnstileSiteKey = optional("RABBITMAIL_TURNSTILE_SITE_KEY");
+	const turnstileSecretKey = optional("RABBITMAIL_TURNSTILE_SECRET_KEY");
+
+	if (Boolean(turnstileSiteKey) !== Boolean(turnstileSecretKey)) {
+		throw new Error("RABBITMAIL_TURNSTILE_SITE_KEY and RABBITMAIL_TURNSTILE_SECRET_KEY must be set together");
+	}
+
 	const smtpTlsCertPath = optional("RABBITMAIL_SMTP_TLS_CERT_PATH");
 	const smtpTlsKeyPath = optional("RABBITMAIL_SMTP_TLS_KEY_PATH");
 
@@ -203,6 +211,7 @@ function baseConfig() {
 		receiveMemoryBytes: integerSetting("RABBITMAIL_RECEIVE_MEMORY_MB", 512, 16, 1_048_576) * 1024 * 1024,
 		smtpMaxConnectionsPerIp: integerSetting("RABBITMAIL_SMTP_MAX_CONNECTIONS_PER_IP", 20, 1, 1000),
 		smtpTls: smtpTlsCertPath && smtpTlsKeyPath ? { certPath: smtpTlsCertPath, keyPath: smtpTlsKeyPath } : undefined,
+		turnstile: turnstileSiteKey && turnstileSecretKey ? { siteKey: turnstileSiteKey, secretKey: turnstileSecretKey } : undefined,
 		smtpOutboundEnabled: booleanSetting("RABBITMAIL_SMTP_OUTBOUND_ENABLED", false),
 		smtpOutboundPort: integerSetting("RABBITMAIL_SMTP_OUTBOUND_PORT", 25, 1, 65535),
 		smtpSubmissionEnabled: booleanSetting("RABBITMAIL_SMTP_SUBMISSION_ENABLED", false),

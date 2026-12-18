@@ -24,6 +24,7 @@ import { registerFilterRuleRoutes, type FilterRuleServices } from "./routes/filt
 import { registerCalendarRoutes, type CalendarServices } from "./routes/calendars.ts";
 import { handleCalDav } from "./routes/caldav.ts";
 import { staticSiteResponse } from "./static-site.ts";
+import { isTurnstileAction, turnstilePage } from "./services/turnstile.ts";
 
 type AppConfig = Pick<ServerConfig, "allowedOrigins"> &
 	Partial<
@@ -183,9 +184,51 @@ export function createServerApp(
 		}),
 	);
 
+	app.get("/turnstile", (context) => {
+		const turnstile = services?.turnstile;
+		const query = new URL(context.req.url).searchParams;
+		const action = query.get("action");
+		const origin = query.get("origin") ?? "";
+		const theme = query.get("theme");
+		let allowed = clientOrigins.includes(origin);
+
+		try {
+			allowed ||= new URL(origin).host === context.req.headers.get("host") && new URL(origin).origin === origin;
+		} catch {
+			allowed = false;
+		}
+
+		if (!turnstile || !isTurnstileAction(action) || !allowed) {
+			return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+		}
+
+		const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64");
+		const cloudflare = "https://challenges.cloudflare.com";
+		return new Response(turnstilePage(turnstile.siteKey, action, origin, theme === "dark" || theme === "light" ? theme : "auto", nonce), {
+			headers: {
+				"Content-Type": "text/html; charset=utf-8",
+				"Cache-Control": "no-store",
+				"Content-Security-Policy": [
+					"default-src 'none'",
+					`script-src 'nonce-${nonce}' ${cloudflare}`,
+					"style-src 'unsafe-inline'",
+					`frame-src ${cloudflare}`,
+					`connect-src ${cloudflare}`,
+					`img-src ${cloudflare}`,
+					"base-uri 'none'",
+					"form-action 'none'",
+					`frame-ancestors ${origin}`,
+				].join("; "),
+				"X-Content-Type-Options": "nosniff",
+				"Referrer-Policy": "strict-origin-when-cross-origin",
+			},
+		});
+	});
+
 	app.get("/api/v1/capabilities", (context) =>
 		context.json({
 			protocolVersion: 1,
+			turnstile: Boolean(services?.turnstile),
 			vaultFormatVersion: 1,
 			storageEncryption: "X448-MLKEM1024",
 			passwordAuthentication: "Argon2id",

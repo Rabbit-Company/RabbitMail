@@ -33,7 +33,8 @@ import type { AccountRemover } from "../services/account-removal.ts";
 import { DomainAlreadyExistsError, DomainNotEmptyError, type DomainRepository, type HostedDomain } from "../database/domain-repository.ts";
 import { alternativeDomainRecords, buildDomainDnsGuide, type DomainDnsVerifier } from "../services/domain-dns.ts";
 import { AlternativeDomainLimitError, type AlternativeDomainRepository } from "../database/alternative-domain-repository.ts";
-import { exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig } from "./auth.ts";
+import { exactRecord, jsonRequest, originAllowed, requestBody, turnstileRejection, withoutTurnstileToken, type AuthRouteConfig } from "./auth.ts";
+import type { TurnstileVerifier } from "../services/turnstile.ts";
 
 const ADMIN_SESSION_COOKIE = "rabbitmail_admin_session";
 const ADMIN_SESSION_MAX_AGE = 12 * 60 * 60;
@@ -53,6 +54,7 @@ export interface AdminRouteConfig extends AuthRouteConfig {
 }
 
 export interface AdminServices {
+	turnstile?: TurnstileVerifier;
 	admin: AdminRepository;
 	domains: DomainRepository;
 	domainDns: DomainDnsVerifier;
@@ -204,11 +206,18 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			return context.json({ error: "Content-Type must be application/json" }, 415);
 		}
 
-		const value = await requestBody(context);
+		const submitted = withoutTurnstileToken(await requestBody(context));
+		const value = submitted.value;
 		const body = exactRecord(value, ["email", "password"]) ?? exactRecord(value, ["email", "password", "code"]);
 
 		if (!body || typeof body.email !== "string" || typeof body.password !== "string" || (body.code !== undefined && typeof body.code !== "string")) {
 			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		const rejected = await turnstileRejection(context, services.turnstile, submitted.token, "admin_login");
+
+		if (rejected) {
+			return rejected;
 		}
 
 		const administrator = await services.administrators.authenticate(body.email, body.password);

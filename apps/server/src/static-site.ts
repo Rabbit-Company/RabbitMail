@@ -14,7 +14,7 @@ const PAGE_HEADERS = {
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https: http:",
 		"font-src 'self' data:",
-		"frame-src 'self' blob:",
+		"frame-src 'self' blob: https:",
 		"connect-src 'self' https: http:",
 		"object-src 'none'",
 		"base-uri 'none'",

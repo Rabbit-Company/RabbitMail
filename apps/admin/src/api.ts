@@ -1,12 +1,31 @@
+import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
+
 export class ApiError extends Error {
 	readonly status: number;
 	readonly twoFactorRequired: boolean;
+	readonly turnstileRequired: boolean;
 
-	constructor(status: number, message: string, twoFactorRequired = false) {
+	constructor(status: number, message: string, twoFactorRequired = false, turnstileRequired = false) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
 		this.twoFactorRequired = twoFactorRequired;
+		this.turnstileRequired = turnstileRequired;
+	}
+}
+
+async function withTurnstile<T>(serverUrl: string, action: TurnstileAction, send: (fields: { turnstileToken?: string }) => Promise<T>): Promise<T> {
+	const fields = await turnstileFields(serverUrl, action);
+
+	try {
+		return await send(fields);
+	} catch (error) {
+		if (!(error instanceof ApiError) || !error.turnstileRequired || fields.turnstileToken) {
+			throw error;
+		}
+
+		markTurnstileRequired(serverUrl);
+		return await send({ turnstileToken: await solveTurnstile(serverUrl, action) });
 	}
 }
 
@@ -292,6 +311,7 @@ async function request<T>(serverUrl: string, path: string, options: RequestInit 
 			response.status,
 			typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`,
 			body.twoFactorRequired === true,
+			body.turnstileRequired === true,
 		);
 	}
 
@@ -299,10 +319,12 @@ async function request<T>(serverUrl: string, path: string, options: RequestInit 
 }
 
 export async function login(serverUrl: string, email: string, password: string, code?: string): Promise<void> {
-	await request(serverUrl, "/api/v1/admin/login", {
-		method: "POST",
-		body: JSON.stringify({ email, password, ...(code !== undefined && { code }) }),
-	});
+	await withTurnstile(serverUrl, "admin_login", (fields) =>
+		request(serverUrl, "/api/v1/admin/login", {
+			method: "POST",
+			body: JSON.stringify({ email, password, ...(code !== undefined && { code }), ...fields }),
+		}),
+	);
 }
 
 export async function twoFactorStatus(serverUrl: string): Promise<TwoFactorStatus> {
