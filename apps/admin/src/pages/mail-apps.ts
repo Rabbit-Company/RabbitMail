@@ -55,7 +55,7 @@ function dnsCard(view: MailAppsView, relay: boolean): string {
 		return `
     <section class="card">
       <h2>DNS and ports</h2>
-      <p class="muted">Point <code>${host}</code> to this server and open ports 993, 465 and 587. The automatic certificate also needs port 80 of that name to reach RabbitMail, directly or through your reverse proxy.</p>
+      <p class="muted">Point <code>${host}</code> to this server and open ports 993, 465 and 587. The automatic certificate also needs port 80 of that name to reach RabbitMail. A reverse proxy that gets its own certificates, such as BurrowGate, answers these checks itself, so let mail apps connect through an edge server instead.</p>
     </section>`;
 	}
 

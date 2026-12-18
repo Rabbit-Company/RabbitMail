@@ -1,3 +1,4 @@
+import { icon } from "./icons.ts";
 import "./styles.css";
 import { ApiError, adminSession, login, logout } from "./api.ts";
 import { escapeHtml } from "./format.ts";
@@ -29,14 +30,13 @@ interface Route {
 }
 
 const NAVIGATION = [
-	{ section: "dashboard", href: "#/", label: "Dashboard" },
-	{ section: "domains", href: "#/domains", label: "Domains" },
-	{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes" },
-	{ section: "edges", href: "#/edges", label: "Edge servers" },
-	{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps" },
-	{ section: "spam", href: "#/spam", label: "Spam and security" },
-	{ section: "hosting", href: "#/hosting", label: "Hosting" },
-	{ section: "settings", href: "#/settings", label: "Settings" },
+	{ section: "dashboard", href: "#/", label: "Dashboard", icon: "dashboard" },
+	{ section: "domains", href: "#/domains", label: "Domains", icon: "globe" },
+	{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes", icon: "inbox" },
+	{ section: "edges", href: "#/edges", label: "Edge servers", icon: "server" },
+	{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps", icon: "phone" },
+	{ section: "spam", href: "#/spam", label: "Spam and security", icon: "shield" },
+	{ section: "hosting", href: "#/hosting", label: "Hosting", icon: "key" },
 ];
 
 function route(): Route {
@@ -186,12 +186,15 @@ function render(): void {
         <nav aria-label="Sections">
           ${NAVIGATION.map(
 						(item) => `
-            <a href="${item.href}" ${item.section === current.section ? `aria-current="page"` : ""}>${item.label}</a>`,
+            <a href="${item.href}" ${item.section === current.section ? `aria-current="page"` : ""}>${icon(item.icon)}<span>${item.label}</span></a>`,
 					).join("")}
         </nav>
         <div class="sidebar-footer">
-          <span>${escapeHtml(state.session.email)}</span>
-          <button id="logout-button" class="text-button" type="button">Sign out</button>
+          <nav aria-label="Account">
+            <a href="#/settings" ${current.section === "settings" ? `aria-current="page"` : ""}>${icon("settings")}<span>Settings</span></a>
+            <button id="logout-button" class="sidebar-action" type="button">${icon("signOut")}<span>Sign out</span></button>
+          </nav>
+          <span class="sidebar-account" title="${escapeHtml(state.session.email)}">${escapeHtml(state.session.email)}</span>
         </div>
       </aside>
       <main class="content">

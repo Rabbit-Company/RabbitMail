@@ -1,5 +1,6 @@
 :root {
 	color-scheme: light;
+	--modal-edge: rgba(255, 255, 255, 0.7);
 	--switch-track: #e9edf3;
 	--switch-text: #5d6574;
 	--switch-active: #ffffff;
@@ -33,32 +34,32 @@
 	--ink-5e6570: #5e6570;
 	--ink-5f6671: #5f6671;
 	--ink-606772: #606772;
-	--ink-686f7b: #686f7b;
+	--ink-686f7b: #636a76;
 	--ink-6b5521: #6b5521;
-	--ink-6d7480: #6d7480;
+	--ink-6d7480: #636a76;
 	--ink-6d9af2: #6d9af2;
-	--ink-6f7682: #6f7682;
-	--ink-707783: #707783;
-	--ink-737a86: #737a86;
-	--ink-747b87: #747b87;
-	--ink-7e8591: #7e8591;
-	--ink-7f8692: #7f8692;
-	--ink-818894: #818894;
-	--ink-828995: #828995;
-	--ink-838a96: #838a96;
-	--ink-848b97: #848b97;
-	--ink-858c98: #858c98;
-	--ink-878e9a: #878e9a;
+	--ink-6f7682: #636a77;
+	--ink-707783: #636a77;
+	--ink-737a86: #636a77;
+	--ink-747b87: #636a76;
+	--ink-7e8591: #636a77;
+	--ink-7f8692: #636a77;
+	--ink-818894: #636a77;
+	--ink-828995: #636a77;
+	--ink-838a96: #636a76;
+	--ink-848b97: #636a77;
+	--ink-858c98: #636a77;
+	--ink-878e9a: #636a77;
 	--ink-8a5a00: #8a5a00;
-	--ink-8b929e: #8b929e;
-	--ink-8c939f: #8c939f;
-	--ink-8d94a0: #8d94a0;
-	--ink-9198a4: #9198a4;
-	--ink-9299a5: #9299a5;
+	--ink-8b929e: #636a76;
+	--ink-8c939f: #636a77;
+	--ink-8d94a0: #636a77;
+	--ink-9198a4: #636a77;
+	--ink-9299a5: #626976;
 	--ink-93473c: #93473c;
 	--ink-985248: #985248;
-	--ink-9aa1ae: #9aa1ae;
-	--ink-9ca3af: #9ca3af;
+	--ink-9aa1ae: #636a78;
+	--ink-9ca3af: #636a77;
 	--ink-9d4b3e: #9d4b3e;
 	--ink-a44239: #a44239;
 	--ink-a9c2f5: #a9c2f5;
@@ -135,6 +136,7 @@
 }
 
 :root[data-theme="dark"] {
+	--modal-edge: #2e3137;
 	color-scheme: dark;
 	--switch-track: #0f1216;
 	--switch-text: #a3a9b4;
@@ -186,15 +188,15 @@
 	--ink-858c98: #8a8d92;
 	--ink-878e9a: #888b90;
 	--ink-8a5a00: #e1ad66;
-	--ink-8b929e: #84878c;
-	--ink-8c939f: #83868b;
-	--ink-8d94a0: #82858a;
-	--ink-9198a4: #7e8186;
-	--ink-9299a5: #7d8085;
+	--ink-8b929e: #86898e;
+	--ink-8c939f: #878a8e;
+	--ink-8d94a0: #86898e;
+	--ink-9198a4: #86898d;
+	--ink-9299a5: #86898e;
 	--ink-93473c: #f39e90;
 	--ink-985248: #eea094;
-	--ink-9aa1ae: #74777c;
-	--ink-9ca3af: #717479;
+	--ink-9aa1ae: #86898d;
+	--ink-9ca3af: #86898d;
 	--ink-9d4b3e: #f79c8c;
 	--ink-a44239: #ff9688;
 	--ink-a9c2f5: #a9c2f5;
@@ -424,7 +426,7 @@ button {
 	border: 2px solid rgba(255, 255, 255, 0.12);
 	border-radius: 13px;
 	color: #fff;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 750;
 	letter-spacing: 0.03em;
 	transition:
@@ -467,7 +469,7 @@ button {
 	border-radius: 9px;
 	background: #eb7258;
 	color: #fff;
-	font-size: 9px;
+	font-size: 11px;
 	line-height: 13px;
 }
 
@@ -514,7 +516,7 @@ button {
 	display: block;
 	margin-bottom: 4px;
 	color: var(--ink-828995);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 750;
 	letter-spacing: 0.11em;
 	text-transform: uppercase;
@@ -555,7 +557,7 @@ button {
 	border-radius: 13px;
 	color: var(--ink-ffffff);
 	background: var(--paint-2f6fec);
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 700;
 	box-shadow: 0 6px 18px rgba(24, 66, 160, 0.2);
 }
@@ -579,7 +581,7 @@ button {
 	border-radius: 10px;
 	color: var(--ink-5f6671);
 	background: transparent;
-	font-size: 13px;
+	font-size: 14px;
 	text-align: left;
 }
 
@@ -596,7 +598,7 @@ button {
 
 .folder-list b,
 .account-list b {
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -606,7 +608,7 @@ button {
 	justify-content: space-between;
 	margin: 28px 9px 10px;
 	color: var(--ink-828995);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 750;
 	letter-spacing: 0.11em;
 	text-transform: uppercase;
@@ -653,13 +655,13 @@ button {
 
 .account-list strong {
 	margin-bottom: 2px;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 650;
 }
 
 .account-list small {
 	color: var(--ink-828995);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .account-list b {
@@ -699,14 +701,14 @@ button {
 .account-empty {
 	padding: 12px 9px;
 	color: var(--ink-8d94a0);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .account-notice {
 	margin: 8px 7px 0;
 	padding: 8px 9px;
 	border-radius: 8px;
-	font-size: 9px;
+	font-size: 11px;
 	line-height: 1.4;
 }
 
@@ -728,7 +730,7 @@ button {
 	height: 42px;
 	border-radius: 14px;
 	color: var(--ink-ffffff);
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 750;
 	letter-spacing: 0.03em;
 }
@@ -737,7 +739,7 @@ button {
 	width: 29px;
 	height: 29px;
 	border-radius: 10px;
-	font-size: 8px;
+	font-size: 11px;
 }
 
 .sync-status {
@@ -766,12 +768,12 @@ button {
 
 .sync-status strong {
 	margin-bottom: 2px;
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .sync-status small {
 	color: var(--ink-8c939f);
-	font-size: 9px;
+	font-size: 11px;
 }
 
 .message-column {
@@ -820,7 +822,7 @@ button {
 	outline: 0;
 	color: var(--ink-202a3a);
 	background: transparent;
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .list-heading {
@@ -841,7 +843,7 @@ button {
 
 .list-heading span {
 	color: var(--ink-9198a4);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .message-list {
@@ -907,7 +909,7 @@ button {
 
 .sender-wrap strong {
 	overflow: hidden;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 620;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -921,13 +923,13 @@ button {
 .message-topline time {
 	flex: 0 0 auto;
 	color: var(--ink-9299a5);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .message-list h3 {
 	margin: 10px 0 5px;
 	overflow: hidden;
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 640;
 	letter-spacing: -0.01em;
 	text-overflow: ellipsis;
@@ -939,7 +941,7 @@ button {
 	margin: 0;
 	overflow: hidden;
 	color: var(--ink-707783);
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
@@ -973,7 +975,7 @@ button {
 	border-radius: 6px;
 	color: var(--ink-686f7b);
 	background: var(--paint-ebeef3);
-	font-size: 9px;
+	font-size: 11px;
 }
 
 .account-pill {
@@ -1027,7 +1029,7 @@ button {
 .empty-state p,
 .reader-empty p {
 	margin: 0;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .reader-column {
@@ -1057,6 +1059,7 @@ button {
 }
 
 .message-reader {
+	container-type: inline-size;
 	flex: 1;
 	min-height: 0;
 	width: 100%;
@@ -1075,7 +1078,7 @@ button {
 	border-radius: 8px;
 	color: var(--ink-39745e);
 	background: var(--paint-e8f2ed);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -1111,6 +1114,8 @@ button {
 }
 
 .sender-detail .sender-line strong {
+	min-width: 0;
+	overflow-wrap: anywhere;
 	color: var(--ink-1c2536);
 	font-size: 16px;
 	font-weight: 600;
@@ -1125,7 +1130,8 @@ button {
 	color: var(--ink-5b626d);
 	background: transparent;
 	font: inherit;
-	font-size: 14px;
+	font-size: 15px;
+	text-align: left;
 	overflow-wrap: anywhere;
 	cursor: pointer;
 }
@@ -1145,7 +1151,7 @@ button {
 .sender-detail button,
 .sender-detail time {
 	color: var(--ink-505762);
-	font-size: 13px;
+	font-size: 14px;
 	line-height: 1.45;
 }
 
@@ -1163,6 +1169,18 @@ button {
 	padding-top: 3px;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+}
+
+@container (max-width: 560px) {
+	.sender-detail {
+		grid-template-columns: 48px minmax(0, 1fr);
+		gap: 2px 14px;
+	}
+
+	.sender-detail time {
+		grid-column: 2;
+		padding-top: 0;
+	}
 }
 
 .message-body {
@@ -1209,7 +1227,7 @@ button {
 
 .attachment-card strong {
 	overflow: hidden;
-	font-size: 11px;
+	font-size: 12px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -1217,7 +1235,7 @@ button {
 .attachment-card small {
 	margin-top: 3px;
 	color: var(--ink-8c939f);
-	font-size: 9px;
+	font-size: 11px;
 }
 
 .attachment-card button {
@@ -1225,7 +1243,7 @@ button {
 	border-radius: 8px;
 	color: var(--ink-505762);
 	background: var(--paint-e8ebf0);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -1234,7 +1252,7 @@ button {
 	border-radius: 8px;
 	color: var(--ink-39745e);
 	background: var(--paint-e8f2ed);
-	font-size: 9px;
+	font-size: 11px;
 	font-weight: 650;
 }
 
@@ -1255,7 +1273,7 @@ button {
 	border-radius: 10px;
 	color: var(--ink-5a616c);
 	background: var(--paint-ffffff);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 620;
 }
 
@@ -1277,7 +1295,7 @@ button {
 .compose-card {
 	width: min(680px, 100%);
 	overflow: hidden;
-	border: 1px solid rgba(255, 255, 255, 0.7);
+	border: 1px solid var(--modal-edge);
 	border-radius: 22px;
 	background: var(--paint-ffffff);
 	box-shadow: 0 30px 80px rgba(17, 24, 39, 0.23);
@@ -1315,7 +1333,7 @@ button {
 
 .compose-field > span {
 	color: var(--ink-8b929e);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .compose-field input,
@@ -1324,7 +1342,7 @@ button {
 	border: 0;
 	outline: 0;
 	background: transparent;
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .from-picker {
@@ -1334,7 +1352,7 @@ button {
 	border-radius: 8px;
 	outline: 0;
 	background: var(--paint-edf0f5);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .compose-body {
@@ -1422,7 +1440,7 @@ button {
 
 .draft-status {
 	color: var(--ink-838a96);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .signature-editor {
@@ -1485,7 +1503,7 @@ button {
 	border: 1px solid var(--ink-dfe3ea);
 	border-radius: 9px;
 	background: var(--paint-f6f9fe);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .compose-attachments li > span {
@@ -1515,7 +1533,7 @@ button {
 .compose-attachments p {
 	margin: 8px 0 0;
 	color: var(--ink-838a96);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .attach-button {
@@ -1530,7 +1548,7 @@ button {
 .compose-error {
 	margin: 12px 22px 0;
 	color: var(--ink-a44239);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .compose-tools {
@@ -1548,7 +1566,7 @@ button {
 	border-radius: 9px;
 	color: var(--ink-6f7682);
 	background: transparent;
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -1558,7 +1576,7 @@ button {
 	border-radius: 11px;
 	color: var(--ink-ffffff);
 	background: var(--paint-2f6fec);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -1603,7 +1621,7 @@ button {
 .compose-success p {
 	margin: 0 0 22px;
 	color: var(--ink-737a86);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .mail-account-card {
@@ -1616,8 +1634,13 @@ button {
 	max-height: calc(100vh - 56px);
 }
 
+.domain-help code {
+	overflow-wrap: anywhere;
+}
+
 .domain-management-body {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 18px;
 	max-height: calc(100vh - 135px);
 	padding: 22px;
@@ -1655,7 +1678,7 @@ button {
 }
 
 .domain-account-bar strong {
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .domain-account-bar span,
@@ -1663,7 +1686,7 @@ button {
 .invitation-secret span {
 	margin-top: 3px;
 	color: var(--ink-7f8692);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .secondary-button {
@@ -1672,7 +1695,7 @@ button {
 	border: 1px solid var(--ink-d4d8df);
 	border-radius: 10px;
 	background: var(--paint-ffffff);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -1711,7 +1734,7 @@ button {
 .domain-invite-form span,
 .domain-picker span {
 	color: var(--ink-707783);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -1726,7 +1749,7 @@ button {
 	border-radius: 10px;
 	outline: none;
 	background: var(--paint-f6f9fe);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .license-redeem-form input:focus,
@@ -1760,7 +1783,7 @@ button {
 	min-height: 24px;
 	padding: 0 9px;
 	border-radius: 999px;
-	font-size: 9px;
+	font-size: 11px;
 	font-weight: 750;
 }
 
@@ -1799,7 +1822,7 @@ button {
 
 .domain-metrics strong {
 	overflow: hidden;
-	font-size: 13px;
+	font-size: 14px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -1807,7 +1830,7 @@ button {
 .domain-metrics span {
 	margin-top: 4px;
 	color: var(--ink-838a96);
-	font-size: 9px;
+	font-size: 11px;
 }
 
 .domain-table-wrap {
@@ -1818,13 +1841,13 @@ button {
 .domain-table {
 	width: 100%;
 	border-collapse: collapse;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .domain-table th {
 	padding: 8px 10px;
 	color: var(--ink-828995);
-	font-size: 9px;
+	font-size: 11px;
 	text-align: left;
 	text-transform: uppercase;
 }
@@ -1839,7 +1862,7 @@ button {
 	max-width: 420px;
 	overflow-wrap: anywhere;
 	color: var(--ink-455062);
-	font-size: 10px;
+	font-size: 12px;
 	white-space: normal;
 }
 
@@ -1852,7 +1875,7 @@ button {
 	gap: 4px;
 	margin-top: 5px;
 	color: var(--ink-707783);
-	font-size: 9px;
+	font-size: 11px;
 	font-weight: 700;
 }
 
@@ -1864,7 +1887,7 @@ button {
 	border-radius: 8px;
 	outline: none;
 	background: var(--paint-f6f9fe);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .mailbox-limit-cell input:focus {
@@ -1889,14 +1912,14 @@ button {
 	border-radius: 8px;
 	color: var(--ink-4b5669);
 	background: var(--paint-eaedf2);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
 .domain-help {
 	margin: 7px 0 14px;
 	color: var(--ink-747b87);
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 }
 
@@ -1928,7 +1951,7 @@ button {
 	overflow: hidden;
 	border-radius: 8px;
 	background: var(--paint-e8effd);
-	font-size: 10px;
+	font-size: 12px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -1938,7 +1961,7 @@ button {
 	border-radius: 8px;
 	background: var(--paint-1f2839);
 	color: var(--ink-ffffff);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -1966,7 +1989,7 @@ button {
 .domain-loading p {
 	max-width: 480px;
 	margin: 7px 0 0;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.55;
 }
 
@@ -1978,7 +2001,7 @@ button {
 	margin: 0;
 	padding: 11px 13px;
 	border-radius: 10px;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .domain-message {
@@ -2022,7 +2045,7 @@ button {
 .mail-account-form legend {
 	padding: 0 7px;
 	color: var(--ink-6d7480);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 750;
 	letter-spacing: 0.07em;
 	text-transform: uppercase;
@@ -2036,7 +2059,7 @@ button {
 
 .mail-account-field span {
 	color: var(--ink-606772);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 680;
 }
 
@@ -2050,7 +2073,7 @@ button {
 	border-radius: 10px;
 	outline: 0;
 	background: var(--paint-ffffff);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .mail-account-field input:focus,
@@ -2062,7 +2085,7 @@ button {
 .credential-note {
 	margin: -5px 0 0;
 	color: var(--ink-7e8591);
-	font-size: 10px;
+	font-size: 12px;
 	line-height: 1.5;
 }
 
@@ -2084,7 +2107,7 @@ button {
 	border-radius: 11px;
 	color: var(--ink-5a616c);
 	background: var(--paint-ffffff);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -2130,7 +2153,7 @@ button {
 	display: block;
 	margin-bottom: 18px;
 	color: #8fb3ff;
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 750;
 	letter-spacing: 0.13em;
 	text-transform: uppercase;
@@ -2150,7 +2173,7 @@ button {
 	flex-wrap: wrap;
 	gap: 19px;
 	color: #b1b8c5;
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 620;
 }
 
@@ -2195,7 +2218,7 @@ button {
 .auth-loading p {
 	margin: 13px 0 0;
 	color: var(--ink-737a86);
-	font-size: 12px;
+	font-size: 13px;
 	line-height: 1.65;
 }
 
@@ -2239,18 +2262,18 @@ button {
 }
 
 .mode-choice strong {
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .mode-choice small {
 	color: var(--ink-5b626d);
-	font-size: 10px;
+	font-size: 12px;
 	line-height: 1.45;
 }
 
 .auth-field > span {
 	color: var(--ink-5b626d);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -2262,7 +2285,7 @@ button {
 	border-radius: 11px;
 	outline: 0;
 	background: var(--paint-ffffff);
-	font-size: 12px;
+	font-size: 13px;
 	transition:
 		border-color 140ms ease,
 		box-shadow 140ms ease;
@@ -2280,7 +2303,7 @@ button {
 	border-radius: 12px;
 	color: var(--ink-ffffff);
 	background: var(--paint-2f6fec);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 720;
 	transition:
 		transform 130ms ease,
@@ -2304,14 +2327,14 @@ button {
 	border-radius: 10px;
 	color: var(--ink-9d4b3e);
 	background: var(--paint-fbefec);
-	font-size: 10px;
+	font-size: 12px;
 	line-height: 1.45;
 }
 
 .auth-switch {
 	margin: 22px 0 0;
 	color: var(--ink-858c98);
-	font-size: 11px;
+	font-size: 12px;
 	text-align: center;
 }
 
@@ -2328,7 +2351,7 @@ button {
 	display: flex;
 	justify-content: space-between;
 	margin-top: 22px;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .auth-options button:last-child {
@@ -2341,7 +2364,7 @@ button {
 	gap: 10px;
 	margin: 6px 0 0;
 	color: var(--ink-878e9a);
-	font-size: 9px;
+	font-size: 11px;
 	font-weight: 750;
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
@@ -2391,7 +2414,7 @@ button {
 .recovery-code code {
 	overflow-wrap: anywhere;
 	color: var(--ink-1d3f8f);
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 }
 
@@ -2400,7 +2423,7 @@ button {
 	border-radius: 8px;
 	color: var(--ink-1d3f8f);
 	background: var(--paint-dbe6fc);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -2410,7 +2433,7 @@ button {
 	gap: 9px;
 	margin-bottom: 14px;
 	color: var(--ink-5e6570);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .recovery-confirm input {
@@ -2660,7 +2683,7 @@ button {
 	height: 48px;
 	border-radius: 15px;
 	color: var(--ink-ffffff);
-	font-size: 14px;
+	font-size: 15px;
 }
 
 .sender-detail .recipient-line {
@@ -2694,7 +2717,7 @@ button {
 	border-radius: 8px;
 	background: transparent;
 	color: var(--ink-293344);
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 600;
 	text-align: left;
 	white-space: nowrap;
@@ -2723,7 +2746,7 @@ button {
 	border-radius: 11px;
 	background: var(--paint-f4f7fc);
 	color: var(--ink-5b626d);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .remote-actions {
@@ -2747,7 +2770,7 @@ button {
 	border-radius: 8px;
 	background: var(--paint-ffffff);
 	color: var(--ink-293344);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -2774,7 +2797,7 @@ button {
 	border-radius: 7px;
 	background: transparent;
 	color: var(--ink-818894);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -2785,7 +2808,23 @@ button {
 
 .security-form {
 	flex-wrap: wrap;
+	align-items: flex-end;
 	margin-top: 10px;
+}
+
+.security-form:not(.import-form) > :is(.primary-button, .secondary-button) {
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	min-width: 140px;
+	height: 38px;
+	padding: 0 18px;
+	justify-content: center;
+}
+
+@media (max-width: 680px) {
+	.security-form:not(.import-form) > :is(.primary-button, .secondary-button) {
+		flex: 1 1 100%;
+	}
 }
 
 .security-form label {
@@ -2797,7 +2836,7 @@ button {
 	align-items: center;
 	gap: 8px;
 	margin: 18px 0 4px;
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .mail-rules-warning {
@@ -2826,13 +2865,13 @@ button {
 	outline: none;
 	background: var(--paint-f6f9fe);
 	font: inherit;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 	resize: vertical;
 }
 
 .mail-rules-section .text-button {
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 600;
 }
 
@@ -2855,7 +2894,7 @@ button {
 
 .license-redeem-form .mail-rules-check span {
 	color: inherit;
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 600;
 }
 
@@ -2868,11 +2907,12 @@ button {
 
 .range-bar {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 10px;
+	gap: 6px 10px;
 	padding: 10px 21px 0;
 	color: var(--ink-9198a4);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .range-bar label {
@@ -2889,7 +2929,7 @@ button {
 	outline: 0;
 	background: var(--paint-ffffff);
 	color: var(--ink-293344);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .range-bar input:focus {
@@ -2903,13 +2943,13 @@ button {
 	border-radius: 8px;
 	background: var(--paint-ffffff);
 	color: var(--ink-293344);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
 .range-bar small {
 	margin-left: auto;
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .risk-badge {
@@ -2919,7 +2959,7 @@ button {
 	height: 19px;
 	padding: 0 6px;
 	border-radius: 6px;
-	font-size: 9px;
+	font-size: 11px;
 	font-weight: 650;
 }
 
@@ -2938,7 +2978,7 @@ button {
 	border: 1px solid var(--ink-eaedf2);
 	border-radius: 12px;
 	background: var(--paint-f8fafd);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .trust-panel summary {
@@ -3036,7 +3076,7 @@ button {
 	padding: 1px 5px;
 	border-radius: 5px;
 	background: var(--paint-fbe5e5);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .auth-chips {
@@ -3050,7 +3090,7 @@ button {
 	border-radius: 6px;
 	background: var(--paint-ebeef3);
 	color: var(--ink-585f6a);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -3080,7 +3120,7 @@ button {
 	align-items: center;
 	gap: 6px;
 	color: var(--ink-686f7b);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -3099,7 +3139,7 @@ button {
 	grid-template-columns: 58px 1fr 24px;
 	align-items: center;
 	gap: 8px;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .trust-score strong {
@@ -3141,7 +3181,7 @@ button {
 	border-radius: 6px;
 	background: var(--paint-ebeef3);
 	color: var(--ink-686f7b);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 650;
 	letter-spacing: 0;
 	vertical-align: middle;
@@ -3182,7 +3222,7 @@ button {
 	padding: 6px 9px;
 	border-radius: 8px;
 	background: var(--paint-f0f3f8);
-	font-size: 12px;
+	font-size: 13px;
 	word-break: break-all;
 	user-select: all;
 }
@@ -3193,7 +3233,7 @@ button {
 	gap: 6px 18px;
 	margin: 0;
 	padding-left: 22px;
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .two-factor-codes code {
@@ -3257,7 +3297,7 @@ button {
 	align-content: center;
 	min-height: 220px;
 	color: var(--ink-7e8591);
-	font-size: 12px;
+	font-size: 13px;
 	text-align: center;
 }
 
@@ -3278,7 +3318,7 @@ button {
 	border: 1px solid var(--ink-dfe3ea);
 	border-radius: 9px;
 	background: var(--paint-f6f9fe);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -3290,12 +3330,12 @@ button {
 .list-progress {
 	margin: 14px 0 18px;
 	color: var(--ink-7e8591);
-	font-size: 11px;
+	font-size: 12px;
 	text-align: center;
 }
 
 .compose-send .text-button {
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -3316,7 +3356,7 @@ button {
 	border-radius: 8px;
 	color: var(--switch-text);
 	background: transparent;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 650;
 	cursor: pointer;
 }
@@ -3361,7 +3401,7 @@ button {
 	padding: 8px 12px;
 	border: 1px solid var(--ink-dfe3ea);
 	border-radius: 10px;
-	font-size: 12px;
+	font-size: 13px;
 	overflow-wrap: anywhere;
 }
 
@@ -3437,7 +3477,7 @@ button {
 	margin-top: 5px;
 	padding: 2px 7px;
 	border-radius: 6px;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -3462,7 +3502,7 @@ button {
 	color: #d5dbe6;
 	background: #151e2e;
 	box-shadow: 0 12px 32px rgba(8, 14, 26, 0.28);
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.45;
 	pointer-events: none;
 }
@@ -3473,7 +3513,7 @@ button {
 
 .icon-tip strong {
 	color: #ffffff;
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .icon-tip p {
@@ -3512,12 +3552,12 @@ button {
 }
 
 .sender-icon-option strong {
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .sender-icon-option small {
 	color: var(--ink-686f7b);
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.45;
 }
 
@@ -3556,7 +3596,7 @@ button {
 	border-radius: 8px;
 	color: var(--ink-5b626d);
 	background: transparent;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 650;
 }
 
@@ -3600,7 +3640,7 @@ button {
 	color: var(--ink-1c2536);
 	background: transparent;
 	font: inherit;
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .details-content {
@@ -3610,19 +3650,19 @@ button {
 	padding: 20px 22px 26px;
 	overflow: auto;
 	color: var(--ink-353f51);
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .details-content h3 {
 	margin: 0 0 10px;
 	color: var(--ink-1c2536);
-	font-size: 14px;
+	font-size: 15px;
 }
 
 .details-content code,
 .details-source {
 	font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .details-summary {
@@ -3676,7 +3716,7 @@ button {
 
 .details-table thead th {
 	color: var(--ink-6f7682);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
@@ -3691,7 +3731,7 @@ button {
 
 .details-headers td {
 	font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .auth-neutral {
@@ -3724,7 +3764,7 @@ button {
 	border-radius: 5px;
 	color: var(--ink-5b626d);
 	background: var(--paint-eceff4);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .details-parts small {
@@ -3766,7 +3806,7 @@ button {
 	border-radius: 50%;
 	color: #ffffff;
 	background: #2f6fec;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 750;
 }
 
@@ -3788,7 +3828,7 @@ button {
 	border-radius: 5px;
 	color: var(--ink-5b626d);
 	background: var(--paint-eceff4);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .details-route .hop-time {
@@ -3911,7 +3951,7 @@ button {
 .address-suggestions strong {
 	overflow: hidden;
 	color: var(--ink-1c2536);
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 600;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -3920,7 +3960,7 @@ button {
 .address-suggestions span {
 	overflow: hidden;
 	color: var(--ink-5b626d);
-	font-size: 12px;
+	font-size: 13px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -3954,7 +3994,7 @@ button {
 	outline: none;
 	background: var(--paint-f6f9fe);
 	color: inherit;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .import-form select:focus {
@@ -3982,7 +4022,7 @@ button {
 .import-summary div span {
 	margin-top: 3px;
 	color: var(--ink-707783);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .import-progress {
@@ -3993,7 +4033,7 @@ button {
 
 .import-progress p {
 	margin: 0;
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .import-bar {
@@ -4021,7 +4061,7 @@ button {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 600;
 }
 
@@ -4038,7 +4078,7 @@ button {
 }
 
 .import-actions .danger-text-button {
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .search-scope {
@@ -4051,7 +4091,7 @@ button {
 	border-radius: 12px;
 	background: var(--paint-eef1f6);
 	color: var(--ink-686f7b);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .search-scope p {
@@ -4061,7 +4101,7 @@ button {
 .search-scope .secondary-button {
 	flex: none;
 	padding: 6px 10px;
-	font-size: 11px;
+	font-size: 12px;
 	white-space: nowrap;
 }
 
@@ -4106,7 +4146,7 @@ button {
 .filter-list span {
 	margin-top: 3px;
 	color: var(--ink-707783);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .filter-off > div:first-child {
@@ -4126,7 +4166,7 @@ button {
 
 .filter-row-actions .text-button,
 .filter-row-actions .danger-text-button {
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .filter-editor {
@@ -4152,7 +4192,7 @@ button {
 
 .filter-editor label > span {
 	color: var(--ink-707783);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -4166,7 +4206,7 @@ button {
 	outline: none;
 	background: var(--paint-f6f9fe);
 	color: inherit;
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .filter-editor input:not([type="checkbox"]):focus,
@@ -4207,7 +4247,7 @@ button {
 
 .filter-editor .filter-checks .mail-rules-check span {
 	color: inherit;
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 600;
 }
 
@@ -4222,7 +4262,7 @@ button {
 }
 
 .filter-editor .text-button {
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 600;
 }
 
@@ -4248,7 +4288,7 @@ button {
 	border-radius: 12px;
 	color: var(--paint-2f6fec);
 	background: transparent;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 720;
 }
 
@@ -4283,7 +4323,7 @@ button {
 .passkey-list small {
 	margin-top: 3px;
 	color: var(--ink-707783);
-	font-size: 11px;
+	font-size: 12px;
 }
 
 .key-actions {
@@ -4305,7 +4345,7 @@ button {
 	border-radius: 10px;
 	color: var(--ink-5f6671);
 	background: transparent;
-	font-size: 13px;
+	font-size: 14px;
 	text-align: left;
 }
 
@@ -4367,7 +4407,7 @@ button {
 	border-radius: 8px;
 	color: var(--switch-text);
 	background: transparent;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 650;
 }
 
@@ -4405,6 +4445,16 @@ button {
 	min-height: 0;
 }
 
+.calendar-month {
+	container-type: inline-size;
+}
+
+@container (max-width: 620px) {
+	.calendar-chip time {
+		display: none;
+	}
+}
+
 .calendar-weekdays {
 	display: grid;
 	flex: none;
@@ -4415,7 +4465,7 @@ button {
 	display: block;
 	padding: 9px 10px;
 	color: var(--ink-7e8591);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -4443,7 +4493,7 @@ button {
 	border-right: 1px solid var(--ink-e8ebf0);
 	background: transparent;
 	color: var(--ink-343e50);
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 600;
 }
 
@@ -4499,7 +4549,7 @@ button {
 	border-radius: 6px;
 	color: var(--ink-343e50);
 	background: transparent;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 600;
 	line-height: 19px;
 	text-align: left;
@@ -4516,7 +4566,7 @@ button {
 .calendar-chip time {
 	flex: none;
 	color: var(--ink-7e8591);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 500;
 }
 
@@ -4567,7 +4617,7 @@ button {
 	border-radius: 6px;
 	color: var(--ink-5b626d);
 	background: transparent;
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -4606,7 +4656,7 @@ button {
 
 .calendar-time-header small {
 	color: var(--ink-7e8591);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -4635,7 +4685,7 @@ button {
 .calendar-all-day > span {
 	padding: 8px 8px 0 0;
 	color: var(--ink-7e8591);
-	font-size: 10px;
+	font-size: 12px;
 	text-align: right;
 }
 
@@ -4666,7 +4716,7 @@ button {
 	position: absolute;
 	right: 8px;
 	color: var(--ink-7e8591);
-	font-size: 10px;
+	font-size: 12px;
 	transform: translateY(-50%);
 	white-space: nowrap;
 }
@@ -4705,7 +4755,7 @@ button {
 	border-radius: 7px;
 	color: var(--ink-202a3a);
 	background: var(--paint-e8effd);
-	font-size: 11px;
+	font-size: 12px;
 	text-align: left;
 }
 
@@ -4719,7 +4769,7 @@ button {
 .calendar-block time,
 .calendar-block small {
 	color: var(--ink-5b626d);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .calendar-block.short {
@@ -4782,7 +4832,7 @@ button {
 .calendar-sidebar h3 {
 	margin: 0;
 	color: var(--ink-202a3a);
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .calendar-agenda {
@@ -4797,7 +4847,7 @@ button {
 .calendar-agenda > p {
 	margin: 0 0 4px;
 	color: var(--ink-7e8591);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .calendar-agenda-event {
@@ -4818,14 +4868,14 @@ button {
 .calendar-agenda-event strong {
 	overflow-wrap: anywhere;
 	color: var(--ink-202a3a);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .calendar-agenda-event time,
 .calendar-agenda-event small {
 	overflow: hidden;
 	color: var(--ink-707783);
-	font-size: 11px;
+	font-size: 12px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -4839,7 +4889,7 @@ button {
 	border-radius: 8px;
 	color: var(--ink-2459c9);
 	background: transparent;
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 650;
 }
 
@@ -4857,7 +4907,7 @@ button {
 .calendar-mini span {
 	padding: 4px 0;
 	color: var(--ink-8d94a0);
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -4866,7 +4916,7 @@ button {
 	padding: 0;
 	color: var(--ink-343e50);
 	background: transparent;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 600;
 }
 
@@ -4962,12 +5012,12 @@ button {
 
 .calendar-toggle strong {
 	color: var(--ink-202a3a);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .calendar-toggle small {
 	color: var(--ink-7e8591);
-	font-size: 10px;
+	font-size: 12px;
 }
 
 .calendar-toggle small.failed {
@@ -4980,7 +5030,7 @@ button {
 	gap: 7px;
 	margin: 14px 0 0;
 	color: var(--ink-7e8591);
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.45;
 }
 
@@ -5054,7 +5104,7 @@ button {
 .calendar-dialog-body > p {
 	margin: 0;
 	color: var(--ink-5b626d);
-	font-size: 12px;
+	font-size: 13px;
 	line-height: 1.5;
 }
 
@@ -5082,7 +5132,7 @@ button {
 	gap: 6px;
 	min-width: 0;
 	color: var(--ink-5b626d);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 
@@ -5100,7 +5150,7 @@ button {
 	color: var(--ink-202a3a);
 	background: var(--paint-f8fafd);
 	font: inherit;
-	font-size: 13px;
+	font-size: 14px;
 	font-weight: 500;
 }
 
@@ -5153,7 +5203,7 @@ button {
 	justify-self: start;
 	gap: 9px;
 	color: var(--ink-343e50);
-	font-size: 12px;
+	font-size: 13px;
 	cursor: pointer;
 }
 
@@ -5209,7 +5259,7 @@ button {
 	margin: 0;
 	overflow-wrap: anywhere;
 	color: var(--ink-343e50);
-	font-size: 13px;
+	font-size: 14px;
 	line-height: 1.55;
 }
 
@@ -5222,7 +5272,7 @@ button {
 	border-radius: 9px;
 	color: var(--ink-b42a2b);
 	background: transparent;
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -5236,7 +5286,7 @@ button {
 	border-radius: 10px;
 	color: var(--ink-a44239);
 	background: var(--paint-fbefec);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .calendar-pane > .calendar-error {
@@ -5261,7 +5311,7 @@ button {
 	color: #ffffff;
 	background: #1f2839;
 	box-shadow: 0 10px 30px rgba(9, 16, 32, 0.25);
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 600;
 	transform: translateX(-50%);
 }
@@ -5292,7 +5342,7 @@ button {
 	padding: 3px 0;
 	color: #ffffff;
 	background: #2f6fec;
-	font-size: 10px;
+	font-size: 12px;
 	font-weight: 700;
 }
 
@@ -5311,7 +5361,7 @@ button {
 .calendar-invite-text > strong {
 	overflow-wrap: anywhere;
 	color: var(--ink-202a3a);
-	font-size: 13px;
+	font-size: 14px;
 }
 
 .calendar-invite-text > span {
@@ -5320,7 +5370,7 @@ button {
 	gap: 6px;
 	overflow-wrap: anywhere;
 	color: var(--ink-5b626d);
-	font-size: 12px;
+	font-size: 13px;
 }
 
 .calendar-invite-text > span svg {
@@ -5329,7 +5379,7 @@ button {
 
 .calendar-invite-text small {
 	color: var(--ink-316b55);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 650;
 }
 

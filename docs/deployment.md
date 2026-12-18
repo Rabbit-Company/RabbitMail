@@ -82,7 +82,7 @@ R2 is not a backup. A deleted or overwritten file is gone there too. With R2, th
 
 Open Mail apps in the console and turn on Get and renew the certificate automatically. RabbitMail requests a certificate for the mail app host name, stores it encrypted in the database, and renews it a month before it expires. The page shows when it is valid until, or why a request failed.
 
-Let's Encrypt checks the name over port 80. When mail apps connect through edge servers, the edge servers answer the check and the main server needs no open port. Without edge servers, `http://` plus the host name and `/.well-known/acme-challenge/` must reach RabbitMail through your reverse proxy.
+Let's Encrypt checks the name over port 80. When mail apps connect through edge servers, the edge servers answer the check and the main server needs no open port. Without edge servers, `http://` plus the host name and `/.well-known/acme-challenge/` must reach RabbitMail through your reverse proxy. Proxies that get their own certificates, such as BurrowGate, answer every request under that path themselves and never pass it on, so the check fails with a 404. Use a separate name for mail apps that points to an edge server instead.
 
 You can use your own certificate instead. Leave the automatic certificate off, set `TLS_DIRECTORY` to the host directory that holds it, and set `TLS_CERT_FILE` and `TLS_KEY_FILE` if the files have other names. The directory is mounted read-only, and the container runs as user 1000, which must be able to read the private key. RabbitMail reads the files again every minute, so a renewal needs no restart. If the files are symlinks, mount a parent directory that contains their targets.
 
