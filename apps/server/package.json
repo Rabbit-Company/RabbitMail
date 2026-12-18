@@ -8,8 +8,8 @@
 	"dependencies": {
 		"@anthropic-ai/sdk": "^1.22.0",
 		"@rabbit-company/totp": "^1.0.1",
-		"@rabbit-company/web": "^0.22.0",
-		"@rabbit-company/web-middleware": "^0.22.0",
+		"@rabbit-company/web": "^0.22.2",
+		"@rabbit-company/web-middleware": "^0.22.2",
 		"@rabbitmail/acme": "workspace:*",
 		"@rabbitmail/edge-link": "workspace:*",
 		"@rabbitmail/openpgp": "workspace:*",
