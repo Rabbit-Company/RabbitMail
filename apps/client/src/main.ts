@@ -162,6 +162,7 @@ import {
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import { conversationViewEnabled, groupConversations, setConversationView, type Conversation } from "./threads.ts";
 import {
 	contactKeyText,
 	createOwnKey,
@@ -921,6 +922,79 @@ function searchText(value: string): string {
 	return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
+function profileMessages(): MailMessage[] {
+	const availableProfiles = activeProfiles();
+	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	return state.messages.filter((message) => profile.accountIds.includes(message.accountId) && !extraIds.has(message.id));
+}
+
+function conversationsActive(): boolean {
+	return conversationViewEnabled() && !deepSearchActive() && state.folder !== "drafts";
+}
+
+let conversationMemo: { key: unknown[]; value: Array<Conversation<MailMessage>> } | null = null;
+
+function listConversations(): Array<Conversation<MailMessage>> {
+	const active = conversationsActive();
+	const key = [state.messages, state.folder, state.query, state.profileId, extraIds, active, deepSearch.ids, deepSearch.status];
+
+	if (conversationMemo && conversationMemo.key.every((value, index) => value === key[index])) {
+		return conversationMemo.value;
+	}
+
+	const listed = visibleMessages();
+	const value = active
+		? groupConversations(listed, profileMessages(), state.folder)
+		: listed.map((message) => ({ id: message.id, members: [message], inFolder: [message], latest: message }));
+	conversationMemo = { key, value };
+	return value;
+}
+
+function conversationOf(id: string): Conversation<MailMessage> | undefined {
+	const listed = listConversations().find((conversation) => conversation.members.some((member) => member.id === id));
+
+	if (listed) {
+		return listed;
+	}
+
+	const message = state.messages.find((item) => item.id === id);
+	return message ? { id: message.id, members: [message], inFolder: [message], latest: message } : undefined;
+}
+
+const threadView = { id: "", known: new Set<string>(), expanded: new Set<string>() };
+
+function syncThreadView(conversation: Conversation<MailMessage>): void {
+	if (threadView.id !== conversation.id) {
+		threadView.id = conversation.id;
+		threadView.known = new Set(conversation.members.map((member) => member.id));
+		threadView.expanded = new Set([
+			conversation.id,
+			conversation.latest.id,
+			...conversation.members.filter((member) => member.unread).map((member) => member.id),
+		]);
+		return;
+	}
+
+	for (const member of conversation.members) {
+		if (!threadView.known.has(member.id)) {
+			threadView.known.add(member.id);
+			threadView.expanded.add(member.id);
+		}
+	}
+}
+
+function ownMessage(message: MailMessage): boolean {
+	return message.folder === "sent" || message.senderAddress.toLowerCase() === accountById(message.accountId).address.toLowerCase();
+}
+
+function threadTargets(actionable: HTMLElement, id: string): string[] {
+	if (!actionable.dataset.thread) {
+		return [id];
+	}
+
+	return conversationOf(id)?.inFolder.map((member) => member.id) ?? [id];
+}
+
 function visibleMessages(): MailMessage[] {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
@@ -1131,28 +1205,51 @@ function trustPanel(message: MailMessage): string {
     </details>`;
 }
 
-function messageCard(message: MailMessage): string {
+function conversationNames(conversation: Conversation<MailMessage>): string {
+	const names: string[] = [];
+
+	for (const member of conversation.members) {
+		const name = ownMessage(member) ? "me" : (member.sender.split(/\s+/u)[0] ?? member.sender);
+
+		if (!names.includes(name)) {
+			names.push(name);
+		}
+	}
+
+	return names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ");
+}
+
+function messageCard(conversation: Conversation<MailMessage>): string {
+	const message = conversation.inFolder.at(-1) ?? conversation.latest;
+	const latest = conversation.latest;
+	const thread = conversation.members.length > 1;
 	const account = accountById(message.accountId);
+	const selected = conversation.members.some((member) => member.id === state.selectedId);
+	const unread = conversation.members.some((member) => member.unread);
+	const starred = conversation.members.some((member) => member.starred);
+	const sender = thread ? conversationNames(conversation) : message.sender;
+	const avatar = thread && ownMessage(message) ? latest : message;
+	const replied = thread && ownMessage(latest) && !ownMessage(message);
 	return `
-    <article class="${message.id === state.selectedId ? "message-selected " : ""}${message.unread ? "message-unread" : ""}" data-action="message" data-message="${message.id}">
+    <article class="${selected ? "message-selected " : ""}${unread ? "message-unread" : ""}" data-action="message" data-message="${message.id}">
       <span class="unread-marker"></span>
-      <div class="message-topline"><div class="sender-wrap">${senderAvatar(message, true)}<strong>${escape(message.sender)}</strong></div><time>${escape(message.time)}</time></div>
-      <h3>${escape(message.subject)}</h3>
-      <p>${escape(message.preview)}</p>
+      <div class="message-topline"><div class="sender-wrap">${senderAvatar(avatar, true)}<strong>${escape(sender)}</strong>${thread ? `<span class="thread-count" aria-label="${conversation.members.length} messages">${conversation.members.length}</span>` : ""}</div><time>${escape(latest.time)}</time></div>
+      <h3>${escape(conversation.members[0]?.subject ?? message.subject)}</h3>
+      <p>${replied ? `<span class="replied-note">${icon("reply", 13)}You replied</span>` : ""}${escape(latest.preview)}</p>
       <div class="message-meta">
         <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(account.label)}</span>
-        ${message.encrypted ? icon("lock", 14) : ""}
-        ${message.attachment ? icon("paperclip", 14) : ""}
+        ${conversation.members.some((member) => member.encrypted) ? icon("lock", 14) : ""}
+        ${conversation.members.some((member) => member.attachment) ? icon("paperclip", 14) : ""}
         ${message.tag ? `<span class="tag">${escape(message.tag)}</span>` : ""}
         ${deepSearchActive() ? `<span class="tag folder-tag">${escape(folderItems().find((item) => item.id === message.folder)?.label ?? folderNameFor(message.folder))}</span>` : ""}
         ${riskBadge(message)}
-        <button class="${message.starred ? "star-active" : ""}" data-action="star" data-message="${message.id}" aria-label="Toggle star">${icon("star", 15, message.starred)}</button>
+        <button class="${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${thread ? ` data-thread="1"` : ""} aria-label="Toggle star">${icon("star", 15, starred)}</button>
       </div>
     </article>`;
 }
 
 function messageColumn(): string {
-	const messages = visibleMessages();
+	const messages = listConversations();
 	const label = deepSearchActive() ? "Search results" : (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
 	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
 	const older = !deepSearchActive() && state.auth.stage === "ready" && folderPages.get(folderNameFor(state.folder))?.next;
@@ -1168,7 +1265,8 @@ function messageColumn(): string {
 						: "";
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
-	const total = deepSearchActive() || state.query.trim() ? messages.length : Math.max(messages.length, folderCount(profile.accountIds, state.folder, false));
+	const shown = messages.reduce((count, conversation) => count + conversation.inFolder.length, 0);
+	const total = deepSearchActive() || state.query.trim() ? shown : Math.max(shown, folderCount(profile.accountIds, state.folder, false));
 	const content =
 		messages.length > 0
 			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
@@ -1239,21 +1337,23 @@ function messageContent(message: MailMessage): string {
 			? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded because you trust ${sender}.</span><div class="remote-actions"><button data-action="distrust-sender" data-address="${sender}">Stop trusting</button></div></div>`
 			: showImages
 				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
-				: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
+				: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
 	const key = `${message.id}:${showImages}`;
 	const height = frameHeights.get(key) ?? 240;
 	pendingFrames.set(key, () => mailFrameDocument(message.html ?? "", showImages));
 	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`;
 }
 
-function readerMenu(message: MailMessage): string {
+function readerMenu(message: MailMessage, conversation?: Conversation<MailMessage>): string {
 	if (!state.readerMenuOpen) {
 		return "";
 	}
 
-	const item = (action: string, label: string, name: string) =>
-		`<button data-action="${action}" data-message="${message.id}">${icon(name, 15)}${label}</button>`;
-	const items = [message.unread ? item("mark-read", "Mark as read", "check") : item("mark-unread", "Mark as unread", "mail")];
+	const scope = conversation ? ` data-thread="1"` : "";
+	const item = (action: string, label: string, name: string, attributes = scope) =>
+		`<button data-action="${action}" data-message="${message.id}"${attributes}>${icon(name, 15)}${label}</button>`;
+	const unread = conversation ? conversation.inFolder.some((member) => member.unread) : message.unread;
+	const items = [unread ? item("mark-read", "Mark as read", "check") : item("mark-unread", "Mark as unread", "mail")];
 
 	if (canMove(message)) {
 		if (message.folder !== "inbox") {
@@ -1267,13 +1367,13 @@ function readerMenu(message: MailMessage): string {
 		for (const name of state.customFolders) {
 			if (message.folder !== `custom:${name}`) {
 				items.push(
-					`<button data-action="move-folder" data-message="${message.id}" data-folder="custom:${escape(name)}">${icon("folder", 15)}Move to ${escape(name)}</button>`,
+					`<button data-action="move-folder" data-message="${message.id}"${scope} data-folder="custom:${escape(name)}">${icon("folder", 15)}Move to ${escape(name)}</button>`,
 				);
 			}
 		}
 	}
 
-	items.push(item("show-details", "View details and headers", "info"), item("download-original", "Download original (.eml)", "download"));
+	items.push(item("show-details", "View details and headers", "info", ""), item("download-original", "Download original (.eml)", "download", ""));
 	return `<div class="reader-menu" role="menu">${items.join("")}</div>`;
 }
 
@@ -1598,13 +1698,7 @@ function securityLabel(message: MailMessage): string {
 	return `<div class="security-label pgp-${described.tone}" title="${escape(described.detail)}">${icon(pgp.kind === "signed" ? "shield" : "lock", 14)}${escape(described.label)}<span>${escape(described.detail)}</span></div>`;
 }
 
-function reader(): string {
-	const message = state.messages.find((item) => item.id === state.selectedId);
-
-	if (!message) {
-		return `<section class="reader-column"><div class="reader-empty"><span>${icon("inbox", 26)}</span><h2>Select a message</h2><p>Choose a conversation to read it here.</p></div></section>`;
-	}
-
+function messageBlock(message: MailMessage): string {
 	const full = fullMessage(message);
 	const shown = full ?? message;
 	const attachments = (shown.attachments ?? (shown.attachment ? [shown.attachment] : []))
@@ -1613,8 +1707,6 @@ function reader(): string {
 				`<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div>${state.auth.stage === "demo" ? "" : `<button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button>`}</div>`,
 		)
 		.join("");
-	const permanent = message.folder === "trash" || !canMove(message);
-	const deleteLabel = permanent ? "Delete permanently" : "Move to Trash";
 	const copies = message.cc && message.cc.length > 0 ? `, Cc ${message.cc.join(", ")}` : "";
 	const invite = full?.calendarInvite;
 	const inviteStatus = calendarInviteStatus.get(message.id);
@@ -1627,26 +1719,66 @@ function reader(): string {
 						: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${escape(message.id)}" ${state.auth.stage === "demo" || inviteStatus?.state === "busy" ? "disabled" : ""}>${inviteStatus?.state === "busy" ? "Adding" : "Add to calendar"}</button>`
 				}</div>`
 			: "";
+	return `
+        ${trustPanel(message)}
+        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p>${senderIconNote(message)}<span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
+        ${inviteNotice}
+        ${readerBody(message, full)}
+        ${attachments}
+        ${full ? `<div class="reply-row"><button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button></div>` : ""}`;
+}
+
+function folderLabel(folder: string): string {
+	return folderItems().find((item) => item.id === folder)?.label ?? folderNameFor(folder);
+}
+
+function threadEntry(message: MailMessage): string {
+	const elsewhere = message.folder !== state.folder ? `<span class="tag folder-tag">${escape(folderLabel(message.folder))}</span>` : "";
+
+	if (!threadView.expanded.has(message.id)) {
+		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span>${escape(message.preview)}</span><time>${escape(message.time)}</time></button>`;
+	}
+
+	return `<section class="thread-message" data-thread-message="${message.id}"><div class="thread-message-top">${securityLabel(message)}${elsewhere}<button type="button" class="icon-button thread-fold" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse this message" title="Collapse">${icon("chevronUp", 16)}</button></div>${messageBlock(message)}</section>`;
+}
+
+function reader(): string {
+	const conversation = conversationOf(state.selectedId);
+	const message = conversation?.inFolder.at(-1) ?? conversation?.latest;
+
+	if (!conversation || !message) {
+		return `<section class="reader-column"><div class="reader-empty"><span>${icon("inbox", 26)}</span><h2>Select a message</h2><p>Choose a conversation to read it here.</p></div></section>`;
+	}
+
+	const thread = conversation.members.length > 1;
+	const threadAttribute = thread ? ` data-thread="1"` : "";
+	const starred = conversation.members.some((member) => member.starred);
+	const permanent = message.folder === "trash" || !canMove(message);
+	const deleteLabel = permanent ? (thread ? "Delete conversation permanently" : "Delete permanently") : thread ? "Move conversation to Trash" : "Move to Trash";
+
+	if (thread) {
+		syncThreadView(conversation);
+	}
+
+	const body = thread
+		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${conversation.members.length} messages</span></div>
+        <div class="thread-list">${conversation.members.map(threadEntry).join("")}</div>`
+		: `<div class="reader-subject">${securityLabel(message)}<h2>${escape(message.subject)}</h2></div>
+        ${messageBlock(message)}`;
 
 	return `
     <section class="reader-column">
       <header class="reader-toolbar">
         <button class="mobile-back icon-button" data-action="mobile-messages" aria-label="Back to messages">${icon("arrowLeft", 20)}</button>
         <div class="reader-actions">
-          ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}" aria-label="Archive" title="Archive">${icon("archive")}</button>` : ""}
-          <button class="icon-button" data-action="delete-message" data-message="${message.id}" aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
-          <button class="icon-button ${message.starred ? "star-active" : ""}" data-action="star" data-message="${message.id}" aria-label="Toggle star" title="Star">${icon("star", 18, message.starred)}</button>
-          <div class="reader-menu-anchor"><button class="icon-button" data-action="reader-menu" aria-label="More actions" title="More actions" aria-expanded="${state.readerMenuOpen}">${icon("more", 19)}</button>${readerMenu(message)}</div>
+          ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Archive conversation" : "Archive"}" title="${thread ? "Archive conversation" : "Archive"}">${icon("archive")}</button>` : ""}
+          <button class="icon-button" data-action="delete-message" data-message="${message.id}"${threadAttribute} aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
+          <button class="icon-button ${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${threadAttribute} aria-label="Toggle star" title="Star">${icon("star", 18, starred)}</button>
+          <div class="reader-menu-anchor"><button class="icon-button" data-action="reader-menu" aria-label="More actions" title="More actions" aria-expanded="${state.readerMenuOpen}">${icon("more", 19)}</button>${readerMenu(message, thread ? conversation : undefined)}</div>
         </div>
       </header>
-      <article class="message-reader">
-        <div class="reader-subject">${securityLabel(message)}<h2>${escape(message.subject)}</h2></div>
-        ${trustPanel(message)}
-        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p>${senderIconNote(message)}<span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
-        ${inviteNotice}
-        ${readerBody(message, full)}
-        ${attachments}
-        ${full ? `<div class="reply-row"><button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button></div>` : ""}
+      <article class="message-reader${thread ? " thread-reader" : ""}">
+        ${body}
       </article>
     </section>`;
 }
@@ -1930,7 +2062,7 @@ function domainManagementDialog(): string {
 			`${appearanceSection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
-		mail: () => `${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
+		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		apps: () => `${importSection()}${mailAppsSection()}`,
 		domains: () => domainContent,
 	};
@@ -2903,6 +3035,15 @@ function appearanceSection(): string {
     </section>`;
 }
 
+function conversationSection(): string {
+	return `
+    <section class="domain-section conversation-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Reading</span><h3>Conversations</h3></div></div>
+      <p class="domain-help">Group a message with its replies, including the ones you sent, and show them together in one place. The choice is kept on this device.</p>
+      <label class="mail-rules-check" for="conversation-view"><input id="conversation-view" name="conversation-view" data-input="conversation-view" type="checkbox" ${conversationViewEnabled() ? "checked" : ""}><span><strong>Conversation view</strong><small>Turn this off to list every message on its own.</small></span></label>
+    </section>`;
+}
+
 function sendDelaySection(): string {
 	const selected = sendDelaySeconds();
 	const options = SEND_DELAY_CHOICES.map(
@@ -3756,10 +3897,18 @@ function render(): void {
 		settingsNav.scrollLeft = settingsNavScroll;
 	}
 
-	const selected = state.messages.find((message) => message.id === state.selectedId);
+	const opened = conversationOf(state.selectedId);
+	const reading =
+		opened && opened.members.length > 1
+			? opened.members.filter((member) => threadView.expanded.has(member.id))
+			: opened
+				? [opened.inFolder.at(-1) ?? opened.latest]
+				: [];
 
-	if (selected && !fullMessage(selected) && !messageErrors.has(selected.id)) {
-		void loadFullMessage(selected.id);
+	for (const member of reading) {
+		if (!fullMessage(member) && !messageErrors.has(member.id)) {
+			void loadFullMessage(member.id);
+		}
 	}
 
 	for (const frame of root.querySelectorAll<HTMLIFrameElement>("iframe.mail-frame")) {
@@ -4026,6 +4175,7 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 		cc: summary.cc,
 		...(summary.replyTo && { replyTo: summary.replyTo }),
 		...(summary.messageId && { messageId: summary.messageId }),
+		...(summary.inReplyTo && { inReplyTo: summary.inReplyTo }),
 		...(summary.references.length > 0 && { references: summary.references }),
 		subject: summary.subject || "No subject",
 		preview: summary.preview,
@@ -4184,7 +4334,7 @@ async function loadFullMessage(id: string): Promise<void> {
 		loadingMessages.delete(id);
 	}
 
-	if (state.selectedId === id) {
+	if (state.selectedId === id || threadView.expanded.has(id)) {
 		render();
 	}
 }
@@ -4477,7 +4627,7 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 	}
 
 	otherAccountRecords = others;
-	await loadFolderPage(state.folder);
+	await Promise.all([loadFolderPage(state.folder), conversationViewEnabled() && state.folder !== "sent" ? loadFolderPage("sent").catch(() => false) : false]);
 	const filed = await fileUnindexed(overview, range);
 	const records = loadedRecords();
 	state.sync.objectCount = records.filter((record) => record.descriptor.purpose === "message").length;
@@ -4875,32 +5025,50 @@ async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: b
 	}
 }
 
-function selectAfterRemoval(id: string): void {
-	if (state.selectedId !== id) {
+function selectAfterRemoval(ids: string[]): void {
+	const leaving = new Set(ids);
+
+	if (!leaving.has(state.selectedId)) {
 		return;
 	}
 
-	const visible = visibleMessages();
-	const index = visible.findIndex((message) => message.id === id);
-	const next = visible[index + 1] ?? visible[index - 1];
+	const listed = listConversations();
+	const index = listed.findIndex((conversation) => conversation.members.some((member) => member.id === state.selectedId));
+	const remains = (conversation: Conversation<MailMessage> | undefined) =>
+		conversation !== undefined && conversation.inFolder.some((member) => !leaving.has(member.id));
+	const current = listed[index];
+
+	if (remains(current)) {
+		state.selectedId = current!.inFolder.filter((member) => !leaving.has(member.id)).at(-1)!.id;
+		return;
+	}
+
+	const next = listed.slice(index + 1).find(remains) ?? listed.slice(0, Math.max(0, index)).reverse().find(remains);
 	state.selectedId = next?.id ?? "";
 
 	if (!next) {
 		state.mobileView = "messages";
-	} else if (next.unread) {
-		void setMessageFlag([next.id], "\\Seen", true);
+	} else {
+		openMessage(next.id);
 	}
 }
 
 async function moveMessage(id: string, folder: string): Promise<void> {
-	const message = state.messages.find((item) => item.id === id);
+	await moveMessages([id], folder);
+}
 
-	if (!message || !canMove(message) || message.folder === folder) {
+async function moveMessages(ids: string[], folder: string): Promise<void> {
+	const wanted = new Set(ids);
+	const moving = state.messages.filter((item) => wanted.has(item.id) && canMove(item) && item.folder !== folder);
+
+	if (moving.length === 0) {
 		return;
 	}
 
-	selectAfterRemoval(id);
-	changeMessages([id], (item) => ({ ...item, folder }));
+	const previous = new Map(moving.map((item) => [item.id, item.folder]));
+	const movingIds = [...previous.keys()];
+	selectAfterRemoval(movingIds);
+	changeMessages(movingIds, (item) => ({ ...item, folder }));
 	render();
 
 	if (state.auth.stage === "demo") {
@@ -4908,10 +5076,27 @@ async function moveMessage(id: string, folder: string): Promise<void> {
 	}
 
 	try {
-		await moveMailboxMessages(state.auth.serverUrl, [id], folderNameFor(folder));
+		await moveMailboxMessages(state.auth.serverUrl, movingIds, folderNameFor(folder));
 	} catch (error) {
-		changeMessages([id], (item) => ({ ...item, folder: message.folder }));
+		changeMessages(movingIds, (item) => ({ ...item, folder: previous.get(item.id) ?? item.folder }));
 		reportActionError(error);
+	}
+}
+
+async function deleteMessages(ids: string[]): Promise<void> {
+	const wanted = new Set(ids);
+	const messages = state.messages.filter((item) => wanted.has(item.id));
+	const toTrash = messages.filter((item) => canMove(item) && item.folder !== "trash").map((item) => item.id);
+
+	if (toTrash.length > 0) {
+		await moveMessages(toTrash, "trash");
+	}
+
+	const permanent = messages.filter((item) => !toTrash.includes(item.id)).map((item) => item.id);
+	selectAfterRemoval(permanent);
+
+	for (const id of permanent) {
+		await deleteMessage(id);
 	}
 }
 
@@ -4927,7 +5112,7 @@ async function deleteMessage(id: string): Promise<void> {
 		return;
 	}
 
-	selectAfterRemoval(id);
+	selectAfterRemoval([id]);
 	localChanges += 1;
 	state.messages = state.messages.filter((item) => item.id !== id);
 	render();
@@ -4956,13 +5141,23 @@ async function deleteMessage(id: string): Promise<void> {
 }
 
 function openMessage(id: string): void {
-	const message = state.messages.find((item) => item.id === id);
+	const conversation = conversationOf(id);
 	state.selectedId = id;
 	state.readerMenuOpen = false;
 	state.mobileView = "reader";
 
-	if (message?.unread) {
-		void setMessageFlag([id], "\\Seen", true);
+	if (!conversation) {
+		return;
+	}
+
+	if (conversation.members.length > 1) {
+		syncThreadView(conversation);
+	}
+
+	const unread = conversation.members.filter((member) => member.unread).map((member) => member.id);
+
+	if (unread.length > 0) {
+		void setMessageFlag(unread, "\\Seen", true);
 	}
 }
 
@@ -6851,40 +7046,54 @@ root.addEventListener("click", (event) => {
 
 		openMessage(actionable.dataset.message);
 	} else if (action === "star" && actionable.dataset.message) {
+		const conversation = actionable.dataset.thread ? conversationOf(messageId) : undefined;
+
+		if (conversation) {
+			const starred = conversation.members.filter((member) => member.starred).map((member) => member.id);
+			void setMessageFlag(starred.length > 0 ? starred : [conversation.id], "\\Flagged", starred.length === 0);
+			return;
+		}
+
 		const starred = state.messages.find((message) => message.id === messageId)?.starred ?? false;
 		void setMessageFlag([messageId], "\\Flagged", !starred);
 		return;
+	} else if (action === "toggle-thread-message" && messageId) {
+		if (threadView.expanded.has(messageId)) {
+			threadView.expanded.delete(messageId);
+		} else {
+			threadView.expanded.add(messageId);
+		}
 	} else if (action === "reader-menu") {
 		state.readerMenuOpen = !menuWasOpen;
 	} else if (action === "mark-unread" || action === "mark-read") {
-		void setMessageFlag([messageId], "\\Seen", action === "mark-read");
+		void setMessageFlag(threadTargets(actionable, messageId), "\\Seen", action === "mark-read");
 		return;
 	} else if (action === "archive-message") {
-		void moveMessage(messageId, "archive");
+		void moveMessages(threadTargets(actionable, messageId), "archive");
 		return;
 	} else if (action === "move-inbox") {
-		void moveMessage(messageId, "inbox");
+		void moveMessages(threadTargets(actionable, messageId), "inbox");
 		return;
 	} else if (action === "move-junk") {
-		void moveMessage(messageId, "junk");
+		void moveMessages(threadTargets(actionable, messageId), "junk");
 		return;
 	} else if (action === "move-folder" && actionable.dataset.folder) {
-		void moveMessage(messageId, actionable.dataset.folder);
+		void moveMessages(threadTargets(actionable, messageId), actionable.dataset.folder);
 		return;
 	} else if (action === "delete-message") {
-		void deleteMessage(messageId);
+		void (actionable.dataset.thread ? deleteMessages(threadTargets(actionable, messageId)) : deleteMessage(messageId));
 		return;
 	} else if (action === "download-attachment") {
 		void downloadAttachment(messageId, Number(actionable.dataset.index ?? 0));
 		return;
 	} else if (action === "show-remote-images") {
-		state.remoteImagesFor = state.selectedId;
+		state.remoteImagesFor = messageId || state.selectedId;
 	} else if (action === "trust-sender") {
 		trustSender(contentOwner(), actionable.dataset.address ?? "");
 	} else if (action === "distrust-sender") {
 		distrustSender(contentOwner(), actionable.dataset.address ?? "");
 
-		if (state.remoteImagesFor === state.selectedId) {
+		if (state.remoteImagesFor) {
 			state.remoteImagesFor = "";
 		}
 	} else if (action === "discard-draft") {
@@ -7394,6 +7603,18 @@ root.addEventListener("input", (event) => {
 		state.compose.scheduleAt = input.value;
 	} else if (name === "send-delay") {
 		setSendDelaySeconds(Number(input.value));
+	} else if (name === "conversation-view") {
+		setConversationView((input as HTMLInputElement).checked);
+		conversationMemo = null;
+		threadView.id = "";
+
+		if ((input as HTMLInputElement).checked && state.auth.stage === "ready" && !folderPages.has(folderNameFor("sent"))) {
+			void loadFolderPage("sent")
+				.then((loaded) => (loaded ? loadVaultMessages(loadedRecords()).then(applyEntries) : undefined))
+				.then(render, () => undefined);
+		}
+
+		render();
 	} else if (name === "sender-icons-bimi" || name === "sender-icons-unverified" || name === "sender-icons-gravatar") {
 		setSenderIconPreference(name.slice("sender-icons-".length) as keyof SenderIconPreferences, (input as HTMLInputElement).checked);
 		render();
@@ -7789,7 +8010,7 @@ root.addEventListener(
 			return;
 		}
 
-		if (visibleMessages().length > state.listLimit) {
+		if (listConversations().length > state.listLimit) {
 			state.listLimit += LIST_PAGE;
 			render();
 		}

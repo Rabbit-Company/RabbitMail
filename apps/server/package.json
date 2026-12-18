@@ -22,7 +22,7 @@
 		"postal-mime": "^4.2.1"
 	},
 	"scripts": {
-		"check": "tsc --noEmit",
+		"check": "bun check --no-script",
 		"dev": "bun --watch src/index.ts",
 		"start": "bun src/index.ts",
 		"admin": "bun src/admin-cli.ts",

@@ -24,6 +24,7 @@ export interface MailMessage {
 	cc?: string[];
 	replyTo?: string;
 	messageId?: string;
+	inReplyTo?: string;
 	references?: string[];
 	html?: string;
 	attachments?: Array<{ name: string; size: string }>;

@@ -13,7 +13,7 @@
 	},
 	"scripts": {
 		"build": "bun build src/index.ts --target bun --outfile dist/edge.js && bun build src/cli.ts --target bun --outfile dist/cli.js",
-		"check": "tsc --noEmit",
+		"check": "bun check --no-script",
 		"dev": "bun --watch src/index.ts",
 		"pair": "bun src/cli.ts pair",
 		"start": "bun src/index.ts"

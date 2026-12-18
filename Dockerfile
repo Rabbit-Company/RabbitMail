@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.5 AS build
+FROM oven/bun:1.5.0 AS build
 WORKDIR /app
 COPY package.json bun.lock tsconfig.json ./
 COPY apps/server/package.json apps/server/
@@ -16,7 +16,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build:client && bun run build:admin
 
-FROM oven/bun:1.4.5-slim
+FROM oven/bun:1.5.0-slim
 WORKDIR /app
 COPY --from=build /app /app
 RUN mkdir -p /data && chown 1000:1000 /data

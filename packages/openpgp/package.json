@@ -17,7 +17,7 @@
 		"@rabbit-company/ml-kem": "^1.0.0"
 	},
 	"scripts": {
-		"check": "tsc --noEmit",
+		"check": "bun check --no-script",
 		"test": "bun test"
 	}
 }

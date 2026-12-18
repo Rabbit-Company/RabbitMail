@@ -128,7 +128,7 @@ describe("mail app submission", () => {
 			submission: new MailSubmissionService(appPasswords, outbound, "mail.example.com", quota),
 		});
 		app = createServerApp({ allowedOrigins: [allowedOrigin] }, { accounts, sessions, vaultKeys, appPasswords });
-		secret = (await appPasswords.create(standard.id, "Phone")).secret;
+		secret = (await appPasswords.create(standard.id, "Phone", new Date(Date.now() - 60_000))).secret;
 	});
 
 	afterEach(async () => {

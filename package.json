@@ -28,9 +28,9 @@
 		"bun"
 	],
 	"engines": {
-		"bun": ">=1.4.5"
+		"bun": ">=1.5.0"
 	},
-	"packageManager": "bun@1.4.5",
+	"packageManager": "bun@1.5.0",
 	"workspaces": [
 		"apps/*",
 		"packages/*"
@@ -51,7 +51,6 @@
 		"format:check": "bun fmt --check"
 	},
 	"devDependencies": {
-		"@types/bun": "^1.4.5",
-		"typescript": "^7.0.2"
+		"@types/bun": "^1.4.5"
 	}
 }

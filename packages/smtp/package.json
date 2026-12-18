@@ -16,6 +16,6 @@
 		"@types/nodemailer": "^8.0.2"
 	},
 	"scripts": {
-		"check": "tsc --noEmit"
+		"check": "bun check --no-script"
 	}
 }
