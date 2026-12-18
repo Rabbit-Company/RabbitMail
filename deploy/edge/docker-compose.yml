@@ -17,9 +17,13 @@ services:
       - "465:2465"
       - "587:2587"
       - "993:2993"
-      - "${LINK_BIND:-0.0.0.0:8025}:8025"
+      - "${LINK_BIND:-8025}:8025"
     volumes:
       - edge-data:/data
+
+networks:
+  default:
+    enable_ipv6: true
 
 volumes:
   edge-data:

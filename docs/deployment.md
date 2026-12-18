@@ -228,7 +228,7 @@ cd rabbitmail-edge
 mv .env.example .env
 ```
 
-Set `EDGE_HOSTNAME` in `.env`, then start the published image:
+Set `EDGE_HOSTNAME` in `.env`. The edge needs Docker 27 or newer, because its network uses IPv6 so that senders reaching it over IPv6 keep their real address. With older versions, Docker would hand those connections to the edge under its own address, and SPF checks would see the wrong sender. Then start the published image:
 
 ```sh
 docker compose pull
