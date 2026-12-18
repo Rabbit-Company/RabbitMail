@@ -45,13 +45,38 @@ The `.env` file holds only what has to be known before the server starts or what
 
 These can be added when needed. The Compose file has a default for each.
 
-| Setting                                                                                                               | Default                          | Purpose                                                                         |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------- |
-| `TLS_CERT_FILE`, `TLS_KEY_FILE`                                                                                       | `fullchain.pem`, `privkey.pem`   | File names inside `TLS_DIRECTORY`                                               |
-| `PROXY_PROTOCOL_TRUSTED`                                                                                              | none                             | Load balancers in front of the mail ports                                       |
-| `RABBITMAIL_MEMORY_LIMIT`, `RSPAMD_MEMORY_LIMIT`, `UNBOUND_MEMORY_LIMIT`, `REDIS_MEMORY_LIMIT`, `CLAMAV_MEMORY_LIMIT` | `2g`, `1g`, `384m`, `512m`, `3g` | Memory limit of each container                                                  |
-| `RSPAMD_TIMEOUT_MS`                                                                                                   | `50000`                          | How long a message may take to scan                                             |
-| `COMPOSE_PROJECT_NAME`                                                                                                | the directory name               | Prefix of the container and volume names. Changing it starts with empty volumes |
+| Setting                                                                                                               | Default                                      | Purpose                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE`                                                                                       | `fullchain.pem`, `privkey.pem`               | File names inside `TLS_DIRECTORY`                                                       |
+| `PROXY_PROTOCOL_TRUSTED`                                                                                              | none                                         | Load balancers in front of the mail ports                                               |
+| `RABBITMAIL_MEMORY_LIMIT`, `RSPAMD_MEMORY_LIMIT`, `UNBOUND_MEMORY_LIMIT`, `REDIS_MEMORY_LIMIT`, `CLAMAV_MEMORY_LIMIT` | `2g`, `1g`, `384m`, `512m`, `3g`             | Memory limit of each container                                                          |
+| `STORAGE_DRIVER`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`                 | `filesystem`, none, none, `auto`, none, none | Where stored mail goes. See [Store mail in Cloudflare R2](#store-mail-in-cloudflare-r2) |
+| `RSPAMD_TIMEOUT_MS`                                                                                                   | `50000`                                      | How long a message may take to scan                                                     |
+| `COMPOSE_PROJECT_NAME`                                                                                                | the directory name                           | Prefix of the container and volume names. Changing it starts with empty volumes         |
+
+### Store mail in Cloudflare R2
+
+Stored mail can live in Cloudflare R2 or any other S3 compatible storage instead of the `rabbitmail-data` volume. Every message is encrypted before it leaves the server, so the provider only holds encrypted files. The database and `credential.key` stay in the volume.
+
+1. In the Cloudflare dashboard, create an R2 bucket, for example `rabbitmail`.
+2. Under R2, create an API token with Object Read and Write permission for that bucket only. Note the access key ID, the secret access key and the S3 endpoint, which looks like `https://<account id>.r2.cloudflarestorage.com`.
+3. Add these lines to `.env` and deploy:
+
+```sh
+STORAGE_DRIVER=s3
+S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+S3_BUCKET=rabbitmail
+S3_ACCESS_KEY_ID=<access key id>
+S3_SECRET_ACCESS_KEY=<secret access key>
+```
+
+On start, RabbitMail writes, reads and deletes a small test file in the bucket. If that fails, it stops with a message that names the bucket, so a wrong key or a read-only token shows up at once and not with the first message.
+
+Choose the storage before any mail arrives. Changing it later leaves the existing mail behind in the old place. To move existing mail, create a backup, change the settings, and restore the backup into an empty database as described under [Backups](#backups). The restore writes every message to the new storage.
+
+Every message that is opened is downloaded from R2, which adds a little time compared with a local disk, mostly noticeable when a mail app searches a large mailbox.
+
+R2 is not a backup. A deleted or overwritten file is gone there too. With R2, the `rabbitmail-data` volume no longer contains the messages, so the volume backup alone is not enough. Use the backup command under [Backups](#backups), which reads every message from R2 and writes one encrypted file. Cloudflare charges nothing for downloads from R2.
 
 ### Certificate for mail apps
 
@@ -112,7 +137,7 @@ To update, change `RABBITMAIL_VERSION` in the `.env` file and deploy again. Use 
 
 To turn on virus scanning, set `COMPOSE_PROFILES=antivirus` and deploy. To turn it off, clear the value, deploy, and remove the `clamav` container.
 
-For backups without downtime, create one backup plan for the stack and keep the containers running. Include the stack files, the `rabbitmail-data` volume, and a live SQLite snapshot of `rabbitmail.db` in that volume. The snapshot is the consistent copy of the database. The volume adds the stored messages and `credential.key`. `rspamd-data` is worth including if you have trained the spam filter. The `redis-data`, `unbound-data`, and `clamav-data` volumes fill themselves again. Store the backups on another machine and try a restore once.
+For backups without downtime, create one backup plan for the stack and keep the containers running. Include the stack files, the `rabbitmail-data` volume, and a live SQLite snapshot of `rabbitmail.db` in that volume. When mail is stored in R2, also run the backup command below on a schedule, because the volume then holds no messages. The snapshot is the consistent copy of the database. The volume adds the stored messages and `credential.key`. `rspamd-data` is worth including if you have trained the spam filter. The `redis-data`, `unbound-data`, and `clamav-data` volumes fill themselves again. Store the backups on another machine and try a restore once.
 
 DockerManager uses the stack name for volume names and ignores `COMPOSE_PROJECT_NAME`.
 

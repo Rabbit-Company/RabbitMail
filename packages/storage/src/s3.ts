@@ -25,11 +25,39 @@ export class S3BlobStore implements BlobStore {
 	async get(key: string): Promise<Uint8Array> {
 		const normalizedKey = validateBlobKey(key);
 
-		if (!(await this.#client.exists(normalizedKey))) {
-			throw new BlobNotFoundError(normalizedKey);
-		}
+		try {
+			return new Uint8Array(await this.#client.file(normalizedKey).arrayBuffer());
+		} catch (error) {
+			if ((error as { code?: unknown }).code === "NoSuchKey") {
+				throw new BlobNotFoundError(normalizedKey);
+			}
 
-		return new Uint8Array(await this.#client.file(normalizedKey).arrayBuffer());
+			let present: boolean;
+
+			try {
+				present = await this.#client.exists(normalizedKey);
+			} catch {
+				throw error;
+			}
+
+			throw present ? error : new BlobNotFoundError(normalizedKey);
+		}
+	}
+
+	async check(): Promise<void> {
+		const key = `rabbitmail-check/${crypto.randomUUID()}`;
+		const probe = crypto.getRandomValues(new Uint8Array(32));
+		await this.put(key, probe);
+
+		try {
+			const read = await this.get(key);
+
+			if (!Buffer.from(read).equals(Buffer.from(probe))) {
+				throw new Error("The bucket returned different content than was written");
+			}
+		} finally {
+			await this.delete(key);
+		}
 	}
 
 	exists(key: string): Promise<boolean> {

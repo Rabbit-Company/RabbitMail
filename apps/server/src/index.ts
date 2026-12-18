@@ -1,3 +1,4 @@
+import { S3BlobStore } from "@rabbitmail/storage";
 import { AlternativeDomainRepository } from "./database/alternative-domain-repository.ts";
 import { AliasRepository, AutoReplyRepository, CatchAllRepository, ForwardingRepository } from "./database/mail-routing-repository.ts";
 import { MailRules } from "./services/mail-rules.ts";
@@ -73,6 +74,18 @@ const config = loadServerConfig();
 const database = await createDatabase(config.databaseUrl);
 await initializeDatabase(database);
 const blobs = createBlobStore(config.storage);
+
+if (blobs instanceof S3BlobStore && config.storage.driver === "s3") {
+	try {
+		await blobs.check();
+		console.log(`RabbitMail stores mail in the S3 bucket ${config.storage.bucket}`);
+	} catch (error) {
+		console.error(
+			`RabbitMail cannot write to the S3 bucket ${config.storage.bucket}: ${error instanceof Error ? error.message : String(error)}. Check S3_ENDPOINT, S3_BUCKET and that the access key can read and write.`,
+		);
+		process.exit(1);
+	}
+}
 const vaultObjects = new VaultObjectRepository(database);
 const encryptedMessages = new EncryptedMessageStore(blobs);
 const invitations = new InvitationRepository(database);
