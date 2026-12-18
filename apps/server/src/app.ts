@@ -50,6 +50,8 @@ type AppConfig = Pick<ServerConfig, "allowedOrigins"> &
 			| "clientDirectory"
 			| "adminDirectory"
 			| "trustedProxies"
+			| "credentialRateLimit"
+			| "credentialRateWindowSeconds"
 		>
 	>;
 
@@ -119,6 +121,15 @@ export function createServerApp(
 		}),
 	);
 
+	const credentialLimit = rateLimit({
+		windowMs: (config.credentialRateWindowSeconds ?? 900) * 1000,
+		max: config.credentialRateLimit ?? 10,
+		message: "Too many attempts. Please try again later.",
+		headers: true,
+		endpointGenerator: () => "credentials",
+		skip: (context) => context.req.method === "OPTIONS",
+	});
+
 	for (const path of [
 		"/api/v1/auth/login",
 		"/api/v1/auth/register",
@@ -126,12 +137,11 @@ export function createServerApp(
 		"/api/v1/auth/account",
 		"/api/v1/admin/login",
 		"/api/v1/admin/two-factor/*",
-		"/api/v1/tls-reports",
-		"/api/v1/mail-rules/forwarding",
-		"/api/v1/mail-rules/forwarding/confirm",
-		"/autodiscover/*",
-		"/Autodiscover/*",
 	]) {
+		app.use(path, credentialLimit);
+	}
+
+	for (const path of ["/api/v1/tls-reports", "/api/v1/mail-rules/forwarding", "/api/v1/mail-rules/forwarding/confirm", "/autodiscover/*", "/Autodiscover/*"]) {
 		app.use(
 			path,
 			rateLimit({

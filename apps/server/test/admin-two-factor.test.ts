@@ -64,7 +64,7 @@ describe("administrator two-factor sign-in", () => {
 		administratorId = bootstrap!.administrator.id;
 		password = bootstrap!.password;
 		app = createServerApp(
-			{ allowedOrigins: [origin] },
+			{ allowedOrigins: [origin], credentialRateLimit: 100 },
 			{
 				accounts: new AccountRepository(database),
 				sessions: new SessionRepository(database),

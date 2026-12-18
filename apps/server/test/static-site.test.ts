@@ -99,7 +99,7 @@ describe("bundled web apps", () => {
 		}
 
 		await database.close({ timeout: 0 });
-		expect(directLimited).toBe(10);
+		expect(directLimited).toBe(20);
 		expect(proxiedLimited).toBe(0);
 	});
 });

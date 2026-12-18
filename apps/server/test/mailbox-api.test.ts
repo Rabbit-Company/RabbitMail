@@ -317,7 +317,7 @@ describe("mailbox state API", () => {
 
 		const logins: number[] = [];
 
-		for (let attempt = 0; attempt < 22; attempt += 1) {
+		for (let attempt = 0; attempt < 12; attempt += 1) {
 			logins.push(
 				(
 					await call("POST", "/api/v1/auth/login", "", {
@@ -329,7 +329,7 @@ describe("mailbox state API", () => {
 		}
 
 		expect([...statuses]).toEqual([200]);
-		expect(logins.slice(0, 20).every((status) => status === 401)).toBe(true);
-		expect(logins.slice(20)).toEqual([429, 429]);
+		expect(logins.slice(0, 10).every((status) => status === 401)).toBe(true);
+		expect(logins.slice(10)).toEqual([429, 429]);
 	}, 30_000);
 });

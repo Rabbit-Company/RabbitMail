@@ -47,6 +47,8 @@ export interface ServerConfig {
 	clientDirectory: string | undefined;
 	adminDirectory: string | undefined;
 	trustedProxies: string[];
+	credentialRateLimit: number;
+	credentialRateWindowSeconds: number;
 	proxyProtocolTrusted: string[];
 	rspamd:
 		| {
@@ -225,6 +227,8 @@ function baseConfig() {
 		acmeCaPath: optional("RABBITMAIL_ACME_CA_PATH"),
 		clientDirectory: optional("RABBITMAIL_CLIENT_DIR"),
 		adminDirectory: optional("RABBITMAIL_ADMIN_DIR"),
+		credentialRateLimit: integerSetting("RABBITMAIL_CREDENTIAL_RATE_LIMIT", 10, 1, 100_000),
+		credentialRateWindowSeconds: integerSetting("RABBITMAIL_CREDENTIAL_RATE_WINDOW", 900, 1, 86_400),
 		trustedProxies: (optional("RABBITMAIL_TRUSTED_PROXIES") ?? "")
 			.split(",")
 			.map((proxy) => proxy.trim())
