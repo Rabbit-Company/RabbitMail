@@ -7,6 +7,7 @@ COPY apps/admin/package.json apps/admin/
 COPY apps/edge/package.json apps/edge/
 COPY packages/acme/package.json packages/acme/
 COPY packages/edge-link/package.json packages/edge-link/
+COPY packages/openpgp/package.json packages/openpgp/
 COPY packages/protocol/package.json packages/protocol/
 COPY packages/smtp/package.json packages/smtp/
 COPY packages/storage/package.json packages/storage/
