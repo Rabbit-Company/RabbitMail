@@ -930,6 +930,31 @@ async function addOpenPgpKeys(database: SQL): Promise<void> {
   `;
 }
 
+async function addScheduledMessages(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_scheduled_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      send_at VARCHAR(32) NOT NULL,
+      status VARCHAR(16) NOT NULL,
+      summary TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      last_error VARCHAR(500),
+      lease_until VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX rabbitmail_scheduled_messages_account
+    ON rabbitmail_scheduled_messages (account_id)
+  `;
+	await database`
+    CREATE INDEX rabbitmail_scheduled_messages_due
+    ON rabbitmail_scheduled_messages (status, send_at)
+  `;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -951,6 +976,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 14, name: "certificates", apply: addCertificates },
 	{ version: 15, name: "alternative domains", apply: addAlternativeDomains },
 	{ version: 16, name: "openpgp keys", apply: addOpenPgpKeys },
+	{ version: 17, name: "scheduled messages", apply: addScheduledMessages },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

@@ -1,18 +1,22 @@
 import type { Context, Web } from "@rabbit-company/web";
+import type { Account } from "../database/account-repository.ts";
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
-import {
-	DEFAULT_MAX_MESSAGE_BYTES,
-	eraseOutgoingAttachments,
-	MessageTooLargeError,
-	maxSendRequestBytes,
-	outgoingRecipients,
-	parseOutgoingMailMessage,
-	type OutgoingMailMessage,
-} from "../mail/types.ts";
+import { DEFAULT_MAX_MESSAGE_BYTES, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage, type OutgoingMailMessage } from "../mail/types.ts";
+import { sendNativeMessage } from "../services/native-send.ts";
 import { NativeSenderUnavailableError, type NativeMailSubmitter } from "../services/outbound-mail.ts";
-import { SendQuotaExceededError, type SendQuotaPolicy, type SendQuotaReservation } from "../services/quota-service.ts";
+import type { SendQuotaPolicy } from "../services/quota-service.ts";
+import { ScheduleError, type ScheduledMailService } from "../services/scheduled-mail.ts";
 import type { SentMessageArchive } from "../services/sent-message-archive.ts";
-import { BODY_TOO_LARGE, currentAccount, jsonRequest, limitedRequestBody, originAllowed, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import {
+	BODY_TOO_LARGE,
+	currentAccount,
+	jsonRequest,
+	limitedRequestBody,
+	originAllowed,
+	requestBody,
+	type AuthRouteConfig,
+	type AuthServices,
+} from "./auth.ts";
 
 export interface NativeMailServices {
 	outboundMail?: NativeMailSubmitter;
@@ -21,6 +25,18 @@ export interface NativeMailServices {
 	mailUsage?: MailUsageRecorder;
 	mailQuota?: SendQuotaPolicy;
 	maxMessageBytes?: () => number;
+	scheduledMail?: ScheduledMailService;
+	scheduledLimit?: () => Promise<number>;
+}
+
+const SCHEDULED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+function scheduleFailure(context: Context, error: unknown): Response {
+	if (error instanceof ScheduleError) {
+		return context.json({ error: error.message }, error.status, { "Cache-Control": "no-store" });
+	}
+
+	throw error;
 }
 
 export async function readOutgoingMessage(
@@ -66,6 +82,7 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 					addresses: [owner.email, ...(sender ? ((await services.aliases?.sendingAddresses(owner.id)) ?? []) : [])],
 					sending: Boolean(sender),
 					maxMessageBytes: services.maxMessageBytes?.() ?? DEFAULT_MAX_MESSAGE_BYTES,
+					scheduledLimit: sender && services.scheduledMail ? ((await services.scheduledLimit?.()) ?? 0) : 0,
 				},
 			},
 			200,
@@ -102,80 +119,143 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 			return context.json({ error: read.error }, read.status);
 		}
 
-		const outgoing = read.message;
+		const outcome = await sendNativeMessage(owner, read.message, {
+			outboundMail: services.outboundMail,
+			...(services.sentMessages && { sentMessages: services.sentMessages }),
+			...(services.mailUsage && { mailUsage: services.mailUsage }),
+			...(services.mailQuota && { mailQuota: services.mailQuota }),
+		});
 
-		if (outgoing.from && !(await services.outboundMail.senderFor(owner.id, outgoing.from))) {
-			eraseOutgoingAttachments(outgoing);
-			return context.json({ error: "You cannot send from this address" }, 403);
+		if (!outcome.ok) {
+			return context.json({ error: outcome.error }, outcome.status, { "Cache-Control": "no-store" });
 		}
 
-		let quotaReservation: SendQuotaReservation | undefined;
+		return context.json({ result: outcome.result }, 202, { "Cache-Control": "no-store" });
+	});
 
-		if (services.mailQuota) {
-			try {
-				quotaReservation = await services.mailQuota.reserveSend(owner.id, outgoingRecipients(outgoing).length);
-			} catch (error) {
-				if (error instanceof SendQuotaExceededError) {
-					eraseOutgoingAttachments(outgoing);
-					return context.json({ error: error.message }, 429, { "Cache-Control": "no-store" });
-				}
-
-				throw error;
-			}
+	const scheduledOwner = async (context: Context, mutation: boolean): Promise<{ owner: Account; scheduled: ScheduledMailService } | Response> => {
+		if (mutation && !originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
 		}
 
-		let submission;
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		if (!services.scheduledMail) {
+			return context.json({ error: "Scheduled sending is unavailable" }, 503);
+		}
+
+		return { owner, scheduled: services.scheduledMail };
+	};
+
+	app.get("/api/v1/mail/scheduled", async (context) => {
+		const access = await scheduledOwner(context, false);
+
+		if (access instanceof Response) {
+			return access;
+		}
+
+		return context.json({ scheduled: await access.scheduled.list(access.owner.id), limit: (await services.scheduledLimit?.()) ?? 0 }, 200, {
+			"Cache-Control": "no-store",
+		});
+	});
+
+	app.post("/api/v1/mail/scheduled", async (context) => {
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const access = await scheduledOwner(context, true);
+
+		if (access instanceof Response) {
+			return access;
+		}
+
+		const sendAt = new Date(new URL(context.req.url).searchParams.get("sendAt") ?? "");
+		const read = await readOutgoingMessage(context, services.maxMessageBytes?.() ?? DEFAULT_MAX_MESSAGE_BYTES, { allowFrom: true });
+
+		if ("error" in read) {
+			return context.json({ error: read.error }, read.status);
+		}
 
 		try {
-			submission = await services.outboundMail.submit(owner.id, outgoing);
+			return context.json({ scheduled: await access.scheduled.schedule(access.owner, read.message, sendAt) }, 201, { "Cache-Control": "no-store" });
 		} catch (error) {
-			await quotaReservation?.cancel().catch(() => undefined);
+			return scheduleFailure(context, error);
+		}
+	});
 
-			if (error instanceof NativeSenderUnavailableError) {
-				return context.json({ error: error.message }, 403);
-			}
+	app.get("/api/v1/mail/scheduled/:id", async (context) => {
+		const access = await scheduledOwner(context, false);
 
-			console.error("Native mail submission failed", error);
-			return context.json({ error: "The message could not be queued" }, 500, {
-				"Cache-Control": "no-store",
-			});
-		} finally {
-			eraseOutgoingAttachments(outgoing);
+		if (access instanceof Response) {
+			return access;
 		}
 
-		if (quotaReservation) {
-			await quotaReservation.settle(submission.queued.length).catch((error) => {
-				console.error("Send quota settlement failed", error);
-			});
-		} else if (services.mailUsage) {
-			await services.mailUsage.recordAccepted(owner.id, submission.queued.length).catch(() => undefined);
-		}
+		const id = context.params.id ?? "";
 
-		let archived = false;
+		if (!SCHEDULED_ID.test(id)) {
+			return context.json({ error: "The scheduled message was not found" }, 404);
+		}
 
 		try {
-			if (services.sentMessages) {
-				await services.sentMessages.archive(owner.id, owner.vaultRegistration, `native:${owner.id}`, submission.raw, submission.sentAt);
-				archived = true;
-			}
-		} catch {
-			archived = false;
-		} finally {
-			submission.raw.fill(0);
+			return context.json(await access.scheduled.message(access.owner.id, id), 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			return scheduleFailure(context, error);
+		}
+	});
+
+	app.patch("/api/v1/mail/scheduled/:id", async (context) => {
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
 		}
 
-		return context.json(
-			{
-				result: {
-					messageId: submission.messageId,
-					accepted: submission.queued,
-					rejected: [],
-					archived,
-					queued: true,
-				},
-			},
-			202,
-			{ "Cache-Control": "no-store" },
-		);
+		const access = await scheduledOwner(context, true);
+
+		if (access instanceof Response) {
+			return access;
+		}
+
+		const id = context.params.id ?? "";
+		const body = await requestBody(context);
+		const sendAt = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).sendAt : undefined;
+
+		if (!SCHEDULED_ID.test(id)) {
+			return context.json({ error: "The scheduled message was not found" }, 404);
+		}
+
+		if (typeof sendAt !== "string" || sendAt.length > 40) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			return context.json({ scheduled: await access.scheduled.reschedule(access.owner.id, id, new Date(sendAt)) }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			return scheduleFailure(context, error);
+		}
+	});
+
+	app.delete("/api/v1/mail/scheduled/:id", async (context) => {
+		const access = await scheduledOwner(context, true);
+
+		if (access instanceof Response) {
+			return access;
+		}
+
+		const id = context.params.id ?? "";
+
+		if (!SCHEDULED_ID.test(id)) {
+			return context.json({ error: "The scheduled message was not found" }, 404);
+		}
+
+		try {
+			await access.scheduled.cancel(access.owner.id, id);
+			return context.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			return scheduleFailure(context, error);
+		}
 	});
 }

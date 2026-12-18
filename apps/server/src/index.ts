@@ -25,6 +25,8 @@ import { MailSyncStateRepository } from "./database/mail-sync-state-repository.t
 import { ImapMailSource } from "./mail/imap-source.ts";
 import { MailSynchronizer } from "./services/mail-synchronizer.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
+import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
+import { ScheduledMessageRepository } from "./database/scheduled-message-repository.ts";
 import { EncryptedSentMessageArchive } from "./services/sent-message-archive.ts";
 import { MailUsageRepository } from "./database/mail-usage-repository.ts";
 import { AdminRepository } from "./database/admin-repository.ts";
@@ -292,6 +294,21 @@ setInterval(
 	},
 	5 * 60 * 1000,
 ).unref();
+const sentMessages = new EncryptedSentMessageArchive(vaultObjects, encryptedMessages, quota);
+const scheduledMail = new ScheduledMailService({
+	repository: new ScheduledMessageRepository(database),
+	blobs,
+	cipher: new SecretCipher(credentialKey),
+	accounts,
+	sending: () => (outboundMail ? { outboundMail, sentMessages, mailUsage, mailQuota: quota } : undefined),
+	limit: scheduledLimit,
+	log: (message) => console.log(message),
+});
+
+async function scheduledLimit(): Promise<number> {
+	return (await serverSettings.get(settingDefaults)).scheduledMessageLimit ?? DEFAULT_SCHEDULED_MESSAGE_LIMIT;
+}
+
 let smtpTls: SmtpTlsMaterial | undefined;
 const app = createServerApp(config, {
 	calendars,
@@ -302,7 +319,7 @@ const app = createServerApp(config, {
 	spamSettings,
 	spamFilterConnected: Boolean(config.rspamd),
 	accounts,
-	accountRemoval: new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs),
+	accountRemoval: new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs, scheduledMail),
 	mailboxStore,
 	mailSearch: new MailSearch(vaultObjects, mailboxStore),
 	filterRules,
@@ -341,7 +358,9 @@ const app = createServerApp(config, {
 	ownCertificateExpiresAt: () => (smtpTls ? certificateInfo(smtpTls.cert).notAfter.toISOString() : null),
 	settingsChanged: refreshLiveSettings,
 	mailQuota: quota,
-	sentMessages: new EncryptedSentMessageArchive(vaultObjects, encryptedMessages, quota),
+	sentMessages,
+	scheduledMail,
+	scheduledLimit,
 	mailUsage,
 	appPasswords,
 	admin: new AdminRepository(database),
@@ -376,6 +395,7 @@ await app.listen({
 
 if (outboundMail) {
 	outboundMail.start();
+	scheduledMail.start();
 	console.log(`RabbitMail outbound SMTP delivering as ${config.smtpHostname}`);
 	console.log(
 		config.dnssecResolver
@@ -521,7 +541,7 @@ async function shutdown(signal: string): Promise<void> {
 		listener.stop(false);
 	}
 
-	await Promise.race([Promise.all([outboundMail?.drain(), Bun.sleep(3000)]), Bun.sleep(25_000)]);
+	await Promise.race([Promise.all([outboundMail?.drain(), scheduledMail.drain(), Bun.sleep(3000)]), Bun.sleep(25_000)]);
 
 	for (const listener of listeners) {
 		listener.stop(true);

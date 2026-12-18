@@ -17,6 +17,7 @@ export interface RuntimeServerSettings {
 	mailAppsThroughEdges?: boolean;
 	automaticCertificate?: boolean;
 	certificateEmail?: string;
+	scheduledMessageLimit?: number;
 }
 
 export type OptionalServerSettings = Pick<RuntimeServerSettings, "hourlySendLimit" | "maxMessageBytes" | "imapSearchDays" | "senderIcons">;
@@ -37,6 +38,7 @@ const KNOWN_SETTINGS = [
 	"mailAppsThroughEdges",
 	"automaticCertificate",
 	"certificateEmail",
+	"scheduledMessageLimit",
 ];
 
 function optionalBoolean(value: unknown): boolean {
@@ -63,6 +65,7 @@ function validSettings(value: unknown): value is RuntimeServerSettings {
 		integerWithin(record.hourlySendLimit, 0, 1_000_000) &&
 		integerWithin(record.maxMessageBytes, MIN_MESSAGE_BYTES, MAX_MESSAGE_BYTES) &&
 		integerWithin(record.imapSearchDays, 0, 36_500) &&
+		integerWithin(record.scheduledMessageLimit, 0, 10_000) &&
 		optionalBoolean(record.senderIcons) &&
 		optionalBoolean(record.mailAppsThroughEdges) &&
 		optionalBoolean(record.automaticCertificate) &&

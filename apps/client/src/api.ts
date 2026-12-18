@@ -201,6 +201,37 @@ export interface NativeMailStatus {
 	addresses: string[];
 	sending: boolean;
 	maxMessageBytes?: number;
+	scheduledLimit?: number;
+}
+
+export interface ScheduledMessage {
+	id: string;
+	sendAt: string;
+	status: "scheduled" | "sending" | "failed";
+	error: string | null;
+	from: string | null;
+	to: string[];
+	cc: string[];
+	bcc: string[];
+	subject: string;
+	encrypted: boolean;
+	attachments: number;
+	sizeBytes: number;
+	createdAt: string;
+}
+
+export interface ScheduledMessageContent {
+	from?: string;
+	to: string[];
+	cc?: string[];
+	bcc?: string[];
+	subject: string;
+	text: string;
+	html?: string;
+	inReplyTo?: string;
+	references?: string[];
+	attachments?: Array<{ filename: string; contentType: string; content: string }>;
+	openpgp?: string;
 }
 
 export interface ManagedDomain {
@@ -745,6 +776,34 @@ export async function sendNativeMail(serverUrl: string, message: OutgoingMailMes
 		body: JSON.stringify(message),
 	});
 	return response.result;
+}
+
+export async function scheduledMessages(serverUrl: string): Promise<{ scheduled: ScheduledMessage[]; limit: number }> {
+	return request(serverUrl, "/api/v1/mail/scheduled");
+}
+
+export async function scheduleNativeMail(serverUrl: string, message: OutgoingMailMessage, sendAt: Date): Promise<ScheduledMessage> {
+	const response = await request<{ scheduled: ScheduledMessage }>(serverUrl, `/api/v1/mail/scheduled?sendAt=${encodeURIComponent(sendAt.toISOString())}`, {
+		method: "POST",
+		body: JSON.stringify(message),
+	});
+	return response.scheduled;
+}
+
+export async function scheduledMessage(serverUrl: string, id: string): Promise<ScheduledMessageContent> {
+	return (await request<{ message: ScheduledMessageContent }>(serverUrl, `/api/v1/mail/scheduled/${encodeURIComponent(id)}`)).message;
+}
+
+export async function rescheduleMessage(serverUrl: string, id: string, sendAt: Date): Promise<ScheduledMessage> {
+	const response = await request<{ scheduled: ScheduledMessage }>(serverUrl, `/api/v1/mail/scheduled/${encodeURIComponent(id)}`, {
+		method: "PATCH",
+		body: JSON.stringify({ sendAt: sendAt.toISOString() }),
+	});
+	return response.scheduled;
+}
+
+export async function cancelScheduledMessage(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/mail/scheduled/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function listManagedDomains(serverUrl: string): Promise<ManagedDomain[]> {

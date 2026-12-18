@@ -17,6 +17,7 @@ export class AccountRemoval implements AccountRemover {
 	readonly #messages: EncryptedMessageStore;
 	readonly #queue: OutboundQueueRepository;
 	readonly #blobs: BlobStore;
+	readonly #scheduled: { removeAccount(accountId: string): Promise<void> } | undefined;
 
 	constructor(
 		accounts: AccountRepository,
@@ -25,6 +26,7 @@ export class AccountRemoval implements AccountRemover {
 		messages: EncryptedMessageStore,
 		queue: OutboundQueueRepository,
 		blobs: BlobStore,
+		scheduled?: { removeAccount(accountId: string): Promise<void> },
 	) {
 		this.#accounts = accounts;
 		this.#sessions = sessions;
@@ -32,6 +34,7 @@ export class AccountRemoval implements AccountRemover {
 		this.#messages = messages;
 		this.#queue = queue;
 		this.#blobs = blobs;
+		this.#scheduled = scheduled;
 	}
 
 	async remove(accountId: string): Promise<boolean> {
@@ -59,6 +62,7 @@ export class AccountRemoval implements AccountRemover {
 			await this.#blobs.delete(outboundBlobKey(id));
 		}
 
+		await this.#scheduled?.removeAccount(accountId);
 		await this.#accounts.delete(accountId);
 		return true;
 	}

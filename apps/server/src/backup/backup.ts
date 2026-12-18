@@ -4,13 +4,14 @@ import { BlobNotFoundError, type BlobStore } from "@rabbitmail/storage";
 import { appliedSchemaVersions, initializeDatabase, MIGRATIONS } from "../database/database.ts";
 import { vaultObjectBlobKey } from "../services/encrypted-message-store.ts";
 import { outboundBlobKey } from "../services/outbound-mail.ts";
+import { scheduledBlobKey } from "../services/scheduled-mail.ts";
 import { BackupFormatError, BackupWriter, readBackup, RecordType, type BackupRecord, type ByteSink, type KdfParameters } from "./backup-file.ts";
 import { latestSchemaVersion, schemaLayout, type TableLayout } from "./schema-layout.ts";
 
 const PAGE_ROWS = 1000;
 const INSERT_ROWS = 200;
 const BLOB_CONCURRENCY = 8;
-const BLOB_PREFIXES = ["vault/", "outbound/"];
+const BLOB_PREFIXES = ["vault/", "outbound/", "scheduled/"];
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -126,6 +127,10 @@ async function blobKeysOf(table: string, rows: Row[]): Promise<string[]> {
 
 	if (table === "rabbitmail_outbound_messages") {
 		return rows.map((row) => outboundBlobKey(String(row.id)));
+	}
+
+	if (table === "rabbitmail_scheduled_messages") {
+		return rows.map((row) => scheduledBlobKey(String(row.id)));
 	}
 
 	return [];

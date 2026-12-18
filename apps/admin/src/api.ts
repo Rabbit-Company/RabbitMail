@@ -202,6 +202,7 @@ export interface RuntimeServerSettings {
 	mailAppsThroughEdges?: boolean;
 	automaticCertificate?: boolean;
 	certificateEmail?: string;
+	scheduledMessageLimit?: number;
 }
 
 export interface MailAppsView {

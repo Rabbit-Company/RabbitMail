@@ -25,6 +25,7 @@ import {
 	type SenderIconPreferences,
 	type SenderIconView,
 } from "./sender-icons.ts";
+import { SEND_DELAY_CHOICES, sendDelaySeconds, setSendDelaySeconds } from "./send-delay.ts";
 import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
 import { buildContacts, currentToken, insertContact, listedAddresses, suggestContacts, type Contact } from "./contacts.ts";
 import { demoRawMessage } from "./demo-source.ts";
@@ -106,6 +107,12 @@ import {
 	fetchVaultKey,
 	nativeMailStatus,
 	sendNativeMail,
+	scheduledMessages,
+	scheduleNativeMail,
+	scheduledMessage,
+	rescheduleMessage,
+	cancelScheduledMessage,
+	type ScheduledMessage,
 	login,
 	logout,
 	redeemLicense,
@@ -200,6 +207,10 @@ interface ComposeState {
 	draftStatus: string;
 	encrypt: boolean;
 	keyStatus: string;
+	countdown: number;
+	scheduling: boolean;
+	scheduleAt: string;
+	scheduledFor: string;
 }
 
 interface ComposeAttachment {
@@ -260,6 +271,7 @@ interface MailAccountsState {
 	nativeSending: boolean;
 	nativeAddresses: string[];
 	maxMessageBytes: number;
+	scheduledLimit: number;
 	loading: boolean;
 	testingId: string;
 	syncingId: string;
@@ -413,7 +425,7 @@ let summaryCache: SummaryCache | undefined;
 const frameHeights = new Map<string, number>();
 
 const state = {
-	view: "mail" as "mail" | "calendar",
+	view: "mail" as "mail" | "calendar" | "scheduled",
 	customFolders: [] as string[],
 	range: { from: defaultRangeStart(), to: "" },
 	readerMenuOpen: false,
@@ -451,6 +463,7 @@ const state = {
 		nativeSending: false,
 		nativeAddresses: [],
 		maxMessageBytes: DEFAULT_MAX_MESSAGE_BYTES,
+		scheduledLimit: 0,
 		loading: false,
 		testingId: "",
 		syncingId: "",
@@ -530,6 +543,10 @@ const state = {
 		draftStatus: "",
 		encrypt: false,
 		keyStatus: "",
+		countdown: 0,
+		scheduling: false,
+		scheduleAt: "",
+		scheduledFor: "",
 	} as ComposeState,
 };
 
@@ -802,7 +819,7 @@ function navigation(): string {
 		.map((item) => {
 			const count = folderCount(profile.accountIds, item.id, item.id === "inbox");
 			return `
-      <button class="${state.view !== "calendar" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${item.id}">
+      <button class="${state.view === "mail" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${item.id}">
         ${icon(item.icon)}<span>${item.label}</span>${count > 0 ? `<b>${count}</b>` : ""}
       </button>`;
 		})
@@ -869,6 +886,7 @@ function navigation(): string {
       </div>
       <button class="compose-button" data-action="compose">${icon("pen")}Compose</button>
       <button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
+      ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>Scheduled</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
       <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
@@ -1647,7 +1665,7 @@ function composeDialog(): string {
 	if (state.compose.sent) {
 		return `
       <div class="compose-overlay" data-action="compose-overlay">
-        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon("check", 22)}</span><h2>Message submitted</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
+        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.scheduledFor ? "clock" : "check", 22)}</span><h2>${state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
       </div>`;
 	}
 
@@ -1659,8 +1677,9 @@ function composeDialog(): string {
 				`<option value="${escape(account.id)}" ${account.id === fromAccount?.id ? "selected" : ""}>${escape(account.label)} (${escape(account.address)})</option>`,
 		)
 		.join("");
+	const pending = state.compose.countdown > 0;
 	const sendDisabled = state.compose.busy || state.compose.attaching || !fromAccount;
-	const attachDisabled = state.compose.busy || state.compose.attaching ? "disabled" : "";
+	const attachDisabled = state.compose.busy || state.compose.attaching || pending ? "disabled" : "";
 	const attachmentItems = state.compose.attachments
 		.map(
 			(attachment, index) =>
@@ -1679,7 +1698,8 @@ function composeDialog(): string {
 	return `
     <div class="compose-overlay" data-action="compose-overlay">
       <div class="compose-card" role="dialog" aria-modal="true" aria-label="New message">
-        <div class="compose-header"><div><span class="eyebrow">New message</span><h2>Write something thoughtful</h2></div><button class="icon-button" data-action="close-compose" aria-label="Close compose">${icon("x", 19)}</button></div>
+        <div class="compose-header"><div><span class="eyebrow">New message</span><h2>Write something thoughtful</h2></div><button class="icon-button" data-action="close-compose" aria-label="Close compose" ${pending ? "disabled" : ""}>${icon("x", 19)}</button></div>
+        <div class="compose-fields"${pending ? " inert" : ""}>
         <label class="compose-field" for="compose-account"><span>From</span><select id="compose-account" name="compose-account" class="from-picker" data-input="compose-account" ${availableAccounts.length === 0 ? "disabled" : ""}>${accountOptions || "<option>No sending account configured</option>"}</select></label>
         <label class="compose-field" for="compose-to"><span>To</span><input id="compose-to" name="compose-to" data-input="compose-to" value="${escape(state.compose.to)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-to"><div class="address-suggestions" id="suggest-compose-to" role="listbox" aria-label="Suggested addresses" hidden></div>${state.compose.showCopies ? "" : `<button type="button" class="copies-toggle" data-action="show-copies">Cc Bcc</button>`}</label>
         ${
@@ -1693,8 +1713,14 @@ function composeDialog(): string {
         ${editorToolbar("compose")}
         <div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" data-editor="compose" data-placeholder="Write your message">${sanitizeComposeHtml(state.compose.html)}</div>
         ${attachments}
+        </div>
         ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button><small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div><div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button><button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div></div>
+        ${state.compose.scheduling && !pending && canSchedule() ? schedulePanel() : ""}
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button><small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
+					pending
+						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">Undo</button><button type="button" class="primary-button send-button" data-action="send-now">Send now${icon("send", 17)}</button></div>`
+						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
+				}</div>
       </div>
     </div>`;
 }
@@ -1904,7 +1930,7 @@ function domainManagementDialog(): string {
 			`${appearanceSection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
-		mail: () => `${signatureSection()}${mailRulesSection()}${filterSection()}`,
+		mail: () => `${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		apps: () => `${importSection()}${mailAppsSection()}`,
 		domains: () => domainContent,
 	};
@@ -1944,7 +1970,7 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "general", label: "General", icon: "sliders", detail: "Theme, privacy and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
-		{ id: "mail", label: "Mail", icon: "mail", detail: "Signature, forwarding, auto-replies and filters." },
+		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
 		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server and connect other mail apps." },
 		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
 	];
@@ -2877,6 +2903,20 @@ function appearanceSection(): string {
     </section>`;
 }
 
+function sendDelaySection(): string {
+	const selected = sendDelaySeconds();
+	const options = SEND_DELAY_CHOICES.map(
+		(seconds) =>
+			`<option value="${seconds}" ${seconds === selected ? "selected" : ""}>${seconds === 0 ? "Off, send right away" : `${seconds} seconds`}</option>`,
+	).join("");
+	return `
+    <section class="domain-section send-delay-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Undo send</h3></div></div>
+      <p class="domain-help">After you press Send, RabbitMail waits this long before the message leaves, so you can still take it back. The choice is kept on this device.</p>
+      <label class="domain-picker send-delay-field" for="send-delay"><span>Wait before sending</span><select id="send-delay" name="send-delay" data-input="send-delay">${options}</select></label>
+    </section>`;
+}
+
 function signatureSection(): string {
 	return `
     <section class="domain-section signature-section">
@@ -3681,7 +3721,7 @@ function render(): void {
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}">
       ${profileRail()}
       ${navigation()}
-      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : `${messageColumn()}${reader()}<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>`}
+      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : state.view === "scheduled" ? scheduledScreen() : `${messageColumn()}${reader()}<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>`}
       ${composeDialog()}
       ${mailAccountDialog()}
       ${domainManagementDialog()}
@@ -4563,6 +4603,11 @@ async function synchronizeVaultIndex(): Promise<void> {
 	state.mailAccounts.nativeSending = nativeResult.status === "fulfilled" && nativeResult.value.sending;
 	state.mailAccounts.nativeAddresses = nativeResult.status === "fulfilled" ? nativeResult.value.addresses : [];
 	state.mailAccounts.maxMessageBytes = (nativeResult.status === "fulfilled" && nativeResult.value.maxMessageBytes) || DEFAULT_MAX_MESSAGE_BYTES;
+	state.mailAccounts.scheduledLimit = (nativeResult.status === "fulfilled" && nativeResult.value.sending && nativeResult.value.scheduledLimit) || 0;
+
+	if (state.mailAccounts.scheduledLimit > 0) {
+		void loadScheduled();
+	}
 
 	if (accountsResult.status === "fulfilled") {
 		state.mailAccounts.items = accountsResult.value;
@@ -5126,10 +5171,6 @@ function acceptSuggestion(index: number): void {
 function openWriteTo(address: string, messageId: string): void {
 	const message = state.messages.find((item) => item.id === messageId);
 
-	if (state.compose.dirty) {
-		void saveComposeDraft();
-	}
-
 	const available = sendingAccounts();
 	const addressed = new Set([...(message?.recipients ?? []), ...(message?.cc ?? [])].map((value) => value.toLowerCase()));
 	const account =
@@ -5137,7 +5178,7 @@ function openWriteTo(address: string, messageId: string): void {
 			(available.find((item) => item.id.startsWith(`${message.accountId}:`) && addressed.has(item.address)) ??
 				available.find((item) => item.id === message.accountId))) ??
 		available[0];
-	clearCompose();
+	detachCompose();
 	openCompose();
 	state.compose.accountId = account?.id ?? state.compose.accountId;
 	state.compose.to = address;
@@ -5151,10 +5192,6 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 		return;
 	}
 
-	if (state.compose.dirty) {
-		void saveComposeDraft();
-	}
-
 	const available = sendingAccounts();
 	const addressed = new Set([...message.recipients, ...(message.cc ?? [])].map((address) => address.toLowerCase()));
 	const account =
@@ -5165,7 +5202,7 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 	const others = (addresses: string[]) => [...new Set(addresses)].filter((address) => !own.has(address.toLowerCase()));
 	const author = message.replyTo ?? message.senderAddress;
 	const sentByMe = own.has(message.senderAddress.toLowerCase());
-	clearCompose();
+	detachCompose();
 	state.compose.open = true;
 	state.compose.accountId = account?.id ?? "";
 	state.compose.encrypt = pgpStates.get(id)?.kind === "decrypted";
@@ -5261,12 +5298,45 @@ function openCompose(): void {
 	state.compose.result = "";
 }
 
-function clearCompose(): void {
-	for (const attachment of state.compose.attachments) {
+function wipeCompose(compose: ComposeState): void {
+	for (const attachment of compose.attachments) {
 		attachment.content.fill(0);
 	}
+}
 
-	state.compose = {
+function detachCompose(): void {
+	stopSendCountdown();
+	clearTimeout(draftTimer);
+	const previous = state.compose;
+	state.compose = blankCompose();
+
+	if (!previous.dirty || previous.sent) {
+		void (draftPromise ?? Promise.resolve()).then(() => wipeCompose(previous));
+		return;
+	}
+
+	void saveComposeDraft(previous).then(() => {
+		if (!previous.dirty) {
+			wipeCompose(previous);
+			return;
+		}
+
+		if (!state.compose.open && state.compose.draftId === "" && !state.compose.dirty) {
+			state.compose = previous;
+		}
+
+		toast(`The draft could not be saved. ${previous.draftStatus.replace(/^Draft not saved\.? ?/u, "")}`.trim(), "error");
+	});
+}
+
+function clearCompose(): void {
+	stopSendCountdown();
+	wipeCompose(state.compose);
+	state.compose = blankCompose();
+}
+
+function blankCompose(): ComposeState {
+	return {
 		open: false,
 		sent: false,
 		busy: false,
@@ -5289,6 +5359,10 @@ function clearCompose(): void {
 		draftStatus: "",
 		encrypt: false,
 		keyStatus: "",
+		countdown: 0,
+		scheduling: false,
+		scheduleAt: "",
+		scheduledFor: "",
 	};
 }
 
@@ -5296,8 +5370,8 @@ function composeAttachmentBytes(): number {
 	return state.compose.attachments.reduce((total, attachment) => total + attachment.content.byteLength, 0);
 }
 
-function composeContent(): { text: string; html: string } {
-	const clean = sanitizeComposeHtml(state.compose.html);
+function composeContent(compose: ComposeState = state.compose): { text: string; html: string } {
+	const clean = sanitizeComposeHtml(compose.html);
 	return { text: htmlToText(clean), html: messageHtml(clean) };
 }
 
@@ -5515,7 +5589,7 @@ function renderDraftStatus(): void {
 
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let draftPromise: Promise<void> | undefined;
-let draftQueued = false;
+const draftQueue = new Set<ComposeState>();
 
 function markComposeDirty(): void {
 	if (!state.compose.open || state.compose.sent || state.auth.stage === "demo") {
@@ -5527,12 +5601,13 @@ function markComposeDirty(): void {
 	draftTimer = setTimeout(() => void saveComposeDraft(), DRAFT_DELAY);
 }
 
-function saveComposeDraft(): Promise<void> {
-	clearTimeout(draftTimer);
-	const compose = state.compose;
+function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> {
+	if (compose === state.compose) {
+		clearTimeout(draftTimer);
+	}
 
 	if (draftPromise) {
-		draftQueued = true;
+		draftQueue.add(compose);
 		return draftPromise;
 	}
 
@@ -5541,7 +5616,7 @@ function saveComposeDraft(): Promise<void> {
 	}
 
 	const account = sendingAccounts().find((item) => item.id === compose.accountId);
-	const content = composeContent();
+	const content = composeContent(compose);
 	const valid = (value: string) => composeRecipients(value).filter((address) => /^[^\s@]+@[^\s@]+$/u.test(address));
 	const draft = {
 		...(compose.draftId && { draftId: compose.draftId }),
@@ -5582,10 +5657,12 @@ function saveComposeDraft(): Promise<void> {
 			}
 		}
 
-		if (draftQueued) {
-			draftQueued = false;
-			await saveComposeDraft();
-		} else if (!state.compose.open) {
+		const next = draftQueue.values().next();
+
+		if (!next.done) {
+			draftQueue.delete(next.value);
+			await saveComposeDraft(next.value);
+		} else if (state.compose !== compose || !state.compose.open) {
 			void refreshQuietly();
 		}
 	})();
@@ -5614,9 +5691,8 @@ async function discardDraft(): Promise<void> {
 }
 
 async function openDraft(id: string): Promise<void> {
-	if (state.compose.dirty) {
-		void saveComposeDraft();
-	}
+	detachCompose();
+	await draftPromise;
 
 	try {
 		const { email, release } = await decryptVaultMail(id);
@@ -5659,20 +5735,22 @@ async function openDraft(id: string): Promise<void> {
 }
 
 function closeCompose(): void {
-	if (state.compose.busy) {
+	if (state.compose.busy || state.compose.countdown > 0) {
 		return;
 	}
 
 	state.compose.open = false;
 
-	if (state.compose.dirty) {
-		void saveComposeDraft();
-	} else if (state.compose.draftId) {
-		setTimeout(() => void refreshQuietly(), 0);
-	}
-
 	if (state.compose.sent) {
 		clearCompose();
+		return;
+	}
+
+	const saved = Boolean(state.compose.draftId) && !state.compose.dirty;
+	detachCompose();
+
+	if (saved) {
+		setTimeout(() => void refreshQuietly(), 0);
 	}
 }
 
@@ -5713,8 +5791,273 @@ async function encryptCompose(
 	});
 }
 
-async function submitCompose(): Promise<void> {
-	if (state.compose.busy || state.compose.attaching) {
+let sendTimer: ReturnType<typeof setInterval> | undefined;
+
+async function dropSentDraft(): Promise<void> {
+	if (!state.compose.draftId) {
+		return;
+	}
+
+	const draftId = state.compose.draftId;
+	state.compose.draftId = "";
+	await deleteMailboxMessages(state.auth.serverUrl, [draftId]).catch(() => undefined);
+}
+
+const scheduledState = {
+	items: [] as ScheduledMessage[],
+	loaded: false,
+	loading: false,
+	busy: "",
+};
+
+function showScheduledNav(): boolean {
+	return state.auth.stage !== "demo" && (state.mailAccounts.scheduledLimit > 0 || scheduledState.items.length > 0);
+}
+
+function canSchedule(): boolean {
+	if (state.auth.stage === "demo" || state.mailAccounts.scheduledLimit <= 0) {
+		return false;
+	}
+
+	const available = sendingAccounts();
+	const account = available.find((item) => item.id === state.compose.accountId) ?? available[0];
+	const primary = nativeAccountView();
+	return Boolean(primary && account && (account.id === primary.id || account.id.startsWith(`${primary.id}:`)));
+}
+
+function localInputValue(date: Date): string {
+	const pad = (value: number) => String(value).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function scheduleTimeText(date: Date): string {
+	const today = new Date();
+	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+	const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+	if (date.toDateString() === today.toDateString()) {
+		return `today at ${time}`;
+	}
+
+	if (date.toDateString() === tomorrow.toDateString()) {
+		return `tomorrow at ${time}`;
+	}
+
+	return `on ${date.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }) })} at ${time}`;
+}
+
+function schedulePresets(now = new Date()): Array<{ label: string; at: Date }> {
+	const at = (days: number, hour: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour, 0, 0, 0);
+	const untilMonday = (8 - now.getDay()) % 7 || 7;
+	const presets = [
+		...(now.getHours() < 17 ? [{ label: "This evening", at: at(0, 18) }] : []),
+		{ label: "Tomorrow morning", at: at(1, 8) },
+		{ label: "Tomorrow afternoon", at: at(1, 13) },
+		...(untilMonday > 1 ? [{ label: "Monday morning", at: at(untilMonday, 8) }] : []),
+	];
+	return presets;
+}
+
+function schedulePanel(): string {
+	const now = new Date();
+	const presets = schedulePresets(now)
+		.map(
+			(preset) =>
+				`<button type="button" class="schedule-preset" data-action="schedule-preset" data-at="${escape(preset.at.toISOString())}"><strong>${escape(preset.label)}</strong><small>${escape(preset.at.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</small></button>`,
+		)
+		.join("");
+	const latest = new Date(now.valueOf() + 365 * 24 * 60 * 60_000);
+	return `
+        <div class="schedule-panel" role="group" aria-label="Send later">
+          <div class="schedule-presets">${presets}</div>
+          <div class="schedule-custom">
+            <label for="schedule-at"><span>Or pick a date and time</span><input id="schedule-at" name="schedule-at" type="datetime-local" data-input="schedule-at" value="${escape(state.compose.scheduleAt)}" min="${localInputValue(now)}" max="${localInputValue(latest)}"></label>
+            <button type="button" class="secondary-button" data-action="schedule-custom">Schedule</button>
+          </div>
+        </div>`;
+}
+
+async function loadScheduled(): Promise<void> {
+	if (state.auth.stage === "demo" || !state.auth.account || scheduledState.loading) {
+		return;
+	}
+
+	scheduledState.loading = true;
+
+	try {
+		const response = await scheduledMessages(state.auth.serverUrl);
+		scheduledState.items = response.scheduled;
+		state.mailAccounts.scheduledLimit = response.limit;
+		scheduledState.loaded = true;
+	} catch (error) {
+		if (state.view === "scheduled") {
+			reportActionError(error);
+		}
+	} finally {
+		scheduledState.loading = false;
+
+		if (!state.compose.open) {
+			render();
+		}
+	}
+}
+
+function scheduledRecipients(item: ScheduledMessage): string {
+	const all = [...item.to, ...item.cc, ...item.bcc];
+	return all.length > 3 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : all.join(", ");
+}
+
+function scheduledRow(item: ScheduledMessage): string {
+	const busy = scheduledState.busy === item.id;
+	const sending = item.status === "sending";
+	const failed = item.status === "failed";
+	const disabled = busy || sending ? "disabled" : "";
+	const subject = item.encrypted ? "Encrypted message" : item.subject || "No subject";
+	const details = [
+		`To ${scheduledRecipients(item)}`,
+		...(item.attachments > 0 ? [`${item.attachments} ${item.attachments === 1 ? "attachment" : "attachments"}`] : []),
+		...(item.from ? [`From ${item.from}`] : []),
+	];
+	const when = sending
+		? `<span class="scheduled-sending">Sending now</span>`
+		: `<label class="scheduled-time" for="scheduled-time-${escape(item.id)}"><span>${failed ? "Not sent" : "Sends"}</span><input id="scheduled-time-${escape(item.id)}" type="datetime-local" data-change="scheduled-time" data-id="${escape(item.id)}" value="${escape(localInputValue(new Date(item.sendAt)))}" ${disabled}></label>`;
+	return `
+      <article class="scheduled-item${failed ? " failed" : ""}">
+        <span class="scheduled-icon">${icon(failed ? "alert" : "clock", 18)}</span>
+        <div class="scheduled-main">
+          <strong>${item.encrypted ? `${icon("lock", 13)} ` : ""}${escape(subject)}</strong>
+          <small>${escape(details.join(", "))}</small>
+          ${failed && item.error ? `<p class="scheduled-error">${escape(item.error)}</p>` : ""}
+        </div>
+        ${when}
+        <div class="scheduled-actions">
+          ${sending ? "" : `<button type="button" class="table-action" data-action="scheduled-send-now" data-id="${escape(item.id)}" ${disabled}>${failed ? "Try again now" : "Send now"}</button>`}
+          ${sending || item.encrypted ? "" : `<button type="button" class="table-action" data-action="scheduled-edit" data-id="${escape(item.id)}" ${disabled}>Edit</button>`}
+          ${sending ? "" : `<button type="button" class="table-action danger" data-action="scheduled-cancel" data-id="${escape(item.id)}" ${disabled}>${failed ? "Delete" : "Cancel"}</button>`}
+        </div>
+      </article>`;
+}
+
+function scheduledScreen(): string {
+	const items = scheduledState.items;
+	const limit = state.mailAccounts.scheduledLimit;
+	const body =
+		!scheduledState.loaded && scheduledState.loading
+			? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading scheduled messages</p></div>`
+			: items.length === 0
+				? `<div class="scheduled-empty">${icon("clock", 28)}<h3>Nothing scheduled</h3><p>Write a message and choose Schedule next to Send to deliver it later.</p></div>`
+				: items.map(scheduledRow).join("");
+	return `
+    <section class="scheduled-pane">
+      <div class="calendar-toolbar">
+        <button type="button" class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
+        <div class="calendar-heading"><span class="eyebrow">${limit > 0 ? `${items.length} of ${limit} used` : "Scheduled sending is off"}</span><h2>Scheduled</h2></div>
+        <button type="button" class="primary-button" data-action="compose">${icon("pen", 16)}<span>New message</span></button>
+      </div>
+      <div class="scheduled-list">${body}</div>
+    </section>`;
+}
+
+async function scheduledAction(id: string, work: () => Promise<string | void>): Promise<void> {
+	if (scheduledState.busy) {
+		return;
+	}
+
+	scheduledState.busy = id;
+	render();
+
+	try {
+		const message = await work();
+
+		if (message) {
+			toast(message, "success");
+		}
+	} catch (error) {
+		reportActionError(error);
+		void loadScheduled();
+	} finally {
+		scheduledState.busy = "";
+		render();
+	}
+}
+
+function replaceScheduled(item: ScheduledMessage): void {
+	scheduledState.items = scheduledState.items
+		.map((entry) => (entry.id === item.id ? item : entry))
+		.sort((left, right) => left.sendAt.localeCompare(right.sendAt));
+}
+
+async function editScheduled(id: string): Promise<void> {
+	await scheduledAction(id, async () => {
+		const content = await scheduledMessage(state.auth.serverUrl, id);
+
+		if (content.openpgp) {
+			throw new Error("Encrypted scheduled messages cannot be edited. Cancel it and write it again");
+		}
+
+		await cancelScheduledMessage(state.auth.serverUrl, id);
+		scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
+		detachCompose();
+		const available = sendingAccounts();
+		const primary = nativeAccountView();
+		const from = (content.from ?? primary?.address ?? "").toLowerCase();
+		const native = (account: MailAccount) => Boolean(primary && (account.id === primary.id || account.id.startsWith(`${primary.id}:`)));
+		state.compose.accountId =
+			available.find((account) => native(account) && account.address.toLowerCase() === from)?.id ?? primary?.id ?? available[0]?.id ?? "";
+		state.compose.to = content.to.join(", ");
+		state.compose.cc = (content.cc ?? []).join(", ");
+		state.compose.bcc = (content.bcc ?? []).join(", ");
+		state.compose.showCopies = Boolean(state.compose.cc || state.compose.bcc);
+		state.compose.subject = content.subject;
+		state.compose.html = content.html ? sanitizeComposeHtml(content.html) : textToHtml(content.text);
+		state.compose.inReplyTo = content.inReplyTo ?? "";
+		state.compose.references = content.references ?? [];
+		state.compose.attachments = (content.attachments ?? []).map((item) => ({
+			name: attachmentName(item.filename),
+			type: attachmentType(item.contentType),
+			content: Uint8Array.from(atob(item.content), (character) => character.charCodeAt(0)),
+		}));
+		state.compose.open = true;
+		markComposeDirty();
+		return "The message is no longer scheduled. It is saved in Drafts while you edit it";
+	});
+}
+
+function countdownText(seconds: number): string {
+	return `Sending in ${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+}
+
+function stopSendCountdown(): void {
+	clearInterval(sendTimer);
+	sendTimer = undefined;
+	state.compose.countdown = 0;
+}
+
+function startSendCountdown(seconds: number): void {
+	stopSendCountdown();
+	state.compose.countdown = seconds;
+	state.compose.error = "";
+	render();
+	root.querySelector<HTMLButtonElement>('[data-action="undo-send"]')?.focus();
+	sendTimer = setInterval(() => {
+		state.compose.countdown -= 1;
+
+		if (state.compose.countdown <= 0) {
+			stopSendCountdown();
+			void submitCompose(true);
+			return;
+		}
+
+		const label = root.querySelector<HTMLElement>("[data-send-countdown]");
+
+		if (label) {
+			label.textContent = countdownText(state.compose.countdown);
+		}
+	}, 1000);
+}
+
+async function submitCompose(immediately = false, sendAt?: Date): Promise<void> {
+	if (state.compose.busy || state.compose.attaching || state.compose.countdown > 0) {
 		return;
 	}
 
@@ -5763,6 +6106,25 @@ async function submitCompose(): Promise<void> {
 		return;
 	}
 
+	if (sendAt && !native) {
+		state.compose.error = "Only your RabbitMail mailbox can schedule messages";
+		render();
+		return;
+	}
+
+	if (sendAt && !(sendAt.valueOf() > Date.now() + 30_000)) {
+		state.compose.error = "Pick a time in the future";
+		render();
+		return;
+	}
+
+	const delay = immediately || sendAt ? 0 : sendDelaySeconds();
+
+	if (delay > 0) {
+		startSendCountdown(delay);
+		return;
+	}
+
 	clearTimeout(draftTimer);
 	state.compose.busy = true;
 	state.compose.error = "";
@@ -5792,6 +6154,20 @@ async function submitCompose(): Promise<void> {
 				? { subject: "...", text: "", openpgp: encrypted }
 				: { subject, text: content.text || " ", html: content.html, ...(attachments.length > 0 && { attachments }) }),
 		};
+		if (sendAt) {
+			const item = await scheduleNativeMail(state.auth.serverUrl, outgoing, sendAt);
+			scheduledState.items = [...scheduledState.items.filter((entry) => entry.id !== item.id), item].sort((left, right) =>
+				left.sendAt.localeCompare(right.sendAt),
+			);
+			state.compose.sent = true;
+			state.compose.dirty = false;
+			state.compose.scheduling = false;
+			state.compose.scheduledFor = item.sendAt;
+			await dropSentDraft();
+			state.compose.result = `It will be sent ${scheduleTimeText(new Date(item.sendAt))}. You can change or cancel it under Scheduled`;
+			return;
+		}
+
 		const result = native ? await sendNativeMail(state.auth.serverUrl, outgoing) : await sendMail(state.auth.serverUrl, account.id, outgoing);
 
 		if (result.accepted.length === 0) {
@@ -5800,12 +6176,7 @@ async function submitCompose(): Promise<void> {
 
 		state.compose.sent = true;
 		state.compose.dirty = false;
-
-		if (state.compose.draftId) {
-			const draftId = state.compose.draftId;
-			state.compose.draftId = "";
-			await deleteMailboxMessages(state.auth.serverUrl, [draftId]).catch(() => undefined);
-		}
+		await dropSentDraft();
 
 		const recipientCount = `${result.accepted.length} ${result.accepted.length === 1 ? "recipient" : "recipients"}`;
 		const deliveryResult = result.queued
@@ -6326,6 +6697,8 @@ async function signOut(): Promise<void> {
 	state.mailAccounts.items = [];
 	state.mailAccounts.nativeSending = false;
 	state.mailAccounts.nativeAddresses = [];
+	state.mailAccounts.scheduledLimit = 0;
+	Object.assign(scheduledState, { items: [], loaded: false, loading: false, busy: "" });
 	state.mailAccounts.testingId = "";
 	state.mailAccounts.syncingId = "";
 	state.mailAccounts.message = "";
@@ -6570,6 +6943,64 @@ root.addEventListener("click", (event) => {
 		closeCompose();
 	} else if (action === "send-message") {
 		void submitCompose();
+		return;
+	} else if (action === "toggle-schedule") {
+		state.compose.scheduling = !state.compose.scheduling;
+
+		if (state.compose.scheduling && !state.compose.scheduleAt) {
+			state.compose.scheduleAt = localInputValue(schedulePresets().find((preset) => preset.label === "Tomorrow morning")?.at ?? new Date());
+		}
+	} else if (action === "schedule-preset" && actionable.dataset.at) {
+		void submitCompose(true, new Date(actionable.dataset.at));
+		return;
+	} else if (action === "schedule-custom") {
+		const value = root.querySelector<HTMLInputElement>("#schedule-at")?.value ?? state.compose.scheduleAt;
+		const at = new Date(value);
+
+		if (!value || !Number.isFinite(at.valueOf())) {
+			state.compose.error = "Pick a date and time";
+			render();
+			return;
+		}
+
+		void submitCompose(true, at);
+		return;
+	} else if (action === "open-scheduled") {
+		state.view = "scheduled";
+		state.mobileView = "messages";
+		void loadScheduled();
+	} else if (action === "scheduled-edit" && actionable.dataset.id) {
+		void editScheduled(actionable.dataset.id);
+		return;
+	} else if (action === "scheduled-send-now" && actionable.dataset.id) {
+		const id = actionable.dataset.id;
+		void scheduledAction(id, async () => {
+			replaceScheduled(await rescheduleMessage(state.auth.serverUrl, id, new Date()));
+			return "It will be sent within a minute";
+		});
+		return;
+	} else if (action === "scheduled-cancel" && actionable.dataset.id) {
+		const id = actionable.dataset.id;
+		const item = scheduledState.items.find((entry) => entry.id === id);
+
+		if (item?.status !== "failed" && !confirm("Cancel this scheduled message? It will not be sent and cannot be recovered.")) {
+			return;
+		}
+
+		void scheduledAction(id, async () => {
+			await cancelScheduledMessage(state.auth.serverUrl, id);
+			scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
+			return item?.status === "failed" ? "The message was deleted" : "The message will not be sent";
+		});
+		return;
+	} else if (action === "undo-send") {
+		stopSendCountdown();
+		render();
+		root.querySelector<HTMLElement>('[data-editor="compose"]')?.focus();
+		return;
+	} else if (action === "send-now") {
+		stopSendCountdown();
+		void submitCompose(true);
 		return;
 	} else if (action === "pgp-download-public" && actionable.dataset.fingerprint) {
 		try {
@@ -6959,6 +7390,10 @@ root.addEventListener("input", (event) => {
 	} else if (name === "details-query") {
 		details.query = input.value;
 		refreshDetailsContent();
+	} else if (name === "schedule-at") {
+		state.compose.scheduleAt = input.value;
+	} else if (name === "send-delay") {
+		setSendDelaySeconds(Number(input.value));
 	} else if (name === "sender-icons-bimi" || name === "sender-icons-unverified" || name === "sender-icons-gravatar") {
 		setSenderIconPreference(name.slice("sender-icons-".length) as keyof SenderIconPreferences, (input as HTMLInputElement).checked);
 		render();
@@ -7234,6 +7669,21 @@ root.addEventListener("change", (event) => {
 		return;
 	}
 
+	if (name === "scheduled-time" && input.dataset.id) {
+		const id = input.dataset.id;
+		const at = new Date(input.value);
+
+		if (input.value && Number.isFinite(at.valueOf())) {
+			void scheduledAction(id, async () => {
+				const item = await rescheduleMessage(state.auth.serverUrl, id, at);
+				replaceScheduled(item);
+				return `It will be sent ${scheduleTimeText(new Date(item.sendAt))}`;
+			});
+		}
+
+		return;
+	}
+
 	if (name === "pgp-import-file" || name === "pgp-contact-file") {
 		const file = input.files?.[0];
 
@@ -7324,7 +7774,7 @@ root.addEventListener("paste", (event) => {
 });
 
 window.addEventListener("beforeunload", (event) => {
-	if (state.compose.dirty || state.compose.draftSaving) {
+	if (state.compose.dirty || state.compose.draftSaving || draftPromise) {
 		void saveComposeDraft();
 		event.preventDefault();
 	}
@@ -7352,6 +7802,10 @@ function refreshInBackground(): void {
 
 	if (state.view === "calendar" && !document.hidden) {
 		void refreshCalendarQuietly(state.auth.serverUrl, state.auth.stage === "demo", render);
+	}
+
+	if (state.view === "scheduled" && !document.hidden) {
+		void loadScheduled();
 	}
 }
 

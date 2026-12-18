@@ -167,10 +167,10 @@ describe("native mail API", () => {
 		const status = async (cookie: string) => (await app.handle(new Request("http://localhost/api/v1/mail/native", { headers: { Cookie: cookie } }))).json();
 
 		expect(await status(hosted.cookie)).toEqual({
-			native: { address: "info@example.com", addresses: ["info@example.com"], sending: true, maxMessageBytes },
+			native: { address: "info@example.com", addresses: ["info@example.com"], sending: true, maxMessageBytes, scheduledLimit: 0 },
 		});
 		expect(await status(standalone.cookie)).toEqual({
-			native: { address: "person@elsewhere.example", addresses: ["person@elsewhere.example"], sending: false, maxMessageBytes },
+			native: { address: "person@elsewhere.example", addresses: ["person@elsewhere.example"], sending: false, maxMessageBytes, scheduledLimit: 0 },
 		});
 		expect((await app.handle(new Request("http://localhost/api/v1/mail/native"))).status).toBe(401);
 	});

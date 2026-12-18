@@ -28,6 +28,9 @@ export function settingsPage(): string {
           <label>Sent messages per hour for every mailbox
             <input name="hourlySendLimit" type="number" min="0" step="1" required value="${settings.hourlySendLimit ?? 100}" />
           </label>
+          <label>Scheduled messages each mailbox can keep waiting
+            <input name="scheduledMessageLimit" type="number" min="0" max="10000" step="1" required value="${settings.scheduledMessageLimit ?? 50}" />
+          </label>
           <label>Largest message in MiB
             <input name="maxMessageMiB" type="number" min="1" max="150" step="1" required value="${Math.round((settings.maxMessageBytes ?? 33_554_432) / 1024 / 1024)}" />
           </label>
@@ -38,7 +41,7 @@ export function settingsPage(): string {
             <input name="registrationRequiresInvite" type="checkbox" ${settings.registrationRequiresInvite ? "checked" : ""} />
             <span>Only people you add or invite can create an account</span>
           </label>
-          <p class="hint">Mailboxes in a domain share the domain's storage and monthly allowance. Zero turns the hourly limit or the search window off. Changes apply within a few seconds.</p>
+          <p class="hint">Mailboxes in a domain share the domain's storage and monthly allowance. Zero turns the hourly limit, scheduled sending or the search window off. Changes apply within a few seconds.</p>
           <button class="primary-button" type="submit">Save defaults</button>
         </form>
       </section>
@@ -292,6 +295,7 @@ export function bindSettingsPage(root: HTMLElement): void {
 				defaultStorageLimitBytes: gibToBytes(String(data.get("storageGiB"))),
 				freeMonthlySendLimit: Number(data.get("freeMonthlySendLimit")),
 				hourlySendLimit: Number(data.get("hourlySendLimit")),
+				scheduledMessageLimit: Number(data.get("scheduledMessageLimit")),
 				maxMessageBytes: Math.round(Number(data.get("maxMessageMiB")) * 1024 * 1024),
 				imapSearchDays: Number(data.get("imapSearchDays")),
 				registrationRequiresInvite: data.get("registrationRequiresInvite") === "on",
