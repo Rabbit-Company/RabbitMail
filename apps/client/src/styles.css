@@ -1209,6 +1209,8 @@ button {
 
 .message-body p {
 	margin: 0 0 18px;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
 .attachment-card {
