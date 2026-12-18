@@ -185,7 +185,8 @@ describe("mail app submission", () => {
 			expect(transport.calls[0]!.raw).toContain("with ESMTPSA");
 			expect(transport.calls[0]!.raw).toMatch(/\r\nMessage-ID: <[^>]+@example\.com>\r\n/u);
 			expect(transport.calls[0]!.raw).toMatch(/\r\nDate: /u);
-			expect(transport.calls[0]!.raw).not.toMatch(/bcc/iu);
+			expect(transport.calls[0]!.raw).not.toMatch(/^bcc:/imu);
+			expect(transport.calls[0]!.raw).not.toContain("hidden@remote.example");
 			expect(transport.calls[0]!.raw).toContain("Sent through port 587");
 			expect((await appPasswords.list(standard.id))[0]?.lastUsedAt).not.toBeNull();
 		} finally {
