@@ -19,7 +19,7 @@ export {
 export const VAULT_PAYLOAD_CHUNK_SIZE = 256 * 1024;
 export const VAULT_MAX_PAYLOAD_CHUNKS = 16_384;
 
-export type VaultObjectPurpose = "message" | "attachment" | "draft" | "private-key" | "summary";
+export type VaultObjectPurpose = "message" | "attachment" | "draft" | "private-key" | "public-key" | "summary";
 
 export interface VaultObjectDescriptor {
 	accountId: Identifier;

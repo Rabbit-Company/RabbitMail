@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { createTransport } from "nodemailer";
+import MimeNode from "nodemailer/lib/mime-node";
 import { resolveAllowedMailHost } from "@rabbitmail/smtp";
 import { outgoingRecipients, type MailAccount, type MailAccountCredentials, type OutgoingMailMessage } from "./types.ts";
 
@@ -38,6 +40,10 @@ export async function composeRawMail(
 	signingKey?: MailSigningKey,
 	options: { keepBcc?: boolean } = {},
 ): Promise<ComposedMail> {
+	if (message.openpgp) {
+		return composeEncryptedMail(account, message, sentAt, signingKey, options);
+	}
+
 	const compiler = createTransport({
 		streamTransport: true,
 		buffer: true,
@@ -95,6 +101,67 @@ export async function composeRawMail(
 	} finally {
 		compiler.close();
 	}
+}
+
+async function composeEncryptedMail(
+	account: MailIdentity,
+	message: OutgoingMailMessage,
+	sentAt: Date,
+	signingKey: MailSigningKey | undefined,
+	options: { keepBcc?: boolean },
+): Promise<ComposedMail> {
+	const root = new MimeNode('multipart/encrypted; protocol="application/pgp-encrypted"', {
+		newline: "\r\n",
+		disableFileAccess: true,
+		disableUrlAccess: true,
+	});
+	const domain = account.email.slice(account.email.lastIndexOf("@") + 1) || "localhost";
+	const messageId = `<${randomUUID()}@${domain}>`;
+	root.setHeader("From", [{ name: account.displayName, address: account.email }]);
+	root.setHeader("To", message.to);
+
+	if (message.cc) {
+		root.setHeader("Cc", message.cc);
+	}
+
+	if (options.keepBcc && message.bcc) {
+		root.setHeader("Bcc", message.bcc);
+	}
+
+	root.setHeader("Subject", message.subject);
+	root.setHeader("Date", sentAt.toUTCString().replace(/GMT$/u, "+0000"));
+	root.setHeader("Message-ID", messageId);
+
+	if (message.inReplyTo) {
+		root.setHeader("In-Reply-To", message.inReplyTo);
+	}
+
+	if (message.references) {
+		root.setHeader("References", message.references.join(" "));
+	}
+
+	for (const [name, value] of Object.entries(message.headers ?? {})) {
+		root.setHeader(name, value);
+	}
+
+	const version = root.createChild("application/pgp-encrypted");
+	version.setHeader("Content-Description", "PGP/MIME version identification");
+	version.setHeader("Content-Transfer-Encoding", "7bit");
+	version.setContent("Version: 1\r\n");
+	const body = root.createChild('application/octet-stream; name="encrypted.asc"');
+	body.setHeader("Content-Description", "OpenPGP encrypted message");
+	body.setHeader("Content-Disposition", 'inline; filename="encrypted.asc"');
+	body.setHeader("Content-Transfer-Encoding", "7bit");
+	body.setContent(message.openpgp!.replace(/\r?\n/gu, "\r\n"));
+	const raw = await new Promise<Buffer>((resolve, reject) => {
+		root.build((error, built) => (error ? reject(error) : resolve(built)));
+	});
+
+	return {
+		messageId,
+		raw: signingKey ? await signRawMail(raw, signingKey) : raw,
+		sentAt: sentAt.toISOString(),
+	};
 }
 
 export async function signRawMail(raw: Uint8Array, signingKey: MailSigningKey): Promise<Buffer> {

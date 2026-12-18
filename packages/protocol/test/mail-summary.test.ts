@@ -54,6 +54,28 @@ describe("mail summaries", () => {
 		expect(decodeMailSummary(encodeMailSummary(summary))).toEqual(summary);
 	});
 
+	test("OpenPGP parts are not listed as attachments", () => {
+		const part = (mimeType: string, filename: string) => ({ mimeType, filename, content: "x" });
+		const encrypted = summarizeMail(
+			{
+				headers: [{ key: "content-type", value: 'multipart/encrypted; protocol="application/pgp-encrypted"' }],
+				attachments: [part("application/pgp-encrypted", ""), part("application/octet-stream", "encrypted.asc")],
+			},
+			metadata,
+		);
+		const signed = summarizeMail(
+			{
+				headers: [{ key: "content-type", value: "multipart/signed" }],
+				attachments: [part("application/pgp-signature", "signature.asc"), part("text/csv", "data.csv")],
+			},
+			metadata,
+		);
+
+		expect(encrypted.encrypted).toBe(true);
+		expect(encrypted.attachments).toEqual([]);
+		expect(signed.attachments.map((item) => item.name)).toEqual(["data.csv"]);
+	});
+
 	test("reject malformed summaries", () => {
 		const summary = summarizeMail({ headers: [], attachments: [] }, metadata);
 

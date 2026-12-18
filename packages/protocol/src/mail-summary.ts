@@ -177,8 +177,9 @@ export function summarizeMail(email: SummarySourceEmail, metadata: StoredMailMes
 		messageId: identifier(email.messageId),
 		inReplyTo: identifier(email.inReplyTo),
 		references: (email.references ?? "").match(/<[^\s<>]{1,990}>/gu)?.slice(-MAX_REFERENCES) ?? [],
-		attachments: email.attachments
+		attachments: (/multipart\/encrypted/iu.test(contentType) ? [] : email.attachments)
 			.filter((attachment) => attachment.disposition !== "inline" || !attachment.contentId)
+			.filter((attachment) => !/^application\/pgp-(?:signature|encrypted)$/iu.test(attachment.mimeType))
 			.slice(0, MAX_ATTACHMENTS)
 			.map((attachment) => ({ name: clean(attachment.filename ?? "", 255), size: byteSize(attachment.content, attachment.encoding) })),
 		encrypted:

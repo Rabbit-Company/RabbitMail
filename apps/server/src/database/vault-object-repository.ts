@@ -97,7 +97,7 @@ export interface VaultObjectRecord {
 	updatedAt: string;
 }
 
-const PURPOSES = new Set<VaultObjectPurpose>(["message", "attachment", "draft", "private-key"]);
+const PURPOSES = new Set<VaultObjectPurpose>(["message", "attachment", "draft", "private-key", "public-key"]);
 
 async function recordId(descriptor: VaultObjectDescriptor): Promise<string> {
 	const canonical = JSON.stringify([descriptor.accountId, descriptor.objectId, descriptor.purpose]);

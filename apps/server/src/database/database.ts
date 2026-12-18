@@ -907,6 +907,29 @@ async function addAlternativeDomains(database: SQL): Promise<void> {
   `;
 }
 
+async function addOpenPgpKeys(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_openpgp_keys (
+      email VARCHAR(320) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      domain VARCHAR(253) NOT NULL,
+      wkd_hash VARCHAR(32) NOT NULL,
+      fingerprint VARCHAR(64) NOT NULL,
+      public_key TEXT NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX rabbitmail_openpgp_keys_account
+    ON rabbitmail_openpgp_keys (account_id)
+  `;
+	await database`
+    CREATE INDEX rabbitmail_openpgp_keys_wkd
+    ON rabbitmail_openpgp_keys (domain, wkd_hash)
+  `;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -927,6 +950,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 13, name: "calendars", apply: addCalendars },
 	{ version: 14, name: "certificates", apply: addCertificates },
 	{ version: 15, name: "alternative domains", apply: addAlternativeDomains },
+	{ version: 16, name: "openpgp keys", apply: addOpenPgpKeys },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

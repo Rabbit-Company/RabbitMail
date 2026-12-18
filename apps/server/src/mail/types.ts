@@ -48,6 +48,7 @@ export interface OutgoingMailMessage {
 	inReplyTo?: string;
 	references?: string[];
 	attachments?: OutgoingAttachment[];
+	openpgp?: string;
 }
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -134,6 +135,20 @@ function htmlBody(value: unknown, path: string): string {
 
 	if (new TextEncoder().encode(value).byteLength > 5 * 1024 * 1024) {
 		throw new TypeError(`${path} is too large`);
+	}
+
+	return value;
+}
+
+const PGP_MESSAGE = /^-----BEGIN PGP MESSAGE-----\r?\n(?:[\x20-\x7e]*\r?\n)*-----END PGP MESSAGE-----\r?\n?$/u;
+
+function encryptedBody(value: unknown, source: RecordValue): string {
+	if (typeof value !== "string" || !PGP_MESSAGE.test(value)) {
+		throw new TypeError("message.openpgp must be one ASCII armored OpenPGP message");
+	}
+
+	if (source.html !== undefined || source.attachments !== undefined) {
+		throw new TypeError("An encrypted message carries its body and attachments inside message.openpgp");
 	}
 
 	return value;
@@ -308,7 +323,19 @@ export function parseOutgoingMailMessage(
 	}
 
 	const source = value as RecordValue;
-	const allowed = [...(options.allowFrom ? ["from"] : []), "to", "cc", "bcc", "subject", "text", "html", "inReplyTo", "references", "attachments"];
+	const allowed = [
+		...(options.allowFrom ? ["from"] : []),
+		"to",
+		"cc",
+		"bcc",
+		"subject",
+		"text",
+		"html",
+		"inReplyTo",
+		"references",
+		"attachments",
+		...(options.draft ? [] : ["openpgp"]),
+	];
 
 	if (Object.keys(source).some((key) => !allowed.includes(key)) || ["to", "subject", "text"].some((key) => !Object.hasOwn(source, key))) {
 		throw new TypeError("message has invalid properties");
@@ -333,7 +360,8 @@ export function parseOutgoingMailMessage(
 		? source.attachments.map((item) => Math.floor(String((item as RecordValue | null)?.content ?? "").length * 0.75))
 		: [];
 
-	const bodies = `${typeof source.text === "string" ? source.text : ""}${typeof source.html === "string" ? source.html : ""}`;
+	const openpgp = source.openpgp === undefined ? undefined : encryptedBody(source.openpgp, source);
+	const bodies = `${typeof source.text === "string" ? source.text : ""}${typeof source.html === "string" ? source.html : ""}${openpgp ?? ""}`;
 
 	if (encodedMessageBytes(bodies, sizes) > maxMessageBytes) {
 		throw new MessageTooLargeError(maxMessageBytes);
@@ -347,7 +375,8 @@ export function parseOutgoingMailMessage(
 		...(cc.length > 0 && { cc }),
 		...(bcc.length > 0 && { bcc }),
 		subject: singleLineText(source.subject, options.draft ? 0 : 1, 998, "message.subject"),
-		text: messageBody(source.text, "message.text", options.draft || attachments.length > 0),
+		text: messageBody(source.text, "message.text", options.draft || attachments.length > 0 || openpgp !== undefined),
+		...(openpgp !== undefined && { openpgp }),
 		...(source.html !== undefined && { html: htmlBody(source.html, "message.html") }),
 		...(source.inReplyTo !== undefined && {
 			inReplyTo: messageIdentifier(source.inReplyTo, "message.inReplyTo"),

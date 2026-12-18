@@ -106,6 +106,7 @@ describe("transport security endpoints", () => {
 			`TXT _mta-sts.example.com v=STSv1; id=${idOf(before)}`,
 			"TXT _smtp._tls.example.com v=TLSRPTv1; rua=https://mail.rabbit.example/api/v1/tls-reports",
 			"CNAME autoconfig.example.com mail.rabbit.example",
+			"CNAME openpgpkey.example.com mail.rabbit.example",
 			"SRV _autodiscover._tcp.example.com 0 0 443 mail.rabbit.example",
 			"SRV _imaps._tcp.example.com 0 1 993 mail.rabbit.example",
 			"SRV _submissions._tcp.example.com 0 1 465 mail.rabbit.example",
@@ -180,6 +181,7 @@ describe("transport security endpoints", () => {
 
 		expect(await allowed("mta-sts.example.com")).toBe(200);
 		expect(await allowed("autoconfig.example.com")).toBe(200);
+		expect(await allowed("openpgpkey.example.com")).toBe(200);
 		expect(await allowed("mail.rabbit.example")).toBe(200);
 		expect(await allowed("mta-sts.pending.example")).toBe(404);
 		expect(await allowed("www.example.com")).toBe(404);

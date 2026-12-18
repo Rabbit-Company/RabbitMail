@@ -8,6 +8,7 @@
 	"type": "module",
 	"dependencies": {
 		"@rabbit-company/qrcode": "^1.3.0",
+		"@rabbitmail/openpgp": "workspace:*",
 		"@rabbitmail/protocol": "workspace:*",
 		"@rabbitmail/vault": "workspace:*",
 		"@tauri-apps/api": "^2.13.0",

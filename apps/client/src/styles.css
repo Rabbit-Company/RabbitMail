@@ -1071,15 +1071,31 @@ button {
 
 .security-label {
 	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
-	height: 25px;
-	padding: 0 9px;
+	min-height: 25px;
+	padding: 3px 9px;
+	box-sizing: border-box;
 	border-radius: 8px;
 	color: var(--ink-39745e);
 	background: var(--paint-e8f2ed);
 	font-size: 12px;
 	font-weight: 650;
+}
+
+.security-label span {
+	font-weight: 500;
+}
+
+.security-label.pgp-warn {
+	color: var(--ink-8a5a00);
+	background: var(--paint-fdf1d6);
+}
+
+.security-label.pgp-bad {
+	color: var(--ink-b42a2b);
+	background: var(--paint-fbe5e5);
 }
 
 .reader-subject h2 {
@@ -1568,6 +1584,31 @@ button {
 	background: transparent;
 	font-size: 12px;
 	font-weight: 650;
+}
+
+.encryption-toggle:not(:disabled) {
+	cursor: pointer;
+}
+
+.encryption-toggle:not(:disabled):hover {
+	background: var(--paint-e8f2ed);
+}
+
+.encryption-toggle.active {
+	color: var(--ink-39745e);
+	background: var(--paint-e8f2ed);
+}
+
+.compose-tools {
+	min-width: 0;
+	flex-wrap: wrap;
+}
+
+.compose-key-status {
+	min-width: 0;
+	color: var(--ink-6f7682);
+	font-size: 12px;
+	overflow-wrap: anywhere;
 }
 
 .primary-button {
@@ -5584,4 +5625,71 @@ button {
 	.calendar-invite {
 		flex-wrap: wrap;
 	}
+}
+
+.pgp-form select {
+	width: 100%;
+	height: 38px;
+	padding: 0 8px;
+	border: 1px solid var(--ink-d6dae2);
+	border-radius: 10px;
+	outline: none;
+	background: var(--paint-f6f9fe);
+	color: inherit;
+	font-size: 12px;
+}
+
+.pgp-form select:focus,
+.pgp-form textarea:focus {
+	border-color: var(--ink-2f6fec);
+	box-shadow: 0 0 0 3px rgba(47, 111, 236, 0.1);
+}
+
+.pgp-form .pgp-key-text {
+	flex: 1 1 100%;
+}
+
+.pgp-form textarea {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 9px 11px;
+	border: 1px solid var(--ink-d6dae2);
+	border-radius: 10px;
+	outline: none;
+	background: var(--paint-f6f9fe);
+	color: inherit;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.45;
+	resize: vertical;
+}
+
+.pgp-form .pgp-file {
+	min-width: 0;
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	height: 38px;
+	padding: 0 16px;
+	cursor: pointer;
+}
+
+.pgp-form > .secondary-button,
+.pgp-form > .primary-button {
+	flex: 0 0 auto;
+	height: 38px;
+}
+
+.pgp-actions {
+	white-space: nowrap;
+}
+
+.pgp-actions .table-action + .table-action {
+	margin-left: 6px;
+}
+
+.table-action.danger {
+	color: var(--ink-b42a2b);
 }

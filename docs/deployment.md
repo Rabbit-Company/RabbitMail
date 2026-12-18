@@ -102,7 +102,7 @@ This setup keeps the address of a home server out of DNS and mail headers, while
 4. Choose a separate name for mail apps, such as `imap.example.com`. With one edge server, add a CNAME record to its host name. With several, add an A and an AAAA record for each of them. Set these records to DNS only in Cloudflare.
 5. Under Mail apps in the console, enter that name, let mail apps connect through the edge servers, and turn on the automatic certificate.
 6. Under Settings, turn off sender logos. The checklist there shows what is still open.
-7. Publish the DNS records that each domain page lists. Turn the Cloudflare proxy on for `mta-sts.<domain>` and `autoconfig.<domain>`, and off for all others. A domain that is not in your own Cloudflare account cannot use these two names through your proxy, so leave both out for it, together with its `_mta-sts` record.
+7. Publish the DNS records that each domain page lists. Turn the Cloudflare proxy on for `mta-sts.<domain>`, `autoconfig.<domain>` and `openpgpkey.<domain>`, and off for all others. A domain that is not in your own Cloudflare account cannot use these three names through your proxy, so leave them out for it, together with its `_mta-sts` record.
 
 Some connections still start at home. DNS lookups go out from Unbound unless `UNBOUND_FORWARD_ADDR` names a resolver. Connected calendars, mail imports, connected provider accounts and message summaries contact the provider that was entered for them. The edge servers know the home address as well, because RabbitMail connects to them. If the address was public in DNS before, it can still be found in DNS history, so ask your provider for a new one.
 
@@ -151,7 +151,7 @@ TLS reporting (RFC 8460) asks other servers to send a daily summary of their con
 
 Thunderbird finds its settings at `autoconfig.<domain>`, Outlook through the `_autodiscover._tcp` record, and other apps through the `_imaps._tcp` and `_submission._tcp` records. Apple devices do not look these up, so after creating an app password the client offers a profile for iPhone, iPad and Mac that sets up Apple Mail with it.
 
-The names `mta-sts.<domain>` and `autoconfig.<domain>` need valid HTTPS certificates on your proxy, which must pass the original `Host` header to RabbitMail. With many domains, let the proxy fetch these certificates when they are first requested, and ask RabbitMail which names to accept. `/api/v1/certificate-allowed?domain=<name>` answers 200 only for the mail hostname and for these two names of verified domains. With Caddy:
+The names `mta-sts.<domain>`, `autoconfig.<domain>` and `openpgpkey.<domain>` need valid HTTPS certificates on your proxy, which must pass the original `Host` header to RabbitMail. `openpgpkey.<domain>` serves the OpenPGP keys that users publish through Web Key Directory. With many domains, let the proxy fetch these certificates when they are first requested, and ask RabbitMail which names to accept. `/api/v1/certificate-allowed?domain=<name>` answers 200 only for the mail hostname and for these three names of verified domains. With Caddy:
 
 ```
 {

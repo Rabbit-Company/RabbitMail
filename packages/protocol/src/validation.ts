@@ -23,7 +23,7 @@ type RecordValue = Record<string, unknown>;
 
 const BASE64_URL_PATTERN = /^[a-zA-Z0-9_-]+$/u;
 const IDENTIFIER_PATTERN = /^[^\u0000-\u001f\u007f]+$/u;
-const PURPOSES = new Set<VaultObjectPurpose>(["message", "attachment", "draft", "private-key", "summary"]);
+const PURPOSES = new Set<VaultObjectPurpose>(["message", "attachment", "draft", "private-key", "public-key", "summary"]);
 
 export class ProtocolValidationError extends TypeError {
 	readonly path: string;

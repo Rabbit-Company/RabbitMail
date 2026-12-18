@@ -17,6 +17,7 @@ import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
 import { registerMailboxRoutes, type MailboxServices } from "./routes/mailbox.ts";
 import { registerMailRoutingRoutes, type MailRoutingServices } from "./routes/mail-routing.ts";
 import { registerTransportSecurityRoutes, type TransportSecurityServices } from "./routes/transport-security.ts";
+import { registerOpenPgpRoutes, type OpenPgpServices } from "./routes/openpgp.ts";
 import { registerSenderIconRoutes, type SenderIconServices } from "./routes/sender-icons.ts";
 import { registerImapImportRoutes, type ImapImportServices } from "./routes/imap-import.ts";
 import { registerFilterRuleRoutes, type FilterRuleServices } from "./routes/filter-rules.ts";
@@ -68,7 +69,8 @@ export function createServerApp(
 				SenderIconServices &
 				ImapImportServices &
 				FilterRuleServices &
-				CalendarServices
+				CalendarServices &
+				Omit<OpenPgpServices, "domains" | "aliases">
 		>,
 ): Web {
 	const app = new Web();
@@ -453,6 +455,18 @@ export function createServerApp(
 				tlsReports: services.tlsReports,
 				...(services.edgeManager && { edgeManager: services.edgeManager }),
 			},
+		);
+	}
+
+	if (services?.openPgpKeys && services.domains) {
+		registerOpenPgpRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, openPgpKeys: services.openPgpKeys, domains: services.domains },
 		);
 	}
 

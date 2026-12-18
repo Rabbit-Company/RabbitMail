@@ -12,6 +12,7 @@
 		"@rabbit-company/web-middleware": "^0.22.0",
 		"@rabbitmail/acme": "workspace:*",
 		"@rabbitmail/edge-link": "workspace:*",
+		"@rabbitmail/openpgp": "workspace:*",
 		"@rabbitmail/protocol": "workspace:*",
 		"@rabbitmail/smtp": "workspace:*",
 		"@rabbitmail/storage": "workspace:*",

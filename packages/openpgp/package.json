@@ -1,0 +1,23 @@
+{
+	"name": "@rabbitmail/openpgp",
+	"version": "0.1.0",
+	"description": "OpenPGP for RabbitMail with Curve25519, X448, ML-KEM and ML-DSA",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@rabbit-company/argon2id": "^2.2.0",
+		"@rabbit-company/curve448": "^1.0.0",
+		"@rabbit-company/ed25519": "^1.0.0",
+		"@rabbit-company/ml-dsa": "^1.0.0",
+		"@rabbit-company/ml-kem": "^1.0.0"
+	},
+	"scripts": {
+		"check": "tsc --noEmit",
+		"test": "bun test"
+	}
+}

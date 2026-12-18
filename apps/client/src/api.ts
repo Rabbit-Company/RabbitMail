@@ -106,6 +106,7 @@ export interface OutgoingMailMessage {
 	inReplyTo?: string;
 	references?: string[];
 	attachments?: OutgoingAttachment[];
+	openpgp?: string;
 }
 
 export interface MailboxEntry {
@@ -707,6 +708,30 @@ export async function sendMail(serverUrl: string, id: string, message: OutgoingM
 		body: JSON.stringify(message),
 	});
 	return response.result;
+}
+
+export interface PublishedKey {
+	email: string;
+	fingerprint: string;
+	updatedAt: string;
+}
+
+export async function publishedKeys(serverUrl: string): Promise<PublishedKey[]> {
+	return (await request<{ published: PublishedKey[] }>(serverUrl, "/api/v1/openpgp/published")).published;
+}
+
+export async function publishKey(serverUrl: string, publicKey: string): Promise<PublishedKey[]> {
+	return (await request<{ published: PublishedKey[] }>(serverUrl, "/api/v1/openpgp/published", { method: "PUT", body: JSON.stringify({ publicKey }) }))
+		.published;
+}
+
+export async function unpublishKey(serverUrl: string, fingerprint: string): Promise<PublishedKey[]> {
+	return (await request<{ published: PublishedKey[] }>(serverUrl, `/api/v1/openpgp/published/${encodeURIComponent(fingerprint)}`, { method: "DELETE" }))
+		.published;
+}
+
+export async function lookupPublicKey(serverUrl: string, email: string): Promise<{ key: string | null; source: "local" | "wkd" | null }> {
+	return request(serverUrl, `/api/v1/openpgp/lookup?email=${encodeURIComponent(email)}`);
 }
 
 export async function nativeMailStatus(serverUrl: string): Promise<NativeMailStatus> {

@@ -303,7 +303,7 @@ export function registerTransportSecurityRoutes(app: Web, config: TransportSecur
 
 	app.get("/api/v1/certificate-allowed", async (context) => {
 		const name = (context.query().get("domain") ?? "").trim().toLowerCase().replace(/\.$/u, "");
-		const prefix = ["mta-sts.", "autoconfig."].find((candidate) => name.startsWith(candidate));
+		const prefix = ["mta-sts.", "autoconfig.", "openpgpkey."].find((candidate) => name.startsWith(candidate));
 		const allowed = name === config.mailHostname || (prefix !== undefined && (await verifiedDomain(services, name.slice(prefix.length))) !== null);
 		return new Response(null, { status: allowed ? 200 : 404 });
 	});

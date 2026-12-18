@@ -1,5 +1,6 @@
 import { S3BlobStore } from "@rabbitmail/storage";
 import { AlternativeDomainRepository } from "./database/alternative-domain-repository.ts";
+import { OpenPgpKeyRepository } from "./database/openpgp-key-repository.ts";
 import { AliasRepository, AutoReplyRepository, CatchAllRepository, ForwardingRepository } from "./database/mail-routing-repository.ts";
 import { MailRules } from "./services/mail-rules.ts";
 import { DatabaseMtaStsPolicyStore, MtaStsSettingsRepository, TlsReportRepository } from "./database/transport-security-repository.ts";
@@ -333,6 +334,8 @@ const app = createServerApp(config, {
 	sealImportPassword: (accountId, importId, password) =>
 		importCipher.encrypt(accountId, `import:${importId}`, { imapPassword: password, smtpPassword: password }),
 	senderIcons: new SenderIconService(),
+	openPgpKeys: new OpenPgpKeyRepository(database),
+	allowPrivateKeyServers: config.allowPrivateMailServers,
 	senderIconsEnabled: () => live.senderIcons,
 	mailApps,
 	ownCertificateExpiresAt: () => (smtpTls ? certificateInfo(smtpTls.cert).notAfter.toISOString() : null),

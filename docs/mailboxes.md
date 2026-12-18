@@ -34,7 +34,13 @@ The client can register and sign in against RabbitMail Server. Account authentic
 
 Authenticated users can add IMAP and SMTP accounts from the client and test both connections. Provider passwords are encrypted with AES-256-GCM before they are written to the database. Account ownership and the mail account ID are authenticated with each credential envelope, and API responses never include provider passwords.
 
-The compose window can submit validated messages through a selected account. RabbitMail Server fixes the sender identity to that stored account, resolves the SMTP destination under the same private-network policy as connection tests, and disables file and URL content access in Nodemailer. The exact RFC 822 bytes accepted for SMTP delivery are encrypted to the user's vault and shown in Sent after the client refreshes its vault index. OpenPGP sending remains disabled until recipient key management is implemented.
+The compose window can submit validated messages through a selected account. RabbitMail Server fixes the sender identity to that stored account, resolves the SMTP destination under the same private-network policy as connection tests, and disables file and URL content access in Nodemailer. The exact RFC 822 bytes accepted for SMTP delivery are encrypted to the user's vault and shown in Sent after the client refreshes its vault index. With Encrypt turned on, the client encrypts and signs the message with OpenPGP before it leaves the browser.
+
+### OpenPGP
+
+Under Settings, each user can create an OpenPGP key for any of their sending addresses, import a private key with its passphrase, download the public key and back up the private key with a new passphrase. A Curve25519 key works with every OpenPGP app. A post quantum key uses ML-KEM-1024 with X448 and ML-DSA-87 with Ed448, and only recent apps such as GnuPG 2.5 and Sequoia read it, so someone who writes to people with older apps also needs a Curve25519 key. Publish lets other mail apps find the key through Web Key Directory. Only one key is published for each address, and publishing another key for the same address replaces it.
+
+In compose, Encrypt looks up a key for every recipient. Keys of RabbitMail users who published one are found on the server, and keys of other people are found through the Web Key Directory of their domain. Keys that are found are kept under Contact keys, where keys can also be added by hand. A message is sent only when every recipient has a key. The reader decrypts OpenPGP mail, checks its signature and shows the result above the subject. Replies to an encrypted message are encrypted by default.
 
 ### Moving mail from another server
 

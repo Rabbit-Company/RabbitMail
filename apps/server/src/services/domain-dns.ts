@@ -218,6 +218,13 @@ export function domainDnsGuide(domain: HostedDomain, options: DomainDnsGuideOpti
 				phase: "extras",
 			},
 			{
+				type: "CNAME",
+				host: `openpgpkey.${domain.name}`,
+				value: mailHost,
+				purpose: "Lets other mail apps find the OpenPGP keys your users publish. Your proxy needs a certificate for this name",
+				phase: "extras",
+			},
+			{
 				type: "SRV",
 				host: `_autodiscover._tcp.${domain.name}`,
 				value: `0 0 443 ${mailHost}`,

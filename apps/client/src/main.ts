@@ -135,6 +135,7 @@ import {
 import { filterRules, saveFilterRules, searchMailbox, type FilterField, type FilterOperator, type FilterRule } from "./api.ts";
 import { forgetImport, importState, runImport, startImport, stopImport, updateImport, type ImportState } from "./api.ts";
 import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
+import { publishedKeys, publishKey, unpublishKey, type PublishedKey } from "./api.ts";
 import { accounts, initialMessages, profiles, type MailAccount, type MailMessage } from "./data.ts";
 import {
 	addInvitation,
@@ -153,6 +154,24 @@ import {
 } from "./calendar.ts";
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { icon } from "./icons.ts";
+import {
+	contactKeyText,
+	createOwnKey,
+	describeState,
+	encryptDraft,
+	findRecipientKeys,
+	importContactKeys,
+	importOwnKeys,
+	keyring,
+	openProtected,
+	protectedPrivateKey,
+	publicKeyText,
+	removeContactKey,
+	removeOwnKey,
+	resetKeyring,
+	startKeyring,
+	type PgpState,
+} from "./openpgp.ts";
 
 type Folder = MailMessage["folder"];
 type MobileView = "navigation" | "messages" | "reader";
@@ -178,6 +197,8 @@ interface ComposeState {
 	dirty: boolean;
 	draftSaving: boolean;
 	draftStatus: string;
+	encrypt: boolean;
+	keyStatus: string;
 }
 
 interface ComposeAttachment {
@@ -506,6 +527,8 @@ const state = {
 		dirty: false,
 		draftSaving: false,
 		draftStatus: "",
+		encrypt: false,
+		keyStatus: "",
 	} as ComposeState,
 };
 
@@ -1547,6 +1570,17 @@ function readerBody(message: MailMessage, full: MailMessage | undefined): string
 		: `<div class="message-loading"><span class="auth-spinner"></span><p>Opening message</p></div>`;
 }
 
+function securityLabel(message: MailMessage): string {
+	const pgp = pgpStates.get(message.id);
+
+	if (!pgp) {
+		return `<div class="security-label">${icon(message.encrypted ? "lock" : "shield", 14)}${message.encrypted ? "OpenPGP encrypted" : "Vault protected"}</div>`;
+	}
+
+	const described = describeState(pgp);
+	return `<div class="security-label pgp-${described.tone}" title="${escape(described.detail)}">${icon(pgp.kind === "signed" ? "shield" : "lock", 14)}${escape(described.label)}<span>${escape(described.detail)}</span></div>`;
+}
+
 function reader(): string {
 	const message = state.messages.find((item) => item.id === state.selectedId);
 
@@ -1555,7 +1589,8 @@ function reader(): string {
 	}
 
 	const full = fullMessage(message);
-	const attachments = (message.attachments ?? (message.attachment ? [message.attachment] : []))
+	const shown = full ?? message;
+	const attachments = (shown.attachments ?? (shown.attachment ? [shown.attachment] : []))
 		.map(
 			(attachment, index) =>
 				`<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div>${state.auth.stage === "demo" ? "" : `<button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button>`}</div>`,
@@ -1588,7 +1623,7 @@ function reader(): string {
         </div>
       </header>
       <article class="message-reader">
-        <div class="reader-subject"><div class="security-label">${icon(message.encrypted ? "lock" : "shield", 14)}${message.encrypted ? "OpenPGP encrypted" : "Vault protected"}</div><h2>${escape(message.subject)}</h2></div>
+        <div class="reader-subject">${securityLabel(message)}<h2>${escape(message.subject)}</h2></div>
         ${trustPanel(message)}
         <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p>${senderIconNote(message)}<span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
         ${inviteNotice}
@@ -1660,7 +1695,7 @@ function composeDialog(): string {
         <div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" data-editor="compose" data-placeholder="Write your message">${sanitizeComposeHtml(state.compose.html)}</div>
         ${attachments}
         ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle" aria-label="OpenPGP setup is not available yet" title="OpenPGP setup is not available yet" disabled>${icon("lock", 16)}OpenPGP setup required</button></div><div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button><button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div></div>
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button><small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div><div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button><button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div></div>
       </div>
     </div>`;
 }
@@ -1859,6 +1894,7 @@ function domainManagementDialog(): string {
             ${encryptionKeySection()}
             ${passkeySection()}
             ${twoFactorSection()}
+            ${openPgpSection()}
             ${signatureSection()}
             ${mailRulesSection()}
             ${filterSection()}
@@ -3077,6 +3113,211 @@ async function submitRecovery(): Promise<void> {
 	}
 }
 
+const pgp = {
+	busy: false,
+	message: "",
+	error: "",
+	address: "",
+	profile: "curve25519" as "curve25519" | "post-quantum",
+	importText: "",
+	importPassphrase: "",
+	contactText: "",
+	exportFor: "",
+	exportPassphrase: "",
+	published: [] as PublishedKey[],
+};
+
+function groupedFingerprint(value: string): string {
+	return (value.match(/.{1,4}/gu) ?? []).join(" ");
+}
+
+function keyDate(value: string | null): string {
+	return value ? new Date(value).toLocaleDateString() : "Never";
+}
+
+function openPgpSection(): string {
+	const addresses = [...new Set(sendingAccounts().map((account) => account.address.toLowerCase()))];
+	const chosen = addresses.includes(pgp.address) ? pgp.address : (addresses[0] ?? "");
+	const disabled = pgp.busy || !keyring.loaded ? "disabled" : "";
+	const published = new Map(pgp.published.map((entry) => [entry.fingerprint, entry]));
+	const ownRows = keyring.own
+		.map(({ summary }) => {
+			const live = published.has(summary.fingerprint);
+			const status = summary.revoked ? "Revoked" : summary.expired ? "Expired" : live ? "Published" : "Private";
+			return `
+    <tr>
+      <td><strong>${escape(summary.emails.join(", ") || summary.userIds.join(", "))}</strong><small><code>${escape(groupedFingerprint(summary.fingerprint))}</code></small></td>
+      <td>${escape(summary.algorithm)}${summary.postQuantum ? "<small>Post quantum</small>" : ""}<small>Created ${escape(keyDate(summary.created))}, expires ${escape(keyDate(summary.expires))}</small></td>
+      <td><span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span></td>
+      <td class="pgp-actions">
+        <button type="button" class="table-action" data-action="pgp-download-public" data-fingerprint="${escape(summary.fingerprint)}">Public key</button>
+        <button type="button" class="table-action" data-action="${live ? "pgp-unpublish" : "pgp-publish"}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${live ? "Unpublish" : "Publish"}</button>
+        <button type="button" class="table-action" data-action="pgp-export-private" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Back up</button>
+        <button type="button" class="table-action danger" data-action="pgp-remove-own" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Remove</button>
+      </td>
+    </tr>`;
+		})
+		.join("");
+	const contactRows = keyring.contacts
+		.map(
+			({ email, summary, source }) => `
+    <tr>
+      <td><strong>${escape(email)}</strong><small><code>${escape(groupedFingerprint(summary.fingerprint))}</code></small></td>
+      <td>${escape(summary.algorithm)}<small>${source === "imported" ? "Added by you" : source === "server" ? "Found on this server" : "Found through Web Key Directory"}</small></td>
+      <td><span class="status-pill status-${summary.revoked || summary.expired || !summary.canEncrypt ? "disabled" : "enabled"}">${summary.revoked ? "Revoked" : summary.expired ? "Expired" : summary.canEncrypt ? "Usable" : "Cannot encrypt"}</span></td>
+      <td class="pgp-actions">
+        <button type="button" class="table-action" data-action="pgp-download-contact" data-email="${escape(email)}" data-fingerprint="${escape(summary.fingerprint)}">Download</button>
+        <button type="button" class="table-action danger" data-action="pgp-remove-contact" data-email="${escape(email)}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Remove</button>
+      </td>
+    </tr>`,
+		)
+		.join("");
+	const exporting = pgp.exportFor
+		? `<form class="license-redeem-form security-form pgp-form" data-form="pgp-export">
+        <label for="pgp-export-passphrase"><span>Passphrase for the backup of ${escape(groupedFingerprint(pgp.exportFor).slice(-19))}</span><input id="pgp-export-passphrase" name="pgp-export-passphrase" data-input="pgp-export-passphrase" type="password" value="${escape(pgp.exportPassphrase)}" autocomplete="new-password" minlength="8" required></label>
+        <button class="primary-button" type="submit" ${disabled}>Download backup</button>
+        <button class="secondary-button" type="button" data-action="pgp-export-cancel">Cancel</button>
+      </form>`
+		: "";
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Your encryption keys</h3></div></div>
+      <p class="domain-help">Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys are kept inside your encrypted vault. Publishing a key lets other mail apps find it through Web Key Directory.</p>
+      ${keyring.error ? `<p class="auth-error domain-error">${escape(keyring.error)}</p>` : ""}
+      ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading your keys</p></div>` : ""}
+      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Key</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded ? `<p class="domain-help">You have no OpenPGP key yet.</p>` : ""}
+      ${exporting}
+      <form class="license-redeem-form security-form pgp-form" data-form="pgp-create">
+        <label for="pgp-address"><span>Address</span><select id="pgp-address" name="pgp-address" data-input="pgp-address" ${addresses.length === 0 ? "disabled" : ""}>${addresses.map((address) => option(address, address, address === chosen)).join("")}</select></label>
+        <label for="pgp-profile"><span>Key type</span><select id="pgp-profile" name="pgp-profile" data-input="pgp-profile">${option("curve25519", "Curve25519, works with every OpenPGP app", pgp.profile === "curve25519")}${option("post-quantum", "Post quantum, ML-KEM-1024 with X448", pgp.profile === "post-quantum")}</select></label>
+        <button class="primary-button" type="submit" ${disabled || (addresses.length === 0 ? "disabled" : "")}>Create key</button>
+      </form>
+      <p class="domain-help">Post quantum keys protect against future quantum computers, but only recent apps such as GnuPG 2.5 and Sequoia can read them. A post quantum key also needs a Curve25519 key next to it if you write to people with older apps.</p>
+      <form class="license-redeem-form security-form import-form pgp-form" data-form="pgp-import">
+        <label for="pgp-import-text" class="pgp-key-text"><span>Import a private key</span><textarea id="pgp-import-text" name="pgp-import-text" data-input="pgp-import-text" rows="4" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----" spellcheck="false">${escape(pgp.importText)}</textarea></label>
+        <label for="pgp-import-file" class="secondary-button pgp-file">Choose file<input id="pgp-import-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-import-file"></label>
+        <label for="pgp-import-passphrase"><span>Its passphrase</span><input id="pgp-import-passphrase" name="pgp-import-passphrase" data-input="pgp-import-passphrase" type="password" value="${escape(pgp.importPassphrase)}" autocomplete="off"></label>
+        <button class="secondary-button" type="submit" ${disabled}>Import</button>
+      </form>
+    </section>
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Contact keys</h3></div></div>
+      <p class="domain-help">Keys of people you write to. RabbitMail looks them up on this server and through Web Key Directory when you turn on encryption, and keeps what it finds here.</p>
+      ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Address</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
+      <form class="license-redeem-form security-form import-form pgp-form" data-form="pgp-contact">
+        <label for="pgp-contact-text" class="pgp-key-text"><span>Add a public key</span><textarea id="pgp-contact-text" name="pgp-contact-text" data-input="pgp-contact-text" rows="4" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" spellcheck="false">${escape(pgp.contactText)}</textarea></label>
+        <label for="pgp-contact-file" class="secondary-button pgp-file">Choose file<input id="pgp-contact-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-contact-file"></label>
+        <button class="secondary-button" type="submit" ${disabled}>Add key</button>
+      </form>
+      ${pgp.message ? `<p class="domain-message">${escape(pgp.message)}</p>` : ""}
+      ${pgp.error ? `<p class="auth-error domain-error">${escape(pgp.error)}</p>` : ""}
+    </section>`;
+}
+
+async function readKeyFile(file: File, kind: "PRIVATE" | "PUBLIC"): Promise<string> {
+	if (file.size > 1024 * 1024) {
+		throw new Error("The key file is too large");
+	}
+
+	const bytes = new Uint8Array(await file.arrayBuffer());
+	const text = new TextDecoder().decode(bytes);
+	return text.includes("-----BEGIN PGP")
+		? text
+		: `-----BEGIN PGP ${kind} KEY BLOCK-----\n\n${base64(bytes).replace(/.{1,64}/gu, "$&\n")}-----END PGP ${kind} KEY BLOCK-----\n`;
+}
+
+function downloadText(name: string, text: string, type = "application/pgp-keys"): void {
+	const url = URL.createObjectURL(new Blob([text], { type }));
+	const link = document.createElement("a");
+	link.href = url;
+	link.download = name.replace(/[^a-zA-Z0-9.@_-]/gu, "_");
+	document.body.append(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function loadOpenPgp(): Promise<void> {
+	pgp.error = "";
+	const loaded = await ensureKeyring();
+	render();
+
+	if (loaded) {
+		try {
+			pgp.published = await publishedKeys(state.auth.serverUrl);
+		} catch (error) {
+			pgp.error = error instanceof Error ? error.message : "Published keys could not be loaded";
+		}
+
+		render();
+	}
+}
+
+async function pgpAction(task: () => Promise<string>): Promise<void> {
+	if (pgp.busy) {
+		return;
+	}
+
+	pgp.busy = true;
+	pgp.message = "";
+	pgp.error = "";
+	render();
+
+	try {
+		pgp.message = await task();
+	} catch (error) {
+		pgp.error = error instanceof Error ? error.message : "The OpenPGP action failed";
+	} finally {
+		pgp.busy = false;
+		render();
+	}
+}
+
+function submitPgpCreate(): void {
+	const addresses = [...new Set(sendingAccounts().map((account) => account.address.toLowerCase()))];
+	const address = addresses.includes(pgp.address) ? pgp.address : addresses[0];
+
+	if (!address) {
+		pgp.error = "Add a sending address first";
+		render();
+		return;
+	}
+
+	void pgpAction(async () => {
+		await createOwnKey("", address, pgp.profile);
+		return `Created a ${pgp.profile === "post-quantum" ? "post quantum" : "Curve25519"} key for ${address}. Publish it so others can find it`;
+	});
+}
+
+function submitPgpImport(): void {
+	void pgpAction(async () => {
+		const added = await importOwnKeys(pgp.importText, pgp.importPassphrase);
+		pgp.importText = "";
+		pgp.importPassphrase = "";
+		return `Imported ${added.length === 1 ? "1 private key" : `${added.length} private keys`}`;
+	});
+}
+
+function submitPgpContact(): void {
+	void pgpAction(async () => {
+		const added = await importContactKeys(pgp.contactText);
+		pgp.contactText = "";
+		return `Added keys for ${[...new Set(added.map((item) => item.email))].join(", ")}`;
+	});
+}
+
+function submitPgpExport(): void {
+	const fingerprint = pgp.exportFor;
+	void pgpAction(async () => {
+		const armored = await protectedPrivateKey(fingerprint, pgp.exportPassphrase);
+		downloadText(`${fingerprint.slice(-16)}-private.asc`, armored);
+		pgp.exportFor = "";
+		pgp.exportPassphrase = "";
+		return "The backup was downloaded. Keep it and its passphrase somewhere safe";
+	});
+}
+
 function mailAppsSection(): string {
 	if (state.auth.account?.mode !== "standard") {
 		return `
@@ -3537,6 +3778,87 @@ function messageFolder(metadata: Pick<StoredMailMessageMetadata, "source" | "mai
 	return "inbox";
 }
 
+const POSTAL_OPTIONS = {
+	attachmentEncoding: "arraybuffer",
+	maxNestingDepth: 64,
+	maxHeadersSize: 2 * 1024 * 1024,
+	maxRfc822NestingDepth: 5,
+} as const;
+
+const pgpStates = new Map<string, PgpState>();
+
+function pgpCandidate(email: Email): boolean {
+	const contentType = email.headers.find((header) => header.key === "content-type")?.value ?? "";
+	return pgpEncrypted(email) || /multipart\/signed/iu.test(contentType) || /-----BEGIN PGP (?:SIGNED )?MESSAGE-----/u.test(email.text ?? "");
+}
+
+async function ensureKeyring(): Promise<boolean> {
+	const registration = state.auth.account?.vaultRegistration;
+
+	if (!unlockedVault || !registration) {
+		return false;
+	}
+
+	try {
+		await startKeyring(state.auth.serverUrl, unlockedVault, registration);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function openPgpMessage(id: string, raw: Uint8Array, outer: Email): Promise<Email> {
+	if (!pgpCandidate(outer)) {
+		pgpStates.delete(id);
+		return outer;
+	}
+
+	await ensureKeyring();
+	const contentType = outer.headers.find((header) => header.key === "content-type")?.value ?? "";
+	const opened = await openProtected({
+		raw,
+		contentType,
+		text: outer.text ?? "",
+		attachments: outer.attachments.map((attachment) => ({ mimeType: attachment.mimeType, content: attachment.content })),
+		sender: outer.from?.address ?? "",
+	});
+
+	if (!opened) {
+		pgpStates.delete(id);
+		return outer;
+	}
+
+	pgpStates.set(id, opened.state);
+
+	if (opened.mime) {
+		try {
+			const inner = await PostalMime.parse(opened.mime, POSTAL_OPTIONS);
+			const innerType = opened.state.kind === "decrypted" ? (inner.headers.find((header) => header.key === "content-type")?.value ?? "") : "";
+			const protectedHeaders = /protected-headers\s*=\s*"?v1/iu.test(innerType);
+			return {
+				...outer,
+				text: inner.text,
+				html: inner.html,
+				attachments: inner.attachments,
+				...(protectedHeaders && inner.subject !== undefined && { subject: inner.subject }),
+			};
+		} finally {
+			opened.mime.fill(0);
+		}
+	}
+
+	if (opened.text !== undefined) {
+		return {
+			...outer,
+			text: opened.text,
+			html: undefined,
+			attachments: outer.attachments.filter((item) => !/pgp-(?:encrypted|signature)/iu.test(item.mimeType)),
+		};
+	}
+
+	return opened.state.kind === "signed" ? { ...outer, attachments: outer.attachments.filter((item) => item.mimeType !== "application/pgp-signature") } : outer;
+}
+
 async function decryptVaultMail(id: string): Promise<{
 	email: Email;
 	metadata: StoredMailMessageMetadata;
@@ -3551,17 +3873,18 @@ async function decryptVaultMail(id: string): Promise<{
 
 	try {
 		const decoded = decodeStoredMailMessage(plaintext);
-		const email = await PostalMime.parse(decoded.raw, {
-			attachmentEncoding: "arraybuffer",
-			maxNestingDepth: 64,
-			maxHeadersSize: 2 * 1024 * 1024,
-			maxRfc822NestingDepth: 5,
-		});
+		const outer = await PostalMime.parse(decoded.raw, POSTAL_OPTIONS);
+		const email = await openPgpMessage(id, decoded.raw, outer);
 		return {
 			email,
 			metadata: decoded.metadata,
 			release: () => {
 				eraseAttachments(email.attachments);
+
+				if (email !== outer) {
+					eraseAttachments(outer.attachments);
+				}
+
 				plaintext.fill(0);
 			},
 		};
@@ -3664,7 +3987,7 @@ async function backfillSummary(record: VaultObjectRecord): Promise<MailSummary> 
 	try {
 		const summary = summarizeMail(email, metadata);
 		rememberFull(fullMessageFrom(record.id, record.descriptor.accountId, email, metadata));
-		const encrypted = await encryptSummary(record.descriptor, summary);
+		const encrypted = pgpStates.get(record.id)?.kind === "locked" ? undefined : await encryptSummary(record.descriptor, summary);
 
 		if (encrypted) {
 			await putMessageSummary(state.auth.serverUrl, record.id, encrypted).catch(() => undefined);
@@ -3673,6 +3996,31 @@ async function backfillSummary(record: VaultObjectRecord): Promise<MailSummary> 
 		return summary;
 	} finally {
 		release();
+	}
+}
+
+async function refreshPgpSummary(id: string, summary: MailSummary): Promise<void> {
+	const record = pagedRecords.get(id) ?? searchRecords.get(id);
+	const cached = messageCache.get(id);
+	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || "Attachment", size: humanSize(attachment.size) }));
+	const update = (item: MailMessage): MailMessage => {
+		const { attachment: _attachment, attachments: _attachments, ...rest } = item;
+		return { ...rest, subject: summary.subject || item.subject, preview: summary.preview, ...(attachments[0] && { attachment: attachments[0], attachments }) };
+	};
+
+	if (cached) {
+		messageCache.set(id, update(cached));
+	}
+
+	state.messages = state.messages.map((item) => (item.id === id ? update(item) : item));
+	await summaryCache?.putMany([[id, summary]]).catch(() => undefined);
+
+	if (record) {
+		const encrypted = await encryptSummary(record.descriptor, summary);
+
+		if (encrypted) {
+			await putMessageSummary(state.auth.serverUrl, id, encrypted).catch(() => undefined);
+		}
 	}
 }
 
@@ -3704,7 +4052,12 @@ async function loadFullMessage(id: string): Promise<void> {
 		const { email, metadata, release } = await decryptVaultMail(id);
 
 		try {
-			rememberFull(fullMessageFrom(id, listed.accountId, email, metadata));
+			const full = fullMessageFrom(id, listed.accountId, email, metadata);
+			rememberFull(full);
+
+			if (pgpStates.get(id)?.kind === "decrypted" && (listed.subject !== full.subject || listed.preview !== full.preview)) {
+				await refreshPgpSummary(id, summarizeMail(email, metadata));
+			}
 		} finally {
 			release();
 		}
@@ -4018,7 +4371,32 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 		applyEntries();
 	}
 
+	void openEncryptedSummaries();
 	return failed;
+}
+
+let openingEncrypted = false;
+
+async function openEncryptedSummaries(): Promise<void> {
+	if (openingEncrypted || state.auth.stage === "demo" || !(await ensureKeyring()) || keyring.own.length === 0) {
+		return;
+	}
+
+	openingEncrypted = true;
+
+	try {
+		const waiting = state.messages.filter((item) => item.encrypted && item.subject === "..." && !pgpStates.has(item.id)).slice(0, 25);
+
+		for (const item of waiting) {
+			await loadFullMessage(item.id);
+		}
+
+		if (waiting.length > 0) {
+			render();
+		}
+	} finally {
+		openingEncrypted = false;
+	}
 }
 
 async function openFolder(folder: string): Promise<void> {
@@ -4712,6 +5090,7 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 	clearCompose();
 	state.compose.open = true;
 	state.compose.accountId = account?.id ?? "";
+	state.compose.encrypt = pgpStates.get(id)?.kind === "decrypted";
 
 	if (kind === "forward") {
 		state.compose.subject = prefixedSubject("Fwd", message.subject);
@@ -4728,6 +5107,54 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 	state.compose.html = `${composeStart()}<p>On ${escapeHtml(message.date)}, ${escapeHtml(message.sender)} wrote:</p><blockquote>${originalHtml(message)}</blockquote>`;
 	state.compose.inReplyTo = message.messageId ?? "";
 	state.compose.references = message.messageId ? [...(message.references ?? []), message.messageId].slice(-20) : [];
+	void checkComposeKeys();
+}
+
+let keyCheckTimer: ReturnType<typeof setTimeout> | undefined;
+let keyCheckRun = 0;
+
+function showKeyStatus(): void {
+	const element = root.querySelector<HTMLElement>("[data-key-status]");
+
+	if (element) {
+		element.textContent = state.compose.keyStatus;
+		element.hidden = !state.compose.encrypt || !state.compose.keyStatus;
+	}
+}
+
+function scheduleKeyCheck(): void {
+	clearTimeout(keyCheckTimer);
+
+	if (state.compose.encrypt) {
+		keyCheckTimer = setTimeout(() => void checkComposeKeys(), 700);
+	}
+}
+
+async function checkComposeKeys(): Promise<void> {
+	if (!state.compose.encrypt) {
+		return;
+	}
+
+	const run = ++keyCheckRun;
+	const recipients = [state.compose.to, state.compose.cc, state.compose.bcc].flatMap(composeRecipients);
+	state.compose.keyStatus = "Checking recipient keys";
+	showKeyStatus();
+
+	if (!(await ensureKeyring())) {
+		state.compose.keyStatus = "Your OpenPGP keys could not be loaded";
+	} else if (keyring.own.length === 0) {
+		state.compose.keyStatus = "Create or import your own OpenPGP key under Settings first";
+	} else if (recipients.length === 0) {
+		state.compose.keyStatus = "Add recipients to check their keys";
+	} else {
+		const found = await findRecipientKeys(recipients);
+		const missing = [...found].filter(([, key]) => !key).map(([email]) => email);
+		state.compose.keyStatus = missing.length === 0 ? "Encrypted and signed for every recipient" : `No OpenPGP key for ${missing.join(", ")}`;
+	}
+
+	if (run === keyCheckRun) {
+		showKeyStatus();
+	}
 }
 
 function composeStart(): string {
@@ -4782,6 +5209,8 @@ function clearCompose(): void {
 		dirty: false,
 		draftSaving: false,
 		draftStatus: "",
+		encrypt: false,
+		keyStatus: "",
 	};
 }
 
@@ -5180,6 +5609,32 @@ function composeRecipients(value: string): string[] {
 	];
 }
 
+async function encryptCompose(
+	address: string,
+	to: string[],
+	cc: string[],
+	bcc: string[],
+	subject: string,
+	content: { text: string; html: string },
+): Promise<string> {
+	if (!(await ensureKeyring())) {
+		throw new Error("Your OpenPGP keys could not be loaded");
+	}
+
+	return encryptDraft({
+		from: { name: "", address },
+		to,
+		cc,
+		bcc,
+		subject,
+		text: content.text,
+		html: content.html,
+		attachments: state.compose.attachments,
+		...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
+		...(state.compose.references.length > 0 && { references: state.compose.references }),
+	});
+}
+
 async function submitCompose(): Promise<void> {
 	if (state.compose.busy || state.compose.attaching) {
 		return;
@@ -5244,17 +5699,20 @@ async function submitCompose(): Promise<void> {
 			content: base64(attachment.content),
 		}));
 		const bcc = composeRecipients(state.compose.bcc);
+		const threading = {
+			...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
+			...(state.compose.references.length > 0 && { references: state.compose.references }),
+		};
+		const encrypted = state.compose.encrypt ? await encryptCompose(account.address, recipients, cc, bcc, subject, content) : undefined;
 		const outgoing = {
 			...(native && account.address !== primary?.address && { from: account.address }),
 			to: recipients,
 			...(cc.length > 0 && { cc }),
 			...(bcc.length > 0 && { bcc }),
-			subject,
-			text: content.text || " ",
-			html: content.html,
-			...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
-			...(state.compose.references.length > 0 && { references: state.compose.references }),
-			...(attachments.length > 0 && { attachments }),
+			...threading,
+			...(encrypted
+				? { subject: "...", text: "", openpgp: encrypted }
+				: { subject, text: content.text || " ", html: content.html, ...(attachments.length > 0 && { attachments }) }),
 		};
 		const result = native ? await sendNativeMail(state.auth.serverUrl, outgoing) : await sendMail(state.auth.serverUrl, account.id, outgoing);
 
@@ -5775,6 +6233,8 @@ async function signOut(): Promise<void> {
 	}
 
 	unlockedVault = undefined;
+	resetKeyring();
+	pgpStates.clear();
 	const signedOutAccount = state.auth.account?.id;
 	delete state.auth.account;
 	state.auth.masterPassword = "";
@@ -6033,6 +6493,69 @@ root.addEventListener("click", (event) => {
 	} else if (action === "send-message") {
 		void submitCompose();
 		return;
+	} else if (action === "pgp-download-public" && actionable.dataset.fingerprint) {
+		try {
+			downloadText(`${actionable.dataset.fingerprint.slice(-16)}-public.asc`, publicKeyText(actionable.dataset.fingerprint));
+		} catch (error) {
+			reportActionError(error);
+		}
+
+		return;
+	} else if (action === "pgp-download-contact" && actionable.dataset.fingerprint && actionable.dataset.email) {
+		try {
+			downloadText(`${actionable.dataset.email}.asc`, contactKeyText(actionable.dataset.email, actionable.dataset.fingerprint));
+		} catch (error) {
+			reportActionError(error);
+		}
+
+		return;
+	} else if (action === "pgp-publish" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+		void pgpAction(async () => {
+			pgp.published = await publishKey(state.auth.serverUrl, publicKeyText(fingerprint));
+			return "The key is published. Other mail apps can now find it through Web Key Directory";
+		});
+		return;
+	} else if (action === "pgp-unpublish" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+		void pgpAction(async () => {
+			pgp.published = await unpublishKey(state.auth.serverUrl, fingerprint);
+			return "The key is no longer published";
+		});
+		return;
+	} else if (action === "pgp-export-private" && actionable.dataset.fingerprint) {
+		pgp.exportFor = actionable.dataset.fingerprint;
+		pgp.exportPassphrase = "";
+	} else if (action === "pgp-export-cancel") {
+		pgp.exportFor = "";
+		pgp.exportPassphrase = "";
+	} else if (action === "pgp-remove-own" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+
+		if (!confirm("Remove this private key? Mail encrypted to it can no longer be read unless you have a backup.")) {
+			return;
+		}
+
+		void pgpAction(async () => {
+			if (pgp.published.some((entry) => entry.fingerprint === fingerprint)) {
+				pgp.published = await unpublishKey(state.auth.serverUrl, fingerprint);
+			}
+
+			await removeOwnKey(fingerprint);
+			return "The key was removed";
+		});
+		return;
+	} else if (action === "pgp-remove-contact" && actionable.dataset.fingerprint && actionable.dataset.email) {
+		const { email, fingerprint } = actionable.dataset;
+		void pgpAction(async () => {
+			await removeContactKey(email, fingerprint);
+			return `The key for ${email} was removed`;
+		});
+		return;
+	} else if (action === "toggle-encryption") {
+		state.compose.encrypt = !state.compose.encrypt;
+		state.compose.keyStatus = "";
+		void checkComposeKeys();
 	} else if (action === "mobile-navigation") {
 		state.mobileView = "navigation";
 	} else if (action === "mobile-messages") {
@@ -6050,6 +6573,7 @@ root.addEventListener("click", (event) => {
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
 		void loadMailApps();
+		void loadOpenPgp();
 		void loadTwoFactor();
 		void loadMailRules();
 		void loadImport();
@@ -6297,6 +6821,7 @@ root.addEventListener("input", (event) => {
 		state.compose[ADDRESS_FIELDS[name]] = input.value;
 		markComposeDirty();
 		updateSuggestions(input as HTMLInputElement, name);
+		scheduleKeyCheck();
 	} else if (name === "compose-account") {
 		state.compose.accountId = input.value;
 		markComposeDirty();
@@ -6436,6 +6961,18 @@ root.addEventListener("input", (event) => {
 		twoFactor.password = input.value;
 	} else if (name === "two-factor-code") {
 		twoFactor.code = input.value;
+	} else if (name === "pgp-address") {
+		pgp.address = input.value;
+	} else if (name === "pgp-profile") {
+		pgp.profile = input.value === "post-quantum" ? "post-quantum" : "curve25519";
+	} else if (name === "pgp-import-text") {
+		pgp.importText = input.value;
+	} else if (name === "pgp-import-passphrase") {
+		pgp.importPassphrase = input.value;
+	} else if (name === "pgp-contact-text") {
+		pgp.contactText = input.value;
+	} else if (name === "pgp-export-passphrase") {
+		pgp.exportPassphrase = input.value;
 	} else if (name === "app-password-label") {
 		mailApps.label = input.value;
 	} else if (name === "domain-license-key") {
@@ -6509,6 +7046,14 @@ root.addEventListener("submit", (event) => {
 		);
 	} else if (form.dataset.form === "mail-account") {
 		void submitMailAccount();
+	} else if (form.dataset.form === "pgp-create") {
+		submitPgpCreate();
+	} else if (form.dataset.form === "pgp-import") {
+		submitPgpImport();
+	} else if (form.dataset.form === "pgp-contact") {
+		submitPgpContact();
+	} else if (form.dataset.form === "pgp-export") {
+		submitPgpExport();
 	} else if (form.dataset.form === "app-password") {
 		void submitAppPassword();
 	} else if (form.dataset.form === "license") {
@@ -6603,6 +7148,24 @@ root.addEventListener("change", (event) => {
 
 	if (name === "compose-files") {
 		void attachComposeFiles([...(input.files ?? [])]);
+		return;
+	}
+
+	if (name === "pgp-import-file" || name === "pgp-contact-file") {
+		const file = input.files?.[0];
+
+		if (file) {
+			void readKeyFile(file, name === "pgp-import-file" ? "PRIVATE" : "PUBLIC").then((text) => {
+				if (name === "pgp-import-file") {
+					pgp.importText = text;
+				} else {
+					pgp.contactText = text;
+				}
+
+				render();
+			}, reportActionError);
+		}
+
 		return;
 	}
 
