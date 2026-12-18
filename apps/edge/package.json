@@ -1,0 +1,21 @@
+{
+	"name": "@rabbitmail/edge",
+	"version": "0.1.0",
+	"description": "RabbitMail edge server that receives and sends mail on a VPS for a RabbitMail server elsewhere",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"dependencies": {
+		"@rabbitmail/acme": "workspace:*",
+		"@rabbitmail/edge-link": "workspace:*",
+		"@rabbitmail/smtp": "workspace:*"
+	},
+	"scripts": {
+		"build": "bun build src/index.ts --target bun --outfile dist/edge.js && bun build src/cli.ts --target bun --outfile dist/cli.js",
+		"check": "tsc --noEmit",
+		"dev": "bun --watch src/index.ts",
+		"pair": "bun src/cli.ts pair",
+		"start": "bun src/index.ts"
+	}
+}

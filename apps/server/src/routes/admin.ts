@@ -1,0 +1,1385 @@
+import { MailRoutingError, type AliasRepository, type CatchAllRepository } from "../database/mail-routing-repository.ts";
+import type { MtaStsSettingsRepository, TlsReportRepository } from "../database/transport-security-repository.ts";
+import type { Context, Web } from "@rabbit-company/web";
+import { createStandardVault } from "@rabbitmail/vault";
+import { EMPTY_DOMAIN_USAGE, type ActivityScope, type AdminRepository, type DomainUsage } from "../database/admin-repository.ts";
+import { HostedDomainRequiredError, type MailboxRepository } from "../database/mailbox-repository.ts";
+import type { VaultKeyRepository } from "../database/vault-key-repository.ts";
+import { DomainAccountExistsError, DomainAccountLimitError } from "../database/domain-access-repository.ts";
+import type { InvitationRepository } from "../database/invitation-repository.ts";
+import type { Administrator, AdministratorRepository, AdministratorSessionRepository } from "../database/administrator-repository.ts";
+import {
+	TwoFactorAlreadyEnabledError,
+	TwoFactorNotPendingError,
+	type AccountTwoFactorRepository,
+	type AdministratorTwoFactorRepository,
+	type TwoFactorCheck,
+} from "../database/two-factor-repository.ts";
+import type { EdgeRepository } from "../database/edge-repository.ts";
+import type { EdgeManager } from "../services/edge-manager.ts";
+import { registerEdgeRoutes } from "./edges.ts";
+import { registerSpamRoutes } from "./spam.ts";
+import { registerMailAppsRoutes } from "./mail-apps.ts";
+import type { MailApps } from "../services/mail-apps.ts";
+import type { SpamSettingsRepository } from "../database/spam-settings-repository.ts";
+import type { ServerSettingsRepository } from "../database/server-settings-repository.ts";
+import type { DomainAccessRepository } from "../database/domain-access-repository.ts";
+import type { LicenseRepository } from "../database/license-repository.ts";
+import type { DomainSetupRepository } from "../database/domain-setup-repository.ts";
+import type { DkimKeyProvider } from "../database/dkim-key-repository.ts";
+import type { AccountRepository } from "../database/account-repository.ts";
+import type { SessionRepository } from "../database/session-repository.ts";
+import type { AccountRemover } from "../services/account-removal.ts";
+import { DomainAlreadyExistsError, DomainNotEmptyError, type DomainRepository, type HostedDomain } from "../database/domain-repository.ts";
+import { alternativeDomainRecords, buildDomainDnsGuide, type DomainDnsVerifier } from "../services/domain-dns.ts";
+import { AlternativeDomainLimitError, type AlternativeDomainRepository } from "../database/alternative-domain-repository.ts";
+import { exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig } from "./auth.ts";
+
+const ADMIN_SESSION_COOKIE = "rabbitmail_admin_session";
+const ADMIN_SESSION_MAX_AGE = 12 * 60 * 60;
+
+export interface AdminRouteConfig extends AuthRouteConfig {
+	defaultStorageLimitBytes: number;
+	freeMonthlySendLimit: number;
+	mailPublicIpv4?: string;
+	mailPublicIpv6?: string;
+	mailHostname?: string;
+	mailAppHost?: () => string;
+	nativeMailAvailable?: boolean;
+	outboundMailAvailable?: boolean;
+	imapPublicPort?: number | null;
+	submissionPublicPort?: number | null;
+	submissionTlsPublicPort?: number | null;
+}
+
+export interface AdminServices {
+	admin: AdminRepository;
+	domains: DomainRepository;
+	domainDns: DomainDnsVerifier;
+	invitations: InvitationRepository;
+	administrators: AdministratorRepository;
+	administratorSessions: AdministratorSessionRepository;
+	administratorTwoFactor: AdministratorTwoFactorRepository;
+	serverSettings: ServerSettingsRepository;
+	domainAccess: DomainAccessRepository;
+	licenses: LicenseRepository;
+	domainSetups: DomainSetupRepository;
+	dkimKeys?: DkimKeyProvider;
+	mtaStsSettings?: MtaStsSettingsRepository;
+	tlsReports?: TlsReportRepository;
+	aliases?: AliasRepository;
+	catchAll?: CatchAllRepository;
+	alternativeDomains?: AlternativeDomainRepository;
+	accounts?: AccountRepository;
+	sessions?: SessionRepository;
+	accountRemoval?: AccountRemover;
+	mailboxes?: MailboxRepository;
+	vaultKeys?: VaultKeyRepository;
+	edges?: EdgeRepository;
+	edgeManager?: EdgeManager;
+	spamSettings?: SpamSettingsRepository;
+	accountTwoFactor?: AccountTwoFactorRepository;
+	spamFilterConnected?: boolean;
+	mailApps?: MailApps;
+	ownCertificateExpiresAt?: () => string | null;
+	settingsChanged?: () => Promise<void>;
+}
+
+export type AdminAuthorization = { administrator: Administrator; response?: never } | { administrator?: never; response: Response };
+
+function cookieValue(request: Request): string | null {
+	const header = request.headers.get("cookie");
+
+	if (!header) {
+		return null;
+	}
+
+	for (const part of header.split(";")) {
+		const [name, ...value] = part.trim().split("=");
+
+		if (name === ADMIN_SESSION_COOKIE) {
+			return value.join("=") || null;
+		}
+	}
+
+	return null;
+}
+
+function sessionCookie(token: string, config: AdminRouteConfig): string {
+	const attributes = [
+		`${ADMIN_SESSION_COOKIE}=${token}`,
+		"Path=/api/v1/admin",
+		"HttpOnly",
+		`SameSite=${config.sessionCookieSameSite}`,
+		`Max-Age=${ADMIN_SESSION_MAX_AGE}`,
+	];
+
+	if (config.sessionCookieSecure) {
+		attributes.push("Secure");
+	}
+
+	return attributes.join("; ");
+}
+
+function expiredCookie(config: AdminRouteConfig): string {
+	const attributes = [`${ADMIN_SESSION_COOKIE}=`, "Path=/api/v1/admin", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, "Max-Age=0"];
+
+	if (config.sessionCookieSecure) {
+		attributes.push("Secure");
+	}
+
+	return attributes.join("; ");
+}
+
+async function authorizeAdmin(context: Context, config: AdminRouteConfig, services: AdminServices): Promise<AdminAuthorization> {
+	const token = cookieValue(context.req);
+
+	if (!token) {
+		return { response: context.json({ error: "Authentication required" }, 401) };
+	}
+
+	const administratorId = await services.administratorSessions.resolve(token);
+	const administrator = administratorId ? await services.administrators.findById(administratorId) : null;
+
+	if (!administrator) {
+		return { response: context.json({ error: "Authentication required" }, 401) };
+	}
+
+	return { administrator };
+}
+
+function twoFactorFailure(context: Context, check: Exclude<TwoFactorCheck, "accepted">): Response {
+	return check === "locked"
+		? context.json({ error: "Too many incorrect codes, try again in 15 minutes", twoFactorRequired: true }, 429)
+		: context.json({ error: "The code is incorrect", twoFactorRequired: true }, 401);
+}
+
+async function domainView(domain: HostedDomain, config: AdminRouteConfig, services: AdminServices, usage: DomainUsage = EMPTY_DOMAIN_USAGE) {
+	const edgeHosts = services.edgeManager?.hostnames() ?? [];
+	return {
+		usage,
+		id: domain.id,
+		name: domain.name,
+		verifiedAt: domain.verifiedAt,
+		createdAt: domain.createdAt,
+		maxAccounts: domain.maxAccounts,
+		storageLimitBytes: domain.storageLimitBytes,
+		monthlySendLimit: domain.monthlySendLimit,
+		dns: await buildDomainDnsGuide(
+			domain,
+			{
+				...config,
+				...(config.mailAppHost && { mailAppHostname: config.mailAppHost() }),
+				edgeHosts,
+				sendThroughEdges: services.edgeManager?.sendThroughEdges ?? false,
+				nativeMailAvailable: Boolean(config.nativeMailAvailable || (edgeHosts.length > 0 && config.outboundMailAvailable)),
+			},
+			services.dkimKeys,
+			services.mtaStsSettings,
+		),
+		tlsReports: services.tlsReports ? await services.tlsReports.summary(domain.id, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)) : null,
+		catchAll: services.catchAll ? ((await services.catchAll.get(domain.id))?.accountId ?? null) : null,
+		alternatives: services.alternativeDomains
+			? (await services.alternativeDomains.list(domain.id)).map((alternative) => ({
+					name: alternative.name,
+					verifiedAt: alternative.verifiedAt,
+					records: alternativeDomainRecords(domain, alternative, { ...(config.mailHostname && { mailHostname: config.mailHostname }), edgeHosts }),
+				}))
+			: [],
+	};
+}
+
+export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services: AdminServices): void {
+	const defaultSettings = {
+		defaultStorageLimitBytes: config.defaultStorageLimitBytes,
+		freeMonthlySendLimit: config.freeMonthlySendLimit,
+		registrationRequiresInvite: config.registrationRequiresInvite ?? false,
+	};
+	app.post("/api/v1/admin/login", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const value = await requestBody(context);
+		const body = exactRecord(value, ["email", "password"]) ?? exactRecord(value, ["email", "password", "code"]);
+
+		if (!body || typeof body.email !== "string" || typeof body.password !== "string" || (body.code !== undefined && typeof body.code !== "string")) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		const administrator = await services.administrators.authenticate(body.email, body.password);
+
+		if (!administrator) {
+			return context.json({ error: "Email or password is incorrect" }, 401);
+		}
+
+		if (await services.administratorTwoFactor.enabled(administrator.id)) {
+			if (typeof body.code !== "string" || body.code.trim() === "") {
+				return context.json({ error: "Enter the code from your authenticator app", twoFactorRequired: true }, 401);
+			}
+
+			const check = await services.administratorTwoFactor.verify(administrator.id, body.code);
+
+			if (check !== "accepted") {
+				return twoFactorFailure(context, check);
+			}
+		}
+
+		const session = await services.administratorSessions.create(administrator.id);
+		return context.json({ administrator, sessionExpiresAt: session.expiresAt }, 200, {
+			"Cache-Control": "no-store",
+			"Set-Cookie": sessionCookie(session.token, config),
+		});
+	});
+
+	app.post("/api/v1/admin/logout", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const token = cookieValue(context.req);
+
+		if (token) {
+			await services.administratorSessions.delete(token);
+		}
+
+		return context.json({ success: true }, 200, {
+			"Cache-Control": "no-store",
+			"Set-Cookie": expiredCookie(config),
+		});
+	});
+
+	app.get("/api/v1/admin/session", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(
+			{
+				admin: {
+					id: authorization.administrator.id,
+					email: authorization.administrator.email,
+				},
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.put("/api/v1/admin/credentials", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["email", "currentPassword", "newPassword"]);
+
+		if (!body || typeof body.email !== "string" || typeof body.currentPassword !== "string" || typeof body.newPassword !== "string") {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const administrator = await services.administrators.updateCredentials(authorization.administrator.id, body.currentPassword, body.email, body.newPassword);
+
+			if (!administrator) {
+				return context.json({ error: "Current password is incorrect" }, 401);
+			}
+
+			await services.administratorSessions.deleteForAdministrator(administrator.id);
+			return context.json({ administrator }, 200, {
+				"Cache-Control": "no-store",
+				"Set-Cookie": expiredCookie(config),
+			});
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	const confirmIdentity = async (context: Context, administratorId: string, fields: string[]): Promise<Response | null> => {
+		const body = exactRecord(await requestBody(context), fields);
+
+		if (!body || fields.some((field) => typeof body[field] !== "string")) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		if (!(await services.administrators.checkPassword(administratorId, body.password as string))) {
+			return context.json({ error: "Password is incorrect" }, 401);
+		}
+
+		if (fields.includes("code")) {
+			const check = await services.administratorTwoFactor.verify(administratorId, body.code as string);
+
+			if (check !== "accepted") {
+				return twoFactorFailure(context, check);
+			}
+		}
+
+		return null;
+	};
+
+	app.get("/api/v1/admin/two-factor", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(await services.administratorTwoFactor.status(authorization.administrator.id), 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/admin/two-factor/setup", async (context) => {
+		const authorization = await authorizedMutation(context, true);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const failure = await confirmIdentity(context, authorization.administrator.id, ["password"]);
+
+		if (failure) {
+			return failure;
+		}
+
+		try {
+			const enrollment = await services.administratorTwoFactor.begin(authorization.administrator.id, authorization.administrator.email);
+			return context.json(enrollment, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (error instanceof TwoFactorAlreadyEnabledError) {
+				return context.json({ error: error.message }, 409);
+			}
+
+			throw error;
+		}
+	});
+
+	app.post("/api/v1/admin/two-factor/confirm", async (context) => {
+		const authorization = await authorizedMutation(context, true);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["code"]);
+
+		if (!body || typeof body.code !== "string") {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const recoveryCodes = await services.administratorTwoFactor.confirm(authorization.administrator.id, body.code);
+
+			if (!recoveryCodes) {
+				return context.json({ error: "The code is incorrect" }, 400);
+			}
+
+			await services.administratorSessions.deleteOthers(authorization.administrator.id, cookieValue(context.req) ?? "");
+			return context.json({ recoveryCodes }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (error instanceof TwoFactorNotPendingError) {
+				return context.json({ error: error.message }, 409);
+			}
+
+			throw error;
+		}
+	});
+
+	app.post("/api/v1/admin/two-factor/recovery-codes", async (context) => {
+		const authorization = await authorizedMutation(context, true);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!(await services.administratorTwoFactor.enabled(authorization.administrator.id))) {
+			return context.json({ error: "Two-factor sign-in is turned off" }, 409);
+		}
+
+		const failure = await confirmIdentity(context, authorization.administrator.id, ["password", "code"]);
+
+		if (failure) {
+			return failure;
+		}
+
+		const recoveryCodes = await services.administratorTwoFactor.regenerateRecoveryCodes(authorization.administrator.id);
+		return context.json({ recoveryCodes }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/admin/two-factor/disable", async (context) => {
+		const authorization = await authorizedMutation(context, true);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!(await services.administratorTwoFactor.enabled(authorization.administrator.id))) {
+			return context.json({ error: "Two-factor sign-in is turned off" }, 409);
+		}
+
+		const failure = await confirmIdentity(context, authorization.administrator.id, ["password", "code"]);
+
+		if (failure) {
+			return failure;
+		}
+
+		await services.administratorTwoFactor.disable(authorization.administrator.id);
+		return context.json(await services.administratorTwoFactor.status(authorization.administrator.id), 200, { "Cache-Control": "no-store" });
+	});
+
+	const limitDefaults = async () => {
+		const settings = await services.serverSettings.get(defaultSettings);
+		return {
+			storageLimitBytes: settings.defaultStorageLimitBytes,
+			monthlySendLimit: settings.freeMonthlySendLimit,
+			hourlySendLimit: settings.hourlySendLimit ?? 0,
+		};
+	};
+
+	const authorizedMutation = async (context: Context, json: boolean): Promise<AdminAuthorization> => {
+		if (!originAllowed(context, config)) {
+			return { response: context.json({ error: "Origin is not allowed" }, 403) };
+		}
+
+		if (json && !jsonRequest(context)) {
+			return {
+				response: context.json({ error: "Content-Type must be application/json" }, 415),
+			};
+		}
+
+		return authorizeAdmin(context, config, services);
+	};
+
+	app.get("/api/v1/admin/overview", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(
+			{
+				overview: await services.admin.overview(),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.get("/api/v1/admin/activity", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const query = new URL(context.req.url).searchParams;
+		const kind = query.get("scope") ?? "server";
+		const id = query.get("id") ?? "";
+		const days = Number(query.get("days") ?? "30");
+		let scope: ActivityScope;
+
+		if (kind === "server") {
+			scope = { kind: "server" };
+		} else if ((kind === "domain" || kind === "mailbox") && id) {
+			scope = { kind, id };
+		} else {
+			return context.json({ error: "Activity scope is invalid" }, 400);
+		}
+
+		try {
+			return context.json(
+				{
+					activity: await services.admin.activity(scope, days),
+				},
+				200,
+				{ "Cache-Control": "no-store" },
+			);
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.get("/api/v1/admin/mailboxes", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(
+			{
+				mailboxes: await services.admin.listMailboxes(await limitDefaults()),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.post("/api/v1/admin/mailboxes", async (context) => {
+		const authorization = await authorizedMutation(context, true);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const value = await requestBody(context);
+		const standard = exactRecord(value, ["email", "mode", "password", "limits"]);
+		const zeroAccess = exactRecord(value, ["email", "mode", "validDays", "limits"]);
+
+		try {
+			if (standard?.mode === "standard" && typeof standard.email === "string" && typeof standard.password === "string") {
+				if (!services.mailboxes || !services.vaultKeys || !services.accountRemoval) {
+					return context.json({ error: "Standard mailboxes are unavailable" }, 503);
+				}
+
+				const vault = await createStandardVault();
+				const account = await services.mailboxes.create({
+					email: standard.email,
+					authenticationPassword: standard.password,
+					vaultRegistration: vault.registration,
+					limits: standard.limits,
+					requireHostedDomain: true,
+				});
+
+				try {
+					await services.vaultKeys.store(account.id, account.vaultRegistration, vault.vaultKey);
+				} catch (error) {
+					await services.accountRemoval.remove(account.id);
+					throw error;
+				}
+
+				return context.json(
+					{
+						mailbox: { id: account.id, email: account.email, mode: "standard" },
+					},
+					201,
+					{ "Cache-Control": "no-store" },
+				);
+			}
+
+			if (zeroAccess?.mode === "zero-access" && typeof zeroAccess.email === "string" && typeof zeroAccess.validDays === "number") {
+				const invitation = await services.invitations.create(authorization.administrator.id, zeroAccess.email, zeroAccess.validDays, zeroAccess.limits);
+				return context.json({ invitation }, 201, { "Cache-Control": "no-store" });
+			}
+
+			return context.json({ error: "Request body is invalid" }, 400);
+		} catch (error) {
+			if (error instanceof DomainAccountExistsError) {
+				return context.json({ error: "A mailbox with this address already exists" }, 409);
+			}
+
+			if (error instanceof DomainAccountLimitError) {
+				return context.json({ error: "This domain has reached its mailbox limit" }, 409);
+			}
+
+			if (error instanceof HostedDomainRequiredError || error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	const accountChange = async (context: Context, json: boolean, apply: (accountId: string, body: unknown) => Promise<Response>): Promise<Response> => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (json && !jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const accountId = context.params.id ?? "";
+
+		if (!services.accounts || !services.sessions || !services.accountRemoval) {
+			return context.json({ error: "Account management is unavailable" }, 503);
+		}
+
+		if (!(await services.accounts.findById(accountId))) {
+			return context.json({ error: "Mailbox not found" }, 404);
+		}
+
+		return apply(accountId, json ? await requestBody(context) : undefined);
+	};
+
+	app.put("/api/v1/admin/mailboxes/:id/limits", (context) =>
+		accountChange(context, true, async (accountId, value) => {
+			if (!services.mailboxes) {
+				return context.json({ error: "Mailbox management is unavailable" }, 503);
+			}
+
+			try {
+				const limits = await services.mailboxes.setLimits(accountId, value);
+				return context.json({ limits }, 200, { "Cache-Control": "no-store" });
+			} catch (error) {
+				if (error instanceof TypeError) {
+					return context.json({ error: error.message }, 400);
+				}
+
+				throw error;
+			}
+		}),
+	);
+
+	app.put("/api/v1/admin/mailboxes/:id/status", (context) =>
+		accountChange(context, true, async (accountId, value) => {
+			const body = exactRecord(value, ["enabled"]);
+
+			if (!body || typeof body.enabled !== "boolean") {
+				return context.json({ error: "Request body is invalid" }, 400);
+			}
+
+			await services.accounts?.setEnabled(accountId, body.enabled);
+
+			if (!body.enabled) {
+				await services.sessions?.deleteForAccount(accountId);
+			}
+
+			return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
+		}),
+	);
+
+	app.post("/api/v1/admin/mailboxes/:id/password", (context) =>
+		accountChange(context, false, async (accountId) => {
+			const password = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64url");
+			await services.accounts?.setPassword(accountId, password);
+			await services.sessions?.deleteForAccount(accountId);
+			return context.json({ password }, 200, { "Cache-Control": "no-store" });
+		}),
+	);
+
+	app.post("/api/v1/admin/mailboxes/:id/aliases", (context) =>
+		accountChange(context, true, async (accountId, value) => {
+			const body = exactRecord(value, ["address"]);
+
+			if (!services.aliases || !body || typeof body.address !== "string") {
+				return context.json({ error: "Request body is invalid" }, 400);
+			}
+
+			try {
+				await services.aliases.add(accountId, body.address);
+			} catch (error) {
+				if (error instanceof MailRoutingError) {
+					return context.json({ error: error.message }, 400);
+				}
+
+				throw error;
+			}
+
+			return context.json({ aliases: (await services.aliases.list(accountId)).map((alias) => alias.address) }, 201, { "Cache-Control": "no-store" });
+		}),
+	);
+
+	app.delete("/api/v1/admin/mailboxes/:id/aliases/:address", (context) =>
+		accountChange(context, false, async (accountId) => {
+			if (!services.aliases || !(await services.aliases.remove(accountId, decodeURIComponent(context.params.address ?? "")))) {
+				return context.json({ error: "Alias not found" }, 404);
+			}
+
+			return context.json({ aliases: (await services.aliases.list(accountId)).map((alias) => alias.address) }, 200, { "Cache-Control": "no-store" });
+		}),
+	);
+
+	app.post("/api/v1/admin/mailboxes/:id/two-factor/disable", (context) =>
+		accountChange(context, false, async (accountId) => {
+			if (!services.accountTwoFactor) {
+				return context.json({ error: "Two-factor sign-in is unavailable" }, 503);
+			}
+
+			await services.accountTwoFactor.disable(accountId);
+			await services.sessions?.deleteForAccount(accountId);
+			return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
+		}),
+	);
+
+	app.delete("/api/v1/admin/mailboxes/:id", (context) =>
+		accountChange(context, false, async (accountId) => {
+			await services.accountRemoval?.remove(accountId);
+			return new Response(null, { status: 204 });
+		}),
+	);
+
+	app.get("/api/v1/admin/settings", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(
+			{
+				settings: await services.serverSettings.get(defaultSettings),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.put("/api/v1/admin/settings", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		try {
+			await services.serverSettings.update(await requestBody(context));
+			await services.settingsChanged?.();
+			return context.json(
+				{
+					settings: await services.serverSettings.get(defaultSettings),
+				},
+				200,
+				{ "Cache-Control": "no-store" },
+			);
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.get("/api/v1/admin/domains", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const [domains, usage] = await Promise.all([services.domains.list(), services.admin.domainUsage()]);
+		return context.json(
+			{
+				domains: await Promise.all(domains.map((domain) => domainView(domain, config, services, usage.get(domain.id)))),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.get("/api/v1/admin/invitations", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(
+			{
+				invitations: await services.invitations.list(),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.delete("/api/v1/admin/invitations/:id", async (context) => {
+		const authorization = await authorizedMutation(context, false);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!(await services.invitations.revoke(context.params.id ?? ""))) {
+			return context.json({ error: "Unused invitation not found" }, 404);
+		}
+
+		return new Response(null, { status: 204 });
+	});
+
+	app.get("/api/v1/admin/domain-setups", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json({ invitations: await services.domainSetups.list() }, 200, {
+			"Cache-Control": "no-store",
+		});
+	});
+
+	app.post("/api/v1/admin/domain-setups", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["label", "maxAccounts", "storageLimitBytes", "monthlySendLimit", "validDays"]);
+
+		if (
+			!body ||
+			typeof body.label !== "string" ||
+			typeof body.maxAccounts !== "number" ||
+			typeof body.storageLimitBytes !== "number" ||
+			typeof body.monthlySendLimit !== "number" ||
+			!(body.validDays === null || typeof body.validDays === "number")
+		) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const invitation = await services.domainSetups.create(
+				authorization.administrator.id,
+				body.label,
+				{
+					maxAccounts: body.maxAccounts,
+					storageLimitBytes: body.storageLimitBytes,
+					monthlySendLimit: body.monthlySendLimit,
+				},
+				body.validDays,
+			);
+			return context.json({ invitation }, 201, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.delete("/api/v1/admin/domain-setups/:id", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const revoked = await services.domainSetups.revoke(context.params.id ?? "");
+
+		if (!revoked) {
+			return context.json({ error: "Unused domain setup invitation not found" }, 404);
+		}
+
+		return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/admin/domains", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["name", "maxAccounts", "storageLimitBytes", "monthlySendLimit"]);
+
+		if (
+			!body ||
+			typeof body.name !== "string" ||
+			typeof body.maxAccounts !== "number" ||
+			typeof body.storageLimitBytes !== "number" ||
+			typeof body.monthlySendLimit !== "number"
+		) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const domain = await services.domains.create(authorization.administrator.id, body.name, {
+				maxAccounts: body.maxAccounts,
+				storageLimitBytes: body.storageLimitBytes,
+				monthlySendLimit: body.monthlySendLimit,
+			});
+			return context.json({ domain: await domainView(domain, config, services) }, 201, {
+				"Cache-Control": "no-store",
+			});
+		} catch (error) {
+			if (error instanceof DomainAlreadyExistsError) {
+				return context.json({ error: error.message }, 409);
+			}
+
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.put("/api/v1/admin/domains/:id/catch-all", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["accountId"]);
+		const domain = await services.domains.findById(context.params.id ?? "");
+
+		if (!domain) {
+			return context.json({ error: "Domain not found" }, 404);
+		}
+
+		if (!services.catchAll || !body || (body.accountId !== null && typeof body.accountId !== "string")) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			await services.catchAll.set(domain.id, body.accountId);
+		} catch (error) {
+			if (error instanceof MailRoutingError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+
+		return context.json({ domain: await domainView(domain, config, services) }, 200, { "Cache-Control": "no-store" });
+	});
+
+	const alternativeChange = async (context: Context, change: (domain: HostedDomain, alternatives: AlternativeDomainRepository) => Promise<Response | null>) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const domain = await services.domains.findById(context.params.id ?? "");
+
+		if (!domain || !services.alternativeDomains) {
+			return context.json({ error: "Domain not found" }, 404);
+		}
+
+		const failure = await change(domain, services.alternativeDomains);
+		return failure ?? context.json({ domain: await domainView(domain, config, services) }, 200, { "Cache-Control": "no-store" });
+	};
+
+	app.post("/api/v1/admin/domains/:id/alternatives", (context) =>
+		alternativeChange(context, async (domain, alternatives) => {
+			if (!jsonRequest(context)) {
+				return context.json({ error: "Content-Type must be application/json" }, 415);
+			}
+
+			const body = exactRecord(await requestBody(context), ["name"]);
+
+			if (!body || typeof body.name !== "string") {
+				return context.json({ error: "Request body is invalid" }, 400);
+			}
+
+			try {
+				await alternatives.add(domain.id, body.name);
+				return null;
+			} catch (error) {
+				if (error instanceof DomainAlreadyExistsError) {
+					return context.json({ error: "This domain is already on the server" }, 409);
+				}
+
+				if (error instanceof TypeError || error instanceof AlternativeDomainLimitError) {
+					return context.json({ error: error.message }, 400);
+				}
+
+				throw error;
+			}
+		}),
+	);
+
+	app.post("/api/v1/admin/domains/:id/alternatives/:name/verify", (context) =>
+		alternativeChange(context, async (domain, alternatives) => {
+			const alternative = await alternatives.find(domain.id, decodeURIComponent(context.params.name ?? ""));
+
+			if (!alternative) {
+				return context.json({ error: "Alternative domain not found" }, 404);
+			}
+
+			if (!(await services.domainDns.verifyOwnership(alternative))) {
+				return context.json({ error: "The ownership TXT record was not found" }, 422, { "Cache-Control": "no-store" });
+			}
+
+			await alternatives.markVerified(domain.id, alternative.name);
+			return null;
+		}),
+	);
+
+	app.delete("/api/v1/admin/domains/:id/alternatives/:name", (context) =>
+		alternativeChange(context, async (domain, alternatives) =>
+			(await alternatives.remove(domain.id, decodeURIComponent(context.params.name ?? "")))
+				? null
+				: context.json({ error: "Alternative domain not found" }, 404),
+		),
+	);
+
+	app.put("/api/v1/admin/domains/:id/mta-sts", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["mode"]);
+		const domain = await services.domains.findById(context.params.id ?? "");
+
+		if (!domain) {
+			return context.json({ error: "Domain not found" }, 404);
+		}
+
+		if (!services.mtaStsSettings || !body || (body.mode !== "testing" && body.mode !== "enforce" && body.mode !== "none")) {
+			return context.json({ error: "Mode must be testing, enforce or none" }, 400);
+		}
+
+		await services.mtaStsSettings.setMode(domain.id, body.mode);
+		return context.json({ domain: await domainView(domain, config, services) }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.put("/api/v1/admin/domains/:id", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["maxAccounts", "storageLimitBytes", "monthlySendLimit"]);
+
+		if (!body || typeof body.maxAccounts !== "number" || typeof body.storageLimitBytes !== "number" || typeof body.monthlySendLimit !== "number") {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const domain = await services.domains.updatePolicy(context.params.id ?? "", {
+				maxAccounts: body.maxAccounts,
+				storageLimitBytes: body.storageLimitBytes,
+				monthlySendLimit: body.monthlySendLimit,
+			});
+
+			if (!domain) {
+				return context.json({ error: "Domain not found" }, 404);
+			}
+
+			return context.json({ domain: await domainView(domain, config, services) }, 200, {
+				"Cache-Control": "no-store",
+			});
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.get("/api/v1/admin/domain-manager-invitations", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json(
+			{
+				licenses: await services.domainAccess.listLicenses(),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.get("/api/v1/admin/licenses", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		return context.json({ licenses: await services.licenses.list() }, 200, {
+			"Cache-Control": "no-store",
+		});
+	});
+
+	app.post("/api/v1/admin/licenses", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["kind", "storageMegabytes", "durationDays", "sendCredits", "quantity", "label"]);
+
+		if (
+			!body ||
+			(body.kind !== "storage" && body.kind !== "send") ||
+			!(body.storageMegabytes === null || typeof body.storageMegabytes === "number") ||
+			!(body.durationDays === null || typeof body.durationDays === "number") ||
+			!(body.sendCredits === null || typeof body.sendCredits === "number") ||
+			typeof body.quantity !== "number" ||
+			typeof body.label !== "string"
+		) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const licenses = await services.licenses.createBatch(authorization.administrator.id, {
+				kind: body.kind,
+				storageMegabytes: body.storageMegabytes,
+				durationDays: body.durationDays,
+				sendCredits: body.sendCredits,
+				quantity: body.quantity,
+				label: body.label,
+			});
+			return context.json({ licenses }, 201, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.delete("/api/v1/admin/licenses/:id", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const revoked = await services.licenses.revoke(context.params.id ?? "");
+
+		if (!revoked) {
+			return context.json({ error: "Unused license key not found" }, 404);
+		}
+
+		return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/admin/domains/:id/manager-invitations", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const body = exactRecord(await requestBody(context), ["label", "validDays"]);
+
+		if (!body || typeof body.label !== "string" || !(body.validDays === null || typeof body.validDays === "number")) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const license = await services.domainAccess.createLicense(authorization.administrator.id, context.params.id ?? "", body.label, body.validDays);
+			return context.json({ license }, 201, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.delete("/api/v1/admin/domain-manager-invitations/:id", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const revoked = await services.domainAccess.revokeLicense(context.params.id ?? "");
+
+		if (!revoked) {
+			return context.json({ error: "Unused license key not found" }, 404);
+		}
+
+		return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.delete("/api/v1/admin/domains/:id", async (context) => {
+		const authorization = await authorizedMutation(context, false);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		try {
+			if (!(await services.domains.remove(context.params.id ?? ""))) {
+				return context.json({ error: "Domain not found" }, 404);
+			}
+
+			return new Response(null, { status: 204 });
+		} catch (error) {
+			if (error instanceof DomainNotEmptyError) {
+				return context.json({ error: error.message }, 409);
+			}
+
+			throw error;
+		}
+	});
+
+	app.post("/api/v1/admin/domains/:id/verify", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const domain = await services.domains.findById(context.params.id ?? "");
+
+		if (!domain) {
+			return context.json({ error: "Domain not found" }, 404);
+		}
+
+		if (!(await services.domainDns.verifyOwnership(domain))) {
+			return context.json(
+				{
+					error: "The ownership TXT record was not found",
+				},
+				422,
+				{ "Cache-Control": "no-store" },
+			);
+		}
+
+		const verified = await services.domains.markVerified(domain.id);
+
+		if (!verified) {
+			return context.json({ error: "Domain not found" }, 404);
+		}
+
+		return context.json(
+			{
+				domain: await domainView(verified, config, services),
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	if (services.edges && services.edgeManager) {
+		registerEdgeRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			edges: services.edges,
+			manager: services.edgeManager,
+			outboundMailAvailable: config.outboundMailAvailable ?? false,
+		});
+	}
+
+	if (services.mailApps) {
+		registerMailAppsRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			mailApps: services.mailApps,
+			ownCertificateExpiresAt: services.ownCertificateExpiresAt ?? (() => null),
+		});
+	}
+
+	if (services.spamSettings) {
+		registerSpamRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			settings: services.spamSettings,
+			filterConnected: services.spamFilterConnected ?? false,
+		});
+	}
+}

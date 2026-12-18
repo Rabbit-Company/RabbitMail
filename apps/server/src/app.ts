@@ -1,0 +1,479 @@
+import { Web } from "@rabbit-company/web";
+import { cors } from "@rabbit-company/web-middleware/cors";
+import { logger } from "@rabbit-company/web-middleware/logger";
+import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
+import { bodyLimit } from "@rabbit-company/web-middleware/body-limit";
+import { ipExtract } from "@rabbit-company/web-middleware/ip-extract";
+import type { ServerConfig } from "./config.ts";
+import { NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, type AuthServices } from "./routes/auth.ts";
+import { registerVaultObjectRoutes, type VaultSyncServices } from "./routes/vault-objects.ts";
+import { registerMailAccountRoutes, type MailAccountServices } from "./routes/mail-accounts.ts";
+import { registerAdminRoutes, type AdminServices } from "./routes/admin.ts";
+import { registerDomainPortalRoutes, type DomainPortalServices } from "./routes/domains.ts";
+import { registerNativeMailRoutes, type NativeMailServices } from "./routes/native-mail.ts";
+import { registerAppPasswordRoutes, type AppPasswordServices } from "./routes/app-passwords.ts";
+import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
+import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
+import { registerMailboxRoutes, type MailboxServices } from "./routes/mailbox.ts";
+import { registerMailRoutingRoutes, type MailRoutingServices } from "./routes/mail-routing.ts";
+import { registerTransportSecurityRoutes, type TransportSecurityServices } from "./routes/transport-security.ts";
+import { registerSenderIconRoutes, type SenderIconServices } from "./routes/sender-icons.ts";
+import { registerImapImportRoutes, type ImapImportServices } from "./routes/imap-import.ts";
+import { registerFilterRuleRoutes, type FilterRuleServices } from "./routes/filter-rules.ts";
+import { registerCalendarRoutes, type CalendarServices } from "./routes/calendars.ts";
+import { handleCalDav } from "./routes/caldav.ts";
+import { staticSiteResponse } from "./static-site.ts";
+
+type AppConfig = Pick<ServerConfig, "allowedOrigins"> &
+	Partial<
+		Pick<
+			ServerConfig,
+			| "sessionCookieSecure"
+			| "sessionCookieSameSite"
+			| "defaultStorageLimitBytes"
+			| "freeMonthlySendLimit"
+			| "registrationRequiresInvite"
+			| "mailPublicIpv4"
+			| "mailPublicIpv6"
+			| "smtpEnabled"
+			| "smtpOutboundEnabled"
+			| "smtpSubmissionEnabled"
+			| "smtpSubmissionPort"
+			| "smtpSubmissionPublicPort"
+			| "smtpSubmissionTlsPort"
+			| "smtpSubmissionTlsPublicPort"
+			| "smtpHostname"
+			| "imapEnabled"
+			| "imapPort"
+			| "imapPublicPort"
+			| "clientDirectory"
+			| "adminDirectory"
+			| "trustedProxies"
+		>
+	>;
+
+export function createServerApp(
+	config: AppConfig,
+	services?: AuthServices &
+		Partial<
+			VaultSyncServices &
+				MailAccountServices &
+				AdminServices &
+				DomainPortalServices &
+				NativeMailServices &
+				AppPasswordServices &
+				MailboxServices &
+				TransportSecurityServices &
+				MailRoutingServices &
+				SenderIconServices &
+				ImapImportServices &
+				FilterRuleServices &
+				CalendarServices
+		>,
+): Web {
+	const app = new Web();
+	const submissionTlsPublicPort =
+		config.smtpSubmissionEnabled && config.smtpSubmissionTlsPort ? (config.smtpSubmissionTlsPublicPort ?? config.smtpSubmissionTlsPort) : null;
+	const mailAppHost = () => services?.mailApps?.host ?? config.smtpHostname ?? "";
+	const clientOrigins = [...new Set([...config.allowedOrigins, ...NATIVE_APP_ORIGINS])];
+
+	app.use(
+		logger({
+			preset: "standard",
+			excludePaths: ["/health"],
+			logRequestBody: false,
+			logResponseBody: false,
+			metadata: {
+				service: "rabbitmail-server",
+			},
+		}),
+	);
+	app.use(
+		cors({
+			origin: clientOrigins,
+			credentials: true,
+			allowHeaders: ["Authorization", "Content-Type", SESSION_MODE_HEADER],
+			allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+		}),
+	);
+	app.use(
+		ipExtract(
+			config.trustedProxies && config.trustedProxies.length > 0
+				? {
+						trustProxy: true,
+						trustedProxies: config.trustedProxies,
+						trustedHeaders: ["x-forwarded-for"],
+					}
+				: "direct",
+		),
+	);
+
+	app.use(
+		"/api/*",
+		rateLimit({
+			windowMs: 60_000,
+			max: 3000,
+			headers: true,
+		}),
+	);
+
+	for (const path of [
+		"/api/v1/auth/login",
+		"/api/v1/auth/register",
+		"/api/v1/auth/password",
+		"/api/v1/auth/account",
+		"/api/v1/admin/login",
+		"/api/v1/admin/two-factor/*",
+		"/api/v1/tls-reports",
+		"/api/v1/mail-rules/forwarding",
+		"/api/v1/mail-rules/forwarding/confirm",
+		"/autodiscover/*",
+		"/Autodiscover/*",
+	]) {
+		app.use(
+			path,
+			rateLimit({
+				windowMs: 60_000,
+				max: 20,
+				headers: true,
+			}),
+		);
+	}
+	app.use(
+		"/api/v1/sender-icons",
+		rateLimit({
+			windowMs: 60_000,
+			max: 120,
+			headers: true,
+		}),
+	);
+	app.use(
+		"/api/*",
+		bodyLimit({
+			maxSize: "16mb",
+			skip: (context) => {
+				const path = new URL(context.req.url).pathname;
+				return (
+					context.req.method === "POST" &&
+					(path === "/api/v1/mail/send" || path === "/api/v1/mail/drafts" || /^\/api\/v1\/mail-accounts\/[^/]+\/send$/u.test(path))
+				);
+			},
+		}),
+	);
+
+	app.options("/api/*", () => new Response(null, { status: 204 }));
+	app.options("/api/v1/*", () => new Response(null, { status: 204 }));
+
+	app.get("/health", (context) =>
+		context.json({
+			status: "ok",
+			service: "rabbitmail-server",
+		}),
+	);
+
+	app.get("/api/v1/capabilities", (context) =>
+		context.json({
+			protocolVersion: 1,
+			vaultFormatVersion: 1,
+			storageEncryption: "X448-MLKEM1024",
+			passwordAuthentication: "Argon2id",
+			mailProtocols: ["IMAP", "SMTP"],
+			calendarProtocols: ["CalDAV"],
+			mailSynchronization: "manual-inbox-v1",
+			mailSending: "smtp-text-v1",
+			nativeInboundSmtp: config.smtpEnabled ?? false,
+			nativeOutboundSmtp: config.smtpOutboundEnabled ?? false,
+			mailAppSubmission: config.smtpSubmissionEnabled
+				? {
+						host: mailAppHost(),
+						port: config.smtpSubmissionPublicPort ?? config.smtpSubmissionPort ?? 587,
+						security: "starttls",
+						tlsPort: submissionTlsPublicPort,
+					}
+				: null,
+			mailAppImap: config.imapEnabled
+				? {
+						host: mailAppHost(),
+						port: config.imapPublicPort ?? config.imapPort ?? 993,
+						security: "tls",
+					}
+				: null,
+		}),
+	);
+
+	if (services) {
+		registerAuthRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				registrationRequiresInvite: config.registrationRequiresInvite ?? false,
+				defaultStorageLimitBytes: config.defaultStorageLimitBytes ?? 1024 * 1024 * 1024,
+				freeMonthlySendLimit: config.freeMonthlySendLimit ?? 100,
+			},
+			services,
+		);
+
+		if (services.vaultObjects && services.encryptedMessages) {
+			registerVaultObjectRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{
+					...services,
+					vaultObjects: services.vaultObjects,
+					encryptedMessages: services.encryptedMessages,
+				},
+			);
+		}
+
+		if (services.mailAccounts && services.mailConnections) {
+			registerMailAccountRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{
+					...services,
+					mailAccounts: services.mailAccounts,
+					mailConnections: services.mailConnections,
+				},
+			);
+		}
+
+		registerNativeMailRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			services,
+		);
+
+		if (services.mailboxStore) {
+			registerMailboxRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, mailboxStore: services.mailboxStore },
+			);
+		}
+
+		if (services.vaultKeys && services.vaultObjects) {
+			registerVaultKeyRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, vaultKeys: services.vaultKeys, vaultObjects: services.vaultObjects },
+			);
+		}
+
+		if (services.appPasswords && services.vaultKeys) {
+			registerAppPasswordRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{
+					...services,
+					appPasswords: services.appPasswords,
+					vaultKeys: services.vaultKeys,
+				},
+			);
+		}
+
+		if (services.domainAccess && services.licenses && services.domains && services.domainDns) {
+			registerDomainPortalRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+					...(config.mailPublicIpv4 && { mailPublicIpv4: config.mailPublicIpv4 }),
+					...(config.mailPublicIpv6 && { mailPublicIpv6: config.mailPublicIpv6 }),
+					...(config.smtpHostname && { mailHostname: config.smtpHostname }),
+					...(services.mailApps && { mailAppHost }),
+					nativeMailAvailable: Boolean(config.smtpEnabled && config.smtpOutboundEnabled),
+					outboundMailAvailable: Boolean(config.smtpOutboundEnabled),
+					imapPublicPort: config.imapEnabled ? (config.imapPublicPort ?? config.imapPort ?? 993) : null,
+					submissionPublicPort: config.smtpSubmissionEnabled ? (config.smtpSubmissionPublicPort ?? config.smtpSubmissionPort ?? 587) : null,
+					submissionTlsPublicPort,
+				},
+				{
+					...services,
+					domainAccess: services.domainAccess,
+					licenses: services.licenses,
+					domains: services.domains,
+					domainDns: services.domainDns,
+				} as DomainPortalServices,
+			);
+		}
+
+		if (
+			services.admin &&
+			services.domains &&
+			services.domainDns &&
+			services.invitations &&
+			services.administrators &&
+			services.administratorSessions &&
+			services.administratorTwoFactor &&
+			services.serverSettings &&
+			services.domainAccess &&
+			services.licenses &&
+			services.domainSetups
+		) {
+			registerAdminRoutes(
+				app,
+				{
+					allowedOrigins: config.allowedOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+					defaultStorageLimitBytes: config.defaultStorageLimitBytes ?? 1024 * 1024 * 1024,
+					freeMonthlySendLimit: config.freeMonthlySendLimit ?? 100,
+					...(config.mailPublicIpv4 && { mailPublicIpv4: config.mailPublicIpv4 }),
+					...(config.mailPublicIpv6 && { mailPublicIpv6: config.mailPublicIpv6 }),
+					...(config.smtpHostname && { mailHostname: config.smtpHostname }),
+					...(services.mailApps && { mailAppHost }),
+					nativeMailAvailable: Boolean(config.smtpEnabled && config.smtpOutboundEnabled),
+					outboundMailAvailable: Boolean(config.smtpOutboundEnabled),
+					imapPublicPort: config.imapEnabled ? (config.imapPublicPort ?? config.imapPort ?? 993) : null,
+					submissionPublicPort: config.smtpSubmissionEnabled ? (config.smtpSubmissionPublicPort ?? config.smtpSubmissionPort ?? 587) : null,
+					submissionTlsPublicPort,
+				},
+				{
+					...services,
+					admin: services.admin,
+					domains: services.domains,
+					domainDns: services.domainDns,
+					invitations: services.invitations,
+					administrators: services.administrators,
+					administratorSessions: services.administratorSessions,
+					administratorTwoFactor: services.administratorTwoFactor,
+					serverSettings: services.serverSettings,
+					domainAccess: services.domainAccess,
+					licenses: services.licenses,
+					domainSetups: services.domainSetups,
+				},
+			);
+		}
+	}
+
+	if (services?.filterRules) {
+		registerFilterRuleRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, filterRules: services.filterRules },
+		);
+	}
+
+	if (services?.aliases && services.forwarding && services.autoReplies) {
+		registerMailRoutingRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, aliases: services.aliases, forwarding: services.forwarding, autoReplies: services.autoReplies },
+		);
+	}
+
+	if (services?.imapImports && services.imapImporter && services.sealImportPassword) {
+		registerImapImportRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, imapImports: services.imapImports, imapImporter: services.imapImporter, sealImportPassword: services.sealImportPassword },
+		);
+	}
+
+	if (services?.senderIcons) {
+		registerSenderIconRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, senderIcons: services.senderIcons },
+		);
+	}
+
+	if (services?.calendars) {
+		registerCalendarRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, calendars: services.calendars },
+		);
+	}
+
+	if (services?.mailApps) {
+		registerCertificateChallengeRoute(app, services.mailApps);
+	}
+
+	if (services?.domains && services.mtaStsSettings && services.tlsReports) {
+		registerTransportSecurityRoutes(
+			app,
+			{
+				...(config.smtpHostname && { mailHostname: config.smtpHostname }),
+				...(services.mailApps && { mailAppHost }),
+				imapPublicPort: config.imapEnabled ? (config.imapPublicPort ?? config.imapPort ?? 993) : null,
+				submissionPublicPort: config.smtpSubmissionEnabled ? (config.smtpSubmissionPublicPort ?? config.smtpSubmissionPort ?? 587) : null,
+				submissionTlsPublicPort,
+			},
+			{
+				domains: services.domains,
+				mtaStsSettings: services.mtaStsSettings,
+				tlsReports: services.tlsReports,
+				...(services.edgeManager && { edgeManager: services.edgeManager }),
+			},
+		);
+	}
+
+	app.onNotFound(async (context) => {
+		if (services?.calendars && services.appPasswords) {
+			const caldav = await handleCalDav(context.req, services.calendars, services.appPasswords, config.sessionCookieSecure ?? false);
+			if (caldav) return caldav;
+		}
+		const page = await staticSiteResponse(
+			{
+				...(config.clientDirectory && { clientDirectory: config.clientDirectory }),
+				...(config.adminDirectory && { adminDirectory: config.adminDirectory }),
+			},
+			context.req,
+		);
+		return page ?? context.json({ error: "Not found" }, 404);
+	});
+	app.onError((error, context) => {
+		console.error(error);
+		return context.json({ error: "Internal server error" }, 500);
+	});
+
+	return app;
+}

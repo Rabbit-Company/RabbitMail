@@ -1,0 +1,234 @@
+# Deploy RabbitMail
+
+This guide covers a Docker Compose installation, network setup, backups, edge servers, and daily operation. See [Configuration](configuration.md) for all environment settings.
+
+## Docker Compose installation
+
+The release asset `rabbitmail-server-deploy.zip` contains `docker-compose.yml` and `.env.example`. The Compose file pulls RabbitMail Server with its web client and administration console, rspamd and Redis for spam filtering, and Unbound for DNS. All service configuration is included in the published images. The installation has not yet been run on a real host, so treat the first installation as a test.
+
+HTTPS is left to your own reverse proxy. RabbitMail serves plain HTTP on the address in `HTTP_BIND`, which defaults to `127.0.0.1:3000`, and the proxy forwards `https://MAIL_HOSTNAME/` to it. The proxy must pass the original `Host` header and set `X-Forwarded-For`. No path rewriting is needed. The web client is served at `/`, the administration console at `/admin/`, and the API under `/api/`.
+
+SMTP and IMAP do not go through the proxy. RabbitMail handles TLS for them itself and gets the certificate from Let's Encrypt once you turn that on under Mail apps in the console. See [Certificate for mail apps](#certificate-for-mail-apps). Until then the server runs, but IMAP and STARTTLS stay closed.
+
+For direct mail delivery, the server needs a public IPv4 address with ports 25, 465, 587, and 993 open in addition to the proxy's own ports, a DNS A record for the mail hostname, and reverse DNS for the address pointing back to the same hostname. Many hosting providers block outgoing port 25 until asked. Unbound also needs outgoing port 53 over UDP and TCP to ask the root and domain name servers directly. No further incoming ports are needed. An [edge server](#edge-servers) can receive mail when the main server cannot expose port 25.
+
+```sh
+unzip rabbitmail-server-deploy.zip -d rabbitmail
+cd rabbitmail
+mv .env.example .env
+```
+
+Set `MAIL_HOSTNAME` in `.env` to the mail hostname, for example `mail.example.com`. That is the only value you have to change. The [settings in `.env`](#settings-in-env) are explained below.
+
+```sh
+docker compose config --quiet
+docker compose pull
+docker compose up -d
+docker compose logs rabbitmail
+```
+
+The log shows the initial administrator password once. Sign in at `https://MAIL_HOSTNAME/admin/` to set up everything else.
+
+### Settings in .env
+
+The `.env` file holds only what has to be known before the server starts or what other containers need. Everything else is in the administration console.
+
+| Setting                | Purpose                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `RABBITMAIL_VERSION`   | Release to run                                                                                                 |
+| `MAIL_HOSTNAME`        | Public name of the server. The web client opens at this name                                                   |
+| `HTTP_BIND`            | Address and port on the host that the reverse proxy connects to                                                |
+| `TRUSTED_PROXIES`      | Address of the reverse proxy as RabbitMail sees it                                                             |
+| `COMPOSE_PROFILES`     | `antivirus` adds the ClamAV container. Empty leaves it out                                                     |
+| `UNBOUND_FORWARD_ADDR` | IPv4 address of a DNS resolver to use. Empty asks the domain name servers directly                             |
+| `TLS_DIRECTORY`        | Directory on the host with your own certificate. Empty when RabbitMail gets the certificate from Let's Encrypt |
+
+These can be added when needed. The Compose file has a default for each.
+
+| Setting                                                                                                               | Default                          | Purpose                                                                         |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------- |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE`                                                                                       | `fullchain.pem`, `privkey.pem`   | File names inside `TLS_DIRECTORY`                                               |
+| `PROXY_PROTOCOL_TRUSTED`                                                                                              | none                             | Load balancers in front of the mail ports                                       |
+| `RABBITMAIL_MEMORY_LIMIT`, `RSPAMD_MEMORY_LIMIT`, `UNBOUND_MEMORY_LIMIT`, `REDIS_MEMORY_LIMIT`, `CLAMAV_MEMORY_LIMIT` | `2g`, `1g`, `384m`, `512m`, `3g` | Memory limit of each container                                                  |
+| `RSPAMD_TIMEOUT_MS`                                                                                                   | `50000`                          | How long a message may take to scan                                             |
+| `COMPOSE_PROJECT_NAME`                                                                                                | the directory name               | Prefix of the container and volume names. Changing it starts with empty volumes |
+
+### Certificate for mail apps
+
+Open Mail apps in the console and turn on Get and renew the certificate automatically. RabbitMail requests a certificate for the mail app host name, stores it encrypted in the database, and renews it a month before it expires. The page shows when it is valid until, or why a request failed.
+
+Let's Encrypt checks the name over port 80. When mail apps connect through edge servers, the edge servers answer the check and the main server needs no open port. Without edge servers, `http://` plus the host name and `/.well-known/acme-challenge/` must reach RabbitMail through your reverse proxy.
+
+You can use your own certificate instead. Leave the automatic certificate off, set `TLS_DIRECTORY` to the host directory that holds it, and set `TLS_CERT_FILE` and `TLS_KEY_FILE` if the files have other names. The directory is mounted read-only, and the container runs as user 1000, which must be able to read the private key. RabbitMail reads the files again every minute, so a renewal needs no restart. If the files are symlinks, mount a parent directory that contains their targets.
+
+### At home behind edge servers and Cloudflare
+
+This setup keeps the address of a home server out of DNS and mail headers, while mail apps work from anywhere. It needs at least one [edge server](#edge-servers) on a VPS. Two on different providers keep mail flowing when one is attacked or down.
+
+| Traffic                    | Path                                                                   |
+| -------------------------- | ---------------------------------------------------------------------- |
+| Web client and console     | Browser, Cloudflare, your reverse proxy such as BurrowGate, RabbitMail |
+| Incoming and outgoing mail | Other mail server, edge server, RabbitMail                             |
+| Mail apps                  | Phone or computer, edge server, RabbitMail                             |
+
+1. In Cloudflare, add the record for `MAIL_HOSTNAME` with the proxy turned on. Point your reverse proxy at the address in `HTTP_BIND`, and let it take the visitor address from Cloudflare. In BurrowGate, choose the Cloudflare preset for the site.
+2. Allow ports 80 and 443 on your router only from [Cloudflare's addresses](https://www.cloudflare.com/ips/). Do this only when every site behind that router uses Cloudflare. Do not forward ports 25, 465, 587 or 993 to the home server.
+3. Set up the edge servers and add them in the console under Edge servers. Turn on sending through them.
+4. Choose a separate name for mail apps, such as `imap.example.com`. With one edge server, add a CNAME record to its host name. With several, add an A and an AAAA record for each of them. Set these records to DNS only in Cloudflare.
+5. Under Mail apps in the console, enter that name, let mail apps connect through the edge servers, and turn on the automatic certificate.
+6. Under Settings, turn off sender logos. The checklist there shows what is still open.
+7. Publish the DNS records that each domain page lists. Turn the Cloudflare proxy on for `mta-sts.<domain>` and `autoconfig.<domain>`, and off for all others. A domain that is not in your own Cloudflare account cannot use these two names through your proxy, so leave both out for it, together with its `_mta-sts` record.
+
+Some connections still start at home. DNS lookups go out from Unbound unless `UNBOUND_FORWARD_ADDR` names a resolver. Connected calendars, mail imports, connected provider accounts and message summaries contact the provider that was entered for them. The edge servers know the home address as well, because RabbitMail connects to them. If the address was public in DNS before, it can still be found in DNS history, so ask your provider for a new one.
+
+A web request is limited to 100 MB on Cloudflare's free plan. Cloudflare can read the traffic between the browser and the web client, as any proxy that ends HTTPS can. Stored mail in a zero-access mailbox passes through it encrypted, but a message you send to another provider does not, and the proxy also delivers the web client itself.
+
+`TRUSTED_PROXIES` lists the addresses or networks whose `X-Forwarded-For` header RabbitMail trusts. The default, `172.30.25.1`, is the address a proxy on the Docker host appears to come from. Change it when the proxy runs elsewhere, for example in another container. If it is wrong, every visitor shares one sign-in rate limit, or a visitor can evade the limit by forging the header.
+
+The `rabbitmail-data` Docker volume holds the database, encrypted blobs, and `credential.key`. Losing `credential.key` makes standard mailboxes, DKIM keys, queued mail, and stored provider passwords unreadable. The backup command below saves all three together.
+
+The release package pins RabbitMail images to its version. Every container reports its health, and `docker compose ps` shows whether each one is healthy. To update, download the new release package, keep your `.env`, replace `docker-compose.yml`, and set `RABBITMAIL_VERSION` to the new release version. Then run:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Outside Docker, `RABBITMAIL_CLIENT_DIR` and `RABBITMAIL_ADMIN_DIR` make the server serve the built web apps itself, and `RABBITMAIL_TRUSTED_PROXIES` is the same setting as `TRUSTED_PROXIES` above.
+
+### Deploy with DockerManager
+
+RabbitMail needs only the two files from the release package, so it can be set up from the DockerManager web page.
+
+1. Create a stack named `rabbitmail`. Paste `docker-compose.yml` as the Compose file and `.env.example` as the `.env` file.
+2. Set `MAIL_HOSTNAME` in the `.env` file. If the reverse proxy runs on another machine, also set `HTTP_BIND` to an address it can reach, such as `192.168.1.10:3000`, and `TRUSTED_PROXIES` to the address of the proxy.
+3. Deploy the stack and open the logs of the `rabbitmail` container. They show the first administrator password once.
+4. Point your reverse proxy at the address in `HTTP_BIND` and open `https://MAIL_HOSTNAME/admin/`.
+5. Open Mail apps in the console and turn on the automatic certificate.
+
+An edge server can be a second stack on its VPS, with the two files from `rabbitmail-edge-deploy.zip`.
+
+To update, change `RABBITMAIL_VERSION` in the `.env` file and deploy again. Use the new `docker-compose.yml` as well when the release changes it. DockerManager cannot update these images with one click, because their version comes from the `.env` file.
+
+To turn on virus scanning, set `COMPOSE_PROFILES=antivirus` and deploy. To turn it off, clear the value, deploy, and remove the `clamav` container.
+
+For backups without downtime, create one backup plan for the stack and keep the containers running. Include the stack files, the `rabbitmail-data` volume, and a live SQLite snapshot of `rabbitmail.db` in that volume. The snapshot is the consistent copy of the database. The volume adds the stored messages and `credential.key`. `rspamd-data` is worth including if you have trained the spam filter. The `redis-data`, `unbound-data`, and `clamav-data` volumes fill themselves again. Store the backups on another machine and try a restore once.
+
+DockerManager uses the stack name for volume names and ignores `COMPOSE_PROJECT_NAME`.
+
+### Transport security and mail app setup
+
+Each domain page in the console lists a third group of DNS records. They are optional, but they protect incoming mail and make mail apps easier to set up.
+
+MTA-STS (RFC 8461) tells other mail servers to deliver to the domain only over TLS with a valid certificate for the MX host, so nobody on the path can read mail or redirect it by stripping STARTTLS. RabbitMail serves the policy at `https://mta-sts.<domain>/.well-known/mta-sts.txt`. A domain starts in testing mode, where other servers only report problems. Switch it to Enforce on the domain page once a week of TLS reports shows no failures, and publish the new `_mta-sts` id that the page then shows. The id also changes when edge servers are added or removed.
+
+TLS reporting (RFC 8460) asks other servers to send a daily summary of their connections to the domain. RabbitMail receives the reports at `/api/v1/tls-reports` and shows the last 30 days on the domain page.
+
+Thunderbird finds its settings at `autoconfig.<domain>`, Outlook through the `_autodiscover._tcp` record, and other apps through the `_imaps._tcp` and `_submission._tcp` records. Apple devices do not look these up, so after creating an app password the client offers a profile for iPhone, iPad and Mac that sets up Apple Mail with it.
+
+The names `mta-sts.<domain>` and `autoconfig.<domain>` need valid HTTPS certificates on your proxy, which must pass the original `Host` header to RabbitMail. With many domains, let the proxy fetch these certificates when they are first requested, and ask RabbitMail which names to accept. `/api/v1/certificate-allowed?domain=<name>` answers 200 only for the mail hostname and for these two names of verified domains. With Caddy:
+
+```
+{
+	on_demand_tls {
+		ask http://127.0.0.1:3000/api/v1/certificate-allowed
+	}
+}
+
+mail.example.com {
+	reverse_proxy 127.0.0.1:3000
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy 127.0.0.1:3000
+}
+```
+
+When RabbitMail sends mail, it looks up the MTA-STS policy of every recipient domain and keeps it in the database, so a restart or a removed DNS record cannot switch it off before the policy expires. Under an enforced policy, mail goes only to MX hosts that the policy names, only after STARTTLS, and only when the certificate is valid for that host. Otherwise the message waits and is retried instead of going out in plain text. Without a policy RabbitMail still uses TLS whenever the other server offers it. Edge servers that send mail do the same and keep their policies in `mta-sts-policies.json` in their data directory.
+
+RabbitMail also checks DANE (RFC 7672) when `RABBITMAIL_DNSSEC_RESOLVER` points at a DNS resolver that validates DNSSEC. The Docker setup runs Unbound for this at `172.30.25.53` and sends the DNS of RabbitMail and rspamd through it as well, so lookups are cached and DNS blocklists see your own address instead of a busy public resolver. When the recipient's MX records are signed and an MX host publishes TLSA records at `_25._tcp.<host>`, RabbitMail requires STARTTLS to that host and only sends after the certificate matches one of the records. A mismatch, a missing STARTTLS offer or a failed TLSA lookup makes the message wait and retry, never fall back to plain text. DANE takes precedence over MTA-STS for such hosts. Domains without DNSSEC are handled as before. Posteo and mailbox.org are examples of providers that publish TLSA records.
+
+If outgoing port 53 is blocked, set `UNBOUND_FORWARD_ADDR` in `.env` to an IPv4 address for a resolver you trust, then recreate the `unbound` service. Unbound still validates the answers itself. Edge servers check DANE when `DNSSEC_RESOLVER` in their `.env` names a validating resolver, for example one running on the VPS. Never point the setting at a resolver you reach over the internet, because the answers it marks as validated could be forged on the way.
+
+### Backups
+
+One command writes the database, every stored message, and `credential.key` into a single encrypted file while the server keeps running. Run it in the directory that holds `docker-compose.yml` and `.env`. It reads the database inside one transaction, so the copy is consistent even while mail arrives. It works the same with SQLite, PostgreSQL and MySQL and with local or S3 storage, and a backup taken with one database can be restored into another.
+
+```sh
+export RABBITMAIL_BACKUP_PASSPHRASE='a long passphrase kept outside this server'
+docker compose exec -T -e RABBITMAIL_BACKUP_PASSPHRASE rabbitmail bun src/backup-cli.ts create - > rabbitmail-$(date +%F).rmbackup
+```
+
+The file is encrypted with the passphrase, which needs at least 12 characters. Keep the passphrase somewhere other than the server, because the backup holds the credential key and is useless without the passphrase. Instead of the environment variable, `RABBITMAIL_BACKUP_PASSPHRASE_FILE` can name a file that holds it, and without either the command asks for it. Store copies away from the server, for example by piping the output to `rclone rcat` or `ssh`, and run it from cron as often as losing that much mail would hurt.
+
+Check a backup without touching anything. This decrypts every part and confirms that nothing is missing or changed:
+
+```sh
+docker compose exec -T -e RABBITMAIL_BACKUP_PASSPHRASE rabbitmail bun src/backup-cli.ts verify - < rabbitmail-2026-12-09.rmbackup
+```
+
+To restore, use an empty Docker volume and keep the old volume until the restored server works. First stop the old stack with `docker compose down`. Set `COMPOSE_PROJECT_NAME` in `.env` to a new name, such as `rabbitmail-restored`. This gives the restored stack new named volumes while leaving the old ones in place. Then run:
+
+```sh
+docker compose run --rm --no-deps -T -e RABBITMAIL_BACKUP_PASSPHRASE rabbitmail bun src/backup-cli.ts restore - < rabbitmail-2026-12-09.rmbackup
+docker compose up -d
+```
+
+Restore refuses a database that already holds data, and it refuses to replace a different `credential.key` or a different `RABBITMAIL_CREDENTIAL_KEY`. A backup from an older RabbitMail is upgraded to the current schema after it is restored. Sessions are not included, so everyone signs in again. The automatic certificate is included. A certificate in `TLS_DIRECTORY` is not, because it belongs to your proxy or ACME client.
+
+Outside Docker the same commands are `bun run backup create <file>`, `bun run backup verify <file>` and `bun run backup restore <file>` in `apps/server`, with the same settings as the server. Use `-` as the file for standard output or standard input.
+
+### Behind a TCP load balancer
+
+When SMTP and IMAP connections arrive through a load balancer, RabbitMail only sees the balancer's address unless the balancer sends the PROXY protocol. Set `RABBITMAIL_PROXY_PROTOCOL_TRUSTED`, or `PROXY_PROTOCOL_TRUSTED` in the Compose setup, to the addresses or networks of the balancers, separated by commas. Versions 1 and 2 of the protocol are both accepted on the inbound SMTP, submission, and IMAP ports.
+
+A connection from a listed address must begin with a PROXY header and is closed if it does not, which includes plain TCP health checks from the balancer. A connection from any other address is treated as a direct client, and a PROXY header from it is rejected as an invalid command. List only addresses you control, because a listed address can claim to be any sender and would pass SPF checks with it.
+
+The reported address is what appears in the mail log, in connection limits, in the `Received` header, and in what rspamd evaluates. For IMAP the header is read before the TLS handshake, so the balancer must pass TLS through rather than terminate it. The setting is separate from `RABBITMAIL_TRUSTED_PROXIES`, which covers HTTP only.
+
+### Edge servers
+
+An edge server lets RabbitMail run where port 25 is blocked or the address changes, for example at home. The edge runs on a VPS, its host name goes in the MX records, and it hands every message to RabbitMail over a link that RabbitMail opens. The home network needs no open ports and its address never appears in DNS.
+
+The edge asks RabbitMail whether each recipient exists before it accepts it, so unknown addresses are refused during the SMTP session and the edge never sends bounces. RabbitMail scans, encrypts and stores each message before the edge confirms it to the sender. While RabbitMail is unreachable the edge answers with a temporary failure and senders retry for several days. An edge stores no mail.
+
+To set one up, give the VPS a host name such as `mx1.example.com` with A and AAAA records and matching reverse DNS. Download `rabbitmail-edge-deploy.zip` from the release and extract it on the VPS:
+
+```sh
+unzip rabbitmail-edge-deploy.zip -d rabbitmail-edge
+cd rabbitmail-edge
+mv .env.example .env
+```
+
+Set `EDGE_HOSTNAME` in `.env`, then start the published image:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose logs edge
+```
+
+The edge gets its certificate from Let's Encrypt on its own, over port 80, and renews it a month before it expires. Set `ACME_EMAIL` to hear from Let's Encrypt about problems with it. The certificate and account key stay in the `edge-data` Docker volume. The link to RabbitMail starts as soon as the certificate is ready, usually within a minute. If you manage certificates yourself, edit the Compose file to mount their host directory and set `RABBITMAIL_EDGE_TLS_CERT_PATH` and `RABBITMAIL_EDGE_TLS_KEY_PATH` in the service environment.
+
+The log shows a pairing code once. Open Edge servers in the console, choose Add edge server, and enter the host name and the code. Each domain page then lists the edge servers as MX hosts. Publish those records and keep the old MX record until the edges show traffic. Several edge servers with the same priority share the load and cover for each other.
+
+The edge accepts SMTP on port 25, the link on port 8025, certificate checks on port 80, and mail apps on ports 465, 587 and 993. Port 80 answers only those checks and a health status. Set `LINK_BIND` to limit the link port to the address RabbitMail connects from, when that address is fixed. `docker compose exec edge bun /edge/cli.js pair` makes a new pairing code and retires the old one.
+
+Mail apps can connect through the edge servers too. Turn this on under Mail apps in the console. The edge passes the encrypted connection on over the link, and the main server ends TLS itself, so the edge sees neither passwords nor mail. The edge reports the address of each client, so sign-in limits and the mail log work as usual. While the setting is off, the edge closes connections to these ports. Set `MAIL_APPS=false` in the edge's `.env` for an edge that should never accept them.
+
+Outgoing mail leaves from the RabbitMail server itself unless you turn on sending through the edge servers on the Edge servers page. Then RabbitMail signs each message with DKIM as before and hands it to the least busy edge that is online, which delivers it to the recipient's MX hosts and reports each recipient back. While no edge is online the mail stays in the outgoing queue and is retried as usual. Each domain page then shows `v=spf1 mx -all` as its SPF record, which authorizes exactly the edge servers. Receivers also expect the reverse DNS of each edge address to match its host name. Set `SEND_MAIL=false` in the edge's `.env` for an edge that should only receive.
+
+By default an edge answers with a temporary failure while RabbitMail is unreachable, and senders retry on their own. For longer outages, turn on holding mail on the Edge servers page. RabbitMail then gives each edge a public key and a salted digest of every address that accepts mail. While the link is down the edge accepts mail only for those addresses, seals each message and its envelope with X448 and ML-KEM-1024 to that key, and writes it to disk. Only RabbitMail holds the private key, so the edge cannot read what it holds. When the link returns the edge passes the held mail on, oldest first, and deletes each message once RabbitMail has stored it. `HOLD_MAX_MB` limits the disk space it may use, 1024 MiB by default, and `0` turns holding off on that edge. Back up the server credential key, because held mail can only be opened with the key it protects.
+
+The database schema is versioned. On start the server applies any migrations that are newer than the database, each one in its own transaction, so a failed migration leaves the database as it was. It refuses to start against a database that is newer than the server.
+
+## Operation
+
+RabbitMail writes one JSON line to standard output for every mail event: mail received, refused, or filtered on the inbound port, mail submitted by mail apps, each outbound delivery, deferral, and bounce, failed SMTP sign-ins, and IMAP sign-ins. Lines carry the time, the event, the remote address, envelope addresses, sizes, and the reason for a refusal. They never contain subjects or message content.
+
+On `SIGTERM` or `SIGINT` the server stops accepting mail connections, lets the delivery pass in progress finish, closes the remaining connections, and closes the database. Anything not delivered stays in the queue for the next start.
+
+SQLite databases are opened with write-ahead logging, a ten second busy timeout, and foreign keys enforced. A plain file copy of a running database can be inconsistent, so use the backup command described under Backups.

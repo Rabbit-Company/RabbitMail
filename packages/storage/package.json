@@ -1,0 +1,16 @@
+{
+	"name": "@rabbitmail/storage",
+	"version": "0.1.0",
+	"description": "Encrypted blob storage on the filesystem or S3",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"check": "tsc --noEmit",
+		"test": "bun test"
+	}
+}

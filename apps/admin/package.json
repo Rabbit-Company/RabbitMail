@@ -1,0 +1,17 @@
+{
+	"name": "@rabbitmail/admin",
+	"version": "0.1.0",
+	"description": "RabbitMail administration console",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"scripts": {
+		"build": "bun run build.ts",
+		"check": "tsc --noEmit",
+		"dev": "bun --hot dev.ts"
+	},
+	"dependencies": {
+		"@rabbit-company/qrcode": "^1.3.0"
+	}
+}

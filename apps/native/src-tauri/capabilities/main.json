@@ -1,0 +1,7 @@
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "main",
+	"description": "The RabbitMail window gets no plugin access. Links open through the open_url command and the session token is kept in the system keychain through the session commands.",
+	"windows": ["main"],
+	"permissions": []
+}

@@ -1,0 +1,683 @@
+export class ApiError extends Error {
+	readonly status: number;
+	readonly twoFactorRequired: boolean;
+
+	constructor(status: number, message: string, twoFactorRequired = false) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.twoFactorRequired = twoFactorRequired;
+	}
+}
+
+export interface EdgeStatus {
+	state: "connecting" | "online" | "offline";
+	hostname: string | null;
+	version: string | null;
+	sendsMail: boolean;
+	relaysMailApps: boolean;
+	mailAppConnections: number;
+	connectedAt: string | null;
+	lastSeenAt: string | null;
+	latencyMs: number | null;
+	error: string | null;
+}
+
+export interface EdgeTraffic {
+	connections: number;
+	accepted: number;
+	refused: number;
+	deferred: number;
+	recipientsRefused: number;
+	bytes: number;
+	sent: number;
+	sendDeferred: number;
+	sendFailed: number;
+	held: number;
+}
+
+export interface EdgeSettings {
+	outboundAvailable: boolean;
+	sendThroughEdges: boolean;
+	holdMail: boolean;
+}
+
+export interface EdgeList {
+	edges: EdgeServer[];
+	settings: EdgeSettings;
+}
+
+export interface EdgeServer {
+	id: string;
+	name: string;
+	address: string;
+	hostname: string;
+	createdAt: string;
+	status: EdgeStatus;
+	trafficThisMonth: EdgeTraffic;
+}
+
+export interface EdgeTrafficDay extends EdgeTraffic {
+	day: string;
+}
+
+export interface TwoFactorStatus {
+	enabled: boolean;
+	recoveryCodesLeft: number;
+}
+
+export interface TwoFactorEnrollment {
+	secret: string;
+	uri: string;
+}
+
+export interface AdminSession {
+	id: string;
+	email: string;
+}
+
+export interface AdminOverview {
+	mailboxes: number;
+	domains: number;
+	verifiedDomains: number;
+	storageUsedBytes: number;
+	sentThisMonth: number;
+	receivedThisMonth: number;
+	queuedDeliveries: number;
+}
+
+export interface MailboxLimits {
+	storageLimitBytes: number | null;
+	monthlySendLimit: number | null;
+	hourlySendLimit: number | null;
+}
+
+export interface AdminMailbox {
+	id: string;
+	email: string;
+	createdAt: string;
+	enabled: boolean;
+	mode: "standard" | "zero-access";
+	domainId: string | null;
+	domainName: string | null;
+	limits: MailboxLimits;
+	effectiveLimits: {
+		storageLimitBytes: number;
+		monthlySendLimit: number;
+		hourlySendLimit: number;
+	};
+	storageUsedBytes: number;
+	sentThisMonth: number;
+	receivedThisMonth: number;
+	twoFactor: boolean;
+	aliases: string[];
+}
+
+export interface ActivityDay {
+	day: string;
+	received: number;
+	junk: number;
+	sent: number;
+}
+
+export type ActivityScope = { kind: "server" } | { kind: "domain"; id: string } | { kind: "mailbox"; id: string };
+
+export interface DomainDnsRecord {
+	type: "A" | "AAAA" | "MX" | "TXT" | "CNAME" | "SRV";
+	host: string;
+	value: string;
+	priority?: number;
+	purpose: string;
+	phase: "verification" | "native-mail" | "extras";
+}
+
+export interface AdminDomain {
+	id: string;
+	name: string;
+	verifiedAt: string | null;
+	createdAt: string;
+	maxAccounts: number;
+	storageLimitBytes: number;
+	monthlySendLimit: number;
+	usage: {
+		mailboxes: number;
+		storageUsedBytes: number;
+		sentThisMonth: number;
+		receivedThisMonth: number;
+	};
+	dns: {
+		ownershipVerified: boolean;
+		nativeMailAvailable: boolean;
+		mtaStsMode: MtaStsMode;
+		records: DomainDnsRecord[];
+	};
+	tlsReports: TlsReportSummary | null;
+	catchAll: string | null;
+	alternatives: Array<{ name: string; verifiedAt: string | null; records: DomainDnsRecord[] }>;
+}
+
+export type MtaStsMode = "testing" | "enforce" | "none";
+
+export interface TlsReport {
+	organization: string;
+	reportId: string;
+	startAt: string;
+	endAt: string;
+	policyType: string;
+	successful: number;
+	failed: number;
+	failures: { resultType: string; sendingMtaIp: string; receivingMxHostname: string; failedSessions: number; reason: string }[];
+	receivedAt: string;
+}
+
+export interface TlsReportSummary {
+	successful: number;
+	failed: number;
+	reports: TlsReport[];
+}
+
+export interface AccountInvitation {
+	id: string;
+	email: string;
+	expiresAt: string;
+	limits: MailboxLimits;
+	usedBy: string | null;
+	usedAt: string | null;
+	createdAt: string;
+}
+
+export interface CreatedAccountInvitation extends AccountInvitation {
+	secret: string;
+}
+
+export interface RuntimeServerSettings {
+	defaultStorageLimitBytes: number;
+	freeMonthlySendLimit: number;
+	registrationRequiresInvite: boolean;
+	hourlySendLimit?: number;
+	maxMessageBytes?: number;
+	imapSearchDays?: number;
+	senderIcons?: boolean;
+	mailAppHost?: string;
+	mailAppsThroughEdges?: boolean;
+	automaticCertificate?: boolean;
+	certificateEmail?: string;
+}
+
+export interface MailAppsView {
+	host: string;
+	defaultHost: string;
+	certificate: {
+		hostname: string;
+		state: "working" | "ready" | "failed";
+		notAfter: string | null;
+		error: string | null;
+		nextAttemptAt: string | null;
+	} | null;
+	ownCertificateExpiresAt: string | null;
+}
+
+export interface DomainManagerInvitation {
+	id: string;
+	domainId: string;
+	label: string;
+	expiresAt: string | null;
+	redeemedBy: string | null;
+	redeemedAt: string | null;
+	revokedAt: string | null;
+	createdAt: string;
+}
+
+export interface CreatedDomainManagerInvitation extends DomainManagerInvitation {
+	key: string;
+}
+
+export interface DomainSetupInvitation {
+	id: string;
+	label: string;
+	maxAccounts: number;
+	storageLimitBytes: number;
+	monthlySendLimit: number;
+	expiresAt: string | null;
+	usedBy: string | null;
+	usedDomainId: string | null;
+	usedAt: string | null;
+	revokedAt: string | null;
+	createdAt: string;
+}
+
+export interface CreatedDomainSetupInvitation extends DomainSetupInvitation {
+	secret: string;
+}
+
+export type LicenseKind = "storage" | "send";
+
+export interface LicenseKey {
+	id: string;
+	kind: LicenseKind;
+	storageBytes: number | null;
+	durationDays: number | null;
+	sendCredits: number | null;
+	label: string;
+	redeemedBy: string | null;
+	redeemedDomainId: string | null;
+	redeemedAt: string | null;
+	entitlementExpiresAt: string | null;
+	revokedAt: string | null;
+	createdAt: string;
+}
+
+export interface CreatedLicenseKey extends LicenseKey {
+	key: string;
+}
+
+function endpoint(serverUrl: string, path: string): string {
+	return `${serverUrl.replace(/\/+$/u, "")}${path}`;
+}
+
+async function request<T>(serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
+	const response = await fetch(endpoint(serverUrl, path), {
+		...options,
+		credentials: "include",
+		headers: {
+			...(options.body ? { "Content-Type": "application/json" } : {}),
+			...options.headers,
+		},
+	});
+	const body = response.status === 204 ? {} : ((await response.json().catch(() => ({}))) as Record<string, unknown>);
+
+	if (!response.ok) {
+		throw new ApiError(
+			response.status,
+			typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`,
+			body.twoFactorRequired === true,
+		);
+	}
+
+	return body as T;
+}
+
+export async function login(serverUrl: string, email: string, password: string, code?: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/login", {
+		method: "POST",
+		body: JSON.stringify({ email, password, ...(code !== undefined && { code }) }),
+	});
+}
+
+export async function twoFactorStatus(serverUrl: string): Promise<TwoFactorStatus> {
+	return await request<TwoFactorStatus>(serverUrl, "/api/v1/admin/two-factor");
+}
+
+export async function beginTwoFactor(serverUrl: string, password: string): Promise<TwoFactorEnrollment> {
+	return await request<TwoFactorEnrollment>(serverUrl, "/api/v1/admin/two-factor/setup", {
+		method: "POST",
+		body: JSON.stringify({ password }),
+	});
+}
+
+export async function confirmTwoFactor(serverUrl: string, code: string): Promise<string[]> {
+	const response = await request<{ recoveryCodes: string[] }>(serverUrl, "/api/v1/admin/two-factor/confirm", {
+		method: "POST",
+		body: JSON.stringify({ code }),
+	});
+	return response.recoveryCodes;
+}
+
+export async function regenerateRecoveryCodes(serverUrl: string, password: string, code: string): Promise<string[]> {
+	const response = await request<{ recoveryCodes: string[] }>(serverUrl, "/api/v1/admin/two-factor/recovery-codes", {
+		method: "POST",
+		body: JSON.stringify({ password, code }),
+	});
+	return response.recoveryCodes;
+}
+
+export async function disableTwoFactor(serverUrl: string, password: string, code: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/two-factor/disable", {
+		method: "POST",
+		body: JSON.stringify({ password, code }),
+	});
+}
+
+export async function logout(serverUrl: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/logout", { method: "POST" });
+}
+
+export async function updateCredentials(serverUrl: string, email: string, currentPassword: string, newPassword: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/credentials", {
+		method: "PUT",
+		body: JSON.stringify({ email, currentPassword, newPassword }),
+	});
+}
+
+export async function serverSettings(serverUrl: string): Promise<RuntimeServerSettings> {
+	const response = await request<{ settings: RuntimeServerSettings }>(serverUrl, "/api/v1/admin/settings");
+	return response.settings;
+}
+
+export async function updateServerSettings(serverUrl: string, settings: RuntimeServerSettings): Promise<RuntimeServerSettings> {
+	const response = await request<{ settings: RuntimeServerSettings }>(serverUrl, "/api/v1/admin/settings", {
+		method: "PUT",
+		body: JSON.stringify(settings),
+	});
+	return response.settings;
+}
+
+export async function mailApps(serverUrl: string): Promise<MailAppsView> {
+	return (await request<{ mailApps: MailAppsView }>(serverUrl, "/api/v1/admin/mail-apps")).mailApps;
+}
+
+export async function retryCertificate(serverUrl: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/mail-apps/certificate", { method: "POST" });
+}
+
+export async function domainManagerInvitations(serverUrl: string): Promise<DomainManagerInvitation[]> {
+	const response = await request<{ licenses: DomainManagerInvitation[] }>(serverUrl, "/api/v1/admin/domain-manager-invitations");
+	return response.licenses;
+}
+
+export async function createDomainManagerInvitation(
+	serverUrl: string,
+	domainId: string,
+	label: string,
+	validDays: number | null,
+): Promise<CreatedDomainManagerInvitation> {
+	const response = await request<{ license: CreatedDomainManagerInvitation }>(
+		serverUrl,
+		`/api/v1/admin/domains/${encodeURIComponent(domainId)}/manager-invitations`,
+		{
+			method: "POST",
+			body: JSON.stringify({ label, validDays }),
+		},
+	);
+	return response.license;
+}
+
+export async function revokeDomainManagerInvitation(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domain-manager-invitations/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function domainSetupInvitations(serverUrl: string): Promise<DomainSetupInvitation[]> {
+	const response = await request<{ invitations: DomainSetupInvitation[] }>(serverUrl, "/api/v1/admin/domain-setups");
+	return response.invitations;
+}
+
+export async function createDomainSetupInvitation(
+	serverUrl: string,
+	input: {
+		label: string;
+		maxAccounts: number;
+		storageLimitBytes: number;
+		monthlySendLimit: number;
+		validDays: number | null;
+	},
+): Promise<CreatedDomainSetupInvitation> {
+	const response = await request<{ invitation: CreatedDomainSetupInvitation }>(serverUrl, "/api/v1/admin/domain-setups", {
+		method: "POST",
+		body: JSON.stringify(input),
+	});
+	return response.invitation;
+}
+
+export async function revokeDomainSetupInvitation(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domain-setups/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function licenses(serverUrl: string): Promise<LicenseKey[]> {
+	const response = await request<{ licenses: LicenseKey[] }>(serverUrl, "/api/v1/admin/licenses");
+	return response.licenses;
+}
+
+export async function createLicenseBatch(
+	serverUrl: string,
+	input: {
+		kind: LicenseKind;
+		storageMegabytes: number | null;
+		durationDays: number | null;
+		sendCredits: number | null;
+		quantity: number;
+		label: string;
+	},
+): Promise<CreatedLicenseKey[]> {
+	const response = await request<{ licenses: CreatedLicenseKey[] }>(serverUrl, "/api/v1/admin/licenses", { method: "POST", body: JSON.stringify(input) });
+	return response.licenses;
+}
+
+export async function revokeLicense(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/licenses/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function adminSession(serverUrl: string): Promise<AdminSession> {
+	const response = await request<{ admin: AdminSession }>(serverUrl, "/api/v1/admin/session");
+	return response.admin;
+}
+
+export async function overview(serverUrl: string): Promise<AdminOverview> {
+	const response = await request<{ overview: AdminOverview }>(serverUrl, "/api/v1/admin/overview");
+	return response.overview;
+}
+
+export async function activity(serverUrl: string, scope: ActivityScope, days: number): Promise<ActivityDay[]> {
+	const query = new URLSearchParams({ scope: scope.kind, days: String(days) });
+
+	if (scope.kind !== "server") {
+		query.set("id", scope.id);
+	}
+
+	const response = await request<{ activity: ActivityDay[] }>(serverUrl, `/api/v1/admin/activity?${query}`);
+	return response.activity;
+}
+
+export async function mailboxes(serverUrl: string): Promise<AdminMailbox[]> {
+	const response = await request<{ mailboxes: AdminMailbox[] }>(serverUrl, "/api/v1/admin/mailboxes");
+	return response.mailboxes;
+}
+
+export type NewMailbox =
+	| { email: string; mode: "standard"; password: string; limits: MailboxLimits }
+	| { email: string; mode: "zero-access"; validDays: number; limits: MailboxLimits };
+
+export async function createMailbox(serverUrl: string, input: NewMailbox): Promise<CreatedAccountInvitation | null> {
+	const response = await request<{ invitation?: CreatedAccountInvitation }>(serverUrl, "/api/v1/admin/mailboxes", {
+		method: "POST",
+		body: JSON.stringify(input),
+	});
+	return response.invitation ?? null;
+}
+
+export async function updateMailboxLimits(serverUrl: string, id: string, limits: MailboxLimits): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}/limits`, {
+		method: "PUT",
+		body: JSON.stringify(limits),
+	});
+}
+
+export async function setMailboxEnabled(serverUrl: string, id: string, enabled: boolean): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}/status`, {
+		method: "PUT",
+		body: JSON.stringify({ enabled }),
+	});
+}
+
+export async function resetMailboxPassword(serverUrl: string, id: string): Promise<string> {
+	const response = await request<{ password: string }>(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}/password`, { method: "POST" });
+	return response.password;
+}
+
+export async function disableMailboxTwoFactor(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}/two-factor/disable`, { method: "POST" });
+}
+
+export async function addMailboxAlias(serverUrl: string, id: string, address: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}/aliases`, { method: "POST", body: JSON.stringify({ address }) });
+}
+
+export async function removeMailboxAlias(serverUrl: string, id: string, address: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}/aliases/${encodeURIComponent(address)}`, { method: "DELETE" });
+}
+
+export async function deleteMailbox(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function deleteDomain(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function revokeInvitation(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/invitations/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function domains(serverUrl: string): Promise<AdminDomain[]> {
+	const response = await request<{ domains: AdminDomain[] }>(serverUrl, "/api/v1/admin/domains");
+	return response.domains;
+}
+
+export async function addDomain(
+	serverUrl: string,
+	name: string,
+	maxAccounts: number,
+	storageLimitBytes: number,
+	monthlySendLimit: number,
+): Promise<AdminDomain> {
+	const response = await request<{ domain: AdminDomain }>(serverUrl, "/api/v1/admin/domains", {
+		method: "POST",
+		body: JSON.stringify({ name, maxAccounts, storageLimitBytes, monthlySendLimit }),
+	});
+	return response.domain;
+}
+
+export async function setMtaStsMode(serverUrl: string, id: string, mode: MtaStsMode): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/mta-sts`, { method: "PUT", body: JSON.stringify({ mode }) });
+}
+
+export async function setCatchAll(serverUrl: string, id: string, accountId: string | null): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/catch-all`, { method: "PUT", body: JSON.stringify({ accountId }) });
+}
+
+export async function addAlternativeDomain(serverUrl: string, id: string, name: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/alternatives`, { method: "POST", body: JSON.stringify({ name }) });
+}
+
+export async function verifyAlternativeDomain(serverUrl: string, id: string, name: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/alternatives/${encodeURIComponent(name)}/verify`, { method: "POST" });
+}
+
+export async function removeAlternativeDomain(serverUrl: string, id: string, name: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/alternatives/${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+export async function updateDomain(
+	serverUrl: string,
+	id: string,
+	maxAccounts: number,
+	storageLimitBytes: number,
+	monthlySendLimit: number,
+): Promise<AdminDomain> {
+	const response = await request<{ domain: AdminDomain }>(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}`, {
+		method: "PUT",
+		body: JSON.stringify({ maxAccounts, storageLimitBytes, monthlySendLimit }),
+	});
+	return response.domain;
+}
+
+export async function verifyDomain(serverUrl: string, id: string): Promise<AdminDomain> {
+	const response = await request<{ domain: AdminDomain }>(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/verify`, { method: "POST" });
+	return response.domain;
+}
+
+export async function invitations(serverUrl: string): Promise<AccountInvitation[]> {
+	const response = await request<{ invitations: AccountInvitation[] }>(serverUrl, "/api/v1/admin/invitations");
+	return response.invitations;
+}
+
+export async function edges(serverUrl: string): Promise<EdgeList> {
+	return await request<EdgeList>(serverUrl, "/api/v1/admin/edges");
+}
+
+export async function updateEdgeSettings(serverUrl: string, settings: { sendThroughEdges: boolean; holdMail: boolean }): Promise<EdgeSettings> {
+	const response = await request<{ settings: EdgeSettings }>(serverUrl, "/api/v1/admin/edges/settings", {
+		method: "PUT",
+		body: JSON.stringify(settings),
+	});
+	return response.settings;
+}
+
+export async function addEdge(serverUrl: string, name: string, address: string, pairingCode: string): Promise<EdgeServer> {
+	const response = await request<{ edge: EdgeServer }>(serverUrl, "/api/v1/admin/edges", {
+		method: "POST",
+		body: JSON.stringify({ name, address, pairingCode }),
+	});
+	return response.edge;
+}
+
+export async function removeEdge(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/edges/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function edgeActivity(serverUrl: string, id: string, days: number): Promise<EdgeTrafficDay[]> {
+	const response = await request<{ activity: EdgeTrafficDay[] }>(serverUrl, `/api/v1/admin/edges/${encodeURIComponent(id)}/activity?days=${days}`);
+	return response.activity;
+}
+
+export type AiProvider = "anthropic" | "openai";
+
+export interface SpamSettings {
+	junkScore: number;
+	rejectScore: number;
+	blockedExtensions: string[];
+	attachmentAction: "reject" | "junk" | "warn";
+	injectionAction: "junk" | "warn";
+	allowedSenders: string[];
+	blockedSenders: string[];
+	blockedAction: "reject" | "junk";
+	ai: {
+		enabled: boolean;
+		provider: AiProvider;
+		baseUrl: string;
+		model: string;
+		scope: "uncertain" | "all";
+		uncertainScore: number;
+		includeZeroAccess: boolean;
+		maxCharacters: number;
+		timeoutSeconds: number;
+		maxPerMinute: number;
+		junkThreshold: number;
+	};
+}
+
+export interface SpamView {
+	settings: SpamSettings;
+	hasApiKey: boolean;
+	filterConnected: boolean;
+	defaults: { settings: SpamSettings; baseUrls: Record<AiProvider, string> };
+}
+
+export interface SpamTestResult {
+	review: { model: string; spam: number; phishing: number; malware: number; trust: number; summary: string; injection: boolean };
+	milliseconds: number;
+	sample: { subject: string; from: string };
+}
+
+export async function spamSettings(serverUrl: string): Promise<SpamView> {
+	return await request<SpamView>(serverUrl, "/api/v1/admin/spam");
+}
+
+export async function updateSpamSettings(serverUrl: string, settings: SpamSettings, apiKey?: string | null): Promise<SpamView> {
+	return await request<SpamView>(serverUrl, "/api/v1/admin/spam", {
+		method: "PUT",
+		body: JSON.stringify(apiKey === undefined ? { settings } : { settings, apiKey }),
+	});
+}
+
+export async function testSpamAi(serverUrl: string, settings: SpamSettings, apiKey?: string | null): Promise<SpamTestResult> {
+	return await request<SpamTestResult>(serverUrl, "/api/v1/admin/spam/test", {
+		method: "POST",
+		body: JSON.stringify(apiKey === undefined ? { settings } : { settings, apiKey }),
+	});
+}

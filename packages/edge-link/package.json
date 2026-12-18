@@ -1,0 +1,19 @@
+{
+	"name": "@rabbitmail/edge-link",
+	"version": "0.1.0",
+	"description": "Link between a RabbitMail server and its edge servers",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@rabbitmail/smtp": "workspace:*",
+		"@rabbitmail/vault": "workspace:*"
+	},
+	"scripts": {
+		"check": "tsc --noEmit"
+	}
+}

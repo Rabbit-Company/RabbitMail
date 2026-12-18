@@ -1,0 +1,121 @@
+services:
+  rabbitmail:
+    image: rabbitcompany/rabbitmail:${RABBITMAIL_VERSION:-latest}
+    restart: unless-stopped
+    mem_limit: ${RABBITMAIL_MEMORY_LIMIT:-2g}
+    depends_on:
+      - rspamd
+      - unbound
+    dns:
+      - 172.30.25.53
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    environment:
+      RABBITMAIL_COOKIE_SECURE: "true"
+      RABBITMAIL_COOKIE_SAME_SITE: Strict
+      RABBITMAIL_TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.25.1}
+      RABBITMAIL_PROXY_PROTOCOL_TRUSTED: ${PROXY_PROTOCOL_TRUSTED:-}
+      RABBITMAIL_SMTP_ENABLED: "true"
+      RABBITMAIL_SMTP_HOST: 0.0.0.0
+      RABBITMAIL_SMTP_PORT: "2525"
+      RABBITMAIL_SMTP_HOSTNAME: ${MAIL_HOSTNAME:?Set MAIL_HOSTNAME in .env}
+      RABBITMAIL_SMTP_TLS_CERT_PATH: /certs/${TLS_CERT_FILE:-fullchain.pem}
+      RABBITMAIL_SMTP_TLS_KEY_PATH: /certs/${TLS_KEY_FILE:-privkey.pem}
+      RABBITMAIL_SMTP_OUTBOUND_ENABLED: "true"
+      RABBITMAIL_SMTP_SUBMISSION_ENABLED: "true"
+      RABBITMAIL_SMTP_SUBMISSION_PORT: "2587"
+      RABBITMAIL_SMTP_SUBMISSION_PUBLIC_PORT: "587"
+      RABBITMAIL_SMTP_SUBMISSION_TLS_PORT: "2465"
+      RABBITMAIL_SMTP_SUBMISSION_TLS_PUBLIC_PORT: "465"
+      RABBITMAIL_IMAP_ENABLED: "true"
+      RABBITMAIL_IMAP_PORT: "2993"
+      RABBITMAIL_IMAP_PUBLIC_PORT: "993"
+      RABBITMAIL_RSPAMD_URL: http://rspamd:11333
+      RABBITMAIL_RSPAMD_TIMEOUT_MS: ${RSPAMD_TIMEOUT_MS:-50000}
+      RABBITMAIL_DNSSEC_RESOLVER: 172.30.25.53:53
+    ports:
+      - "${HTTP_BIND:-127.0.0.1:3000}:3000"
+      - "25:2525"
+      - "465:2465"
+      - "587:2587"
+      - "993:2993"
+    volumes:
+      - rabbitmail-data:/data
+      - ${TLS_DIRECTORY:-certs}:/certs:ro
+
+  rspamd:
+    image: rabbitcompany/rabbitmail-rspamd:${RABBITMAIL_VERSION:-latest}
+    restart: unless-stopped
+    mem_limit: ${RSPAMD_MEMORY_LIMIT:-1g}
+    depends_on:
+      redis:
+        condition: service_healthy
+      unbound:
+        condition: service_started
+    dns:
+      - 172.30.25.53
+    environment:
+      RSPAMD_CLAMAV_ENABLED: ${COMPOSE_PROFILES:-}
+    healthcheck:
+      test: ["CMD", "rspamadm", "control", "stat"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    volumes:
+      - rspamd-data:/var/lib/rspamd
+
+  unbound:
+    image: rabbitcompany/rabbitmail-unbound:${RABBITMAIL_VERSION:-latest}
+    restart: unless-stopped
+    mem_limit: ${UNBOUND_MEMORY_LIMIT:-384m}
+    environment:
+      UNBOUND_FORWARD_ADDR: ${UNBOUND_FORWARD_ADDR:-}
+    networks:
+      default:
+        ipv4_address: 172.30.25.53
+    volumes:
+      - unbound-data:/var/lib/unbound
+
+  redis:
+    image: redis:8.12-alpine
+    restart: unless-stopped
+    mem_limit: ${REDIS_MEMORY_LIMIT:-512m}
+    command: ["redis-server", "--maxmemory", "384mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - redis-data:/data
+
+  clamav:
+    image: rabbitcompany/rabbitmail-clamav:${RABBITMAIL_VERSION:-latest}
+    profiles: ["antivirus"]
+    restart: unless-stopped
+    depends_on:
+      - unbound
+    dns:
+      - 172.30.25.53
+    mem_limit: ${CLAMAV_MEMORY_LIMIT:-3g}
+    volumes:
+      - clamav-data:/var/lib/clamav
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.25.0/24
+
+volumes:
+  rabbitmail-data:
+  certs:
+  unbound-data:
+  rspamd-data:
+  redis-data:
+  clamav-data:

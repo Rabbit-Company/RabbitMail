@@ -1,0 +1,229 @@
+import type { Web } from "@rabbit-company/web";
+import type { MailAccountRepository } from "../database/mail-account-repository.ts";
+import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
+import type { MailConnectionVerifier } from "../mail/connection-tester.ts";
+import type { MailSender } from "../mail/smtp-sender.ts";
+import type { MailSyncService } from "../services/mail-synchronizer.ts";
+import type { SentMessageArchive } from "../services/sent-message-archive.ts";
+import { SendQuotaExceededError, type SendQuotaPolicy, type SendQuotaReservation } from "../services/quota-service.ts";
+import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, parseCreateMailAccount, outgoingRecipients } from "../mail/types.ts";
+import { currentAccount, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import { readOutgoingMessage } from "./native-mail.ts";
+
+export interface MailAccountServices {
+	mailAccounts: MailAccountRepository;
+	mailConnections: MailConnectionVerifier;
+	mailSynchronizer?: MailSyncService;
+	mailSender?: MailSender;
+	sentMessages?: SentMessageArchive;
+	mailUsage?: MailUsageRecorder;
+	mailQuota?: SendQuotaPolicy;
+	maxMessageBytes?: () => number;
+}
+
+export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & MailAccountServices): void {
+	app.get("/api/v1/mail-accounts", async (context) => {
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const accounts = await services.mailAccounts.list(owner.id);
+		return context.json({ accounts }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/mail-accounts", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		try {
+			const input = parseCreateMailAccount(await requestBody(context));
+			const account = await services.mailAccounts.create(owner.id, input);
+			return context.json({ account }, 201, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+	});
+
+	app.post("/api/v1/mail-accounts/:id/test", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const stored = await services.mailAccounts.withCredentials(owner.id, context.params.id ?? "");
+
+		if (!stored) {
+			return context.json({ error: "Mail account not found" }, 404);
+		}
+
+		try {
+			const connections = await services.mailConnections.test(stored.account, stored.credentials);
+			return context.json({ connections }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail connection test failed";
+			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
+		}
+	});
+
+	app.post("/api/v1/mail-accounts/:id/sync", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		if (!services.mailSynchronizer) {
+			return context.json({ error: "Mail synchronization is unavailable" }, 503);
+		}
+
+		const stored = await services.mailAccounts.withCredentials(owner.id, context.params.id ?? "");
+
+		if (!stored) {
+			return context.json({ error: "Mail account not found" }, 404);
+		}
+
+		try {
+			const result = await services.mailSynchronizer.sync(owner.id, owner.vaultRegistration, stored.account, stored.credentials);
+			return context.json({ result }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail synchronization failed";
+			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
+		}
+	});
+
+	app.post("/api/v1/mail-accounts/:id/send", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		if (!services.mailSender) {
+			return context.json({ error: "Mail sending is unavailable" }, 503);
+		}
+
+		const stored = await services.mailAccounts.withCredentials(owner.id, context.params.id ?? "");
+
+		if (!stored) {
+			return context.json({ error: "Mail account not found" }, 404);
+		}
+
+		const read = await readOutgoingMessage(context, services.maxMessageBytes?.() ?? DEFAULT_MAX_MESSAGE_BYTES);
+
+		if ("error" in read) {
+			return context.json({ error: read.error }, read.status);
+		}
+
+		const outgoing = read.message;
+
+		let quotaReservation: SendQuotaReservation | undefined;
+
+		if (services.mailQuota) {
+			try {
+				quotaReservation = await services.mailQuota.reserveSend(owner.id, outgoingRecipients(outgoing).length);
+			} catch (error) {
+				if (error instanceof SendQuotaExceededError) {
+					eraseOutgoingAttachments(outgoing);
+					return context.json({ error: error.message }, 429, { "Cache-Control": "no-store" });
+				}
+
+				throw error;
+			}
+		}
+
+		let delivery;
+
+		try {
+			delivery = await services.mailSender.send(stored.account, stored.credentials, outgoing);
+		} catch (error) {
+			await quotaReservation?.cancel().catch(() => undefined);
+			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail delivery failed";
+			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
+		} finally {
+			eraseOutgoingAttachments(outgoing);
+		}
+
+		let archived = false;
+
+		if (quotaReservation) {
+			await quotaReservation.settle(delivery.accepted.length).catch((error) => {
+				console.error("Send quota settlement failed", error);
+			});
+		} else if (services.mailUsage && delivery.accepted.length > 0) {
+			await services.mailUsage.recordAccepted(owner.id, delivery.accepted.length).catch(() => undefined);
+		}
+
+		try {
+			if (services.sentMessages) {
+				await services.sentMessages.archive(owner.id, owner.vaultRegistration, stored.account.id, delivery.raw, delivery.sentAt);
+				archived = true;
+			}
+		} catch {
+			archived = false;
+		} finally {
+			delivery.raw.fill(0);
+		}
+
+		return context.json(
+			{
+				result: {
+					messageId: delivery.messageId,
+					accepted: delivery.accepted,
+					rejected: delivery.rejected,
+					archived,
+				},
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+
+	app.delete("/api/v1/mail-accounts/:id", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const deleted = await services.mailAccounts.delete(owner.id, context.params.id ?? "");
+		return deleted ? new Response(null, { status: 204 }) : context.json({ error: "Mail account not found" }, 404);
+	});
+}

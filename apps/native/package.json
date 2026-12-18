@@ -1,0 +1,18 @@
+{
+	"name": "@rabbitmail/native",
+	"version": "0.1.0",
+	"description": "RabbitMail desktop app for Linux, Windows and macOS",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"scripts": {
+		"build": "tauri build",
+		"dev": "tauri dev",
+		"icons": "tauri icon icon.svg",
+		"tauri": "tauri"
+	},
+	"devDependencies": {
+		"@tauri-apps/cli": "^2.13.1"
+	}
+}

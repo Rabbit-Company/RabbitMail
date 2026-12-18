@@ -1,0 +1,57 @@
+{
+	"name": "rabbitmail",
+	"version": "0.1.0",
+	"description": "Self-hosted mail server and client with zero-access mailboxes, post-quantum encryption, edge servers, CalDAV and an admin console",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"homepage": "https://github.com/Rabbit-Company/RabbitMail#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Rabbit-Company/RabbitMail.git"
+	},
+	"bugs": {
+		"url": "https://github.com/Rabbit-Company/RabbitMail/issues"
+	},
+	"keywords": [
+		"mail",
+		"email",
+		"mail-server",
+		"smtp",
+		"imap",
+		"caldav",
+		"encryption",
+		"post-quantum",
+		"ml-kem",
+		"zero-access",
+		"self-hosted",
+		"bun"
+	],
+	"engines": {
+		"bun": ">=1.4.5"
+	},
+	"packageManager": "bun@1.4.5",
+	"workspaces": [
+		"apps/*",
+		"packages/*"
+	],
+	"scripts": {
+		"check": "bun run --filter '*' check",
+		"build:admin": "bun run --cwd apps/admin build",
+		"build:client": "bun run --cwd apps/client build",
+		"dev:admin": "bun run --cwd apps/admin dev",
+		"dev:client": "bun run --cwd apps/client dev",
+		"dev:server": "bun run --cwd apps/server dev",
+		"dev:native": "bun run --cwd apps/native dev",
+		"build:native": "bun run --cwd apps/native build",
+		"start:server": "bun run --cwd apps/server start",
+		"test": "bun test",
+		"bump": "bun scripts/bump.ts",
+		"format": "bun fmt",
+		"format:check": "bun fmt --check"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.5",
+		"typescript": "^7.0.2"
+	}
+}

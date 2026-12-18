@@ -1,0 +1,32 @@
+{
+	"name": "@rabbitmail/server",
+	"version": "0.1.0",
+	"description": "RabbitMail Server: SMTP, IMAP, CalDAV, the web API and the admin console backend",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"dependencies": {
+		"@anthropic-ai/sdk": "^1.22.0",
+		"@rabbit-company/totp": "^1.0.1",
+		"@rabbit-company/web": "^0.22.0",
+		"@rabbit-company/web-middleware": "^0.22.0",
+		"@rabbitmail/acme": "workspace:*",
+		"@rabbitmail/edge-link": "workspace:*",
+		"@rabbitmail/protocol": "workspace:*",
+		"@rabbitmail/smtp": "workspace:*",
+		"@rabbitmail/storage": "workspace:*",
+		"@rabbitmail/vault": "workspace:*",
+		"imapflow": "^2.15.0",
+		"nodemailer": "^10.6.7",
+		"postal-mime": "^4.2.1"
+	},
+	"scripts": {
+		"check": "tsc --noEmit",
+		"dev": "bun --watch src/index.ts",
+		"start": "bun src/index.ts",
+		"admin": "bun src/admin-cli.ts",
+		"backup": "bun src/backup-cli.ts",
+		"test": "bun test"
+	},
+	"type": "module"
+}

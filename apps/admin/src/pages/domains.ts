@@ -1,0 +1,434 @@
+import {
+	addAlternativeDomain,
+	addDomain,
+	removeAlternativeDomain,
+	verifyAlternativeDomain,
+	deleteDomain,
+	setCatchAll,
+	setMtaStsMode,
+	updateDomain,
+	verifyDomain,
+	type AdminDomain,
+	type DomainDnsRecord,
+	type MtaStsMode,
+} from "../api.ts";
+import { bytesToGib, escapeHtml, formatBytes, formatCount, formatDate, gibToBytes, usageBar } from "../format.ts";
+import { run, state } from "../state.ts";
+import { bindActivity, bindCommon, breadcrumb, chartCard, emptyState, onSubmit, pageHeader, periodFilter, statTile } from "../ui.ts";
+import { bindMailboxDialog, mailboxDialog, mailboxTable } from "./mailboxes.ts";
+
+function domainStatus(domain: AdminDomain): string {
+	return domain.verifiedAt ? `<span class="status status-good">Verified</span>` : `<span class="status status-warning">Waiting for DNS</span>`;
+}
+
+function domainRow(domain: AdminDomain): string {
+	return `
+    <tr>
+      <td><a class="row-link" href="#/domains/${encodeURIComponent(domain.id)}">${escapeHtml(domain.name)}</a></td>
+      <td>${domainStatus(domain)}</td>
+      <td class="numeric">${formatCount(domain.usage.mailboxes)} of ${formatCount(domain.maxAccounts)}</td>
+      <td>
+        <span>${escapeHtml(formatBytes(domain.usage.storageUsedBytes))} of ${escapeHtml(formatBytes(domain.storageLimitBytes))}</span>
+        ${usageBar(domain.usage.storageUsedBytes, domain.storageLimitBytes)}
+      </td>
+      <td class="numeric">${formatCount(domain.usage.receivedThisMonth)}</td>
+      <td class="numeric">${formatCount(domain.usage.sentThisMonth)}</td>
+    </tr>
+  `;
+}
+
+function domainFields(domain: AdminDomain | null): string {
+	return `
+    <label>Mailboxes at most
+      <input name="maxAccounts" type="number" min="1" max="100000" step="1" required value="${domain?.maxAccounts ?? 100}" />
+    </label>
+    <label>Storage for the whole domain in GiB
+      <input name="storageGiB" type="number" min="0.001" step="0.001" required value="${domain ? bytesToGib(domain.storageLimitBytes) : 50}" />
+    </label>
+    <label>Sent messages per month for the whole domain
+      <input name="monthlySendLimit" type="number" min="0" step="1" required value="${domain?.monthlySendLimit ?? 10000}" />
+    </label>
+  `;
+}
+
+function domainDialog(): string {
+	return `
+    <dialog id="domain-dialog" class="dialog">
+      <form id="domain-form" class="form-stack">
+        <h2>Add domain</h2>
+        <label>Domain name
+          <input name="name" type="text" inputmode="url" autocomplete="off" placeholder="example.com" required />
+        </label>
+        ${domainFields(null)}
+        <p class="hint">You can change these limits at any time. Each mailbox can also get its own lower limits.</p>
+        <div class="dialog-actions">
+          <button class="text-button" type="button" data-close-dialog>Cancel</button>
+          <button class="primary-button" type="submit">Add domain</button>
+        </div>
+      </form>
+    </dialog>
+  `;
+}
+
+export function domainsPage(): string {
+	return `
+    ${pageHeader(
+			"Domains",
+			`${formatCount(state.domains.length)} domains on this server`,
+			`<button class="primary-button" type="button" data-open-dialog="domain-dialog">Add domain</button>`,
+		)}
+    <section class="card flush">
+      ${
+				state.domains.length === 0
+					? emptyState(
+							"No domains yet",
+							"Add the domain you want to receive mail for. RabbitMail then shows the DNS records to publish.",
+							`<button class="primary-button" type="button" data-open-dialog="domain-dialog">Add domain</button>`,
+						)
+					: `<div class="table-wrap"><table>
+            <thead><tr><th>Domain</th><th>Status</th><th class="numeric">Mailboxes</th><th>Storage</th><th class="numeric">Received this month</th><th class="numeric">Sent this month</th></tr></thead>
+            <tbody>${state.domains.map(domainRow).join("")}</tbody>
+          </table></div>`
+			}
+    </section>
+    ${domainDialog()}
+  `;
+}
+
+export function bindDomainsPage(root: HTMLElement): void {
+	bindCommon(root);
+	onSubmit(root, "#domain-form", async (data) => {
+		let createdId = "";
+		await run(
+			async () => {
+				const created = await addDomain(
+					state.serverUrl,
+					String(data.get("name") ?? ""),
+					Number(data.get("maxAccounts")),
+					gibToBytes(String(data.get("storageGiB"))),
+					Number(data.get("monthlySendLimit")),
+				);
+				createdId = created.id;
+				return `${created.name} was added. Publish its DNS records next.`;
+			},
+			{ navigate: () => `#/domains/${encodeURIComponent(createdId)}` },
+		);
+	});
+}
+
+function recordTable(records: DomainDnsRecord[]): string {
+	return `
+    <div class="table-wrap">
+      <table class="records-table">
+        <thead><tr><th>Type</th><th>Name</th><th>Value</th><th></th></tr></thead>
+        <tbody>${records
+					.map((record) => {
+						const value = record.priority === undefined ? record.value : `${record.priority} ${record.value}`;
+						return `
+            <tr>
+              <td><span class="record-type">${record.type}</span></td>
+              <td><code>${escapeHtml(record.host)}</code><small>${escapeHtml(record.purpose)}</small></td>
+              <td><code class="record-value">${escapeHtml(value)}</code></td>
+              <td class="row-actions"><button class="secondary-button" type="button" data-copy="${escapeHtml(value)}">Copy</button></td>
+            </tr>`;
+					})
+					.join("")}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function setupSteps(domain: AdminDomain): string {
+	const ownership = domain.dns.records.filter((record) => record.phase === "verification");
+	const mail = domain.dns.records.filter((record) => record.phase === "native-mail");
+	const extras = domain.dns.records.filter((record) => record.phase === "extras");
+
+	return `
+    <section class="card">
+      <h2>DNS setup</h2>
+      <ol class="setup-steps">
+        <li class="${domain.verifiedAt ? "done" : "current"}">
+          <div class="step-heading">
+            <strong>Prove that you own ${escapeHtml(domain.name)}</strong>
+            ${
+							domain.verifiedAt
+								? `<span class="status status-good">Done ${escapeHtml(formatDate(domain.verifiedAt))}</span>`
+								: `<button class="primary-button" type="button" data-verify-domain>Check DNS now</button>`
+						}
+          </div>
+          ${
+						domain.verifiedAt
+							? ""
+							: `
+            <p>Publish this TXT record at your DNS provider, wait a few minutes, then choose Check DNS now.</p>
+            ${recordTable(ownership)}`
+					}
+        </li>
+        <li class="${domain.verifiedAt ? "current" : "later"}">
+          <div class="step-heading"><strong>Send this domain's mail to RabbitMail</strong></div>
+          ${
+						domain.dns.nativeMailAvailable
+							? `<p>Publish these records to receive and send mail for ${escapeHtml(domain.name)}. Before changing MX, make sure port 25 is reachable and reverse DNS of the server matches the mail hostname.</p>`
+							: `<div class="warning-card"><strong>Wait before publishing these</strong><p>Incoming and outgoing SMTP are not both turned on for this server yet. Changing MX now would stop mail from arriving.</p></div>`
+					}
+          ${recordTable(mail)}
+        </li>
+        ${
+					extras.length > 0
+						? `
+        <li class="${domain.verifiedAt ? "current" : "later"}">
+          <div class="step-heading"><strong>Protect delivery and set up mail apps</strong></div>
+          <p>These records make other servers deliver to ${escapeHtml(domain.name)} only over verified TLS, send reports about TLS problems, and let Thunderbird, Outlook and other mail apps find their settings from the email address alone. The two CNAME names must reach this server through your HTTPS proxy with a valid certificate.</p>
+          ${recordTable(extras)}
+        </li>`
+						: ""
+				}
+      </ol>
+    </section>
+  `;
+}
+
+const MODE_LABELS: Record<MtaStsMode, string> = {
+	testing: "Testing",
+	enforce: "Enforce",
+	none: "Off",
+};
+
+function transportSecurity(domain: AdminDomain): string {
+	const reports = domain.tlsReports;
+	const mode = domain.dns.mtaStsMode;
+	const total = reports ? reports.successful + reports.failed : 0;
+	const rows = (reports?.reports ?? [])
+		.map((report) => {
+			const failures = report.failures
+				.map(
+					(failure) =>
+						`${escapeHtml(failure.resultType || "failure")} from ${escapeHtml(failure.sendingMtaIp || "unknown")} to ${escapeHtml(failure.receivingMxHostname || "unknown")} (${formatCount(failure.failedSessions)})`,
+				)
+				.join("<br>");
+			return `
+          <tr>
+            <td><strong>${escapeHtml(report.organization)}</strong><small>${escapeHtml(formatDate(report.endAt))}</small></td>
+            <td class="numeric">${formatCount(report.successful)}</td>
+            <td class="numeric">${report.failed > 0 ? `<span class="status status-warning">${formatCount(report.failed)}</span>` : "0"}</td>
+            <td>${failures || "None"}</td>
+          </tr>`;
+		})
+		.join("");
+
+	return `
+    <section class="card">
+      <div class="card-heading">
+        <h2>Transport security</h2>
+        <span class="status ${mode === "enforce" ? "status-good" : "status-paused"}">MTA-STS ${escapeHtml(MODE_LABELS[mode])}</span>
+      </div>
+      <form id="mta-sts-form" class="inline-grid mode-form">
+        <label>MTA-STS policy
+          <select name="mode">
+            ${(Object.keys(MODE_LABELS) as MtaStsMode[]).map((value) => `<option value="${value}" ${value === mode ? "selected" : ""}>${MODE_LABELS[value]}</option>`).join("")}
+          </select>
+        </label>
+        <button class="secondary-button" type="submit">Save</button>
+      </form>
+      <p class="muted">Testing asks other servers to report TLS problems without refusing delivery. Enforce makes them deliver only over TLS with a valid certificate for the MX host, which stops anyone on the path from reading or redirecting mail. Switch to Enforce once the reports below show no failures for a week. After any change, publish the new _mta-sts id from the DNS records above.</p>
+      ${
+				reports && reports.reports.length > 0
+					? `
+      <p>${formatCount(total)} connections reported in the last 30 days, ${formatCount(reports.failed)} of them failed.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Reporter</th><th class="numeric">Succeeded</th><th class="numeric">Failed</th><th>Failures</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`
+					: emptyState("No TLS reports yet", "Large providers send a report about once a day after the _smtp._tls record is published.")
+			}
+    </section>
+  `;
+}
+
+function alternativesCard(domain: AdminDomain): string {
+	const items = domain.alternatives
+		.map(
+			(alternative) => `
+        <div class="alternative">
+          <div class="card-heading">
+            <h3>${escapeHtml(alternative.name)}</h3>
+            ${alternative.verifiedAt ? `<span class="status status-good">Receiving mail</span>` : `<span class="status status-warning">Waiting for DNS</span>`}
+          </div>
+          ${
+						alternative.verifiedAt
+							? `<p class="muted">Publish these records if you have not yet. Mail to any address at ${escapeHtml(alternative.name)} then arrives as if it were sent to ${escapeHtml(domain.name)}.</p>`
+							: `<p class="muted">Publish the TXT record, wait a few minutes, then choose Check DNS now. Publish the other records after that.</p>`
+					}
+          ${recordTable(alternative.records)}
+          <div class="button-row">
+            ${alternative.verifiedAt ? "" : `<button class="primary-button" type="button" data-verify-alternative="${escapeHtml(alternative.name)}">Check DNS now</button>`}
+            <button class="secondary-button" type="button" data-remove-alternative="${escapeHtml(alternative.name)}">Remove</button>
+          </div>
+        </div>`,
+		)
+		.join("");
+
+	return `
+    <section class="card">
+      <h2>Alternative domains</h2>
+      <p class="muted">An alternative domain receives mail for every address of ${escapeHtml(domain.name)}. With example.net as an alternative, mail to anna@example.net arrives in the mailbox anna@${escapeHtml(domain.name)}, and aliases and the catch-all apply too. Alternative domains only receive. Replies are sent from ${escapeHtml(domain.name)}.</p>
+      ${items}
+      <form id="alternative-form" class="inline-grid mode-form">
+        <label>Domain name
+          <input name="name" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="example.net" required />
+        </label>
+        <button class="secondary-button" type="submit">Add alternative domain</button>
+      </form>
+    </section>`;
+}
+
+export function domainPage(id: string): string {
+	const domain = state.domains.find((candidate) => candidate.id === id);
+
+	if (!domain) {
+		return `${breadcrumb("#/domains", "Domains")}${emptyState("Domain not found", "It may have been deleted.")}`;
+	}
+
+	const members = state.mailboxes.filter((mailbox) => mailbox.domainId === domain.id);
+
+	return `
+    ${breadcrumb("#/domains", "Domains")}
+    ${pageHeader(domain.name, `Added ${formatDate(domain.createdAt)}`, domainStatus(domain))}
+    <div class="stat-grid">
+      ${statTile("Mailboxes", formatCount(domain.usage.mailboxes), `of ${formatCount(domain.maxAccounts)}`)}
+      ${statTile("Storage", formatBytes(domain.usage.storageUsedBytes), `of ${formatBytes(domain.storageLimitBytes)}`)}
+      ${statTile("Received this month", formatCount(domain.usage.receivedThisMonth))}
+      ${statTile("Sent this month", formatCount(domain.usage.sentThisMonth), `of ${formatCount(domain.monthlySendLimit)} allowed`)}
+    </div>
+    ${setupSteps(domain)}
+    ${domain.tlsReports ? transportSecurity(domain) : ""}
+    ${members.length > 0 ? `${periodFilter()}${chartCard("Activity")}` : ""}
+    <section class="card flush">
+      <div class="card-heading">
+        <h2>Mailboxes</h2>
+        <button class="primary-button" type="button" data-open-dialog="mailbox-dialog">Add mailbox</button>
+      </div>
+      ${members.length > 0 ? mailboxTable(members) : emptyState("No mailboxes yet", `Add the first mailbox for ${domain.name}.`)}
+    </section>
+    ${
+			members.length > 0
+				? `
+    <section class="card">
+      <h2>Catch-all</h2>
+      <form id="catch-all-form" class="inline-grid mode-form">
+        <label>Mail for unknown addresses
+          <select name="accountId">
+            <option value="">Reject it</option>
+            ${members.map((mailbox) => `<option value="${escapeHtml(mailbox.id)}" ${mailbox.id === domain.catchAll ? "selected" : ""}>Deliver to ${escapeHtml(mailbox.email)}</option>`).join("")}
+          </select>
+        </label>
+        <button class="secondary-button" type="submit">Save</button>
+      </form>
+      <p class="muted">A catch-all accepts mail for any address at ${escapeHtml(domain.name)} that is not a mailbox or an alias. It also attracts more spam, so prefer aliases when you know the addresses in advance.</p>
+    </section>`
+				: ""
+		}
+    ${alternativesCard(domain)}
+    <div class="two-columns">
+      <section class="card">
+        <h2>Domain limits</h2>
+        <form id="domain-limits-form" class="form-stack">
+          ${domainFields(domain)}
+          <button class="primary-button" type="submit">Save limits</button>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Delete domain</h2>
+        <p class="muted">A domain can be deleted once it has no mailboxes. Remove its DNS records afterwards.</p>
+        <button class="danger-button" type="button" data-delete-domain ${members.length > 0 ? "disabled" : ""}>Delete ${escapeHtml(domain.name)}</button>
+      </section>
+    </div>
+    ${mailboxDialog(domain.id)}
+  `;
+}
+
+export function bindDomainPage(root: HTMLElement, id: string): void {
+	bindCommon(root);
+	bindMailboxDialog(root);
+	const domain = state.domains.find((candidate) => candidate.id === id);
+
+	if (!domain) {
+		return;
+	}
+
+	bindActivity(root, { kind: "domain", id });
+	root.querySelector("[data-verify-domain]")?.addEventListener("click", () =>
+		run(async () => {
+			await verifyDomain(state.serverUrl, id);
+			return `${domain.name} is verified`;
+		}),
+	);
+	onSubmit(root, "#domain-limits-form", async (data) => {
+		await run(async () => {
+			await updateDomain(
+				state.serverUrl,
+				id,
+				Number(data.get("maxAccounts")),
+				gibToBytes(String(data.get("storageGiB"))),
+				Number(data.get("monthlySendLimit")),
+			);
+			return "Domain limits saved";
+		});
+	});
+	onSubmit(root, "#catch-all-form", async (data) => {
+		const accountId = String(data.get("accountId") ?? "") || null;
+		await run(async () => {
+			await setCatchAll(state.serverUrl, id, accountId);
+			return accountId ? "Catch-all is on" : "Catch-all is off";
+		});
+	});
+	onSubmit(root, "#alternative-form", async (data) => {
+		const name = String(data.get("name") ?? "").trim();
+		await run(async () => {
+			await addAlternativeDomain(state.serverUrl, id, name);
+			return `${name} was added. Publish its TXT record next`;
+		});
+	});
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-verify-alternative]")) {
+		const name = button.dataset.verifyAlternative ?? "";
+		button.addEventListener("click", () =>
+			run(async () => {
+				await verifyAlternativeDomain(state.serverUrl, id, name);
+				return `${name} now receives mail for ${domain.name}`;
+			}),
+		);
+	}
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-alternative]")) {
+		const name = button.dataset.removeAlternative ?? "";
+		button.addEventListener("click", () =>
+			run(
+				async () => {
+					await removeAlternativeDomain(state.serverUrl, id, name);
+					return `${name} was removed`;
+				},
+				{ confirm: `Stop receiving mail for ${name}?` },
+			),
+		);
+	}
+
+	onSubmit(root, "#mta-sts-form", async (data) => {
+		const mode = String(data.get("mode")) as MtaStsMode;
+		await run(async () => {
+			await setMtaStsMode(state.serverUrl, id, mode);
+			return `MTA-STS is set to ${MODE_LABELS[mode]}. Publish the new _mta-sts record`;
+		});
+	});
+	root.querySelector("[data-delete-domain]")?.addEventListener("click", () =>
+		run(
+			async () => {
+				await deleteDomain(state.serverUrl, id);
+				return `${domain.name} was deleted`;
+			},
+			{ confirm: `Delete ${domain.name}?`, navigate: "#/domains" },
+		),
+	);
+}

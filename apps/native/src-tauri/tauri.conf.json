@@ -1,0 +1,46 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "RabbitMail",
+	"version": "../package.json",
+	"identifier": "com.rabbitcompany.rabbitmail",
+	"build": {
+		"frontendDist": "../../client/dist",
+		"devUrl": "http://localhost:3001",
+		"beforeBuildCommand": "bun run --cwd ../client build",
+		"beforeDevCommand": "bun run --cwd ../client dev"
+	},
+	"app": {
+		"withGlobalTauri": false,
+		"windows": [
+			{
+				"label": "main",
+				"title": "RabbitMail",
+				"width": 1280,
+				"height": 820,
+				"minWidth": 380,
+				"minHeight": 520,
+				"center": true
+			}
+		],
+		"security": {
+			"csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' https: http: ipc: http://ipc.localhost; frame-src 'self' about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'",
+			"freezePrototype": true,
+			"capabilities": ["main"]
+		}
+	},
+	"bundle": {
+		"active": true,
+		"targets": "all",
+		"category": "Productivity",
+		"shortDescription": "Private mail with post-quantum encryption",
+		"copyright": "Copyright Rabbit Company",
+		"publisher": "Rabbit Company",
+		"homepage": "https://github.com/Rabbit-Company/RabbitMail",
+		"license": "EUPL-1.2",
+		"longDescription": "RabbitMail is a mail client for RabbitMail servers. Zero-access mailboxes are encrypted on your device with X448 and ML-KEM-1024, so the server cannot read them.",
+		"icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+		"macOS": {
+			"minimumSystemVersion": "10.15"
+		}
+	}
+}

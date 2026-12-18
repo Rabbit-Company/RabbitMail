@@ -1,0 +1,87 @@
+# Mailboxes and mail apps
+
+## Mailbox types
+
+Every mailbox is either zero-access or standard. The type is chosen when the account is created.
+
+A zero-access mailbox works as described in the [encryption model](#encryption-model). Only the user's devices hold the vault key, the server cannot read stored mail, and the mailbox opens with a separate master password.
+
+A standard mailbox has no master password. The client creates the vault and gives its key to the server, which stores it encrypted with the server credential key. Stored mail is still encrypted, but the server can decrypt it. This is what allows server-side access for other mail apps. It protects against disclosure of storage or backups alone, not against a compromised server or its operator.
+
+## Other mail apps
+
+A standard mailbox can be used from other mail apps such as Thunderbird, Apple Mail, or a phone's mail app. Zero-access mailboxes cannot, because the server is unable to read them.
+
+Mail apps sign in with the mailbox address and an app password, never the account password. App passwords are created in the settings dialog of the RabbitMail client, shown once, and can be removed individually. The same dialog shows the server names and ports to enter in the mail app.
+
+Set `RABBITMAIL_IMAP_ENABLED=true` to serve IMAP on port 993. The service accepts TLS connections only and has no unencrypted mode. It provides the Inbox, Drafts, Sent, Archive, Junk, and Trash folders, user-created folders, flags, server-side search, and push notification of new mail through IDLE.
+
+Searching message text over IMAP makes the server decrypt every message it examines. A search by sender, recipient, subject, header, or body that names no dates is therefore limited to mail from the last 365 days by default, which the console's Settings can change. A search that includes its own date condition covers exactly those dates, and searches by flags, size, or date alone always cover the whole folder. Set the value to 0 to remove the limit.
+
+Set `RABBITMAIL_SMTP_SUBMISSION_ENABLED=true` to accept outgoing mail from mail apps on port 587. It requires STARTTLS before sign-in and needs `RABBITMAIL_SMTP_OUTBOUND_ENABLED=true`. Submitted mail is signed, queued, and counted against the send allowance exactly like mail sent from the RabbitMail client. The From header must be the signed-in mailbox address.
+
+Set `RABBITMAIL_SMTP_SUBMISSION_TLS_PORT` to also accept mail apps on a port that starts TLS at once, as RFC 8314 recommends and as port 465 does. Some phones, printers and older apps only support this. It needs submission to be enabled, follows the same rules as port 587, and the PROXY protocol works on it too. The Docker setup listens on 2465 inside the container and publishes it as 465. When it is enabled, Thunderbird and Outlook setup offer it first, the Apple profile uses it, and the DNS guide adds a `_submissions._tcp` record.
+
+All three services use the same certificate. RabbitMail gets it from Let's Encrypt when that is turned on under Mail apps in the console, and otherwise reads it from `RABBITMAIL_SMTP_TLS_CERT_PATH`. The same page sets the host name mail apps connect to, which is `RABBITMAIL_SMTP_HOSTNAME` unless you enter another one, and lets mail apps connect [through the edge servers](deployment.md#at-home-behind-edge-servers-and-cloudflare).
+
+The RabbitMail web client and IMAP share one folder and flag index for the hosted mailbox. A message moved, starred, marked read, or deleted in a mail app shows the same way in the web client, and the reverse. Mail synchronized from an external provider account is outside this index. In the web client its read and star state lasts only until the page is reloaded, and deleting it removes the RabbitMail copy without touching the provider.
+
+A zero-access mailbox can be converted to a standard one by a client that has unlocked the vault. A standard mailbox can be converted to a zero-access one by setting a master password, but the server has already held the key, so this protects only against later disclosure of the stored key. The server API supports both conversions. The client does not offer them yet.
+
+The client can register and sign in against RabbitMail Server. Account authentication uses an HttpOnly session cookie. Vault creation and unlocking run in the browser, and the master password is never included in an API request. Demo mode remains available without a server.
+
+### Connected provider accounts
+
+Authenticated users can add IMAP and SMTP accounts from the client and test both connections. Provider passwords are encrypted with AES-256-GCM before they are written to the database. Account ownership and the mail account ID are authenticated with each credential envelope, and API responses never include provider passwords.
+
+The compose window can submit validated messages through a selected account. RabbitMail Server fixes the sender identity to that stored account, resolves the SMTP destination under the same private-network policy as connection tests, and disables file and URL content access in Nodemailer. The exact RFC 822 bytes accepted for SMTP delivery are encrypted to the user's vault and shown in Sent after the client refreshes its vault index. OpenPGP sending remains disabled until recipient key management is implemented.
+
+### Moving mail from another server
+
+Settings has an Import mail section that copies a whole mailbox from any IMAP server, such as an old Mailu, Dovecot or provider account, into the hosted RabbitMail mailbox. It copies every folder and all history, keeps the read, flagged, answered and draft marks, keywords and the original received dates, and maps Sent, Drafts, Archive, Junk and Trash to the RabbitMail folders by their special-use flags or common names in several languages. Other folders keep their names and nesting. Junk and Trash are skipped unless the user asks for them. Messages larger than the message size setting and messages already marked deleted on the old server are skipped.
+
+The import runs on the server, so the browser can be closed. It remembers the last UID of every folder and a SHA-256 digest of every copied message, so running it again copies only new mail, never copies a message twice even when it sits in two folders, and does not bring back mail deleted in RabbitMail. Each run also carries over read and flag changes made on the old server since the last run, but never deletes anything on either side. With Keep copying new mail turned on, the server repeats the import every 10 minutes, which lets mail keep arriving at the old server until DNS points to RabbitMail. The old server is only read and never changed.
+
+Each message is encrypted to the user's public vault key as it arrives, the same way as delivered mail, so this works for zero-access mailboxes as well. The password for the old server is encrypted with AES-256-GCM under the server credential key and bound to the account, and it is deleted when the user forgets the server. The import counts against the storage limit and stops with a message when the mailbox is full.
+
+### Synchronizing connected accounts
+
+Each configured account has a manual INBOX synchronization action. RabbitMail opens the mailbox read-only, downloads a bounded batch, encrypts each raw RFC 822 message and its IMAP metadata to the user's public vault key, then writes only the encrypted object to filesystem, NFS, or S3 storage. UIDVALIDITY and UID cursors make later synchronization incremental. Repeated batches are idempotent.
+
+### Reading and searching mail
+
+After the vault is unlocked, the client lists the messages in the selected date range and shows them from small encrypted summaries that hold the sender, recipients, subject, date, a preview line and the attachment list. The server writes a summary next to every message it stores, encrypted to the same vault key as the message, and returns up to 100 of them in one request. The full message is downloaded and decrypted only when it is opened. Summaries are kept in the browser's IndexedDB, encrypted with a key derived from the vault, so a reload shows the mailbox without downloading anything but the list. Mail stored by an older RabbitMail has no summary yet. The client downloads such a message once, creates the summary and uploads it, so this happens only the first time. Signing out deletes the cached summaries. The client checks for new mail every minute and whenever the tab becomes visible again.
+
+The client loads only mail inside the date range shown above the message list, which starts as the last year. The From and To fields change the range, and the search box searches the sender, subject and preview of what is loaded as you type. Pressing Enter or Search all mail searches the whole mailbox in every folder and every date. For a standard mailbox the server decrypts each message and searches its subject, addresses, text and attachment names, newest first, about 2,000 messages or five seconds at a time, and Search older mail continues where it stopped. Words are all required and can be limited with `from:`, `to:` and `subject:`, and quotes search for a phrase. Accents and case are ignored.
+
+A zero-access mailbox cannot be searched on the server, so the client loads the summaries of every date instead and searches their sender, subject and preview. Folder counts cover the same range. The list shows 100 messages at a time and adds more while scrolling. The server filters by message date before anything is listed, and the client lists at most 25,000 messages in one range. The 40 most recently opened messages stay in memory and are not downloaded again.
+
+HTML mail is displayed inside a sandboxed frame that cannot run scripts, submit forms, or load anything from the network. Images and other content from the internet stay blocked, because loading them tells the sender when and from where a message was opened. The reader can load it once, or always for a sender whose message passed DMARC. Trusted senders are kept on the device and can be removed in Settings under Privacy. Tracking pixels, hidden images and link pings are removed even when content is loaded, and requests carry no referrer. Attachments are listed and can be downloaded, which decrypts the message again on demand.
+
+### Message actions and composition
+
+The reader can archive, delete, star, mark unread, and move messages to and from Junk. Deleting moves a message to Trash, and deleting from Trash removes it permanently. Reply, reply all, and forward open the compose window with the recipients, subject, quoted message, and threading headers filled in. The compose window supports Cc and Bcc, bold, italic, underline, strikethrough, lists, quotes and links. Messages are sent as HTML with a plain text version generated from the same content. Pasted content keeps only that basic formatting, and images, scripts, styles and unsafe links are removed. A signature set in the settings dialog is added below new messages, replies and forwards.
+
+While typing in the To, Cc and Bcc fields of a new message, the client suggests people you have received mail from or written to, ranked by how often and how recently. The suggestions are built on the device from the messages already loaded, so they never leave it. The browser's own autofill is turned off for these fields and the subject.
+
+The More actions menu of an open message has View details and headers and Download original (.eml). The details window shows a summary with warnings when replies or bounces go to another domain, the Authentication-Results, DKIM signatures, spam filter headers and the MIME structure. It also shows the route of the message built from its Received headers, with the delay between hops, every header with a filter, and the full source with find and copy. The original is decrypted on the device for this and is never sent anywhere.
+
+### Sender icons and appearance
+
+Senders are shown with their brand logo when their domain publishes one through BIMI, and otherwise with their Gravatar picture. The RabbitMail server looks icons up, checks them and caches them for a day, so logo hosts and Gravatar never see the reader's address or when a message was opened. A logo gets a blue check mark when a trusted authority certified it with a mark certificate, the domain enforces DMARC and the message passed DMARC. Logos without a valid certificate are shown with an orange warning, because anyone can publish them. Messages rated dangerous never show an icon. Settings under Privacy turn brand logos, unverified logos and Gravatar on or off for the device, and the administrator can turn the lookups off for the whole server under Settings in the console.
+
+The web client and the administration console have a light and a dark theme. Settings offers System, Light and Dark, and System follows the device. The choice is kept in the browser. In the dark theme, HTML messages are shown on a white card because most of them are designed for a white background.
+
+### Drafts and attachments
+
+The compose window saves a draft to the Drafts folder a few seconds after each change and when it is closed. Mail apps see the same Drafts folder over IMAP. Opening a draft from the folder continues it, and sending or discarding it removes it. Leaving the page with unsaved changes asks for confirmation. Files are attached with the paperclip button or by dropping them on the compose window, and forwarding carries the original attachments. A message with its attachments must fit the console's message size setting, and files grow by about a third when encoded for sending, so the compose window refuses files that would push the message over the limit. Drafts are saved with their attachments, so a draft with large files uploads them again each time it is saved.
+
+## Encryption model
+
+RabbitMail wraps every random object key with a hybrid of X448 and ML-KEM-1024, so stored mail stays protected even against an attacker who copies it today and later gains a quantum computer. Message payloads use random AES-256-GCM object keys. The details are in the [security model](security.md).
+
+The master password derives a wrapping key with Argon2id in the client. Changing the master password replaces the root key envelope and does not re-encrypt messages.
+
+RabbitMail Server account authentication uses Bun's native Argon2id password hashing. The server authentication password and vault derivation are intentionally separate security operations.
+
+See [security.md](security.md) for the trust model and current limitations.

@@ -1,0 +1,70 @@
+# RabbitMail
+
+RabbitMail is a self-hosted mail service with a web client, a desktop app, and a separate administration console. It can host mailboxes, connect to existing mail providers, and serve calendars through CalDAV.
+
+The Docker Compose installation has not yet been tested on a real host. Treat your first installation as a test and keep a backup of its data and credential key.
+
+## What you can do
+
+- Read and send mail in a browser or in the desktop app for Linux, Windows, and macOS.
+- Host mailboxes on your own domains, or connect an existing IMAP and SMTP account.
+- Use a standard mailbox from other mail apps through IMAP and SMTP submission.
+- Choose a zero-access mailbox when only your devices should hold the mail vault key.
+- Manage domains, mailboxes, limits, and spam settings in the administration console.
+- Use RabbitMail calendars in the clients or connect them to other apps through CalDAV. Existing CalDAV calendars can also be connected to RabbitMail.
+- Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
+
+Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types](docs/mailboxes.md#mailbox-types) and the [security model](docs/security.md) before choosing one.
+
+## Get started
+
+For direct mail delivery, the server needs a mail hostname, DNS records, a public address for mail ports, and an HTTPS reverse proxy. An edge server can receive mail when the main server has no public mail port. RabbitMail can get its own certificate for SMTP and IMAP. The [deployment guide](docs/deployment.md) explains the network setup, including a home server behind edge servers and Cloudflare.
+
+Download `rabbitmail-server-deploy.zip` from the GitHub release. It contains `docker-compose.yml` and `.env.example`. Extract it into an empty folder, then create your settings file:
+
+```sh
+unzip rabbitmail-server-deploy.zip -d rabbitmail
+cd rabbitmail
+mv .env.example .env
+```
+
+Set `MAIL_HOSTNAME` in `.env` and point your reverse proxy at RabbitMail. Start the published images with:
+
+```sh
+docker compose config --quiet
+docker compose pull
+docker compose up -d
+docker compose logs rabbitmail
+```
+
+The first start prints an administrator password once. Open `/admin/` on your mail hostname, sign in, and replace the initial administrator address and password. The web client is at `/`.
+
+The database, stored mail, and `credential.key` live in the `rabbitmail-data` Docker volume. Back them up together with RabbitMail's backup command. See [Backups](docs/deployment.md#backups) before storing mail you need to keep.
+
+## Documentation
+
+| Guide                                        | What it covers                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, and operation |
+| [Configuration](docs/configuration.md)       | Environment variables and settings                                      |
+| [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding               |
+| [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP and SMTP clients, imports, and client behavior      |
+| [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations             |
+| [Security model](docs/security.md)           | Encryption, keys, trust boundaries, and current limitations             |
+| [Development](docs/development.md)           | Repository layout, local commands, and desktop app setup                |
+| [Builds and releases](docs/releases.md)      | CI, packages, and versioning                                            |
+
+## Local development
+
+Install [Bun](https://bun.sh) and run:
+
+```sh
+bun install
+bun run dev:server
+```
+
+In another terminal, run `bun run dev:client` for the web client or `bun run dev:admin` for the administration console. The desktop app also needs Rust and Tauri's platform libraries. See [Development](docs/development.md) for all commands and output paths.
+
+## License
+
+RabbitMail is licensed under the [European Union Public Licence 1.2](LICENSE).

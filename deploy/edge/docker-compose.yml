@@ -1,0 +1,25 @@
+services:
+  edge:
+    image: rabbitcompany/rabbitmail-edge:${RABBITMAIL_VERSION:-latest}
+    restart: unless-stopped
+    mem_limit: ${EDGE_MEMORY_LIMIT:-512m}
+    environment:
+      RABBITMAIL_EDGE_HOSTNAME: ${EDGE_HOSTNAME:?Set EDGE_HOSTNAME in .env}
+      RABBITMAIL_EDGE_ACME_EMAIL: ${ACME_EMAIL:-}
+      RABBITMAIL_EDGE_SEND_MAIL: ${SEND_MAIL:-true}
+      RABBITMAIL_EDGE_MAIL_APPS: ${MAIL_APPS:-true}
+      RABBITMAIL_EDGE_HOLD_MAX_MB: ${HOLD_MAX_MB:-1024}
+      RABBITMAIL_EDGE_DNSSEC_RESOLVER: ${DNSSEC_RESOLVER:-}
+      RABBITMAIL_EDGE_RECEIVE_MEMORY_MB: ${RECEIVE_MEMORY_MB:-256}
+    ports:
+      - "25:2525"
+      - "80:8080"
+      - "465:2465"
+      - "587:2587"
+      - "993:2993"
+      - "${LINK_BIND:-0.0.0.0:8025}:8025"
+    volumes:
+      - edge-data:/data
+
+volumes:
+  edge-data:

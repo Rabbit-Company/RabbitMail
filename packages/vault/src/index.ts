@@ -1,0 +1,24 @@
+export { VaultAuthenticationError, VaultIntegrityError } from "./errors.ts";
+export { decryptVaultObject, encryptVaultObject } from "./object.ts";
+export {
+	addPasskey,
+	answerKeyChallenge,
+	changeMasterPassword,
+	createKeyChallenge,
+	createStandardVault,
+	createVault,
+	exportVaultKey,
+	newPasskeySalt,
+	recoverVault,
+	removePasskey,
+	rotateVault,
+	setMasterPasswordWithKey,
+	unlockVault,
+	unlockVaultWithKey,
+	unlockVaultWithPasskey,
+} from "./vault.ts";
+export type { CreatedStandardVault, CreatedVault, PasskeyEnrollment, UnlockedVault } from "./vault.ts";
+
+export { generateSealingKeyPair, openSealedMessage, sealMessage } from "./sealed-message.ts";
+export type { SealingKeyPair } from "./sealed-message.ts";
+export { deriveLocalStorageKey } from "./local-key.ts";

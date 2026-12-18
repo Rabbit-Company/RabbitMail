@@ -1,0 +1,204 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Check the tag matches the version in the code
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: bun scripts/bump.ts --check "$TAG"
+
+  test:
+    needs: version
+    uses: ./.github/workflows/tests.yml
+
+  desktop:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-24.04
+            args: --bundles appimage,deb,rpm
+          - platform: windows-latest
+            args: ""
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install system libraries
+        if: matrix.platform == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf xdg-utils
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/native/src-tauri
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        with:
+          releaseId: ${{ github.event.release.id }}
+          projectPath: apps/native
+          tauriScript: bunx tauri
+          args: ${{ matrix.args }}
+
+  web:
+    needs: test
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Build
+        run: |
+          bun install --frozen-lockfile
+          bun run build:client
+          bun run build:admin
+          bun run --cwd apps/edge build
+
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd apps/client/dist && zip -qr "$GITHUB_WORKSPACE/RabbitMail_${version}_client.zip" .)
+          (cd apps/admin/dist && zip -qr "$GITHUB_WORKSPACE/RabbitMail_${version}_admin.zip" .)
+          (cd apps/edge/dist && zip -qr "$GITHUB_WORKSPACE/RabbitMail_${version}_edge.zip" .)
+
+      - name: Upload
+        uses: softprops/action-gh-release@v3
+        with:
+          files: RabbitMail_*_*.zip
+
+  deployment:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Package Compose files
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          mkdir -p release/server release/edge
+          cp deploy/docker-compose.yml release/server/docker-compose.yml
+          cp deploy/edge/docker-compose.yml release/edge/docker-compose.yml
+          sed "s/^RABBITMAIL_VERSION=.*/RABBITMAIL_VERSION=$version/" deploy/.env.example > release/server/.env.example
+          sed "s/^RABBITMAIL_VERSION=.*/RABBITMAIL_VERSION=$version/" deploy/edge/.env.example > release/edge/.env.example
+          (cd release/server && zip -q "$GITHUB_WORKSPACE/rabbitmail-server-deploy.zip" docker-compose.yml .env.example)
+          (cd release/edge && zip -q "$GITHUB_WORKSPACE/rabbitmail-edge-deploy.zip" docker-compose.yml .env.example)
+
+      - name: Upload Compose files
+        uses: softprops/action-gh-release@v3
+        with:
+          files: rabbitmail-*-deploy.zip
+
+  docker:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: rabbitmail
+            context: .
+            file: Dockerfile
+          - image: rabbitmail-edge
+            context: .
+            file: Dockerfile.edge
+          - image: rabbitmail-unbound
+            context: deploy/unbound
+            file: deploy/unbound/Dockerfile
+          - image: rabbitmail-rspamd
+            context: deploy/rspamd
+            file: deploy/rspamd/Dockerfile
+          - image: rabbitmail-clamav
+            context: deploy/clamav
+            file: deploy/clamav/Dockerfile
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: rabbitcompany/${{ matrix.image }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

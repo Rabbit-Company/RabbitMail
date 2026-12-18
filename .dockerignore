@@ -1,0 +1,15 @@
+.git
+node_modules
+**/node_modules
+**/dist
+apps/server/data
+deploy/data
+deploy/.env
+.env
+.env.*
+!.env.example
+*.db
+*.key
+deploy/edge/data
+deploy/edge/.env
+deploy/edge/certs

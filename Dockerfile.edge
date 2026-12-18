@@ -1,0 +1,38 @@
+FROM oven/bun:1.4.5 AS build
+WORKDIR /app
+COPY package.json bun.lock tsconfig.json ./
+COPY apps/server/package.json apps/server/
+COPY apps/client/package.json apps/client/
+COPY apps/admin/package.json apps/admin/
+COPY apps/edge/package.json apps/edge/
+COPY packages/acme/package.json packages/acme/
+COPY packages/edge-link/package.json packages/edge-link/
+COPY packages/protocol/package.json packages/protocol/
+COPY packages/smtp/package.json packages/smtp/
+COPY packages/storage/package.json packages/storage/
+COPY packages/vault/package.json packages/vault/
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun run --cwd apps/edge build
+
+FROM oven/bun:1.4.5-slim
+WORKDIR /edge
+COPY --from=build /app/apps/edge/dist/ /edge/
+RUN mkdir -p /data && chown 1000:1000 /data
+ENV NODE_ENV=production \
+    RABBITMAIL_EDGE_SMTP_HOST=0.0.0.0 \
+    RABBITMAIL_EDGE_SMTP_PORT=2525 \
+    RABBITMAIL_EDGE_LINK_HOST=0.0.0.0 \
+    RABBITMAIL_EDGE_LINK_PORT=8025 \
+    RABBITMAIL_EDGE_HTTP_HOST=0.0.0.0 \
+    RABBITMAIL_EDGE_HTTP_PORT=8080 \
+    RABBITMAIL_EDGE_IMAP_PORT=2993 \
+    RABBITMAIL_EDGE_SUBMISSIONS_PORT=2465 \
+    RABBITMAIL_EDGE_SUBMISSION_PORT=2587 \
+    RABBITMAIL_EDGE_DATA_DIR=/data
+USER 1000:1000
+VOLUME /data
+EXPOSE 2465 2525 2587 2993 8025 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["bun", "-e", "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+CMD ["bun", "/edge/edge.js"]

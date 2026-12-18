@@ -1,0 +1,21 @@
+{
+	"name": "@rabbitmail/smtp",
+	"version": "0.1.0",
+	"description": "SMTP listener, client and mail security checks shared by the server and edge",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"nodemailer": "^10.6.7"
+	},
+	"devDependencies": {
+		"@types/nodemailer": "^8.0.2"
+	},
+	"scripts": {
+		"check": "tsc --noEmit"
+	}
+}

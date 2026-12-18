@@ -1,0 +1,521 @@
+import { AlternativeDomainRepository } from "./database/alternative-domain-repository.ts";
+import { AliasRepository, AutoReplyRepository, CatchAllRepository, ForwardingRepository } from "./database/mail-routing-repository.ts";
+import { MailRules } from "./services/mail-rules.ts";
+import { DatabaseMtaStsPolicyStore, MtaStsSettingsRepository, TlsReportRepository } from "./database/transport-security-repository.ts";
+import { EdgeRepository } from "./database/edge-repository.ts";
+import { EdgeManager } from "./services/edge-manager.ts";
+import { EdgeRoutedTransport } from "./mail/edge-routed-transport.ts";
+import { LocalInbound } from "./mail/local-inbound.ts";
+import { MailAnalyzer } from "./mail/mail-analyzer.ts";
+import { SpamSettingsRepository } from "./database/spam-settings-repository.ts";
+import { createServerApp } from "./app.ts";
+import { loadServerConfig } from "./config.ts";
+import { createDatabase, initializeDatabase } from "./database/database.ts";
+import { AccountRepository } from "./database/account-repository.ts";
+import { SessionRepository } from "./database/session-repository.ts";
+import { VaultObjectRepository } from "./database/vault-object-repository.ts";
+import { EncryptedMessageStore } from "./services/encrypted-message-store.ts";
+import { createBlobStore } from "./storage/create-store.ts";
+import { CredentialCipher, loadOrCreateCredentialKey } from "./auth/credential-cipher.ts";
+import { MailAccountRepository } from "./database/mail-account-repository.ts";
+import { MailConnectionTester } from "./mail/connection-tester.ts";
+import { MailSyncStateRepository } from "./database/mail-sync-state-repository.ts";
+import { ImapMailSource } from "./mail/imap-source.ts";
+import { MailSynchronizer } from "./services/mail-synchronizer.ts";
+import { SmtpMailSender } from "./mail/smtp-sender.ts";
+import { EncryptedSentMessageArchive } from "./services/sent-message-archive.ts";
+import { MailUsageRepository } from "./database/mail-usage-repository.ts";
+import { AdminRepository } from "./database/admin-repository.ts";
+import { MailboxRepository } from "./database/mailbox-repository.ts";
+import { DomainRepository } from "./database/domain-repository.ts";
+import { SystemDomainDnsVerifier } from "./services/domain-dns.ts";
+import { InvitationRepository } from "./database/invitation-repository.ts";
+import { AdministratorRepository, AdministratorSessionRepository } from "./database/administrator-repository.ts";
+import { ServerSettingsRepository } from "./database/server-settings-repository.ts";
+import { DomainAccessRepository } from "./database/domain-access-repository.ts";
+import { LicenseRepository } from "./database/license-repository.ts";
+import { DomainSetupRepository } from "./database/domain-setup-repository.ts";
+import { QuotaService } from "./services/quota-service.ts";
+import { HostedMailboxRepository } from "./database/hosted-mailbox-repository.ts";
+import { EncryptedInboundMailDelivery } from "./services/inbound-mail-delivery.ts";
+import { startSmtpListener, type SmtpTlsMaterial } from "@rabbitmail/smtp";
+import { SecretCipher } from "./auth/secret-cipher.ts";
+import { AccountTwoFactorRepository, AdministratorTwoFactorRepository } from "./database/two-factor-repository.ts";
+import { RspamdMailFilter } from "./mail/mail-filter.ts";
+import { addressMatcher } from "@rabbitmail/smtp";
+import { VaultKeyRepository } from "./database/vault-key-repository.ts";
+import { AppPasswordRepository } from "./database/app-password-repository.ts";
+import { MailSubmissionService } from "./services/mail-submission.ts";
+import { StandardMailboxAccess, startImapListener } from "./imap/listener.ts";
+import { ImapMailboxStore } from "./imap/mailbox-store.ts";
+import { AccountRemoval } from "./services/account-removal.ts";
+import { DkimKeyRepository } from "./database/dkim-key-repository.ts";
+import { OutboundQueueRepository } from "./database/outbound-queue-repository.ts";
+import { DaneResolver, DnsClient, MemoryBudget, MtaStsResolver, SmtpOutboundTransport } from "@rabbitmail/smtp";
+import { OutboundMailService } from "./services/outbound-mail.ts";
+import { SignatureRepository } from "./database/signature-repository.ts";
+import { SenderIconService } from "./mail/sender-icons.ts";
+import { ImapImportRepository } from "./database/imap-import-repository.ts";
+import { connectImap, ImapImporter } from "./services/imap-importer.ts";
+import { SenderRewriter } from "./mail/srs.ts";
+import { SrsBounceRelay } from "./services/srs-bounce-relay.ts";
+import { MailSearch } from "./services/mail-search.ts";
+import { FilterRuleRepository } from "./database/filter-rule-repository.ts";
+import { FilterRuleFiler } from "./services/filter-rules.ts";
+import { CalendarRepository } from "./database/calendar-repository.ts";
+import { certificateInfo } from "@rabbitmail/acme";
+import type { MailAppService } from "@rabbitmail/edge-link";
+import { CertificateRepository } from "./database/certificate-repository.ts";
+import { MailApps } from "./services/mail-apps.ts";
+import { syncExternalCalendar } from "./routes/calendars.ts";
+
+const config = loadServerConfig();
+const database = await createDatabase(config.databaseUrl);
+await initializeDatabase(database);
+const blobs = createBlobStore(config.storage);
+const vaultObjects = new VaultObjectRepository(database);
+const encryptedMessages = new EncryptedMessageStore(blobs);
+const invitations = new InvitationRepository(database);
+const administrators = new AdministratorRepository(database);
+const serverSettings = new ServerSettingsRepository(database, {
+	hourlySendLimit: config.hourlySendLimit,
+	maxMessageBytes: config.smtpMaxMessageBytes,
+	imapSearchDays: config.imapSearchDays,
+	senderIcons: config.senderIconsEnabled,
+});
+const settingDefaults = {
+	defaultStorageLimitBytes: config.defaultStorageLimitBytes,
+	freeMonthlySendLimit: config.freeMonthlySendLimit,
+	registrationRequiresInvite: config.registrationRequiresInvite,
+};
+const live = {
+	maxMessageBytes: config.smtpMaxMessageBytes,
+	imapSearchDays: config.imapSearchDays,
+	senderIcons: config.senderIconsEnabled,
+};
+let mailApps: MailApps | undefined;
+
+async function refreshLiveSettings(): Promise<void> {
+	const settings = await serverSettings.get(settingDefaults);
+	live.maxMessageBytes = settings.maxMessageBytes ?? config.smtpMaxMessageBytes;
+	live.imapSearchDays = settings.imapSearchDays ?? config.imapSearchDays;
+	live.senderIcons = settings.senderIcons ?? config.senderIconsEnabled;
+	await mailApps?.apply(settings);
+}
+
+await refreshLiveSettings();
+setInterval(() => {
+	void refreshLiveSettings().catch(() => undefined);
+}, 5000).unref();
+const domainAccess = new DomainAccessRepository(database);
+const licenses = new LicenseRepository(database);
+const domainSetups = new DomainSetupRepository(database);
+const quota = new QuotaService(
+	database,
+	serverSettings,
+	{
+		defaultStorageLimitBytes: config.defaultStorageLimitBytes,
+		freeMonthlySendLimit: config.freeMonthlySendLimit,
+		registrationRequiresInvite: config.registrationRequiresInvite,
+	},
+	{ hourlySendLimit: config.hourlySendLimit },
+);
+const bootstrappedAdministrator = await administrators.bootstrap();
+
+if (bootstrappedAdministrator) {
+	console.log("RabbitMail administrator created");
+	console.log(`Email: ${bootstrappedAdministrator.administrator.email}`);
+	console.log(`Password: ${bootstrappedAdministrator.password}`);
+	console.log("Sign in and change these credentials immediately");
+}
+const credentialKey = await loadOrCreateCredentialKey(config.credentialKey, config.credentialKeyPath);
+const calendars = new CalendarRepository(database, new SecretCipher(credentialKey));
+let calendarSyncBusy = false;
+setInterval(() => {
+	if (calendarSyncBusy) return;
+	calendarSyncBusy = true;
+	void (async () => {
+		try {
+			for (const item of await calendars.due(new Date(Date.now() - 10 * 60 * 1000))) {
+				await syncExternalCalendar(calendars, item.accountId, item.calendarId).catch((error: unknown) => console.error("Calendar sync failed", error));
+			}
+		} finally {
+			calendarSyncBusy = false;
+		}
+	})();
+}, 60 * 1000).unref();
+const senderRewriter = new SenderRewriter(credentialKey);
+const appPasswords = new AppPasswordRepository(database);
+const mailUsage = new MailUsageRepository(database);
+const dkimKeys = new DkimKeyRepository(database, new SecretCipher(credentialKey));
+const inboundDelivery = new EncryptedInboundMailDelivery(
+	new HostedMailboxRepository(database),
+	vaultObjects,
+	encryptedMessages,
+	quota,
+	config.smtpHostname,
+	() => live.maxMessageBytes,
+	mailUsage,
+);
+setInterval(
+	() => {
+		void mailUsage.prune().catch((error: unknown) => {
+			console.error("Old mail statistics could not be removed", error);
+		});
+	},
+	60 * 60 * 1000,
+).unref();
+const vaultKeys = new VaultKeyRepository(database, new SecretCipher(credentialKey));
+const spamSettings = new SpamSettingsRepository(database, new SecretCipher(credentialKey));
+const deliverableMailboxes = new HostedMailboxRepository(database);
+const mailAnalyzer = new MailAnalyzer({
+	settings: () => spamSettings.load(),
+	recipientMode: async (email) => {
+		const mailbox = await deliverableMailboxes.findDeliverable(email);
+		return mailbox ? await vaultKeys.mode(mailbox.id) : null;
+	},
+});
+const inbound = new LocalInbound(
+	inboundDelivery,
+	config.rspamd
+		? new RspamdMailFilter({
+				url: config.rspamd.url,
+				...(config.rspamd.password && { password: config.rspamd.password }),
+				timeoutMs: config.rspamd.timeoutMs,
+				onError: config.rspamd.onError,
+				serverName: config.smtpHostname,
+			})
+		: undefined,
+	mailAnalyzer,
+);
+
+const hostedMailboxes = new HostedMailboxRepository(database);
+const edges = new EdgeRepository(database, new SecretCipher(credentialKey));
+const edgeManager = new EdgeManager(edges, inbound, {
+	serverName: config.smtpHostname,
+	maxMessageBytes: () => live.maxMessageBytes,
+	maxRecipients: config.smtpMaxRecipients,
+	addresses: () => hostedMailboxes.deliverableAddresses(),
+});
+await edgeManager.start();
+mailApps = new MailApps({
+	defaultHost: config.smtpHostname,
+	directoryUrl: config.acmeDirectory,
+	store: new CertificateRepository(database, new SecretCipher(credentialKey)),
+	edges: edgeManager,
+	...(config.acmeCaPath && { ca: await Bun.file(config.acmeCaPath).text() }),
+	log: (message) => console.log(message),
+});
+await refreshLiveSettings();
+const outboundMail = config.smtpOutboundEnabled
+	? new OutboundMailService(
+			new OutboundQueueRepository(database),
+			blobs,
+			new SecretCipher(credentialKey),
+			new HostedMailboxRepository(database),
+			dkimKeys,
+			new EdgeRoutedTransport(
+				new SmtpOutboundTransport({
+					heloName: config.smtpHostname,
+					port: config.smtpOutboundPort,
+					allowPrivateHosts: config.allowPrivateMailServers,
+					mtaSts: new MtaStsResolver({ store: new DatabaseMtaStsPolicyStore(database), allowPrivateHosts: config.allowPrivateMailServers }),
+					...(config.dnssecResolver && { dane: new DaneResolver(new DnsClient(config.dnssecResolver)) }),
+				}),
+				edgeManager,
+			),
+			inboundDelivery,
+			{ serverName: config.smtpHostname, srs: senderRewriter },
+		)
+	: undefined;
+const accounts = new AccountRepository(database);
+const aliases = new AliasRepository(database);
+const catchAll = new CatchAllRepository(database);
+const alternativeDomains = new AlternativeDomainRepository(database);
+const forwarding = new ForwardingRepository(database);
+const autoReplies = new AutoReplyRepository(database);
+
+if (outboundMail) {
+	inboundDelivery.useRules(new MailRules({ forwarding, autoReplies, sender: outboundMail, quota, serverName: config.smtpHostname, srs: senderRewriter }));
+	inbound.useBounceRelay(new SrsBounceRelay(senderRewriter, forwarding, outboundMail));
+}
+
+const mailboxStore = new ImapMailboxStore(database, vaultObjects, encryptedMessages, quota);
+const filterRules = new FilterRuleRepository(database);
+inboundDelivery.useFiler(new FilterRuleFiler(filterRules, mailboxStore));
+
+const sessions = new SessionRepository(database);
+const importCipher = new CredentialCipher(credentialKey);
+const imapImports = new ImapImportRepository(database);
+const imapImporter = new ImapImporter({
+	repository: imapImports,
+	store: mailboxStore,
+	connect: connectImap(config.allowPrivateMailServers),
+	findAccount: (accountId) => accounts.findById(accountId),
+	password: async (accountId, importId, secret) => (await importCipher.decrypt(accountId, `import:${importId}`, secret)).imapPassword,
+	maxMessageBytes: () => live.maxMessageBytes,
+});
+await imapImports.resetRunning();
+let importsBusy = false;
+setInterval(
+	() => {
+		if (importsBusy) {
+			return;
+		}
+
+		importsBusy = true;
+		void (async () => {
+			try {
+				for (const accountId of await imapImports.due(new Date(Date.now() - 10 * 60 * 1000))) {
+					if (!imapImporter.running(accountId)) {
+						await imapImporter.start(accountId).catch((error: unknown) => console.error("Scheduled IMAP import failed", error));
+					}
+				}
+			} finally {
+				importsBusy = false;
+			}
+		})();
+	},
+	5 * 60 * 1000,
+).unref();
+let smtpTls: SmtpTlsMaterial | undefined;
+const app = createServerApp(config, {
+	calendars,
+	maxMessageBytes: () => live.maxMessageBytes,
+	signatures: new SignatureRepository(database),
+	edges,
+	edgeManager,
+	spamSettings,
+	spamFilterConnected: Boolean(config.rspamd),
+	accounts,
+	accountRemoval: new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs),
+	mailboxStore,
+	mailSearch: new MailSearch(vaultObjects, mailboxStore),
+	filterRules,
+	sessions,
+	invitations,
+	administrators,
+	administratorSessions: new AdministratorSessionRepository(database),
+	administratorTwoFactor: new AdministratorTwoFactorRepository(database, new SecretCipher(credentialKey)),
+	accountTwoFactor: new AccountTwoFactorRepository(database, new SecretCipher(credentialKey)),
+	mtaStsSettings: new MtaStsSettingsRepository(database),
+	aliases,
+	catchAll,
+	alternativeDomains,
+	forwarding,
+	autoReplies,
+	tlsReports: new TlsReportRepository(database),
+	serverSettings,
+	domainAccess,
+	licenses,
+	domainSetups,
+	vaultObjects,
+	encryptedMessages,
+	storageQuota: quota,
+	mailAccounts: new MailAccountRepository(database, new CredentialCipher(credentialKey)),
+	mailConnections: new MailConnectionTester(config.allowPrivateMailServers),
+	mailSender: new SmtpMailSender(config.allowPrivateMailServers),
+	imapImports,
+	imapImporter,
+	sealImportPassword: (accountId, importId, password) =>
+		importCipher.encrypt(accountId, `import:${importId}`, { imapPassword: password, smtpPassword: password }),
+	senderIcons: new SenderIconService(),
+	senderIconsEnabled: () => live.senderIcons,
+	mailApps,
+	ownCertificateExpiresAt: () => (smtpTls ? certificateInfo(smtpTls.cert).notAfter.toISOString() : null),
+	settingsChanged: refreshLiveSettings,
+	mailQuota: quota,
+	sentMessages: new EncryptedSentMessageArchive(vaultObjects, encryptedMessages, quota),
+	mailUsage,
+	appPasswords,
+	admin: new AdminRepository(database),
+	mailboxes: new MailboxRepository(database),
+	domains: new DomainRepository(database),
+	domainDns: new SystemDomainDnsVerifier(),
+	dkimKeys,
+	vaultKeys,
+	...(outboundMail && { outboundMail }),
+	mailSynchronizer: new MailSynchronizer(
+		new ImapMailSource(config.allowPrivateMailServers),
+		new MailSyncStateRepository(database),
+		vaultObjects,
+		encryptedMessages,
+		{
+			maxMessages: config.mailSyncInitialLimit,
+			get maxMessageBytes() {
+				return live.maxMessageBytes;
+			},
+		},
+		quota,
+	),
+});
+
+await app.listen({
+	hostname: config.host,
+	port: config.port,
+	onListen: ({ hostname, port }) => {
+		console.log(`RabbitMail Server listening on http://${hostname}:${port}`);
+	},
+});
+
+if (outboundMail) {
+	outboundMail.start();
+	console.log(`RabbitMail outbound SMTP delivering as ${config.smtpHostname}`);
+	console.log(
+		config.dnssecResolver
+			? `RabbitMail checks DANE through the validating resolver at ${config.dnssecResolver.host}:${config.dnssecResolver.port}`
+			: "RabbitMail does not check DANE because RABBITMAIL_DNSSEC_RESOLVER is not set",
+	);
+}
+
+const currentTls = () => mailApps.tls() ?? smtpTls;
+const listeners: Array<{ stop(closeActiveConnections?: boolean): void }> = [];
+const trustedProxy = config.proxyProtocolTrusted.length > 0 ? addressMatcher(config.proxyProtocolTrusted) : undefined;
+
+if (trustedProxy) {
+	console.log(`RabbitMail expects the PROXY protocol on mail ports from ${config.proxyProtocolTrusted.join(", ")}`);
+}
+
+if (config.smtpTls) {
+	const { certPath, keyPath } = config.smtpTls;
+	const loadSmtpTls = async () => ({
+		cert: await Bun.file(certPath).text(),
+		key: await Bun.file(keyPath).text(),
+	});
+	const refreshSmtpTls = async () => {
+		try {
+			smtpTls = await loadSmtpTls();
+		} catch (error) {
+			if (!smtpTls && !mailApps.automatic) {
+				console.error(
+					"No TLS certificate yet, so mail apps cannot connect. Turn on the automatic certificate under Settings in the administration console, or set TLS_DIRECTORY.",
+					error instanceof Error ? error.message : error,
+				);
+			}
+		}
+	};
+	await refreshSmtpTls();
+	setInterval(() => {
+		void refreshSmtpTls();
+	}, 60 * 1000).unref();
+}
+
+const receiveMemory = new MemoryBudget(() => Math.max(config.receiveMemoryBytes, live.maxMessageBytes));
+
+if (config.smtpEnabled) {
+	listeners.push(
+		startSmtpListener(inbound, {
+			hostname: config.smtpHost,
+			port: config.smtpPort,
+			serverName: config.smtpHostname,
+			get maxMessageBytes() {
+				return live.maxMessageBytes;
+			},
+			maxRecipients: config.smtpMaxRecipients,
+			maxConnections: config.smtpMaxConnections,
+			maxConnectionsPerIp: config.smtpMaxConnectionsPerIp,
+			memory: receiveMemory,
+			tls: currentTls,
+			...(trustedProxy && { trustedProxy }),
+		}),
+	);
+	console.log(
+		`RabbitMail inbound SMTP listening on ${config.smtpHost}:${config.smtpPort}` +
+			(currentTls() ? " with STARTTLS" : " without TLS") +
+			(config.rspamd ? " and rspamd filtering" : " and no spam filtering"),
+	);
+}
+
+const mailAppPorts: Partial<Record<MailAppService, number>> = {};
+const fromEdgeLink = () => true;
+
+if (config.smtpSubmissionEnabled && outboundMail) {
+	const submission = new MailSubmissionService(appPasswords, outboundMail, config.smtpHostname, quota, mailUsage);
+	const listenForSubmission = (hostname: string, port: number, implicitTls: boolean, proxy?: (address: string) => boolean): number => {
+		const listener = startSmtpListener(inbound, {
+			hostname,
+			port,
+			serverName: config.smtpHostname,
+			get maxMessageBytes() {
+				return live.maxMessageBytes;
+			},
+			maxRecipients: config.smtpMaxRecipients,
+			maxConnections: config.smtpMaxConnections,
+			maxConnectionsPerIp: config.smtpMaxConnectionsPerIp,
+			memory: receiveMemory,
+			tls: currentTls,
+			implicitTls,
+			...(proxy && { trustedProxy: proxy }),
+			submission,
+		});
+		listeners.push(listener);
+		return listener.port;
+	};
+
+	listenForSubmission(config.smtpSubmissionHost, config.smtpSubmissionPort, false, trustedProxy);
+	console.log(`RabbitMail mail app submission listening on ${config.smtpSubmissionHost}:${config.smtpSubmissionPort}`);
+
+	if (config.smtpSubmissionTlsPort !== null) {
+		listenForSubmission(config.smtpSubmissionHost, config.smtpSubmissionTlsPort, true, trustedProxy);
+		console.log(`RabbitMail mail app submission with TLS listening on ${config.smtpSubmissionHost}:${config.smtpSubmissionTlsPort}`);
+	}
+
+	mailAppPorts.submission = listenForSubmission("127.0.0.1", 0, false, fromEdgeLink);
+	mailAppPorts.submissions = listenForSubmission("127.0.0.1", 0, true, fromEdgeLink);
+}
+
+if (config.imapEnabled) {
+	const access = new StandardMailboxAccess(appPasswords, vaultKeys, accounts);
+	const listenForImap = async (hostname: string, port: number, proxy?: (address: string) => boolean): Promise<number> => {
+		const listener = await startImapListener(access, mailboxStore, {
+			hostname,
+			port,
+			get maxMessageBytes() {
+				return live.maxMessageBytes;
+			},
+			get searchWindowDays() {
+				return live.imapSearchDays;
+			},
+			memory: receiveMemory,
+			tls: currentTls,
+			...(proxy && { trustedProxy: proxy }),
+		});
+		listeners.push(listener);
+		return listener.port;
+	};
+
+	await listenForImap(config.imapHost, config.imapPort, trustedProxy);
+	console.log(`RabbitMail IMAP listening on ${config.imapHost}:${config.imapPort} with TLS`);
+	mailAppPorts.imap = await listenForImap("127.0.0.1", 0, fromEdgeLink);
+}
+
+mailApps.usePorts(mailAppPorts);
+
+let stopping = false;
+
+async function shutdown(signal: string): Promise<void> {
+	if (stopping) {
+		return;
+	}
+
+	stopping = true;
+	console.log(`RabbitMail Server received ${signal} and is shutting down`);
+
+	for (const listener of listeners) {
+		listener.stop(false);
+	}
+
+	await Promise.race([Promise.all([outboundMail?.drain(), Bun.sleep(3000)]), Bun.sleep(25_000)]);
+
+	for (const listener of listeners) {
+		listener.stop(true);
+	}
+
+	mailApps?.stop();
+	await edgeManager.stop().catch(() => undefined);
+	await database.close({ timeout: 5 }).catch(() => undefined);
+	process.exit(0);
+}
+
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));

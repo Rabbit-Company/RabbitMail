@@ -1,0 +1,930 @@
+import type { CalendarOccurrence, EncryptedVaultObject, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
+import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders } from "./native.ts";
+
+export type MailboxMode = "standard" | "zero-access";
+
+export interface CalendarSource {
+	id: string;
+	name: string;
+	kind: "hosted" | "external";
+	url: string | null;
+	username: string | null;
+	lastSyncedAt: string | null;
+	syncError: string | null;
+}
+
+export interface CalendarEntry extends CalendarOccurrence {
+	id: string;
+	calendarId: string;
+	resourceName: string;
+	etag: string;
+	updatedAt: string;
+}
+
+export interface StoredCalendarEntry {
+	resourceName: string;
+	ical: string;
+}
+
+export interface ServerAccount {
+	id: string;
+	email: string;
+	mode: MailboxMode;
+	vaultRegistration: VaultRegistration;
+	createdAt: string;
+	updatedAt: string;
+}
+
+interface AccountResponse {
+	account: ServerAccount;
+	sessionExpiresAt?: string;
+}
+
+export interface VaultObjectRecord {
+	id: string;
+	descriptor: VaultObjectDescriptor;
+	keyId: string;
+	plaintextSize: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export type MailTransportSecurity = "tls" | "starttls";
+
+export interface ServerMailSettings {
+	host: string;
+	port: number;
+	security: MailTransportSecurity;
+	username: string;
+}
+
+export interface ServerMailAccount {
+	id: string;
+	label: string;
+	email: string;
+	displayName: string;
+	imap: ServerMailSettings;
+	smtp: ServerMailSettings;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface CreateServerMailAccount {
+	label: string;
+	email: string;
+	displayName: string;
+	imap: ServerMailSettings;
+	smtp: ServerMailSettings;
+	credentials: {
+		imapPassword: string;
+		smtpPassword: string;
+	};
+}
+
+export interface MailSyncResult {
+	mailbox: string;
+	imported: number;
+	alreadyStored: number;
+	scanned: number;
+	lastUid: number;
+}
+
+export interface OutgoingAttachment {
+	filename: string;
+	contentType: string;
+	content: string;
+}
+
+export interface OutgoingMailMessage {
+	from?: string;
+	to: string[];
+	cc?: string[];
+	bcc?: string[];
+	subject: string;
+	text: string;
+	html?: string;
+	inReplyTo?: string;
+	references?: string[];
+	attachments?: OutgoingAttachment[];
+}
+
+export interface MailboxEntry {
+	id: string;
+	folder: string;
+	flags: string[];
+	internalDate: string;
+	size: number;
+}
+
+export interface MailboxState {
+	folders: Array<{ name: string; specialUse: string | null }>;
+	messages: MailboxEntry[];
+	unindexed: string[];
+}
+
+export interface DateRange {
+	since?: string;
+	until?: string;
+}
+
+function rangeQuery(range: DateRange): string {
+	return (range.since ? `&since=${encodeURIComponent(range.since)}` : "") + (range.until ? `&until=${encodeURIComponent(range.until)}` : "");
+}
+
+export interface MailboxFolderCount {
+	name: string;
+	specialUse: string | null;
+	total: number;
+	unread: number;
+}
+
+export interface MailboxOverview {
+	folders: MailboxFolderCount[];
+	unindexed: VaultObjectRecord[];
+}
+
+export interface MailboxPage {
+	messages: MailboxEntry[];
+	records: VaultObjectRecord[];
+	next: string | null;
+}
+
+export function getMailboxOverview(serverUrl: string, range: DateRange = {}): Promise<MailboxOverview> {
+	return request<MailboxOverview>(serverUrl, `/api/v1/mailbox/overview?${rangeQuery(range).slice(1)}`);
+}
+
+export function getMailboxPage(serverUrl: string, folder: string, range: DateRange = {}, before: string | null = null, limit = 200): Promise<MailboxPage> {
+	return request<MailboxPage>(
+		serverUrl,
+		`/api/v1/mailbox/page?folder=${encodeURIComponent(folder)}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}${rangeQuery(range)}`,
+	);
+}
+
+export function getMailboxState(serverUrl: string, range: DateRange = {}): Promise<MailboxState> {
+	return request<MailboxState>(serverUrl, `/api/v1/mailbox?${rangeQuery(range).slice(1)}`);
+}
+
+async function changeMailbox(serverUrl: string, action: string, body: object): Promise<void> {
+	await request(serverUrl, `/api/v1/mailbox/${action}`, {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
+}
+
+export function changeMailboxFlags(serverUrl: string, ids: string[], add: string[], remove: string[]): Promise<void> {
+	return changeMailbox(serverUrl, "flags", { ids, add, remove });
+}
+
+export function moveMailboxMessages(serverUrl: string, ids: string[], folder: string): Promise<void> {
+	return changeMailbox(serverUrl, "move", { ids, folder });
+}
+
+export function deleteMailboxMessages(serverUrl: string, ids: string[]): Promise<void> {
+	return changeMailbox(serverUrl, "delete", { ids });
+}
+
+export function indexMailboxMessages(serverUrl: string, messages: MailboxEntry[]): Promise<void> {
+	return changeMailbox(serverUrl, "index", { messages });
+}
+
+export interface MailSendResult {
+	messageId: string;
+	accepted: string[];
+	rejected: string[];
+	archived: boolean;
+	queued?: boolean;
+}
+
+export interface NativeMailStatus {
+	address: string;
+	addresses: string[];
+	sending: boolean;
+	maxMessageBytes?: number;
+}
+
+export interface ManagedDomain {
+	id: string;
+	name: string;
+	verifiedAt: string | null;
+	maxAccounts: number;
+	storageLimitBytes: number;
+	monthlySendLimit: number;
+	createdAt: string;
+}
+
+export interface DomainDnsRecord {
+	type: "A" | "AAAA" | "MX" | "TXT" | "CNAME" | "SRV";
+	host: string;
+	value: string;
+	priority?: number;
+	purpose: string;
+	phase: "verification" | "native-mail" | "extras";
+}
+
+export interface DomainDnsGuide {
+	ownershipVerified: boolean;
+	nativeMailAvailable: boolean;
+	records: DomainDnsRecord[];
+}
+
+export interface DomainMailbox {
+	id: string;
+	email: string;
+	createdAt: string;
+	manager: boolean;
+	enabled: boolean;
+	storageLimitBytes: number | null;
+	monthlySendLimit: number | null;
+	storageUsedBytes: number;
+	sentThisMonth: number;
+}
+
+export interface DomainMailboxInvitation {
+	id: string;
+	domainId: string;
+	email: string;
+	expiresAt: string;
+	usedBy: string | null;
+	usedAt: string | null;
+	revokedAt: string | null;
+	createdBy: string;
+	createdAt: string;
+	storageLimitBytes: number | null;
+	monthlySendLimit: number | null;
+}
+
+export interface CreatedDomainMailboxInvitation extends DomainMailboxInvitation {
+	secret: string;
+}
+
+export interface DomainUsage {
+	accountCount: number;
+	activeInvitations: number;
+	storageUsedBytes: number;
+	sentThisMonth: number;
+}
+
+export interface LicenseEntitlements {
+	scope: "account" | "domain";
+	domainId: string | null;
+	activeStorageBytes: number;
+	storageGrants: Array<{ bytes: number; expiresAt: string }>;
+	sendCreditsTotal: number;
+	sendCreditsUsed: number;
+	sendCreditsRemaining: number;
+}
+
+export class ApiError extends Error {
+	readonly status: number;
+	readonly twoFactorRequired: boolean;
+
+	constructor(status: number, message: string, twoFactorRequired = false) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.twoFactorRequired = twoFactorRequired;
+	}
+}
+
+function endpoint(serverUrl: string, path: string): string {
+	return `${serverUrl.replace(/\/+$/u, "")}${path}`;
+}
+
+async function request<T>(serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
+	await loadNativeSession(serverUrl);
+	const response = await fetch(endpoint(serverUrl, path), {
+		...options,
+		credentials: nativeApp ? "omit" : "include",
+		headers: {
+			...(options.body ? { "Content-Type": "application/json" } : {}),
+			...sessionHeaders(serverUrl),
+			...options.headers,
+		},
+	});
+	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+
+	if (response.ok && "sessionToken" in body) {
+		await rememberSessionToken(serverUrl, body.sessionToken);
+		delete body.sessionToken;
+	}
+
+	if (!response.ok) {
+		throw new ApiError(
+			response.status,
+			typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`,
+			body.twoFactorRequired === true,
+		);
+	}
+
+	return body as T;
+}
+
+export async function listCalendars(serverUrl: string): Promise<CalendarSource[]> {
+	return (await request<{ calendars: CalendarSource[] }>(serverUrl, "/api/v1/calendars")).calendars;
+}
+
+export async function listCalendarEvents(serverUrl: string, from: string, to: string): Promise<CalendarEntry[]> {
+	return (await request<{ events: CalendarEntry[] }>(serverUrl, `/api/v1/calendars/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`))
+		.events;
+}
+
+export async function getCalendarData(serverUrl: string, calendarId: string, resourceName: string): Promise<string> {
+	const path = `/api/v1/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(resourceName)}`;
+	return (await request<{ event: { ical: string } }>(serverUrl, path)).event.ical;
+}
+
+export async function connectCalendar(serverUrl: string, input: { name: string; url: string; username: string; password: string }): Promise<CalendarSource> {
+	return (await request<{ calendar: CalendarSource }>(serverUrl, "/api/v1/calendars", { method: "POST", body: JSON.stringify(input) })).calendar;
+}
+
+export async function removeCalendar(serverUrl: string, calendarId: string): Promise<void> {
+	await request(serverUrl, `/api/v1/calendars/${encodeURIComponent(calendarId)}`, { method: "DELETE" });
+}
+
+export async function syncCalendar(serverUrl: string, calendarId: string): Promise<{ count: number; skipped: number }> {
+	return request(serverUrl, `/api/v1/calendars/${encodeURIComponent(calendarId)}/sync`, { method: "POST" });
+}
+
+export async function addCalendarEvent(serverUrl: string, calendarId: string, ical: string): Promise<{ event: StoredCalendarEntry; alreadyAdded?: boolean }> {
+	return request(serverUrl, `/api/v1/calendars/${encodeURIComponent(calendarId)}/events`, { method: "POST", body: JSON.stringify({ ical }) });
+}
+
+export async function updateCalendarEvent(serverUrl: string, calendarId: string, resourceName: string, ical: string): Promise<void> {
+	await request(serverUrl, `/api/v1/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(resourceName)}`, {
+		method: "PUT",
+		body: JSON.stringify({ ical }),
+	});
+}
+
+export async function removeCalendarEvent(serverUrl: string, calendarId: string, resourceName: string): Promise<void> {
+	await request(serverUrl, `/api/v1/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(resourceName)}`, { method: "DELETE" });
+}
+
+export async function currentAccount(serverUrl: string): Promise<ServerAccount | null> {
+	try {
+		const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/me");
+		return response.account;
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 401) {
+			return null;
+		}
+
+		throw error;
+	}
+}
+
+export async function login(serverUrl: string, email: string, authenticationPassword: string, code = ""): Promise<ServerAccount> {
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/login", {
+		method: "POST",
+		body: JSON.stringify(code.trim() ? { email, authenticationPassword, code: code.trim() } : { email, authenticationPassword }),
+	});
+	return response.account;
+}
+
+export interface TwoFactorStatus {
+	enabled: boolean;
+	recoveryCodesLeft: number;
+}
+
+export interface TwoFactorEnrollment {
+	secret: string;
+	uri: string;
+}
+
+export interface MailRules {
+	addresses: string[];
+	available: boolean;
+	forwarding: { target: string; verified: boolean; updatedAt: string } | null;
+	autoReply: AutoReplySettings | null;
+}
+
+export interface AutoReplySettings {
+	enabled: boolean;
+	subject: string;
+	body: string;
+	startsOn: string | null;
+	endsOn: string | null;
+}
+
+export async function mailRules(serverUrl: string): Promise<MailRules> {
+	return await request<MailRules>(serverUrl, "/api/v1/mail-rules");
+}
+
+export async function requestForwarding(serverUrl: string, target: string): Promise<MailRules> {
+	return await request<MailRules>(serverUrl, "/api/v1/mail-rules/forwarding", { method: "POST", body: JSON.stringify({ target }) });
+}
+
+export async function confirmForwarding(serverUrl: string, code: string): Promise<MailRules> {
+	return await request<MailRules>(serverUrl, "/api/v1/mail-rules/forwarding/confirm", { method: "POST", body: JSON.stringify({ code }) });
+}
+
+export async function removeForwarding(serverUrl: string): Promise<MailRules> {
+	return await request<MailRules>(serverUrl, "/api/v1/mail-rules/forwarding", { method: "DELETE" });
+}
+
+export async function saveAutoReply(serverUrl: string, settings: AutoReplySettings): Promise<MailRules> {
+	return await request<MailRules>(serverUrl, "/api/v1/mail-rules/auto-reply", { method: "PUT", body: JSON.stringify(settings) });
+}
+
+export async function twoFactorStatus(serverUrl: string): Promise<TwoFactorStatus> {
+	return await request<TwoFactorStatus>(serverUrl, "/api/v1/auth/two-factor");
+}
+
+export async function beginTwoFactor(serverUrl: string, password: string): Promise<TwoFactorEnrollment> {
+	return await request<TwoFactorEnrollment>(serverUrl, "/api/v1/auth/two-factor/setup", { method: "POST", body: JSON.stringify({ password }) });
+}
+
+export async function confirmTwoFactor(serverUrl: string, code: string): Promise<string[]> {
+	const response = await request<{ recoveryCodes: string[] }>(serverUrl, "/api/v1/auth/two-factor/confirm", {
+		method: "POST",
+		body: JSON.stringify({ code: code.replace(/\s/gu, "") }),
+	});
+	return response.recoveryCodes;
+}
+
+export async function regenerateRecoveryCodes(serverUrl: string, password: string, code: string): Promise<string[]> {
+	const response = await request<{ recoveryCodes: string[] }>(serverUrl, "/api/v1/auth/two-factor/recovery-codes", {
+		method: "POST",
+		body: JSON.stringify({ password, code }),
+	});
+	return response.recoveryCodes;
+}
+
+export async function disableTwoFactor(serverUrl: string, password: string, code: string): Promise<TwoFactorStatus> {
+	return await request<TwoFactorStatus>(serverUrl, "/api/v1/auth/two-factor/disable", { method: "POST", body: JSON.stringify({ password, code }) });
+}
+
+export async function register(
+	serverUrl: string,
+	email: string,
+	authenticationPassword: string,
+	vaultRegistration: VaultRegistration,
+	invitationCode = "",
+	vaultKey?: string,
+): Promise<ServerAccount> {
+	const accessCode = invitationCode.trim();
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/register", {
+		method: "POST",
+		body: JSON.stringify({
+			email,
+			authenticationPassword,
+			vaultRegistration,
+			...(vaultKey && { vaultKey }),
+			...(accessCode.startsWith("rmd_") ? { managerInvitationCode: accessCode } : accessCode ? { invitationCode: accessCode } : {}),
+		}),
+	});
+	return response.account;
+}
+
+export interface AppPassword {
+	id: string;
+	label: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export interface CreatedAppPassword extends AppPassword {
+	secret: string;
+}
+
+export interface MailAppSubmission {
+	host: string;
+	port: number;
+	security: "starttls";
+	tlsPort?: number | null;
+}
+
+export async function listAppPasswords(serverUrl: string): Promise<AppPassword[]> {
+	const response = await request<{ appPasswords: AppPassword[] }>(serverUrl, "/api/v1/app-passwords");
+	return response.appPasswords;
+}
+
+export async function createAppPassword(serverUrl: string, label: string): Promise<CreatedAppPassword> {
+	const response = await request<{ appPassword: CreatedAppPassword }>(serverUrl, "/api/v1/app-passwords", { method: "POST", body: JSON.stringify({ label }) });
+	return response.appPassword;
+}
+
+export async function deleteAppPassword(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/app-passwords/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
+export interface MailAppImap {
+	host: string;
+	port: number;
+	security: "tls";
+}
+
+export interface MailAppSettings {
+	submission: MailAppSubmission | null;
+	imap: MailAppImap | null;
+}
+
+export async function mailAppSettings(serverUrl: string): Promise<MailAppSettings> {
+	const response = await request<{
+		mailAppSubmission?: MailAppSubmission | null;
+		mailAppImap?: MailAppImap | null;
+	}>(serverUrl, "/api/v1/capabilities");
+	return {
+		submission: response.mailAppSubmission ?? null,
+		imap: response.mailAppImap ?? null,
+	};
+}
+
+export async function fetchVaultKey(serverUrl: string): Promise<string> {
+	const response = await request<{ vaultKey: string }>(serverUrl, "/api/v1/auth/vault-key");
+	return response.vaultKey;
+}
+
+export async function changePassword(serverUrl: string, currentPassword: string, newPassword: string): Promise<void> {
+	await request(serverUrl, "/api/v1/auth/password", {
+		method: "PUT",
+		body: JSON.stringify({ currentPassword, newPassword }),
+	});
+}
+
+export async function updateVaultRegistration(serverUrl: string, vaultRegistration: VaultRegistration): Promise<ServerAccount> {
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/vault-registration", {
+		method: "PUT",
+		body: JSON.stringify({ vaultRegistration }),
+	});
+	return response.account;
+}
+
+export interface VaultKeyStatus {
+	keyId: string;
+	previousKeys: Array<{ keyId: string; objects: number }>;
+}
+
+export function vaultKeyStatus(serverUrl: string): Promise<VaultKeyStatus> {
+	return request<VaultKeyStatus>(serverUrl, "/api/v1/auth/key-replacement");
+}
+
+export async function vaultKeyChallenge(serverUrl: string): Promise<WrappedKeyEnvelope> {
+	return (await request<{ challenge: WrappedKeyEnvelope }>(serverUrl, "/api/v1/auth/key-replacement/challenge", { method: "POST" })).challenge;
+}
+
+export async function replaceVaultKey(serverUrl: string, answer: string, vaultRegistration: VaultRegistration): Promise<ServerAccount> {
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/key-replacement", {
+		method: "PUT",
+		body: JSON.stringify({ answer, vaultRegistration }),
+	});
+	return response.account;
+}
+
+export async function retireVaultKey(serverUrl: string, keyId: string): Promise<ServerAccount> {
+	return (await request<AccountResponse>(serverUrl, `/api/v1/auth/key-replacement/previous/${encodeURIComponent(keyId)}`, { method: "DELETE" })).account;
+}
+
+export async function listVaultObjectsByKey(serverUrl: string, keyId: string, limit = 100): Promise<VaultObjectRecord[]> {
+	return (await request<{ records: VaultObjectRecord[] }>(serverUrl, `/api/v1/vault/objects?key=${encodeURIComponent(keyId)}&limit=${limit}`)).records;
+}
+
+export async function logout(serverUrl: string): Promise<void> {
+	try {
+		await request(serverUrl, "/api/v1/auth/logout", { method: "POST" });
+	} finally {
+		await forgetSessionToken(serverUrl);
+	}
+}
+
+const VAULT_PAGE_SIZE = 500;
+const VAULT_MAX_RECORDS = 25_000;
+
+export async function listVaultObjects(serverUrl: string, range: DateRange = {}, otherAccountsOnly = false): Promise<VaultObjectRecord[]> {
+	const records: VaultObjectRecord[] = [];
+
+	while (records.length < VAULT_MAX_RECORDS) {
+		const response = await request<{ records: VaultObjectRecord[] }>(
+			serverUrl,
+			`/api/v1/vault/objects?limit=${VAULT_PAGE_SIZE}&offset=${records.length}${rangeQuery(range)}${otherAccountsOnly ? "&scope=other-accounts" : ""}`,
+		);
+		records.push(...response.records);
+
+		if (response.records.length < VAULT_PAGE_SIZE) {
+			break;
+		}
+	}
+
+	return records;
+}
+
+export async function getVaultObject(serverUrl: string, id: string): Promise<{ record: VaultObjectRecord; object: EncryptedVaultObject }> {
+	return request(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`);
+}
+
+export interface DraftMessage extends Partial<OutgoingMailMessage> {
+	draftId?: string;
+}
+
+export async function saveDraft(serverUrl: string, draft: DraftMessage): Promise<string> {
+	const response = await request<{ draft: { id: string } }>(serverUrl, "/api/v1/mail/drafts", {
+		method: "POST",
+		body: JSON.stringify(draft),
+	});
+	return response.draft.id;
+}
+
+export async function getSignature(serverUrl: string): Promise<string> {
+	const response = await request<{ signature: string }>(serverUrl, "/api/v1/settings/signature");
+	return response.signature;
+}
+
+export async function putSignature(serverUrl: string, signature: string): Promise<string> {
+	const response = await request<{ signature: string }>(serverUrl, "/api/v1/settings/signature", {
+		method: "PUT",
+		body: JSON.stringify({ signature }),
+	});
+	return response.signature;
+}
+
+export async function fetchSummaries(serverUrl: string, ids: string[]): Promise<Record<string, EncryptedVaultObject | null>> {
+	const response = await request<{ summaries: Record<string, EncryptedVaultObject | null> }>(serverUrl, "/api/v1/vault/summaries", {
+		method: "POST",
+		body: JSON.stringify({ ids }),
+	});
+	return response.summaries;
+}
+
+export async function putMessageSummary(serverUrl: string, id: string, summary: EncryptedVaultObject): Promise<void> {
+	await request(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}/summary`, {
+		method: "PUT",
+		body: JSON.stringify({ summary }),
+	});
+}
+
+export async function putVaultObject(serverUrl: string, object: EncryptedVaultObject): Promise<VaultObjectRecord> {
+	const response = await request<{ record: VaultObjectRecord }>(serverUrl, "/api/v1/vault/objects", {
+		method: "POST",
+		body: JSON.stringify({ object }),
+	});
+	return response.record;
+}
+
+export async function deleteVaultObject(serverUrl: string, id: string): Promise<void> {
+	await loadNativeSession(serverUrl);
+	await fetch(endpoint(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`), {
+		method: "DELETE",
+		credentials: nativeApp ? "omit" : "include",
+		headers: sessionHeaders(serverUrl),
+	}).then(async (response) => {
+		if (!response.ok) {
+			const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+			throw new ApiError(response.status, typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`);
+		}
+	});
+}
+
+export async function listMailAccounts(serverUrl: string): Promise<ServerMailAccount[]> {
+	const response = await request<{ accounts: ServerMailAccount[] }>(serverUrl, "/api/v1/mail-accounts");
+	return response.accounts;
+}
+
+export async function createMailAccount(serverUrl: string, input: CreateServerMailAccount): Promise<ServerMailAccount> {
+	const response = await request<{ account: ServerMailAccount }>(serverUrl, "/api/v1/mail-accounts", {
+		method: "POST",
+		body: JSON.stringify(input),
+	});
+	return response.account;
+}
+
+export async function testMailAccount(serverUrl: string, id: string): Promise<{ imap: true; smtp: true }> {
+	const response = await request<{ connections: { imap: true; smtp: true } }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}/test`, {
+		method: "POST",
+	});
+	return response.connections;
+}
+
+export async function syncMailAccount(serverUrl: string, id: string): Promise<MailSyncResult> {
+	const response = await request<{ result: MailSyncResult }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}/sync`, { method: "POST" });
+	return response.result;
+}
+
+export async function sendMail(serverUrl: string, id: string, message: OutgoingMailMessage): Promise<MailSendResult> {
+	const response = await request<{ result: MailSendResult }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}/send`, {
+		method: "POST",
+		body: JSON.stringify(message),
+	});
+	return response.result;
+}
+
+export async function nativeMailStatus(serverUrl: string): Promise<NativeMailStatus> {
+	const response = await request<{ native: NativeMailStatus }>(serverUrl, "/api/v1/mail/native");
+	return response.native;
+}
+
+export async function sendNativeMail(serverUrl: string, message: OutgoingMailMessage): Promise<MailSendResult> {
+	const response = await request<{ result: MailSendResult }>(serverUrl, "/api/v1/mail/send", {
+		method: "POST",
+		body: JSON.stringify(message),
+	});
+	return response.result;
+}
+
+export async function listManagedDomains(serverUrl: string): Promise<ManagedDomain[]> {
+	const response = await request<{ domains: ManagedDomain[] }>(serverUrl, "/api/v1/domains");
+	return response.domains;
+}
+
+export async function redeemLicense(serverUrl: string, licenseKey: string): Promise<LicenseEntitlements> {
+	const response = await request<{ entitlements: LicenseEntitlements }>(serverUrl, "/api/v1/licenses/redeem", {
+		method: "POST",
+		body: JSON.stringify({ licenseKey }),
+	});
+	return response.entitlements;
+}
+
+export async function redeemDomainManagerInvitation(serverUrl: string, invitationCode: string): Promise<ManagedDomain> {
+	const response = await request<{ domain: ManagedDomain }>(serverUrl, "/api/v1/domain-manager-invitations/redeem", {
+		method: "POST",
+		body: JSON.stringify({ invitationCode }),
+	});
+	return response.domain;
+}
+
+export async function getLicenseEntitlements(serverUrl: string): Promise<LicenseEntitlements> {
+	const response = await request<{ entitlements: LicenseEntitlements }>(serverUrl, "/api/v1/licenses/entitlements");
+	return response.entitlements;
+}
+
+export async function listDomainMailboxes(serverUrl: string, domainId: string): Promise<DomainMailbox[]> {
+	const response = await request<{ accounts: DomainMailbox[] }>(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/accounts`);
+	return response.accounts;
+}
+
+export async function getDomainUsage(serverUrl: string, domainId: string): Promise<DomainUsage> {
+	const response = await request<{ usage: DomainUsage }>(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/usage`);
+	return response.usage;
+}
+
+export async function getDomainDns(serverUrl: string, domainId: string): Promise<DomainDnsGuide> {
+	const response = await request<{ dns: DomainDnsGuide }>(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/dns`);
+	return response.dns;
+}
+
+export async function verifyManagedDomain(serverUrl: string, domainId: string): Promise<{ domain: ManagedDomain; dns: DomainDnsGuide }> {
+	return request(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/verify`, { method: "POST" });
+}
+
+export async function setDomainMailboxEnabled(serverUrl: string, domainId: string, accountId: string, enabled: boolean): Promise<DomainMailbox> {
+	const response = await request<{ account: DomainMailbox }>(
+		serverUrl,
+		`/api/v1/domains/${encodeURIComponent(domainId)}/accounts/${encodeURIComponent(accountId)}/status`,
+		{
+			method: "PUT",
+			body: JSON.stringify({ enabled }),
+		},
+	);
+	return response.account;
+}
+
+export async function setDomainMailboxLimits(
+	serverUrl: string,
+	domainId: string,
+	accountId: string,
+	storageLimitBytes: number | null,
+	monthlySendLimit: number | null,
+): Promise<DomainMailbox> {
+	const response = await request<{ account: DomainMailbox }>(
+		serverUrl,
+		`/api/v1/domains/${encodeURIComponent(domainId)}/accounts/${encodeURIComponent(accountId)}/limits`,
+		{
+			method: "PUT",
+			body: JSON.stringify({ storageLimitBytes, monthlySendLimit }),
+		},
+	);
+	return response.account;
+}
+
+export async function listDomainInvitations(serverUrl: string, domainId: string): Promise<DomainMailboxInvitation[]> {
+	const response = await request<{ invitations: DomainMailboxInvitation[] }>(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/invitations`);
+	return response.invitations;
+}
+
+export async function createDomainInvitation(
+	serverUrl: string,
+	domainId: string,
+	email: string,
+	validDays: number,
+	storageLimitBytes: number | null,
+	monthlySendLimit: number | null,
+): Promise<CreatedDomainMailboxInvitation> {
+	const response = await request<{ invitation: CreatedDomainMailboxInvitation }>(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/invitations`, {
+		method: "POST",
+		body: JSON.stringify({
+			email,
+			validDays,
+			storageLimitBytes,
+			monthlySendLimit,
+		}),
+	});
+	return response.invitation;
+}
+
+export async function revokeDomainInvitation(serverUrl: string, domainId: string, invitationId: string): Promise<void> {
+	await request(serverUrl, `/api/v1/domains/${encodeURIComponent(domainId)}/invitations/${encodeURIComponent(invitationId)}`, { method: "DELETE" });
+}
+
+export interface SenderIconResult {
+	address: string;
+	bimi: { domain: string; image: string; certificate: "valid" | "invalid" | "missing"; enforced: boolean; problem?: string } | null;
+	gravatar: { image: string } | null;
+}
+
+export async function fetchSenderIcons(serverUrl: string, senders: string[], bimi: boolean, gravatar: boolean): Promise<SenderIconResult[]> {
+	const response = await request<{ icons: SenderIconResult[] }>(serverUrl, "/api/v1/sender-icons", {
+		method: "POST",
+		body: JSON.stringify({ senders, bimi, gravatar }),
+	});
+	return response.icons;
+}
+
+export interface ImportServer {
+	host: string;
+	port: number;
+	security: "tls" | "starttls";
+	username: string;
+}
+
+export interface ImportState {
+	import:
+		| (ImportServer & {
+				keepSyncing: boolean;
+				includeJunk: boolean;
+				createdAt: string;
+				lastStartedAt: string | null;
+				lastFinishedAt: string | null;
+				lastStatus: "never" | "running" | "done" | "failed";
+				lastError: string | null;
+		  })
+		| null;
+	folders: Array<{ source: string; target: string; total: number; imported: number; skipped: number }>;
+	progress: {
+		phase: "connecting" | "importing" | "finished";
+		folder: string;
+		folderIndex: number;
+		folderCount: number;
+		done: number;
+		total: number;
+		imported: number;
+		skipped: number;
+		flagsUpdated: number;
+		error: string | null;
+	} | null;
+}
+
+export function importState(serverUrl: string): Promise<ImportState> {
+	return request<ImportState>(serverUrl, "/api/v1/import");
+}
+
+export function startImport(serverUrl: string, server: ImportServer, password: string, keepSyncing: boolean, includeJunk: boolean): Promise<ImportState> {
+	return request<ImportState>(serverUrl, "/api/v1/import", { method: "POST", body: JSON.stringify({ server, password, keepSyncing, includeJunk }) });
+}
+
+export function runImport(serverUrl: string): Promise<ImportState> {
+	return request<ImportState>(serverUrl, "/api/v1/import/run", { method: "POST" });
+}
+
+export function stopImport(serverUrl: string): Promise<ImportState> {
+	return request<ImportState>(serverUrl, "/api/v1/import/stop", { method: "POST" });
+}
+
+export function updateImport(serverUrl: string, options: { keepSyncing?: boolean; includeJunk?: boolean }): Promise<ImportState> {
+	return request<ImportState>(serverUrl, "/api/v1/import", { method: "PUT", body: JSON.stringify(options) });
+}
+
+export function forgetImport(serverUrl: string): Promise<ImportState> {
+	return request<ImportState>(serverUrl, "/api/v1/import", { method: "DELETE" });
+}
+
+export interface MailboxSearchPage {
+	records: VaultObjectRecord[];
+	next: number | null;
+	scanned: number;
+}
+
+export function searchMailbox(serverUrl: string, query: string, offset: number): Promise<MailboxSearchPage> {
+	return request<MailboxSearchPage>(serverUrl, "/api/v1/mailbox/search", { method: "POST", body: JSON.stringify({ query, offset }) });
+}
+
+export type FilterField = "from" | "to" | "subject" | "list";
+export type FilterOperator = "contains" | "not-contains" | "is";
+
+export interface FilterRule {
+	id: string;
+	name: string;
+	enabled: boolean;
+	match: "all" | "any";
+	conditions: Array<{ field: FilterField; operator: FilterOperator; value: string }>;
+	actions: { folder: string | null; markRead: boolean; star: boolean; trash: boolean };
+	stop: boolean;
+}
+
+export async function filterRules(serverUrl: string): Promise<FilterRule[]> {
+	return (await request<{ rules: FilterRule[] }>(serverUrl, "/api/v1/filter-rules")).rules;
+}
+
+export async function saveFilterRules(serverUrl: string, rules: FilterRule[]): Promise<FilterRule[]> {
+	return (await request<{ rules: FilterRule[] }>(serverUrl, "/api/v1/filter-rules", { method: "PUT", body: JSON.stringify({ rules }) })).rules;
+}

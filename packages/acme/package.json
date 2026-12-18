@@ -1,0 +1,15 @@
+{
+	"name": "@rabbitmail/acme",
+	"version": "0.1.0",
+	"description": "Small ACME client on WebCrypto for Let's Encrypt certificates",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"check": "tsc --noEmit"
+	}
+}

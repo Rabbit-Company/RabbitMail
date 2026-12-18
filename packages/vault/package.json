@@ -1,0 +1,22 @@
+{
+	"name": "@rabbitmail/vault",
+	"version": "0.1.0",
+	"description": "RabbitMail vault encryption with X448 and ML-KEM-1024",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"dependencies": {
+		"@rabbit-company/argon2id": "^2.2.0",
+		"@rabbit-company/curve448": "^1.0.0",
+		"@rabbit-company/ml-kem": "^1.0.0",
+		"@rabbitmail/protocol": "workspace:*"
+	},
+	"scripts": {
+		"check": "tsc --noEmit",
+		"test": "bun test"
+	}
+}

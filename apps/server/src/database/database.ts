@@ -1,0 +1,968 @@
+import { SQL } from "bun";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+
+function sqliteFilename(databaseUrl: string): string | undefined {
+	if (databaseUrl === ":memory:" || databaseUrl.endsWith(":memory:")) {
+		return undefined;
+	}
+
+	if (!/^(?:sqlite|file):/u.test(databaseUrl)) {
+		return undefined;
+	}
+
+	return databaseUrl.replace(/^(?:sqlite|file):(?:\/\/)?/u, "").split("?", 1)[0];
+}
+
+export async function createDatabase(databaseUrl: string): Promise<SQL> {
+	const filename = sqliteFilename(databaseUrl);
+
+	if (filename) {
+		await mkdir(dirname(filename), { recursive: true });
+	}
+
+	const database = new SQL(databaseUrl);
+	await database.connect();
+
+	if (filename || databaseUrl.endsWith(":memory:")) {
+		await database.unsafe("PRAGMA journal_mode = WAL");
+		await database.unsafe("PRAGMA synchronous = NORMAL");
+		await database.unsafe("PRAGMA busy_timeout = 10000");
+		await database.unsafe("PRAGMA foreign_keys = ON");
+	}
+
+	return database;
+}
+
+async function createBaselineSchema(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_accounts (
+      id VARCHAR(64) PRIMARY KEY,
+      email VARCHAR(320) NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      vault_registration TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sessions (
+      token_hash VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_account_quota_state (
+      account_id VARCHAR(64) PRIMARY KEY,
+      revision BIGINT NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_account_status (
+      account_id VARCHAR(64) PRIMARY KEY,
+      enabled INTEGER NOT NULL,
+      updated_by VARCHAR(64),
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (updated_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL
+    )
+  `;
+
+	await database`
+    INSERT INTO rabbitmail_account_status (account_id, enabled, updated_by, updated_at)
+    SELECT source_account.id, 1, NULL, source_account.updated_at
+    FROM rabbitmail_accounts AS source_account
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM rabbitmail_account_status status
+      WHERE status.account_id = source_account.id
+    )
+  `;
+
+	await database`
+    INSERT INTO rabbitmail_account_quota_state (account_id, revision)
+    SELECT source_account.id, 0
+    FROM rabbitmail_accounts AS source_account
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM rabbitmail_account_quota_state state
+      WHERE state.account_id = source_account.id
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_vault_objects (
+      owner_id VARCHAR(64) NOT NULL,
+      record_id VARCHAR(64) NOT NULL,
+      object_id VARCHAR(512) NOT NULL,
+      mail_account_id VARCHAR(512) NOT NULL,
+      purpose VARCHAR(32) NOT NULL,
+      key_id VARCHAR(512) NOT NULL,
+      plaintext_size BIGINT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (owner_id, record_id),
+      FOREIGN KEY (owner_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_accounts (
+      id VARCHAR(64) PRIMARY KEY,
+      owner_id VARCHAR(64) NOT NULL,
+      label VARCHAR(100) NOT NULL,
+      email VARCHAR(320) NOT NULL,
+      display_name VARCHAR(200) NOT NULL,
+      imap_host VARCHAR(253) NOT NULL,
+      imap_port INTEGER NOT NULL,
+      imap_security VARCHAR(16) NOT NULL,
+      imap_username VARCHAR(320) NOT NULL,
+      smtp_host VARCHAR(253) NOT NULL,
+      smtp_port INTEGER NOT NULL,
+      smtp_security VARCHAR(16) NOT NULL,
+      smtp_username VARCHAR(320) NOT NULL,
+      encrypted_credentials TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (owner_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_sync_state (
+      owner_id VARCHAR(64) NOT NULL,
+      mail_account_id VARCHAR(64) NOT NULL,
+      mailbox VARCHAR(1024) NOT NULL,
+      uid_validity VARCHAR(32) NOT NULL,
+      last_uid BIGINT NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (owner_id, mail_account_id, mailbox),
+      FOREIGN KEY (owner_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (mail_account_id) REFERENCES rabbitmail_mail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_administrators (
+      id VARCHAR(64) PRIMARY KEY,
+      email VARCHAR(320) NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_administrator_sessions (
+      token_hash VARCHAR(64) PRIMARY KEY,
+      administrator_id VARCHAR(64) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (administrator_id) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_server_settings (
+      id VARCHAR(32) PRIMARY KEY,
+      settings_json TEXT NOT NULL,
+      updated_at VARCHAR(32) NOT NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domains (
+      id VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(253) NOT NULL UNIQUE,
+      verification_token VARCHAR(128) NOT NULL,
+      verified_at VARCHAR(32),
+      created_by VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_policies (
+      domain_id VARCHAR(64) PRIMARY KEY,
+      max_accounts INTEGER NOT NULL,
+      storage_limit_bytes BIGINT NOT NULL,
+      monthly_send_limit INTEGER NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    INSERT INTO rabbitmail_domain_policies (
+      domain_id, max_accounts, storage_limit_bytes, monthly_send_limit, updated_at
+    )
+    SELECT source_domain.id, 5, 5368709120, 1000, source_domain.updated_at
+    FROM rabbitmail_domains AS source_domain
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM rabbitmail_domain_policies policy
+      WHERE policy.domain_id = source_domain.id
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_quota_state (
+      domain_id VARCHAR(64) PRIMARY KEY,
+      revision BIGINT NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    INSERT INTO rabbitmail_domain_quota_state (domain_id, revision)
+    SELECT source_domain.id, 0
+    FROM rabbitmail_domains AS source_domain
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM rabbitmail_domain_quota_state state
+      WHERE state.domain_id = source_domain.id
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_accounts (
+      domain_id VARCHAR(64) NOT NULL,
+      account_id VARCHAR(64) NOT NULL UNIQUE,
+      created_by VARCHAR(64),
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (domain_id, account_id),
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_managers (
+      domain_id VARCHAR(64) NOT NULL,
+      account_id VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (domain_id, account_id),
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_license_keys (
+      id VARCHAR(64) PRIMARY KEY,
+      domain_id VARCHAR(64) NOT NULL,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      label VARCHAR(100) NOT NULL,
+      expires_at VARCHAR(32),
+      redeemed_by VARCHAR(64),
+      redeemed_at VARCHAR(32),
+      revoked_at VARCHAR(32),
+      created_by VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE,
+      FOREIGN KEY (redeemed_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_setup_invitations (
+      id VARCHAR(64) PRIMARY KEY,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      label VARCHAR(100) NOT NULL,
+      max_accounts INTEGER NOT NULL,
+      storage_limit_bytes BIGINT NOT NULL,
+      monthly_send_limit BIGINT NOT NULL,
+      expires_at VARCHAR(32),
+      used_by VARCHAR(64),
+      used_domain_id VARCHAR(64),
+      used_at VARCHAR(32),
+      revoked_at VARCHAR(32),
+      created_by VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (used_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL,
+      FOREIGN KEY (used_domain_id) REFERENCES rabbitmail_domains(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_license_keys (
+      id VARCHAR(64) PRIMARY KEY,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      kind VARCHAR(16) NOT NULL,
+      storage_bytes BIGINT,
+      duration_days INTEGER,
+      send_credits BIGINT,
+      label VARCHAR(100) NOT NULL,
+      redeemed_by VARCHAR(64),
+      redeemed_domain_id VARCHAR(64),
+      redeemed_at VARCHAR(32),
+      entitlement_expires_at VARCHAR(32),
+      revoked_at VARCHAR(32),
+      created_by VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (redeemed_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL,
+      FOREIGN KEY (redeemed_domain_id) REFERENCES rabbitmail_domains(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_account_invitations (
+      id VARCHAR(64) PRIMARY KEY,
+      domain_id VARCHAR(64) NOT NULL,
+      email VARCHAR(320) NOT NULL,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      expires_at VARCHAR(32) NOT NULL,
+      used_by VARCHAR(64),
+      used_at VARCHAR(32),
+      revoked_at VARCHAR(32),
+      created_by VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE,
+      FOREIGN KEY (used_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mailbox_limits (
+      account_id VARCHAR(64) PRIMARY KEY,
+      storage_limit_bytes BIGINT,
+      monthly_send_limit BIGINT,
+      hourly_send_limit BIGINT,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_invitation_limits (
+      invitation_id VARCHAR(64) PRIMARY KEY,
+      storage_limit_bytes BIGINT,
+      monthly_send_limit BIGINT,
+      FOREIGN KEY (invitation_id) REFERENCES rabbitmail_domain_account_invitations(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_send_events (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      accepted_recipients INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_mail_send_events_account
+    ON rabbitmail_mail_send_events (account_id, created_at)
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_receive_events (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      junk INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_mail_receive_events_account
+    ON rabbitmail_mail_receive_events (account_id, created_at)
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_account_invitations (
+      id VARCHAR(64) PRIMARY KEY,
+      email VARCHAR(320) NOT NULL,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      created_by VARCHAR(64) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      storage_limit_bytes BIGINT,
+      monthly_send_limit BIGINT,
+      hourly_send_limit BIGINT,
+      used_by VARCHAR(64),
+      used_at VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (created_by) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE,
+      FOREIGN KEY (used_by) REFERENCES rabbitmail_accounts(id) ON DELETE SET NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_storage_reservations (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      reserved_bytes BIGINT NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_send_reservations (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      recipients INTEGER NOT NULL,
+      free_reserved INTEGER NOT NULL,
+      paid_reserved INTEGER NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_paid_send_usage (
+      event_id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      domain_id VARCHAR(64),
+      amount BIGINT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (event_id) REFERENCES rabbitmail_mail_send_events(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE SET NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_account_vault_keys (
+      account_id VARCHAR(64) PRIMARY KEY,
+      encrypted_vault_key TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_imap_mailboxes (
+      account_id VARCHAR(64) NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      uid_validity BIGINT NOT NULL,
+      uid_next BIGINT NOT NULL,
+      PRIMARY KEY (account_id, name),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_imap_messages (
+      account_id VARCHAR(64) NOT NULL,
+      mailbox VARCHAR(255) NOT NULL,
+      uid BIGINT NOT NULL,
+      record_id VARCHAR(64) NOT NULL,
+      flags TEXT NOT NULL,
+      internal_date VARCHAR(32) NOT NULL,
+      size BIGINT NOT NULL,
+      PRIMARY KEY (account_id, mailbox, uid),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_imap_messages_record
+    ON rabbitmail_imap_messages (account_id, record_id)
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_app_passwords (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      label VARCHAR(100) NOT NULL,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      created_at VARCHAR(32) NOT NULL,
+      last_used_at VARCHAR(32),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_dkim_keys (
+      domain_id VARCHAR(64) PRIMARY KEY,
+      selector VARCHAR(63) NOT NULL,
+      public_key TEXT NOT NULL,
+      encrypted_private_key TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_outbound_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      envelope_from VARCHAR(320) NOT NULL,
+      header_message_id VARCHAR(998) NOT NULL,
+      size_bytes BIGINT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_outbound_recipients (
+      id VARCHAR(64) PRIMARY KEY,
+      message_id VARCHAR(64) NOT NULL,
+      recipient VARCHAR(320) NOT NULL,
+      status VARCHAR(16) NOT NULL,
+      attempts INTEGER NOT NULL,
+      next_attempt_at VARCHAR(32) NOT NULL,
+      lease_token VARCHAR(64),
+      lease_until VARCHAR(32),
+      last_error VARCHAR(500),
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (message_id) REFERENCES rabbitmail_outbound_messages(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addAdministratorTwoFactor(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_administrator_two_factor (
+      administrator_id VARCHAR(64) PRIMARY KEY,
+      secret_envelope TEXT NOT NULL,
+      confirmed_at VARCHAR(32),
+      last_used_step BIGINT NOT NULL,
+      failed_attempts INTEGER NOT NULL,
+      locked_until VARCHAR(32),
+      claim VARCHAR(64),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (administrator_id) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_administrator_recovery_codes (
+      code_hash VARCHAR(64) PRIMARY KEY,
+      administrator_id VARCHAR(64) NOT NULL,
+      used_at VARCHAR(32),
+      claim VARCHAR(64),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (administrator_id) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addAccountTwoFactor(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_account_two_factor (
+      account_id VARCHAR(64) PRIMARY KEY,
+      secret_envelope TEXT NOT NULL,
+      confirmed_at VARCHAR(32),
+      last_used_step BIGINT NOT NULL,
+      failed_attempts INTEGER NOT NULL,
+      locked_until VARCHAR(32),
+      claim VARCHAR(64),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_account_recovery_codes (
+      code_hash VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      used_at VARCHAR(32),
+      claim VARCHAR(64),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addEdgeServers(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_edges (
+      id VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      address VARCHAR(300) NOT NULL UNIQUE,
+      hostname VARCHAR(253) NOT NULL,
+      pairing_envelope TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_edge_daily_stats (
+      edge_id VARCHAR(64) NOT NULL,
+      day VARCHAR(10) NOT NULL,
+      connections BIGINT NOT NULL,
+      accepted BIGINT NOT NULL,
+      refused BIGINT NOT NULL,
+      deferred BIGINT NOT NULL,
+      recipients_refused BIGINT NOT NULL,
+      bytes BIGINT NOT NULL,
+      PRIMARY KEY (edge_id, day),
+      FOREIGN KEY (edge_id) REFERENCES rabbitmail_edges(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addEdgeSending(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_edge_daily_stats ADD COLUMN sent BIGINT NOT NULL DEFAULT 0`;
+	await database`ALTER TABLE rabbitmail_edge_daily_stats ADD COLUMN send_deferred BIGINT NOT NULL DEFAULT 0`;
+	await database`ALTER TABLE rabbitmail_edge_daily_stats ADD COLUMN send_failed BIGINT NOT NULL DEFAULT 0`;
+}
+
+async function addEdgeHolding(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_edge_daily_stats ADD COLUMN held BIGINT NOT NULL DEFAULT 0`;
+}
+
+async function addTransportSecurity(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_mta_sts (
+      domain_id VARCHAR(64) PRIMARY KEY,
+      mode VARCHAR(16) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_tls_reports (
+      id VARCHAR(64) PRIMARY KEY,
+      domain_id VARCHAR(64) NOT NULL,
+      organization VARCHAR(200) NOT NULL,
+      report_id VARCHAR(200) NOT NULL,
+      start_at VARCHAR(32) NOT NULL,
+      end_at VARCHAR(32) NOT NULL,
+      policy_type VARCHAR(16) NOT NULL,
+      successful BIGINT NOT NULL,
+      failed BIGINT NOT NULL,
+      failures TEXT NOT NULL,
+      received_at VARCHAR(32) NOT NULL,
+      UNIQUE (domain_id, organization, report_id),
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_tls_reports_domain_time
+    ON rabbitmail_tls_reports (domain_id, end_at)
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mta_sts_policies (
+      domain VARCHAR(253) PRIMARY KEY,
+      policy_id VARCHAR(32) NOT NULL,
+      mode VARCHAR(16) NOT NULL,
+      mx TEXT NOT NULL,
+      max_age BIGINT NOT NULL,
+      fetched_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL
+    )
+  `;
+}
+
+async function addMailRouting(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_aliases (
+      address VARCHAR(320) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      domain_id VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_aliases_account
+    ON rabbitmail_aliases (account_id)
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_catch_all (
+      domain_id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_forwarding (
+      account_id VARCHAR(64) PRIMARY KEY,
+      target VARCHAR(320) NOT NULL,
+      verified_at VARCHAR(32),
+      code_hash VARCHAR(64),
+      code_expires_at VARCHAR(32),
+      failed_attempts INTEGER NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_auto_replies (
+      account_id VARCHAR(64) PRIMARY KEY,
+      enabled INTEGER NOT NULL,
+      subject VARCHAR(200) NOT NULL,
+      body TEXT NOT NULL,
+      starts_on VARCHAR(10),
+      ends_on VARCHAR(10),
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_auto_reply_log (
+      account_id VARCHAR(64) NOT NULL,
+      sender_hash VARCHAR(64) NOT NULL,
+      replied_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, sender_hash),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addWebmail(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_vault_objects ADD COLUMN summary TEXT`;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_signatures (
+      account_id VARCHAR(64) PRIMARY KEY,
+      html TEXT NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addMailFilters(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_filters (
+      account_id VARCHAR(64) PRIMARY KEY,
+      rules TEXT NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+}
+
+async function addMailboxDateIndex(database: SQL): Promise<void> {
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_imap_messages_date
+    ON rabbitmail_imap_messages (account_id, mailbox, internal_date)
+  `;
+}
+
+async function addImapImport(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_imap_imports (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL UNIQUE,
+      host VARCHAR(253) NOT NULL,
+      port INTEGER NOT NULL,
+      security VARCHAR(16) NOT NULL,
+      username VARCHAR(320) NOT NULL,
+      secret TEXT NOT NULL,
+      keep_syncing INTEGER NOT NULL,
+      include_junk INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      last_started_at VARCHAR(32),
+      last_finished_at VARCHAR(32),
+      last_status VARCHAR(16) NOT NULL,
+      last_error VARCHAR(500),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_imap_import_folders (
+      import_id VARCHAR(64) NOT NULL,
+      source VARCHAR(400) NOT NULL,
+      target VARCHAR(200) NOT NULL,
+      uid_validity VARCHAR(20) NOT NULL,
+      last_uid BIGINT NOT NULL,
+      total INTEGER NOT NULL,
+      imported INTEGER NOT NULL,
+      skipped INTEGER NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (import_id, source),
+      FOREIGN KEY (import_id) REFERENCES rabbitmail_imap_imports(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_imap_import_messages (
+      account_id VARCHAR(64) NOT NULL,
+      digest VARCHAR(64) NOT NULL,
+      record_id VARCHAR(64) NOT NULL,
+      import_id VARCHAR(64) NOT NULL,
+      source VARCHAR(400) NOT NULL,
+      uid_validity VARCHAR(20) NOT NULL,
+      uid BIGINT NOT NULL,
+      flags VARCHAR(1000) NOT NULL,
+      PRIMARY KEY (account_id, digest),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_imap_import_messages_source
+    ON rabbitmail_imap_import_messages (import_id, source, uid_validity)
+  `;
+}
+
+interface Migration {
+	version: number;
+	name: string;
+	apply(database: SQL): Promise<void>;
+}
+
+async function addCalendars(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_calendars (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      name VARCHAR(100) NOT NULL,
+      kind VARCHAR(16) NOT NULL,
+      url TEXT,
+      username VARCHAR(320),
+      encrypted_password TEXT,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      last_synced_at VARCHAR(32),
+      sync_error TEXT,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_calendars_account
+    ON rabbitmail_calendars (account_id, kind)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_calendar_events (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      calendar_id VARCHAR(64) NOT NULL,
+      resource_name VARCHAR(255) NOT NULL,
+      remote_href TEXT,
+      remote_etag TEXT,
+      uid VARCHAR(255) NOT NULL,
+      ical TEXT NOT NULL,
+      summary VARCHAR(500) NOT NULL,
+      starts_at VARCHAR(32) NOT NULL,
+      ends_at VARCHAR(32) NOT NULL,
+      all_day INTEGER NOT NULL,
+      location VARCHAR(500) NOT NULL,
+      description TEXT NOT NULL,
+      etag VARCHAR(80) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      UNIQUE (calendar_id, resource_name),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (calendar_id) REFERENCES rabbitmail_calendars(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_calendar_events_range
+    ON rabbitmail_calendar_events (account_id, starts_at, ends_at)
+  `;
+}
+
+async function addCertificates(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_certificates (
+      id VARCHAR(64) PRIMARY KEY,
+      envelope TEXT NOT NULL,
+      updated_at VARCHAR(32) NOT NULL
+    )
+  `;
+}
+
+async function addAlternativeDomains(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_alternative_domains (
+      name VARCHAR(253) PRIMARY KEY,
+      domain_id VARCHAR(64) NOT NULL,
+      verification_token VARCHAR(128) NOT NULL,
+      verified_at VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX rabbitmail_alternative_domains_domain
+    ON rabbitmail_alternative_domains (domain_id)
+  `;
+}
+
+interface MigrationRow {
+	version: number | bigint | string;
+}
+
+export const MIGRATIONS: Migration[] = [
+	{ version: 1, name: "baseline", apply: createBaselineSchema },
+	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
+	{ version: 3, name: "edge servers", apply: addEdgeServers },
+	{ version: 4, name: "edge sending", apply: addEdgeSending },
+	{ version: 5, name: "edge holding", apply: addEdgeHolding },
+	{ version: 6, name: "account two-factor", apply: addAccountTwoFactor },
+	{ version: 7, name: "transport security", apply: addTransportSecurity },
+	{ version: 8, name: "mail routing", apply: addMailRouting },
+	{ version: 9, name: "webmail", apply: addWebmail },
+	{ version: 10, name: "imap import", apply: addImapImport },
+	{ version: 11, name: "mail filters", apply: addMailFilters },
+	{ version: 12, name: "mailbox date index", apply: addMailboxDateIndex },
+	{ version: 13, name: "calendars", apply: addCalendars },
+	{ version: 14, name: "certificates", apply: addCertificates },
+	{ version: 15, name: "alternative domains", apply: addAlternativeDomains },
+];
+
+export async function appliedSchemaVersions(database: SQL): Promise<number[]> {
+	const rows = await database<MigrationRow[]>`
+    SELECT version FROM rabbitmail_schema_migrations ORDER BY version ASC
+  `;
+	return rows.map((row) => Number(row.version));
+}
+
+export async function initializeDatabase(database: SQL, migrations: Migration[] = MIGRATIONS): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name VARCHAR(100) NOT NULL,
+      applied_at VARCHAR(32) NOT NULL
+    )
+  `;
+	const applied = new Set(await appliedSchemaVersions(database));
+	const newest = Math.max(0, ...applied);
+	const known = Math.max(0, ...migrations.map((migration) => migration.version));
+
+	if (newest > known) {
+		throw new Error(`Database schema version ${newest} is newer than this server supports (${known})`);
+	}
+
+	for (const migration of [...migrations].sort((left, right) => left.version - right.version)) {
+		if (applied.has(migration.version)) {
+			continue;
+		}
+
+		await database.begin(async (transaction) => {
+			await migration.apply(transaction);
+			await transaction`
+        INSERT INTO rabbitmail_schema_migrations (version, name, applied_at)
+        VALUES (${migration.version}, ${migration.name}, ${new Date().toISOString()})
+      `;
+		});
+	}
+}

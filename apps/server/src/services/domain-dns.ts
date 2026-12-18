@@ -1,0 +1,296 @@
+import { resolveTxt } from "node:dns/promises";
+import type { HostedDomain } from "../database/domain-repository.ts";
+import type { MtaStsMode } from "@rabbitmail/smtp";
+import type { DkimKeyProvider, DkimPublicKey } from "../database/dkim-key-repository.ts";
+import type { MtaStsSettingsRepository } from "../database/transport-security-repository.ts";
+import { mailExchangeHosts, mtaStsPolicyId, mtaStsPolicyText, tlsReportUri } from "./transport-security.ts";
+
+export interface DomainDnsVerifier {
+	verifyOwnership(domain: Pick<HostedDomain, "name" | "verificationToken">): Promise<boolean>;
+}
+
+export interface DomainDnsRecord {
+	type: "A" | "AAAA" | "MX" | "TXT" | "CNAME" | "SRV";
+	host: string;
+	value: string;
+	priority?: number;
+	purpose: string;
+	phase: "verification" | "native-mail" | "extras";
+}
+
+export interface DomainDnsGuide {
+	ownershipVerified: boolean;
+	nativeMailAvailable: boolean;
+	mtaStsMode: MtaStsMode;
+	records: DomainDnsRecord[];
+}
+
+export interface DomainDnsGuideOptions {
+	mailPublicIpv4?: string;
+	mailPublicIpv6?: string;
+	mailHostname?: string;
+	mailAppHostname?: string;
+	nativeMailAvailable?: boolean;
+	edgeHosts?: string[];
+	sendThroughEdges?: boolean;
+	dkim?: DkimPublicKey;
+	mtaSts?: { mode: MtaStsMode; id: string };
+	imapPublicPort?: number | null;
+	submissionPublicPort?: number | null;
+	submissionTlsPublicPort?: number | null;
+}
+
+export function domainMailHost(domain: HostedDomain, mailHostname: string | undefined): string {
+	return mailHostname && mailHostname !== "localhost" ? mailHostname : `mail.${domain.name}`;
+}
+
+export function ownershipHost(domain: Pick<HostedDomain, "name">): string {
+	return `_rabbitmail-challenge.${domain.name}`;
+}
+
+export class SystemDomainDnsVerifier implements DomainDnsVerifier {
+	async verifyOwnership(domain: Pick<HostedDomain, "name" | "verificationToken">): Promise<boolean> {
+		try {
+			const records = await resolveTxt(ownershipHost(domain));
+			return records.some((parts) => parts.join("") === domain.verificationToken);
+		} catch {
+			return false;
+		}
+	}
+}
+
+export function alternativeDomainRecords(
+	domain: HostedDomain,
+	alternative: Pick<HostedDomain, "name" | "verificationToken">,
+	options: Pick<DomainDnsGuideOptions, "mailHostname" | "edgeHosts"> = {},
+): DomainDnsRecord[] {
+	return [
+		{
+			type: "TXT",
+			host: ownershipHost(alternative),
+			value: alternative.verificationToken,
+			purpose: "Proves control of the domain",
+			phase: "verification",
+		},
+		...mailExchangeHosts(domainMailHost(domain, options.mailHostname), options.edgeHosts ?? []).map((host): DomainDnsRecord => ({
+			type: "MX",
+			host: alternative.name,
+			value: host,
+			priority: 10,
+			purpose: `Routes mail for ${alternative.name} to the mailboxes of ${domain.name}`,
+			phase: "native-mail",
+		})),
+		{
+			type: "TXT",
+			host: alternative.name,
+			value: "v=spf1 -all",
+			purpose: "Says that this domain never sends mail",
+			phase: "native-mail",
+		},
+		{
+			type: "TXT",
+			host: `_dmarc.${alternative.name}`,
+			value: "v=DMARC1; p=reject; adkim=s; aspf=s",
+			purpose: "Asks receivers to refuse mail that pretends to come from this domain",
+			phase: "native-mail",
+		},
+	];
+}
+
+export function domainDnsGuide(domain: HostedDomain, options: DomainDnsGuideOptions = {}): DomainDnsGuide {
+	const sharedHost = options.mailHostname && options.mailHostname !== "localhost" ? options.mailHostname : undefined;
+	const mailHost = domainMailHost(domain, options.mailHostname);
+	const mailAppHost = options.mailAppHostname || mailHost;
+	const records: DomainDnsRecord[] = [
+		{
+			type: "TXT",
+			host: ownershipHost(domain),
+			value: domain.verificationToken,
+			purpose: "Proves control of the domain",
+			phase: "verification",
+		},
+	];
+
+	if (!sharedHost && options.mailPublicIpv4) {
+		records.push({
+			type: "A",
+			host: mailHost,
+			value: options.mailPublicIpv4,
+			purpose: "Routes the mail hostname over IPv4",
+			phase: "native-mail",
+		});
+	}
+
+	if (!sharedHost && options.mailPublicIpv6) {
+		records.push({
+			type: "AAAA",
+			host: mailHost,
+			value: options.mailPublicIpv6,
+			purpose: "Routes the mail hostname over IPv6",
+			phase: "native-mail",
+		});
+	}
+
+	const edgeHosts = options.edgeHosts ?? [];
+
+	if (edgeHosts.length > 0) {
+		for (const edgeHost of edgeHosts) {
+			records.push({
+				type: "MX",
+				host: domain.name,
+				value: edgeHost,
+				priority: 10,
+				purpose: "Routes inbound mail to an edge server, which passes it to RabbitMail Server",
+				phase: "native-mail",
+			});
+		}
+	} else {
+		records.push({
+			type: "MX",
+			host: domain.name,
+			value: mailHost,
+			priority: 10,
+			purpose: "Routes inbound mail to RabbitMail Server",
+			phase: "native-mail",
+		});
+	}
+
+	const edgesSend = edgeHosts.length > 0 && options.sendThroughEdges === true;
+	records.push(
+		{
+			type: "TXT",
+			host: domain.name,
+			value: edgeHosts.length > 0 && !edgesSend ? `v=spf1 mx a:${mailHost} -all` : "v=spf1 mx -all",
+			purpose: edgesSend
+				? "Authorizes only the edge servers to send mail"
+				: edgeHosts.length > 0
+					? "Authorizes the edge servers and RabbitMail Server to send mail"
+					: "Authorizes only the domain MX host to send mail",
+			phase: "native-mail",
+		},
+		{
+			type: "TXT",
+			host: `_dmarc.${domain.name}`,
+			value: "v=DMARC1; p=quarantine; adkim=s; aspf=s",
+			purpose: "Asks receivers to treat unauthenticated mail as suspicious. Change p to reject once delivery works",
+			phase: "native-mail",
+		},
+	);
+
+	if (options.dkim) {
+		records.push({
+			type: "TXT",
+			host: `${options.dkim.selector}._domainkey.${domain.name}`,
+			value: `v=DKIM1; k=rsa; p=${options.dkim.publicKey}`,
+			purpose: "Publishes the key that signs outgoing mail",
+			phase: "native-mail",
+		});
+	}
+
+	if (options.mtaSts) {
+		records.push(
+			{
+				type: "CNAME",
+				host: `mta-sts.${domain.name}`,
+				value: mailHost,
+				purpose: "Serves the MTA-STS policy over HTTPS. Your proxy needs a certificate for this name",
+				phase: "extras",
+			},
+			{
+				type: "TXT",
+				host: `_mta-sts.${domain.name}`,
+				value: `v=STSv1; id=${options.mtaSts.id}`,
+				purpose: "Tells other servers to deliver only over verified TLS. The id changes with the policy, so update it when this page shows a new one",
+				phase: "extras",
+			},
+			{
+				type: "TXT",
+				host: `_smtp._tls.${domain.name}`,
+				value: `v=TLSRPTv1; rua=${tlsReportUri(mailHost)}`,
+				purpose: "Asks other servers to report TLS problems, which appear on this page",
+				phase: "extras",
+			},
+			{
+				type: "CNAME",
+				host: `autoconfig.${domain.name}`,
+				value: mailHost,
+				purpose: "Lets Thunderbird and other mail apps find their settings. Your proxy needs a certificate for this name",
+				phase: "extras",
+			},
+			{
+				type: "SRV",
+				host: `_autodiscover._tcp.${domain.name}`,
+				value: `0 0 443 ${mailHost}`,
+				purpose: "Lets Outlook find its settings",
+				phase: "extras",
+			},
+		);
+
+		if (options.imapPublicPort) {
+			records.push({
+				type: "SRV",
+				host: `_imaps._tcp.${domain.name}`,
+				value: `0 1 ${options.imapPublicPort} ${mailAppHost}`,
+				purpose: "Points mail apps to IMAP",
+				phase: "extras",
+			});
+		}
+
+		if (options.submissionTlsPublicPort) {
+			records.push({
+				type: "SRV",
+				host: `_submissions._tcp.${domain.name}`,
+				value: `0 1 ${options.submissionTlsPublicPort} ${mailAppHost}`,
+				purpose: "Points mail apps to SMTP with TLS for sending",
+				phase: "extras",
+			});
+		}
+
+		if (options.submissionPublicPort) {
+			records.push({
+				type: "SRV",
+				host: `_submission._tcp.${domain.name}`,
+				value: `0 1 ${options.submissionPublicPort} ${mailAppHost}`,
+				purpose: "Points mail apps to SMTP for sending",
+				phase: "extras",
+			});
+		}
+	}
+
+	return {
+		ownershipVerified: domain.verifiedAt !== null,
+		nativeMailAvailable: options.nativeMailAvailable ?? false,
+		mtaStsMode: options.mtaSts?.mode ?? "testing",
+		records,
+	};
+}
+
+export async function buildDomainDnsGuide(
+	domain: HostedDomain,
+	options: Omit<DomainDnsGuideOptions, "dkim" | "mtaSts">,
+	dkimKeys?: DkimKeyProvider,
+	mtaStsSettings?: MtaStsSettingsRepository,
+): Promise<DomainDnsGuide> {
+	let mtaSts: DomainDnsGuideOptions["mtaSts"];
+
+	if (mtaStsSettings) {
+		const mode = await mtaStsSettings.mode(domain.id);
+		const policy = mtaStsPolicyText(mode, mailExchangeHosts(domainMailHost(domain, options.mailHostname), options.edgeHosts ?? []));
+		mtaSts = { mode, id: await mtaStsPolicyId(policy) };
+	}
+
+	return domainDnsGuide(domain, {
+		...(mtaSts && { mtaSts }),
+		...(options.imapPublicPort && { imapPublicPort: options.imapPublicPort }),
+		...(options.submissionPublicPort && { submissionPublicPort: options.submissionPublicPort }),
+		...(options.submissionTlsPublicPort && { submissionTlsPublicPort: options.submissionTlsPublicPort }),
+		...(options.mailPublicIpv4 && { mailPublicIpv4: options.mailPublicIpv4 }),
+		...(options.mailPublicIpv6 && { mailPublicIpv6: options.mailPublicIpv6 }),
+		...(options.mailHostname && { mailHostname: options.mailHostname }),
+		...(options.mailAppHostname && { mailAppHostname: options.mailAppHostname }),
+		nativeMailAvailable: options.nativeMailAvailable ?? false,
+		...(options.edgeHosts && { edgeHosts: options.edgeHosts }),
+		...(options.sendThroughEdges && { sendThroughEdges: true }),
+		...(dkimKeys && { dkim: await dkimKeys.ensure(domain.id) }),
+	});
+}

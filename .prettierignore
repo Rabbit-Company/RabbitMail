@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+bun.lock
+deploy/edge/data/
+deploy/edge/certs/
+packages/edge-link/test/fixtures/
+deploy/rspamd/antivirus/options.inc

@@ -1,0 +1,6717 @@
+import "./styles.css";
+import {
+	decodeMailSummary,
+	decodeStoredMailMessage,
+	encodeMailSummary,
+	summarizeMail,
+	type EncryptedVaultObject,
+	type MailAnalysisReason,
+	type MailRating,
+	type MailSummary,
+	type StoredMailMessageMetadata,
+} from "@rabbitmail/protocol";
+import { SummaryCache } from "./summary-cache.ts";
+import { nativeApp, routeExternalLinks } from "./native.ts";
+import { LOGO_SVG } from "./logo.ts";
+import { distrustSender, trustedMessage, trustedSenders, trustSender, verifiedSender } from "./remote-content.ts";
+import {
+	connectSenderIcons,
+	disconnectSenderIcons,
+	senderIcon,
+	senderIconPreferences,
+	senderIconsUnavailable,
+	setSenderIconPreference,
+	showSampleSenderIcons,
+	type SenderIconPreferences,
+	type SenderIconView,
+} from "./sender-icons.ts";
+import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
+import { buildContacts, currentToken, insertContact, listedAddresses, suggestContacts, type Contact } from "./contacts.ts";
+import { demoRawMessage } from "./demo-source.ts";
+import { firstHeader, formatDelay, messageDetails, type MessageDetails } from "./message-details.ts";
+import { setThemePreference, startTheme, themePreference, type ThemePreference } from "./theme.ts";
+import { escapeHtml, htmlToText, messageHtml, sanitizeComposeHtml, textToHtml } from "./compose-html.ts";
+import {
+	addPasskey,
+	answerKeyChallenge,
+	changeMasterPassword,
+	createStandardVault,
+	createVault,
+	recoverVault,
+	removePasskey,
+	decryptVaultObject,
+	deriveLocalStorageKey,
+	encryptVaultObject,
+	rotateVault,
+	unlockVault,
+	unlockVaultWithKey,
+	unlockVaultWithPasskey,
+	type UnlockedVault,
+} from "@rabbitmail/vault";
+import { createUnlockPasskey, evaluatePasskey, passkeysSupported } from "./passkeys.ts";
+import { hasRemoteContent, mailFrameDocument, sanitizeMailHtml } from "./html-mail.ts";
+import PostalMime, { type Address, type Attachment, type Email, type Mailbox } from "postal-mime";
+import { toSVG } from "@rabbit-company/qrcode";
+import {
+	ApiError,
+	beginTwoFactor,
+	confirmTwoFactor,
+	disableTwoFactor,
+	regenerateRecoveryCodes,
+	twoFactorStatus,
+	mailRules as fetchMailRules,
+	requestForwarding,
+	confirmForwarding,
+	removeForwarding,
+	saveAutoReply,
+	type MailRules,
+	type TwoFactorEnrollment,
+	type TwoFactorStatus,
+	createDomainInvitation,
+	createMailAccount,
+	currentAccount,
+	getDomainUsage,
+	getDomainDns,
+	getLicenseEntitlements,
+	getVaultObject,
+	fetchSummaries,
+	putMessageSummary,
+	saveDraft,
+	getSignature,
+	putSignature,
+	deleteVaultObject,
+	listDomainInvitations,
+	listDomainMailboxes,
+	listManagedDomains,
+	listVaultObjects,
+	listMailAccounts,
+	changePassword,
+	updateVaultRegistration,
+	changeMailboxFlags,
+	deleteMailboxMessages,
+	getMailboxOverview,
+	getMailboxPage,
+	indexMailboxMessages,
+	moveMailboxMessages,
+	type DateRange,
+	type MailboxEntry,
+	type MailboxOverview,
+	listAppPasswords,
+	createAppPassword,
+	deleteAppPassword,
+	mailAppSettings,
+	type AppPassword,
+	type CreatedAppPassword,
+	type MailAppSettings,
+	fetchVaultKey,
+	nativeMailStatus,
+	sendNativeMail,
+	login,
+	logout,
+	redeemLicense,
+	redeemDomainManagerInvitation,
+	register,
+	revokeDomainInvitation,
+	sendMail,
+	setDomainMailboxEnabled,
+	setDomainMailboxLimits,
+	syncMailAccount,
+	testMailAccount,
+	verifyManagedDomain,
+	type CreatedDomainMailboxInvitation,
+	type CreateServerMailAccount,
+	type DomainMailbox,
+	type DomainMailboxInvitation,
+	type DomainDnsGuide,
+	type DomainUsage,
+	type LicenseEntitlements,
+	type MailTransportSecurity,
+	type ManagedDomain,
+	type ServerMailAccount,
+	type ServerAccount,
+	type VaultObjectRecord,
+	type MailboxMode,
+} from "./api.ts";
+import { filterRules, saveFilterRules, searchMailbox, type FilterField, type FilterOperator, type FilterRule } from "./api.ts";
+import { forgetImport, importState, runImport, startImport, stopImport, updateImport, type ImportState } from "./api.ts";
+import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
+import { accounts, initialMessages, profiles, type MailAccount, type MailMessage } from "./data.ts";
+import {
+	addInvitation,
+	calendarScreen,
+	captureCalendarView,
+	closeCalendarDialog,
+	eventSchedule,
+	handleCalendarAction,
+	loadCalendar,
+	refreshCalendarQuietly,
+	rememberCalendarFields,
+	resetCalendar,
+	restoreCalendarView,
+	showCalendarDay,
+	submitCalendarForm,
+} from "./calendar.ts";
+import { calendarInvitation } from "./calendar-invitation.ts";
+import { icon } from "./icons.ts";
+
+type Folder = MailMessage["folder"];
+type MobileView = "navigation" | "messages" | "reader";
+
+interface ComposeState {
+	open: boolean;
+	sent: boolean;
+	busy: boolean;
+	error: string;
+	accountId: string;
+	to: string;
+	cc: string;
+	bcc: string;
+	showCopies: boolean;
+	subject: string;
+	html: string;
+	result: string;
+	inReplyTo: string;
+	references: string[];
+	attachments: ComposeAttachment[];
+	attaching: boolean;
+	draftId: string;
+	dirty: boolean;
+	draftSaving: boolean;
+	draftStatus: string;
+}
+
+interface ComposeAttachment {
+	name: string;
+	type: string;
+	content: Uint8Array;
+}
+
+const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+const MAX_COMPOSE_ATTACHMENTS = 50;
+
+const BUILT_IN_FOLDERS: Record<string, string> = {
+	inbox: "INBOX",
+	sent: "Sent",
+	drafts: "Drafts",
+	archive: "Archive",
+	junk: "Junk",
+	trash: "Trash",
+};
+
+function folderIdFor(name: string): string {
+	const lower = name.toLowerCase();
+	return lower in BUILT_IN_FOLDERS ? lower : `custom:${name}`;
+}
+
+function folderNameFor(id: string): string {
+	return BUILT_IN_FOLDERS[id] ?? id.replace(/^custom:/u, "");
+}
+
+type AuthStage = "checking" | "login" | "register" | "unlock" | "recover" | "recovery" | "ready" | "demo";
+
+interface AuthState {
+	stage: AuthStage;
+	serverUrl: string;
+	email: string;
+	authenticationPassword: string;
+	masterPassword: string;
+	confirmMasterPassword: string;
+	invitationCode: string;
+	mode: MailboxMode;
+	busy: boolean;
+	error: string;
+	account?: ServerAccount;
+	recoveryCode: string;
+	recoverySaved: boolean;
+	twoFactorRequired: boolean;
+	twoFactorCode: string;
+}
+
+interface SyncState {
+	status: "idle" | "syncing" | "ready" | "error";
+	objectCount: number;
+	error: string;
+}
+
+interface MailAccountsState {
+	items: ServerMailAccount[];
+	nativeSending: boolean;
+	nativeAddresses: string[];
+	maxMessageBytes: number;
+	loading: boolean;
+	testingId: string;
+	syncingId: string;
+	message: string;
+	error: string;
+}
+
+interface MailAccountDraft {
+	open: boolean;
+	busy: boolean;
+	error: string;
+	label: string;
+	email: string;
+	displayName: string;
+	imapHost: string;
+	imapPort: string;
+	imapSecurity: MailTransportSecurity;
+	imapUsername: string;
+	imapPassword: string;
+	smtpHost: string;
+	smtpPort: string;
+	smtpSecurity: MailTransportSecurity;
+	smtpUsername: string;
+	smtpPassword: string;
+}
+
+interface DomainManagementState {
+	open: boolean;
+	loading: boolean;
+	busy: boolean;
+	domains: ManagedDomain[];
+	selectedDomainId: string;
+	mailboxes: DomainMailbox[];
+	invitations: DomainMailboxInvitation[];
+	usage: DomainUsage;
+	dns?: DomainDnsGuide;
+	entitlements: LicenseEntitlements;
+	invitationEmail: string;
+	invitationDays: string;
+	invitationStorageMiB: string;
+	invitationMonthlySends: string;
+	licenseKey: string;
+	managerInvitationCode: string;
+	createdInvitation?: CreatedDomainMailboxInvitation;
+	message: string;
+	error: string;
+}
+
+function defaultServerUrl(): string {
+	if (nativeApp) {
+		return location.port === "3001" ? "http://localhost:3000" : "";
+	}
+
+	return location.port === "3001" ? "http://localhost:3000" : location.origin;
+}
+
+function normalizeServerUrl(value: string): string {
+	try {
+		const url = new URL(value);
+		const pageHost = window.location.hostname;
+		const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+		if (loopbackHosts.has(pageHost) && loopbackHosts.has(url.hostname)) {
+			url.hostname = pageHost;
+		}
+
+		return url.origin;
+	} catch {
+		return value.trim().replace(/\/+$/u, "");
+	}
+}
+
+const builtInFolderItems: Array<{ id: Folder; label: string; icon: string }> = [
+	{ id: "inbox", label: "Inbox", icon: "inbox" },
+	{ id: "sent", label: "Sent", icon: "send" },
+	{ id: "drafts", label: "Drafts", icon: "draft" },
+	{ id: "archive", label: "Archive", icon: "archive" },
+	{ id: "junk", label: "Junk", icon: "shield" },
+	{ id: "trash", label: "Trash", icon: "trash" },
+];
+
+function folderItems(): Array<{ id: Folder; label: string; icon: string }> {
+	return [...builtInFolderItems, ...state.customFolders.map((name) => ({ id: `custom:${name}`, label: name, icon: "folder" }))];
+}
+
+function localDay(date: Date): string {
+	const pad = (value: number) => String(value).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function defaultRangeStart(): string {
+	const date = new Date();
+	date.setFullYear(date.getFullYear() - 1);
+	return localDay(date);
+}
+
+function selectedRange(): DateRange {
+	const from = /^\d{4}-\d{2}-\d{2}$/u.test(state.range.from) ? new Date(`${state.range.from}T00:00:00`) : null;
+	const to = /^\d{4}-\d{2}-\d{2}$/u.test(state.range.to) ? new Date(`${state.range.to}T00:00:00`) : null;
+
+	if (to) {
+		to.setDate(to.getDate() + 1);
+	}
+
+	return {
+		...(from && Number.isFinite(from.valueOf()) && { since: from.toISOString() }),
+		...(to && Number.isFinite(to.valueOf()) && { until: to.toISOString() }),
+	};
+}
+
+let localChanges = 0;
+let refreshing = false;
+const messageCache = new Map<string, MailMessage>();
+const vaultMetadata = new Map<string, MailboxEntry>();
+const mailboxEntries = new Map<string, MailboxEntry>();
+const pagedRecords = new Map<string, VaultObjectRecord>();
+let otherAccountRecords: VaultObjectRecord[] = [];
+const folderPages = new Map<string, { next: string | null; pages: number }>();
+const folderTotals = new Map<string, { total: number; unread: number }>();
+let pageLoading = "";
+const fullMessages = new Map<string, MailMessage>();
+const calendarInviteStatus = new Map<string, { text: string; state: "busy" | "added" | "failed" }>();
+type DetailsTab = "overview" | "route" | "headers" | "source";
+const details: {
+	open: boolean;
+	messageId: string;
+	tab: DetailsTab;
+	loading: boolean;
+	error: string;
+	query: string;
+	data: MessageDetails | null;
+	raw: Uint8Array<ArrayBuffer> | null;
+} = {
+	open: false,
+	messageId: "",
+	tab: "overview",
+	loading: false,
+	error: "",
+	query: "",
+	data: null,
+	raw: null,
+};
+const loadingMessages = new Set<string>();
+const messageErrors = new Map<string, string>();
+const FULL_MESSAGE_CACHE = 40;
+const SUMMARY_BATCH = 100;
+const BACKFILL_WORKERS = 3;
+const LIST_PAGE = 100;
+const DRAFT_DELAY = 2500;
+let summaryCache: SummaryCache | undefined;
+const frameHeights = new Map<string, number>();
+
+const state = {
+	view: "mail" as "mail" | "calendar",
+	customFolders: [] as string[],
+	range: { from: defaultRangeStart(), to: "" },
+	readerMenuOpen: false,
+	remoteImagesFor: "",
+	messages: structuredClone(initialMessages),
+	profileId: "all",
+	folder: "inbox" as Folder,
+	selectedId: "m1",
+	listLimit: LIST_PAGE,
+	query: "",
+	mobileView: "messages" as MobileView,
+	auth: {
+		stage: "checking",
+		serverUrl: normalizeServerUrl(localStorage.getItem("rabbitmail.serverUrl") ?? defaultServerUrl()),
+		email: "",
+		authenticationPassword: "",
+		masterPassword: "",
+		confirmMasterPassword: "",
+		invitationCode: "",
+		mode: "zero-access",
+		busy: false,
+		error: "",
+		recoveryCode: "",
+		recoverySaved: false,
+		twoFactorRequired: false,
+		twoFactorCode: "",
+	} as AuthState,
+	sync: {
+		status: "idle",
+		objectCount: 0,
+		error: "",
+	} as SyncState,
+	mailAccounts: {
+		items: [],
+		nativeSending: false,
+		nativeAddresses: [],
+		maxMessageBytes: DEFAULT_MAX_MESSAGE_BYTES,
+		loading: false,
+		testingId: "",
+		syncingId: "",
+		message: "",
+		error: "",
+	} as MailAccountsState,
+	mailAccountDraft: {
+		open: false,
+		busy: false,
+		error: "",
+		label: "",
+		email: "",
+		displayName: "",
+		imapHost: "",
+		imapPort: "993",
+		imapSecurity: "tls",
+		imapUsername: "",
+		imapPassword: "",
+		smtpHost: "",
+		smtpPort: "587",
+		smtpSecurity: "starttls",
+		smtpUsername: "",
+		smtpPassword: "",
+	} as MailAccountDraft,
+	domainManagement: {
+		open: false,
+		loading: false,
+		busy: false,
+		domains: [],
+		selectedDomainId: "",
+		mailboxes: [],
+		invitations: [],
+		usage: {
+			accountCount: 0,
+			activeInvitations: 0,
+			storageUsedBytes: 0,
+			sentThisMonth: 0,
+		},
+		entitlements: {
+			scope: "account",
+			domainId: null,
+			activeStorageBytes: 0,
+			storageGrants: [],
+			sendCreditsTotal: 0,
+			sendCreditsUsed: 0,
+			sendCreditsRemaining: 0,
+		},
+		invitationEmail: "",
+		invitationDays: "7",
+		invitationStorageMiB: "",
+		invitationMonthlySends: "",
+		licenseKey: "",
+		managerInvitationCode: "",
+		message: "",
+		error: "",
+	} as DomainManagementState,
+	compose: {
+		open: false,
+		sent: false,
+		busy: false,
+		error: "",
+		accountId: "",
+		to: "",
+		cc: "",
+		bcc: "",
+		showCopies: false,
+		subject: "",
+		html: "",
+		result: "",
+		inReplyTo: "",
+		references: [],
+		attachments: [],
+		attaching: false,
+		draftId: "",
+		dirty: false,
+		draftSaving: false,
+		draftStatus: "",
+	} as ComposeState,
+};
+
+let unlockedVault: UnlockedVault | undefined;
+
+const mailApps = {
+	items: [] as AppPassword[],
+	settings: { submission: null, imap: null } as MailAppSettings,
+	label: "",
+	created: null as CreatedAppPassword | null,
+	busy: false,
+	error: "",
+};
+
+const twoFactor = {
+	status: null as TwoFactorStatus | null,
+	enrollment: null as TwoFactorEnrollment | null,
+	recoveryCodes: null as string[] | null,
+	password: "",
+	code: "",
+	busy: false,
+	message: "",
+	error: "",
+};
+
+const signature = {
+	saved: "",
+	draft: "",
+	loaded: false,
+	busy: false,
+	message: "",
+	error: "",
+};
+
+const rules = {
+	state: null as MailRules | null,
+	target: "",
+	code: "",
+	autoReply: { enabled: false, subject: "", body: "", startsOn: "", endsOn: "" },
+	busy: false,
+	message: "",
+	error: "",
+};
+
+const security = {
+	currentPassword: "",
+	newPassword: "",
+	confirmPassword: "",
+	currentMaster: "",
+	newMaster: "",
+	confirmMaster: "",
+	recoveryCode: "",
+	busy: false,
+	message: "",
+	error: "",
+};
+
+const passkeyForm = {
+	label: "",
+	master: "",
+	busy: false,
+	message: "",
+	error: "",
+};
+
+const keyRotation = {
+	open: false,
+	currentMaster: "",
+	newMaster: "",
+	confirmMaster: "",
+	busy: false,
+	running: false,
+	remaining: null as number | null,
+	failed: new Set<string>(),
+	recoveryCode: "",
+	message: "",
+	error: "",
+};
+
+const rootElement = document.querySelector<HTMLDivElement>("#root");
+
+if (!rootElement) {
+	throw new Error("RabbitMail root element is missing");
+}
+
+const root = rootElement;
+
+function escape(value: string): string {
+	return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
+}
+
+function accountById(id: string): MailAccount {
+	const account = activeAccounts().find((item) => item.id === id);
+
+	if (!account) {
+		return {
+			id,
+			address: "Unknown account",
+			label: "Unknown account",
+			color: accountColor(id),
+			initials: "?",
+		};
+	}
+
+	return account;
+}
+
+function serverAccountView(account: ServerMailAccount): MailAccount {
+	return {
+		id: account.id,
+		address: account.email,
+		label: account.label,
+		color: accountColor(account.id),
+		initials: accountInitials(account),
+	};
+}
+
+function nativeAccountView(): MailAccount | null {
+	const account = state.auth.account;
+
+	if (!account) {
+		return null;
+	}
+
+	return {
+		id: `native:${account.id}`,
+		address: account.email,
+		label: "RabbitMail mailbox",
+		color: accountColor(account.id),
+		initials: account.email.slice(0, 2).toUpperCase(),
+	};
+}
+
+function activeAccounts(): MailAccount[] {
+	if (state.auth.stage === "demo") {
+		return accounts;
+	}
+
+	const native = nativeAccountView();
+	return [...(native ? [native] : []), ...state.mailAccounts.items.map(serverAccountView)];
+}
+
+function sendingAccounts(): MailAccount[] {
+	if (state.auth.stage === "demo") {
+		return accounts;
+	}
+
+	const native = state.mailAccounts.nativeSending ? nativeAccountView() : null;
+	const aliases = native
+		? state.mailAccounts.nativeAddresses
+				.filter((address) => address !== native.address)
+				.map((address) => ({ ...native, id: `${native.id}:${address}`, address, label: "Alias" }))
+		: [];
+	return [...(native ? [native, ...aliases] : []), ...state.mailAccounts.items.map(serverAccountView)];
+}
+
+function activeProfiles() {
+	if (state.auth.stage === "demo") {
+		return profiles;
+	}
+
+	return [
+		{
+			id: "all",
+			name: "All accounts",
+			initials: "RM",
+			color: "#2f6fec",
+			accountIds: activeAccounts().map((account) => account.id),
+		},
+	];
+}
+
+function accountColor(id: string): string {
+	const colors = ["#2f6fec", "#e7773d", "#246f62", "#3474c5", "#a44e76", "#af6b26"];
+	const index = [...id].reduce((total, character) => total + character.codePointAt(0)!, 0);
+	return colors[index % colors.length]!;
+}
+
+function accountInitials(account: ServerMailAccount): string {
+	const source = account.displayName.trim() || account.label.trim() || account.email;
+	const words = source.split(/\s+/u).filter(Boolean);
+
+	if (words.length > 1) {
+		return `${words[0]![0] ?? ""}${words.at(-1)?.[0] ?? ""}`.toUpperCase();
+	}
+
+	return source.slice(0, 2).toUpperCase();
+}
+
+function avatar(account: MailAccount, small = false): string {
+	return `<span class="avatar${small ? " avatar-small" : ""}" style="background-color:${account.color}">${escape(account.initials)}</span>`;
+}
+
+function senderAvatar(message: MailMessage, small = false): string {
+	const words = message.sender
+		.replace(/[^\p{L}\p{N}\s@.]/gu, " ")
+		.trim()
+		.split(/[\s@.]+/u)
+		.filter(Boolean);
+	const initials = ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? "")).toUpperCase();
+	const picture = senderIcon(message);
+
+	if (picture) {
+		return `<span class="avatar avatar-picture avatar-${picture.kind}${small ? " avatar-small" : ""}" data-avatar="${escape(message.id)}" ${iconTipAttributes(picture)}><img src="${escape(picture.image)}" alt="" referrerpolicy="no-referrer" draggable="false">${iconBadge(picture)}</span>`;
+	}
+
+	return `<span class="avatar${small ? " avatar-small" : ""}" data-avatar="${escape(message.id)}" style="background-color:${accountColor(message.senderAddress)}">${escape(initials)}</span>`;
+}
+
+function iconTipAttributes(picture: SenderIconView): string {
+	return `data-icon-tip="${escape(JSON.stringify([picture.heading, ...picture.details]))}" data-icon-kind="${picture.kind}" aria-label="${escape([picture.heading, ...picture.details].join(" "))}"`;
+}
+
+const BADGE_MARKS: Record<SenderIconView["kind"], string> = {
+	verified: '<path d="m5.5 12.5 4.2 4.2 8.8-9.2" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>',
+	unverified:
+		'<path d="M12 5.5v8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/><circle cx="12" cy="18.6" r="2" fill="currentColor"/>',
+	gravatar: '<circle cx="12" cy="8.6" r="4.4" fill="currentColor"/><path d="M3.8 21c.9-4.6 4.1-7.2 8.2-7.2s7.3 2.6 8.2 7.2z" fill="currentColor"/>',
+};
+
+function iconBadge(picture: SenderIconView): string {
+	return `<span class="avatar-badge badge-${picture.kind}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${BADGE_MARKS[picture.kind]}</svg></span>`;
+}
+
+function senderIconNote(message: MailMessage): string {
+	const picture = senderIcon(message);
+
+	if (picture?.kind !== "unverified") {
+		return `<span hidden data-logo-note="${escape(message.id)}"></span>`;
+	}
+
+	return `<span class="logo-note logo-unverified" data-logo-note="${escape(message.id)}" ${iconTipAttributes(picture)}>${icon("shieldAlert", 12)}${escape(picture.heading)}</span>`;
+}
+
+function unreadForAccount(accountId: string): number {
+	return folderCount([accountId], "inbox", true);
+}
+
+function unreadForProfile(accountIds: string[]): number {
+	return accountIds.reduce((total, accountId) => total + unreadForAccount(accountId), 0);
+}
+
+function profileRail(): string {
+	const buttons = activeProfiles()
+		.map((profile) => {
+			const unread = unreadForProfile(profile.accountIds);
+			return `
+      <button class="profile-button${profile.id === state.profileId ? " profile-active" : ""}" data-action="profile" data-profile="${profile.id}" aria-label="${escape(profile.name)}, ${unread} unread" title="${escape(profile.name)}">
+        <span style="background-color:${profile.color}">${escape(profile.initials)}</span>
+        ${unread > 0 ? `<b>${unread > 9 ? "9+" : unread}</b>` : ""}
+      </button>`;
+		})
+		.join("");
+
+	return `
+    <aside class="profile-rail">
+      <div class="logo" role="img" aria-label="RabbitMail">${LOGO_SVG}</div>
+      <div class="profile-stack" aria-label="Profiles">
+        ${buttons}
+      </div>
+      <button class="rail-settings" data-action="open-domain-management" aria-label="Account and domain settings" title="Account and domain settings">${icon("settings", 20)}</button>
+    </aside>`;
+}
+
+function navigation(): string {
+	const availableProfiles = activeProfiles();
+	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	const profileAccounts = accounts.filter((account) => profile.accountIds.includes(account.id));
+	const folderHtml = folderItems()
+		.map((item) => {
+			const count = folderCount(profile.accountIds, item.id, item.id === "inbox");
+			return `
+      <button class="${state.view !== "calendar" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${item.id}">
+        ${icon(item.icon)}<span>${item.label}</span>${count > 0 ? `<b>${count}</b>` : ""}
+      </button>`;
+		})
+		.join("");
+	const demoAccountHtml = profileAccounts
+		.map((account) => {
+			const unread = unreadForAccount(account.id);
+			return `
+      <div class="account-row">
+        ${avatar(account, true)}
+        <span><strong>${escape(account.label)}</strong><small>${escape(account.address)}</small></span>
+        ${unread > 0 ? `<b>${unread}</b>` : ""}
+      </div>`;
+		})
+		.join("");
+	const serverAccountHtml = state.mailAccounts.items
+		.map((account) => {
+			const testing = state.mailAccounts.testingId === account.id;
+			const syncing = state.mailAccounts.syncingId === account.id;
+			return `
+      <div class="account-row">
+        <span class="avatar avatar-small" style="background-color:${accountColor(account.id)}">${escape(accountInitials(account))}</span>
+        <span><strong>${escape(account.label)}</strong><small>${escape(account.email)}</small></span>
+        <span class="account-actions">
+          <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="Test ${escape(account.label)} connections" title="Test IMAP and SMTP" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
+          <button class="account-icon-button${syncing ? " account-working" : ""}" data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
+        </span>
+      </div>`;
+		})
+		.join("");
+	const nativeAccount = nativeAccountView();
+	const nativeAccountHtml = nativeAccount
+		? `
+    <div class="account-row">
+      ${avatar(nativeAccount, true)}
+      <span><strong>${escape(nativeAccount.label)}</strong><small>${escape(nativeAccount.address)}</small></span>
+      ${unreadForAccount(nativeAccount.id) > 0 ? `<b>${unreadForAccount(nativeAccount.id)}</b>` : ""}
+    </div>`
+		: "";
+	const accountHtml =
+		state.auth.stage === "demo"
+			? demoAccountHtml
+			: `${nativeAccountHtml}${serverAccountHtml}` ||
+				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
+	const syncTitle =
+		state.auth.stage === "demo"
+			? "Demo mailbox"
+			: state.sync.status === "syncing"
+				? "Checking encrypted mail"
+				: state.sync.status === "error"
+					? "Sync needs attention"
+					: "Encrypted vault is synced";
+	const syncDetail =
+		state.auth.stage === "demo"
+			? "Local example data"
+			: state.sync.status === "error"
+				? state.sync.error
+				: `${state.sync.objectCount} encrypted objects loaded`;
+
+	return `
+    <aside class="mail-navigation">
+      <div class="profile-heading">
+        <div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>
+      </div>
+      <button class="compose-button" data-action="compose">${icon("pen")}Compose</button>
+      <button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
+      <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
+      <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
+      <div class="account-list">${accountHtml}</div>
+      ${state.mailAccounts.message ? `<p class="account-notice account-notice-success">${escape(state.mailAccounts.message)}</p>` : ""}
+      ${state.mailAccounts.error ? `<p class="account-notice account-notice-error">${escape(state.mailAccounts.error)}</p>` : ""}
+      <div class="sync-status"><span>${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><small>${escape(syncDetail)}</small></div></div>
+    </aside>`;
+}
+
+const deepSearch: {
+	query: string;
+	status: "idle" | "running" | "done" | "error";
+	mode: "server" | "local";
+	ids: Set<string>;
+	next: number | null;
+	scanned: number;
+	error: string;
+	token: number;
+} = { query: "", status: "idle", mode: "server", ids: new Set(), next: null, scanned: 0, error: "", token: 0 };
+const searchRecords = new Map<string, VaultObjectRecord>();
+let rangeRecords: VaultObjectRecord[] = [];
+let extraIds = new Set<string>();
+
+function rangedMessages(): MailMessage[] {
+	return extraIds.size === 0 ? state.messages : state.messages.filter((message) => !extraIds.has(message.id));
+}
+
+function deepSearchActive(): boolean {
+	const query = state.query.trim();
+	return query !== "" && deepSearch.query === query && deepSearch.status !== "idle";
+}
+
+function searchText(value: string): string {
+	return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function visibleMessages(): MailMessage[] {
+	const availableProfiles = activeProfiles();
+	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	const query = searchText(state.query.trim());
+	const everywhere = deepSearchActive();
+
+	return state.messages.filter((message) => {
+		if (!profile.accountIds.includes(message.accountId)) {
+			return false;
+		}
+
+		const local = !query || searchText(`${message.sender} ${message.senderAddress} ${message.subject} ${message.preview}`).includes(query);
+
+		if (everywhere) {
+			return deepSearch.ids.has(message.id) || local;
+		}
+
+		return !extraIds.has(message.id) && message.folder === state.folder && local;
+	});
+}
+
+function resetDeepSearch(): void {
+	deepSearch.token += 1;
+	deepSearch.query = "";
+	deepSearch.status = "idle";
+	deepSearch.ids = new Set();
+	deepSearch.next = null;
+	deepSearch.scanned = 0;
+	deepSearch.error = "";
+
+	if (searchRecords.size > 0) {
+		searchRecords.clear();
+		void loadVaultMessages(rangeRecords).then(render);
+	}
+}
+
+async function runDeepSearch(more = false): Promise<void> {
+	const query = state.query.trim();
+
+	if (!query || state.auth.stage !== "ready" || deepSearch.status === "running") {
+		return;
+	}
+
+	if (!more) {
+		resetDeepSearch();
+		deepSearch.query = query;
+		deepSearch.mode = state.auth.account?.mode === "zero-access" ? "local" : "server";
+	}
+
+	const token = deepSearch.token;
+	deepSearch.status = "running";
+	deepSearch.error = "";
+	render();
+
+	try {
+		if (deepSearch.mode === "server") {
+			const page = await searchMailbox(state.auth.serverUrl, query, more ? (deepSearch.next ?? 0) : 0);
+
+			if (token !== deepSearch.token) {
+				return;
+			}
+
+			for (const record of page.records) {
+				deepSearch.ids.add(record.id);
+
+				if (!extraIds.has(record.id) && !rangeRecords.some((item) => item.id === record.id)) {
+					searchRecords.set(record.id, record);
+				}
+			}
+
+			deepSearch.next = page.next;
+			deepSearch.scanned += page.scanned;
+		} else {
+			const records = await listVaultObjects(state.auth.serverUrl);
+
+			if (token !== deepSearch.token) {
+				return;
+			}
+
+			const listed = new Set(rangeRecords.map((record) => record.id));
+
+			for (const record of records) {
+				if (record.descriptor.purpose === "message" && !listed.has(record.id)) {
+					searchRecords.set(record.id, record);
+				}
+			}
+
+			deepSearch.next = null;
+			deepSearch.scanned = records.length;
+		}
+
+		await loadVaultMessages(rangeRecords, () => {
+			if (token === deepSearch.token) {
+				render();
+			}
+		});
+
+		if (token === deepSearch.token) {
+			deepSearch.status = "done";
+		}
+	} catch (error) {
+		if (token === deepSearch.token) {
+			deepSearch.status = "error";
+			deepSearch.error = error instanceof Error ? error.message : "Search failed";
+		}
+	}
+
+	if (token === deepSearch.token) {
+		render();
+	}
+}
+
+function deepSearchBar(count: number): string {
+	if (!state.query.trim() || state.auth.stage !== "ready") {
+		return "";
+	}
+
+	const zeroAccess = state.auth.account?.mode === "zero-access";
+
+	if (!deepSearchActive()) {
+		return `<div class="search-scope"><p>${zeroAccess ? "Only the mail shown above the list is searched." : "Only sender, subject and preview of the mail shown above the list are searched."}</p><button type="button" class="secondary-button" data-action="deep-search">${zeroAccess ? "Search all dates" : "Search all mail"}</button></div>`;
+	}
+
+	if (deepSearch.status === "running") {
+		return `<div class="search-scope search-running"><p>${deepSearch.mode === "server" ? `Searching message text on the server${deepSearch.scanned ? `, ${deepSearch.scanned.toLocaleString()} messages checked` : ""}` : "Loading every date to search it"}</p></div>`;
+	}
+
+	if (deepSearch.status === "error") {
+		return `<div class="search-scope search-failed"><p>${escape(deepSearch.error)}</p><button type="button" class="secondary-button" data-action="deep-search">Try again</button></div>`;
+	}
+
+	const scope =
+		deepSearch.mode === "server"
+			? `${count.toLocaleString()} ${count === 1 ? "result" : "results"} in all folders, searched in message text too${deepSearch.next !== null ? `, ${deepSearch.scanned.toLocaleString()} messages checked so far` : ""}.`
+			: `${count.toLocaleString()} ${count === 1 ? "result" : "results"} in all folders and dates. A zero-access mailbox can only be searched by sender, subject and preview.`;
+	return `<div class="search-scope"><p>${scope}</p>${deepSearch.next !== null ? `<button type="button" class="secondary-button" data-action="deep-search-more">Search older mail</button>` : ""}</div>`;
+}
+
+const RATING_LABELS: Record<MailRating, string> = {
+	trusted: "Trusted sender",
+	neutral: "No strong signals",
+	suspicious: "Suspicious",
+	dangerous: "Dangerous",
+};
+
+const REASON_TEXT: Record<MailAnalysisReason, string> = {
+	"dangerous-attachment": "It carries a file that can run programs on your computer.",
+	"blocked-sender": "Your administrator blocked this sender.",
+	"prompt-injection": "It contains text that tries to give instructions to an AI filter, a common trick in attacks.",
+	"ai-phishing": "The AI review found signs of phishing.",
+	"ai-malware": "The AI review found signs of malware.",
+	"ai-spam": "The AI review rated it as spam.",
+	"ai-untrusted": "The AI review has little trust in it.",
+	"high-spam-score": "The spam filter score is very high.",
+	"spam-score": "The spam filter score is high.",
+	"authentication-failed": "The sender's domain did not confirm this message, so the From address may be forged.",
+	"not-scanned": "No spam filter checked this message.",
+	"allowed-sender": "Your administrator marked this sender as trusted.",
+	authenticated: "The sender's domain confirmed that it sent this message.",
+};
+
+function riskBadge(message: MailMessage): string {
+	const rating = message.analysis?.rating;
+
+	if (rating !== "suspicious" && rating !== "dangerous") {
+		return "";
+	}
+
+	return `<span class="risk-badge risk-${rating}" title="${escape(RATING_LABELS[rating])}">${icon(rating === "dangerous" ? "alert" : "shieldAlert", 12)}${escape(RATING_LABELS[rating])}</span>`;
+}
+
+function scoreBar(label: string, value: number, inverse = false): string {
+	const level = inverse ? 100 - value : value;
+	const tone = level >= 80 ? "high" : level >= 50 ? "medium" : "low";
+	return `<div class="trust-score"><span>${escape(label)}</span><div class="trust-track" role="meter" aria-label="${escape(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"><i class="trust-${tone}" style="width:${value}%"></i></div><strong>${value}</strong></div>`;
+}
+
+function trustPanel(message: MailMessage): string {
+	const analysis = message.analysis;
+
+	if (!analysis) {
+		return "";
+	}
+
+	const rating = analysis.rating;
+	const warn = rating === "suspicious" || rating === "dangerous";
+	const reasons = analysis.reasons.map((reason) => REASON_TEXT[reason]);
+	const auth = (["spf", "dkim", "dmarc"] as const)
+		.map((name) => `<span class="auth-chip auth-${analysis.auth[name]}">${name.toUpperCase()} ${escape(analysis.auth[name])}</span>`)
+		.join("");
+	const ai = analysis.ai
+		? `<div class="trust-ai"><p class="trust-ai-title">${icon("sparkle", 14)}AI review by ${escape(analysis.ai.model)}</p>${analysis.ai.summary ? `<p class="trust-ai-summary">${escape(analysis.ai.summary)}</p>` : ""}<div class="trust-scores">${scoreBar("Spam", analysis.ai.spam)}${scoreBar("Phishing", analysis.ai.phishing)}${scoreBar("Malware", analysis.ai.malware)}${scoreBar("Trust", analysis.ai.trust, true)}</div></div>`
+		: "";
+	const attachments =
+		analysis.attachments.length > 0
+			? `<p class="trust-files">${icon("alert", 14)}Do not open: ${analysis.attachments.map((name) => `<code>${escape(name)}</code>`).join(", ")}</p>`
+			: "";
+
+	return `
+    <details class="trust-panel trust-${rating}" ${warn ? "open" : ""}>
+      <summary>${icon(rating === "dangerous" ? "alert" : rating === "suspicious" ? "shieldAlert" : "shield", 16)}<strong>${escape(RATING_LABELS[rating])}</strong>${analysis.score === null ? "" : `<span class="trust-score-value">Spam score ${escape(String(analysis.score))}</span>`}</summary>
+      <div class="trust-body">
+        ${reasons.length > 0 ? `<ul>${reasons.map((reason) => `<li>${escape(reason)}</li>`).join("")}</ul>` : ""}
+        ${attachments}
+        <div class="auth-chips">${auth}</div>
+        ${ai}
+      </div>
+    </details>`;
+}
+
+function messageCard(message: MailMessage): string {
+	const account = accountById(message.accountId);
+	return `
+    <article class="${message.id === state.selectedId ? "message-selected " : ""}${message.unread ? "message-unread" : ""}" data-action="message" data-message="${message.id}">
+      <span class="unread-marker"></span>
+      <div class="message-topline"><div class="sender-wrap">${senderAvatar(message, true)}<strong>${escape(message.sender)}</strong></div><time>${escape(message.time)}</time></div>
+      <h3>${escape(message.subject)}</h3>
+      <p>${escape(message.preview)}</p>
+      <div class="message-meta">
+        <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(account.label)}</span>
+        ${message.encrypted ? icon("lock", 14) : ""}
+        ${message.attachment ? icon("paperclip", 14) : ""}
+        ${message.tag ? `<span class="tag">${escape(message.tag)}</span>` : ""}
+        ${deepSearchActive() ? `<span class="tag folder-tag">${escape(folderItems().find((item) => item.id === message.folder)?.label ?? folderNameFor(message.folder))}</span>` : ""}
+        ${riskBadge(message)}
+        <button class="${message.starred ? "star-active" : ""}" data-action="star" data-message="${message.id}" aria-label="Toggle star">${icon("star", 15, message.starred)}</button>
+      </div>
+    </article>`;
+}
+
+function messageColumn(): string {
+	const messages = visibleMessages();
+	const label = deepSearchActive() ? "Search results" : (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
+	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
+	const older = !deepSearchActive() && state.auth.stage === "ready" && folderPages.get(folderNameFor(state.folder))?.next;
+	const more =
+		messages.length > state.listLimit
+			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
+			: pageLoading === state.folder
+				? `<p class="list-progress">Loading messages</p>`
+				: older
+					? `<button class="list-more" data-action="load-older-messages">Load older messages</button>`
+					: loading
+						? `<p class="list-progress">Loading messages, ${state.messages.length} of ${state.sync.objectCount}</p>`
+						: "";
+	const availableProfiles = activeProfiles();
+	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	const total = deepSearchActive() || state.query.trim() ? messages.length : Math.max(messages.length, folderCount(profile.accountIds, state.folder, false));
+	const content =
+		messages.length > 0
+			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
+			: loading || pageLoading === state.folder
+				? `<p class="list-progress">Loading messages</p>`
+				: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>Try another folder or clear your search.</p></div>`;
+
+	return `
+    <section class="message-column">
+      <header class="message-toolbar">
+        <button class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
+        <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>
+      </header>
+      ${state.auth.stage === "demo" ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
+      <div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}</span></div><button class="icon-button" data-action="refresh-mail" aria-label="Synchronize all accounts">${icon("refresh", 17)}</button></div>
+      ${deepSearchBar(messages.length)}
+      <div class="message-list">${content}</div>
+    </section>`;
+}
+
+function canMove(message: MailMessage): boolean {
+	return state.auth.stage === "demo" || message.indexed === true;
+}
+
+const pendingFrames = new Map<string, () => string>();
+const frameUrls = new Map<string, string>();
+
+function frameUrl(key: string): string | null {
+	const cached = frameUrls.get(key);
+
+	if (cached) {
+		return cached;
+	}
+
+	const build = pendingFrames.get(key);
+
+	if (!build) {
+		return null;
+	}
+
+	if (frameUrls.size >= 12) {
+		const [oldest, url] = frameUrls.entries().next().value as [string, string];
+		frameUrls.delete(oldest);
+		URL.revokeObjectURL(url);
+	}
+
+	const url = URL.createObjectURL(new Blob([build()], { type: "text/html" }));
+	frameUrls.set(key, url);
+	return url;
+}
+
+function contentOwner(): string {
+	return state.auth.account?.id ?? "demo";
+}
+
+function messageContent(message: MailMessage): string {
+	if (!message.html) {
+		return `<div class="message-body">${message.body.map((paragraph) => `<p>${escape(paragraph)}</p>`).join("")}</div>`;
+	}
+
+	const remote = hasRemoteContent(message.html);
+	const trusted = remote && trustedMessage(contentOwner(), message);
+	const showImages = trusted || state.remoteImagesFor === message.id;
+	const sender = escape(message.senderAddress);
+	const notice = !remote
+		? ""
+		: trusted
+			? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded because you trust ${sender}.</span><div class="remote-actions"><button data-action="distrust-sender" data-address="${sender}">Stop trusting</button></div></div>`
+			: showImages
+				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
+				: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
+	const key = `${message.id}:${showImages}`;
+	const height = frameHeights.get(key) ?? 240;
+	pendingFrames.set(key, () => mailFrameDocument(message.html ?? "", showImages));
+	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`;
+}
+
+function readerMenu(message: MailMessage): string {
+	if (!state.readerMenuOpen) {
+		return "";
+	}
+
+	const item = (action: string, label: string, name: string) =>
+		`<button data-action="${action}" data-message="${message.id}">${icon(name, 15)}${label}</button>`;
+	const items = [message.unread ? item("mark-read", "Mark as read", "check") : item("mark-unread", "Mark as unread", "mail")];
+
+	if (canMove(message)) {
+		if (message.folder !== "inbox") {
+			items.push(item("move-inbox", message.folder === "junk" ? "Not junk" : "Move to Inbox", "inbox"));
+		}
+
+		if (message.folder !== "junk" && message.folder !== "sent" && message.folder !== "drafts") {
+			items.push(item("move-junk", "Mark as junk", "shield"));
+		}
+
+		for (const name of state.customFolders) {
+			if (message.folder !== `custom:${name}`) {
+				items.push(
+					`<button data-action="move-folder" data-message="${message.id}" data-folder="custom:${escape(name)}">${icon("folder", 15)}Move to ${escape(name)}</button>`,
+				);
+			}
+		}
+	}
+
+	items.push(item("show-details", "View details and headers", "info"), item("download-original", "Download original (.eml)", "download"));
+	return `<div class="reader-menu" role="menu">${items.join("")}</div>`;
+}
+
+const DETAILS_TABS: Array<[DetailsTab, string]> = [
+	["overview", "Overview"],
+	["route", "Route"],
+	["headers", "Headers"],
+	["source", "Source"],
+];
+
+function domainOf(value: string): string {
+	return (/@([^\s>]+)>?\s*$/u.exec(value)?.[1] ?? "").toLowerCase();
+}
+
+function organizational(domain: string): string {
+	return domain.split(".").slice(-2).join(".");
+}
+
+function authChip(result: string, label = result): string {
+	const kind = result === "pass" ? "pass" : result === "fail" || result === "softfail" || result === "permerror" ? "fail" : "neutral";
+	return `<span class="auth-chip auth-${kind}">${escape(label)}</span>`;
+}
+
+function detailsOverview(data: MessageDetails): string {
+	const from = firstHeader(data, "from");
+	const replyTo = firstHeader(data, "reply-to");
+	const returnPath = firstHeader(data, "return-path");
+	const fromDomain = domainOf(from);
+	const notes: string[] = [];
+
+	if (replyTo && fromDomain && organizational(domainOf(replyTo)) !== organizational(fromDomain)) {
+		notes.push(`Replies go to ${domainOf(replyTo)}, not to ${fromDomain}.`);
+	}
+
+	if (returnPath && returnPath !== "<>" && fromDomain && organizational(domainOf(returnPath)) !== organizational(fromDomain)) {
+		notes.push(`Bounces go to ${domainOf(returnPath)}. This is normal for newsletters and mail services, but unusual for personal mail.`);
+	}
+
+	const rows: Array<[string, string]> = [
+		["From", from],
+		["To", firstHeader(data, "to")],
+		["Cc", firstHeader(data, "cc")],
+		["Reply-To", replyTo],
+		["Return-Path", returnPath],
+		["Date", firstHeader(data, "date")],
+		["Subject", firstHeader(data, "subject")],
+		["Message-ID", firstHeader(data, "message-id")],
+		["In-Reply-To", firstHeader(data, "in-reply-to")],
+		["Mailer", firstHeader(data, "x-mailer") || firstHeader(data, "user-agent")],
+		["Size", `${humanSize(data.size)}, headers ${humanSize(data.headerBytes)}`],
+	];
+	const summary = `<dl class="details-summary">${rows
+		.filter(([, value]) => value)
+		.map(([name, value]) => `<dt>${escape(name)}</dt><dd>${escape(value)}</dd>`)
+		.join("")}</dl>`;
+	const warnings = notes.length > 0 ? `<ul class="details-warnings">${notes.map((note) => `<li>${icon("alert", 14)}${escape(note)}</li>`).join("")}</ul>` : "";
+	const authentication =
+		data.authentication.length > 0
+			? `<table class="details-table"><thead><tr><th>Check</th><th>Result</th><th>Details</th><th>Checked by</th></tr></thead><tbody>${data.authentication
+					.map(
+						(result) =>
+							`<tr><td>${escape(result.method.toUpperCase())}</td><td>${authChip(result.result)}</td><td><code>${escape([...result.properties, result.comment ? `(${result.comment})` : ""].filter(Boolean).join(" "))}</code></td><td>${escape(result.server)}</td></tr>`,
+					)
+					.join("")}</tbody></table>`
+			: `<p class="details-empty">This message has no Authentication-Results header.</p>`;
+	const dkim =
+		data.dkim.length > 0
+			? `<table class="details-table"><thead><tr><th>Domain</th><th>Selector</th><th>Algorithm</th><th>Signed headers</th></tr></thead><tbody>${data.dkim
+					.map(
+						(signature) =>
+							`<tr><td>${escape(signature.domain)}${fromDomain && organizational(signature.domain.toLowerCase()) !== organizational(fromDomain) ? ` <span class="auth-chip auth-neutral">not the From domain</span>` : ""}</td><td><code>${escape(signature.selector)}</code></td><td>${escape(signature.algorithm)}</td><td><code>${escape(signature.headers.join(", "))}</code></td></tr>`,
+					)
+					.join("")}</tbody></table>`
+			: `<p class="details-empty">The message is not DKIM signed.</p>`;
+	const spam =
+		data.spam.length > 0
+			? `<dl class="details-summary">${data.spam.map((header) => `<dt>${escape(header.name)}</dt><dd><code>${escape(header.value)}</code></dd>`).join("")}</dl>`
+			: `<p class="details-empty">No spam filter headers.</p>`;
+	const parts = `<ol class="details-parts">${data.parts
+		.map(
+			(part) =>
+				`<li style="--depth:${part.depth}"><code>${escape(part.type)}</code>${part.charset ? `<span>${escape(part.charset)}</span>` : ""}${part.encoding ? `<span>${escape(part.encoding)}</span>` : ""}${part.disposition ? `<span>${escape(part.disposition)}</span>` : ""}${part.filename ? `<strong>${escape(part.filename)}</strong>` : ""}<small>${escape(humanSize(part.size))}</small></li>`,
+		)
+		.join("")}</ol>${data.partsTruncated ? `<p class="details-empty">Only the first ${data.parts.length} parts are shown.</p>` : ""}`;
+
+	return `
+    ${warnings}
+    <section><h3>Summary</h3>${summary}</section>
+    <section><h3>Authentication</h3>${authentication}</section>
+    <section><h3>DKIM signatures</h3>${dkim}</section>
+    <section><h3>Spam filter</h3>${spam}</section>
+    <section><h3>MIME structure</h3>${parts}</section>`;
+}
+
+function detailsRoute(data: MessageDetails): string {
+	if (data.route.length === 0) {
+		return `<p class="details-empty">This message has no Received headers, so its route is unknown.</p>`;
+	}
+
+	const times = data.route.map((hop) => hop.time).filter((time): time is number => time !== null);
+	const total = times.length > 1 ? times[times.length - 1]! - times[0]! : null;
+	const hops = data.route
+		.map(
+			(hop, index) => `
+      <li class="${hop.warnings.length > 0 ? "hop-warning" : ""}">
+        <span class="hop-number">${index + 1}</span>
+        <div>
+          <p class="hop-path"><strong>${escape(hop.from || "unknown")}</strong>${hop.address ? ` <code>${escape(hop.address)}</code>` : ""} ${icon("arrowLeft", 13).replace("<svg", '<svg class="hop-arrow"')} <strong>${escape(hop.by || "unknown")}</strong></p>
+          <p class="hop-meta">${[hop.protocol && `<span>${escape(hop.protocol)}</span>`, hop.tls && `<span>${escape(hop.tls)}</span>`, hop.id && `<span>id ${escape(hop.id)}</span>`, hop.recipient && `<span>for ${escape(hop.recipient)}</span>`].filter(Boolean).join("")}</p>
+          <p class="hop-time">${escape(hop.date || "No time")}${hop.delay !== null ? ` <b>${escape(formatDelay(hop.delay))}</b>` : ""}</p>
+          ${hop.warnings.map((warning) => `<p class="hop-alert">${icon("alert", 13)}${escape(warning)}</p>`).join("")}
+        </div>
+      </li>`,
+		)
+		.join("");
+
+	return `
+    <p class="details-help">From the first server to yours. Only the last hops, added by your own server, can be trusted. Earlier hops are written by servers along the way and can be forged.${total !== null ? ` Total time ${escape(formatDelay(total).replace(/^\+/u, ""))}.` : ""}</p>
+    <ol class="details-route">${hops}</ol>`;
+}
+
+function highlighted(text: string, query: string): { html: string; matches: number } {
+	if (query.length < 2) {
+		return { html: escape(text), matches: 0 };
+	}
+
+	const lowerText = text.toLowerCase();
+	const lowerQuery = query.toLowerCase();
+	let html = "";
+	let position = 0;
+	let matches = 0;
+
+	while (matches < 1000) {
+		const found = lowerText.indexOf(lowerQuery, position);
+
+		if (found < 0) {
+			break;
+		}
+
+		html += `${escape(text.slice(position, found))}<mark>${escape(text.slice(found, found + query.length))}</mark>`;
+		position = found + query.length;
+		matches++;
+	}
+
+	return { html: html + escape(text.slice(position)), matches };
+}
+
+function detailsHeaders(data: MessageDetails): string {
+	const query = details.query.trim().toLowerCase();
+	const rows = data.headers.filter((header) => !query || header.name.toLowerCase().includes(query) || header.value.toLowerCase().includes(query));
+	return rows.length > 0
+		? `<table class="details-table details-headers"><tbody>${rows.map((header) => `<tr><th>${highlighted(header.name, details.query.trim()).html}</th><td>${highlighted(header.value, details.query.trim()).html}</td></tr>`).join("")}</tbody></table>`
+		: `<p class="details-empty">No header matches.</p>`;
+}
+
+function detailsSource(data: MessageDetails): string {
+	const { html, matches } = highlighted(data.source, details.query.trim());
+	const status = details.query.trim().length >= 2 ? `<p class="details-help">${matches === 1000 ? "1000 or more" : matches} matches</p>` : "";
+	const truncated = data.sourceTruncated ? `<p class="details-help">Only the first 2 MB are shown. Download the original to see everything.</p>` : "";
+	return `${status}${truncated}<pre class="details-source">${html}</pre>`;
+}
+
+function detailsContent(): string {
+	if (details.loading) {
+		return `<div class="message-loading"><span class="auth-spinner"></span>Decrypting the original message</div>`;
+	}
+
+	if (details.error || !details.data) {
+		return `<p class="auth-error">${escape(details.error || "The message could not be read")}</p>`;
+	}
+
+	return details.tab === "overview"
+		? detailsOverview(details.data)
+		: details.tab === "route"
+			? detailsRoute(details.data)
+			: details.tab === "headers"
+				? detailsHeaders(details.data)
+				: detailsSource(details.data);
+}
+
+function detailsDialog(): string {
+	if (!details.open) {
+		return "";
+	}
+
+	const message = state.messages.find((item) => item.id === details.messageId);
+	const searchable = details.tab === "headers" || details.tab === "source";
+	const tabs = DETAILS_TABS.map(
+		([tab, label]) =>
+			`<button type="button" role="tab" aria-selected="${details.tab === tab}" class="${details.tab === tab ? "active" : ""}" data-action="details-tab" data-tab="${tab}">${label}</button>`,
+	).join("");
+	const tools = `${searchable ? `<label class="search-box details-search" for="details-query">${icon("search", 16)}<input id="details-query" name="details-query" data-input="details-query" value="${escape(details.query)}" placeholder="${details.tab === "headers" ? "Filter headers" : "Find in source"}" spellcheck="false" autocomplete="off"></label>` : ""}<button type="button" class="secondary-button" data-action="copy-details" ${details.data ? "" : "disabled"}>${details.tab === "source" ? "Copy source" : "Copy headers"}</button><button type="button" class="secondary-button" data-action="download-original" data-message="${escape(details.messageId)}">${icon("download", 15)}Download .eml</button>`;
+
+	return `
+    <div class="compose-overlay" data-action="details-overlay">
+      <section class="compose-card details-card" role="dialog" aria-modal="true" aria-labelledby="details-title">
+        <div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="details-title">${escape(message?.subject ?? "Message")}</h2></div><button class="icon-button" data-action="close-details" aria-label="Close details">${icon("x", 19)}</button></div>
+        <div class="details-bar"><div class="details-tabs" role="tablist">${tabs}</div><div class="details-tools">${tools}</div></div>
+        <div class="details-content">${detailsContent()}</div>
+      </section>
+    </div>`;
+}
+
+async function originalMessage(id: string): Promise<Uint8Array<ArrayBuffer>> {
+	const listed = state.messages.find((item) => item.id === id);
+
+	if (!listed) {
+		throw new Error("The message was not found");
+	}
+
+	if (state.auth.stage === "demo") {
+		return demoRawMessage(fullMessage(listed) ?? listed);
+	}
+
+	if (!unlockedVault) {
+		throw new Error("Vault is locked");
+	}
+
+	const stored = await getVaultObject(state.auth.serverUrl, id);
+	const plaintext = await decryptVaultObject(unlockedVault, stored.object);
+
+	try {
+		return decodeStoredMailMessage(plaintext).raw.slice();
+	} finally {
+		plaintext.fill(0);
+	}
+}
+
+function closeDetails(): void {
+	details.raw?.fill(0);
+	details.open = false;
+	details.data = null;
+	details.raw = null;
+	details.query = "";
+	details.error = "";
+}
+
+async function showDetails(id: string): Promise<void> {
+	closeDetails();
+	Object.assign(details, { open: true, messageId: id, tab: "overview", loading: true });
+	render();
+
+	try {
+		const raw = await originalMessage(id);
+
+		if (!details.open || details.messageId !== id) {
+			raw.fill(0);
+			return;
+		}
+
+		details.raw = raw;
+		details.data = messageDetails(raw);
+	} catch (error) {
+		details.error = error instanceof Error ? error.message : "The message could not be read";
+	} finally {
+		details.loading = false;
+	}
+
+	if (details.open && details.messageId === id) {
+		render();
+	}
+}
+
+function refreshDetailsContent(): void {
+	const content = root.querySelector(".details-content");
+
+	if (content) {
+		content.innerHTML = detailsContent();
+		content.querySelector("mark")?.scrollIntoView({ block: "center" });
+	}
+}
+
+function emlName(subject: string): string {
+	return `${
+		(subject || "message")
+			.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, "_")
+			.slice(0, 80)
+			.trim() || "message"
+	}.eml`;
+}
+
+async function downloadOriginal(id: string): Promise<void> {
+	try {
+		const raw = details.open && details.messageId === id && details.raw ? details.raw.slice() : await originalMessage(id);
+		const url = URL.createObjectURL(new Blob([raw], { type: "message/rfc822" }));
+		raw.fill(0);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = emlName(state.messages.find((item) => item.id === id)?.subject ?? "");
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 60_000);
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+function fullMessage(message: MailMessage): MailMessage | undefined {
+	return fullMessages.get(message.id) ?? (message.body.length > 0 ? message : undefined);
+}
+
+function readerBody(message: MailMessage, full: MailMessage | undefined): string {
+	if (full) {
+		return messageContent(full);
+	}
+
+	const error = messageErrors.get(message.id);
+	return error
+		? `<div class="message-loading message-loading-error"><p>${escape(error)}</p><button data-action="retry-message" data-message="${message.id}">Try again</button></div>`
+		: `<div class="message-loading"><span class="auth-spinner"></span><p>Opening message</p></div>`;
+}
+
+function reader(): string {
+	const message = state.messages.find((item) => item.id === state.selectedId);
+
+	if (!message) {
+		return `<section class="reader-column"><div class="reader-empty"><span>${icon("inbox", 26)}</span><h2>Select a message</h2><p>Choose a conversation to read it here.</p></div></section>`;
+	}
+
+	const full = fullMessage(message);
+	const attachments = (message.attachments ?? (message.attachment ? [message.attachment] : []))
+		.map(
+			(attachment, index) =>
+				`<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div>${state.auth.stage === "demo" ? "" : `<button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button>`}</div>`,
+		)
+		.join("");
+	const permanent = message.folder === "trash" || !canMove(message);
+	const deleteLabel = permanent ? "Delete permanently" : "Move to Trash";
+	const copies = message.cc && message.cc.length > 0 ? `, Cc ${message.cc.join(", ")}` : "";
+	const invite = full?.calendarInvite;
+	const inviteStatus = calendarInviteStatus.get(message.id);
+	const inviteStart = invite ? new Date(invite.event.allDay ? `${invite.event.start}T00:00:00` : invite.event.start) : undefined;
+	const inviteNotice =
+		invite && inviteStart
+			? `<div class="calendar-invite"><div class="calendar-invite-date"><span>${escape(inviteStart.toLocaleDateString([], { month: "short" }))}</span><strong>${inviteStart.getDate()}</strong></div><div class="calendar-invite-text"><strong>${escape(invite.event.summary)}</strong><span>${icon("clock", 13)}${escape(eventSchedule(invite.event))}</span>${invite.event.location ? `<span>${icon("pin", 13)}${escape(invite.event.location)}</span>` : ""}${inviteStatus && inviteStatus.state !== "busy" ? `<small class="${inviteStatus.state === "failed" ? "failed" : ""}">${escape(inviteStatus.text)}</small>` : ""}</div>${
+					inviteStatus?.state === "added"
+						? `<button type="button" class="secondary-button" data-action="open-calendar" data-day="${localDay(inviteStart)}">Open calendar</button>`
+						: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${escape(message.id)}" ${state.auth.stage === "demo" || inviteStatus?.state === "busy" ? "disabled" : ""}>${inviteStatus?.state === "busy" ? "Adding" : "Add to calendar"}</button>`
+				}</div>`
+			: "";
+
+	return `
+    <section class="reader-column">
+      <header class="reader-toolbar">
+        <button class="mobile-back icon-button" data-action="mobile-messages" aria-label="Back to messages">${icon("arrowLeft", 20)}</button>
+        <div class="reader-actions">
+          ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}" aria-label="Archive" title="Archive">${icon("archive")}</button>` : ""}
+          <button class="icon-button" data-action="delete-message" data-message="${message.id}" aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
+          <button class="icon-button ${message.starred ? "star-active" : ""}" data-action="star" data-message="${message.id}" aria-label="Toggle star" title="Star">${icon("star", 18, message.starred)}</button>
+          <div class="reader-menu-anchor"><button class="icon-button" data-action="reader-menu" aria-label="More actions" title="More actions" aria-expanded="${state.readerMenuOpen}">${icon("more", 19)}</button>${readerMenu(message)}</div>
+        </div>
+      </header>
+      <article class="message-reader">
+        <div class="reader-subject"><div class="security-label">${icon(message.encrypted ? "lock" : "shield", 14)}${message.encrypted ? "OpenPGP encrypted" : "Vault protected"}</div><h2>${escape(message.subject)}</h2></div>
+        ${trustPanel(message)}
+        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p>${senderIconNote(message)}<span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
+        ${inviteNotice}
+        ${readerBody(message, full)}
+        ${attachments}
+        ${full ? `<div class="reply-row"><button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button></div>` : ""}
+      </article>
+    </section>`;
+}
+
+function editorToolbar(editor: string): string {
+	const button = (format: string, label: string, name: string) =>
+		`<button type="button" class="icon-button" data-format="${format}" data-editor-target="${editor}" aria-label="${label}" title="${label}">${icon(name, 16)}</button>`;
+	return `<div class="editor-toolbar" role="toolbar" aria-label="Formatting">${button("bold", "Bold", "bold")}${button("italic", "Italic", "italic")}${button("underline", "Underline", "underline")}${button("strikeThrough", "Strikethrough", "strike")}<span></span>${button("insertUnorderedList", "Bulleted list", "list")}${button("insertOrderedList", "Numbered list", "listOrdered")}${button("blockquote", "Quote", "quote")}<span></span>${button("createLink", "Link", "link")}${button("removeFormat", "Clear formatting", "eraser")}</div>`;
+}
+
+function composeDialog(): string {
+	if (!state.compose.open) {
+		return "";
+	}
+
+	if (state.compose.sent) {
+		return `
+      <div class="compose-overlay" data-action="compose-overlay">
+        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon("check", 22)}</span><h2>Message submitted</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
+      </div>`;
+	}
+
+	const availableAccounts = sendingAccounts();
+	const fromAccount = availableAccounts.find((account) => account.id === state.compose.accountId) ?? availableAccounts[0];
+	const accountOptions = availableAccounts
+		.map(
+			(account) =>
+				`<option value="${escape(account.id)}" ${account.id === fromAccount?.id ? "selected" : ""}>${escape(account.label)} (${escape(account.address)})</option>`,
+		)
+		.join("");
+	const sendDisabled = state.compose.busy || state.compose.attaching || !fromAccount;
+	const attachDisabled = state.compose.busy || state.compose.attaching ? "disabled" : "";
+	const attachmentItems = state.compose.attachments
+		.map(
+			(attachment, index) =>
+				`<li><span>${icon("paperclip", 14)}</span><strong title="${escape(attachment.name)}">${escape(attachment.name)}</strong><small>${humanSize(attachment.content.byteLength)}</small><button type="button" class="icon-button" data-action="remove-compose-attachment" data-index="${index}" aria-label="Remove ${escape(attachment.name)}" ${attachDisabled}>${icon("x", 14)}</button></li>`,
+		)
+		.join("");
+	const attachments =
+		state.compose.attachments.length > 0 || state.compose.attaching
+			? `<div class="compose-attachments">${attachmentItems ? `<ul>${attachmentItems}</ul>` : ""}<p>${
+					state.compose.attaching
+						? "Adding attachments"
+						: `${humanSize(composeAttachmentBytes())} attached. This server accepts messages up to ${humanSize(state.mailAccounts.maxMessageBytes)}.`
+				}</p></div>`
+			: "";
+
+	return `
+    <div class="compose-overlay" data-action="compose-overlay">
+      <div class="compose-card" role="dialog" aria-modal="true" aria-label="New message">
+        <div class="compose-header"><div><span class="eyebrow">New message</span><h2>Write something thoughtful</h2></div><button class="icon-button" data-action="close-compose" aria-label="Close compose">${icon("x", 19)}</button></div>
+        <label class="compose-field" for="compose-account"><span>From</span><select id="compose-account" name="compose-account" class="from-picker" data-input="compose-account" ${availableAccounts.length === 0 ? "disabled" : ""}>${accountOptions || "<option>No sending account configured</option>"}</select></label>
+        <label class="compose-field" for="compose-to"><span>To</span><input id="compose-to" name="compose-to" data-input="compose-to" value="${escape(state.compose.to)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-to"><div class="address-suggestions" id="suggest-compose-to" role="listbox" aria-label="Suggested addresses" hidden></div>${state.compose.showCopies ? "" : `<button type="button" class="copies-toggle" data-action="show-copies">Cc Bcc</button>`}</label>
+        ${
+					state.compose.showCopies
+						? `
+        <label class="compose-field" for="compose-cc"><span>Cc</span><input id="compose-cc" name="compose-cc" data-input="compose-cc" value="${escape(state.compose.cc)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-cc"><div class="address-suggestions" id="suggest-compose-cc" role="listbox" aria-label="Suggested addresses" hidden></div></label>
+        <label class="compose-field" for="compose-bcc"><span>Bcc</span><input id="compose-bcc" name="compose-bcc" data-input="compose-bcc" value="${escape(state.compose.bcc)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-bcc"><div class="address-suggestions" id="suggest-compose-bcc" role="listbox" aria-label="Suggested addresses" hidden></div></label>`
+						: ""
+				}
+        <label class="compose-field" for="compose-subject"><span>Subject</span><input id="compose-subject" name="compose-subject" data-input="compose-subject" value="${escape(state.compose.subject)}" placeholder="What is this about?" autocomplete="off"></label>
+        ${editorToolbar("compose")}
+        <div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" data-editor="compose" data-placeholder="Write your message">${sanitizeComposeHtml(state.compose.html)}</div>
+        ${attachments}
+        ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle" aria-label="OpenPGP setup is not available yet" title="OpenPGP setup is not available yet" disabled>${icon("lock", 16)}OpenPGP setup required</button></div><div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button><button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div></div>
+      </div>
+    </div>`;
+}
+
+function mailAccountField(label: string, name: string, value: string, type: "text" | "email" | "password" | "number" = "text", autocomplete = "off"): string {
+	return `
+    <label class="mail-account-field" for="${name}">
+      <span>${label}</span>
+      <input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" required>
+    </label>`;
+}
+
+function securityField(label: string, name: string, value: MailTransportSecurity): string {
+	return `
+    <label class="mail-account-field" for="${name}">
+      <span>${label}</span>
+      <select id="${name}" name="${name}" data-input="${name}">
+        <option value="tls" ${value === "tls" ? "selected" : ""}>TLS</option>
+        <option value="starttls" ${value === "starttls" ? "selected" : ""}>STARTTLS</option>
+      </select>
+    </label>`;
+}
+
+function mailAccountDialog(): string {
+	const draft = state.mailAccountDraft;
+
+	if (!draft.open) {
+		return "";
+	}
+
+	return `
+    <div class="compose-overlay" data-action="mail-account-overlay">
+      <section class="compose-card mail-account-card" role="dialog" aria-modal="true" aria-labelledby="mail-account-title">
+        <div class="compose-header"><div><span class="eyebrow">Mail provider</span><h2 id="mail-account-title">Add a mail account</h2></div><button class="icon-button" data-action="close-mail-account" aria-label="Close account setup">${icon("x", 19)}</button></div>
+        <form class="mail-account-form" data-form="mail-account">
+          <div class="mail-account-grid identity-grid">
+            ${mailAccountField("Account label", "mail-label", draft.label)}
+            ${mailAccountField("Display name", "mail-display-name", draft.displayName)}
+            ${mailAccountField("Email address", "mail-email", draft.email, "email", "email")}
+          </div>
+          <fieldset>
+            <legend>Incoming mail</legend>
+            <div class="mail-account-grid server-grid">
+              ${mailAccountField("IMAP host", "imap-host", draft.imapHost)}
+              ${mailAccountField("Port", "imap-port", draft.imapPort, "number")}
+              ${securityField("Security", "imap-security", draft.imapSecurity)}
+              ${mailAccountField("Username", "imap-username", draft.imapUsername, "text", "username")}
+              ${mailAccountField("Password", "imap-password", draft.imapPassword, "password", "current-password")}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Outgoing mail</legend>
+            <div class="mail-account-grid server-grid">
+              ${mailAccountField("SMTP host", "smtp-host", draft.smtpHost)}
+              ${mailAccountField("Port", "smtp-port", draft.smtpPort, "number")}
+              ${securityField("Security", "smtp-security", draft.smtpSecurity)}
+              ${mailAccountField("Username", "smtp-username", draft.smtpUsername, "text", "username")}
+              ${mailAccountField("Password", "smtp-password", draft.smtpPassword, "password", "current-password")}
+            </div>
+          </fieldset>
+          <p class="credential-note">Provider passwords are encrypted by RabbitMail Server and only decrypted when it connects to IMAP or SMTP.</p>
+          ${draft.error ? `<p class="auth-error">${escape(draft.error)}</p>` : ""}
+          <div class="mail-account-actions"><button type="button" class="secondary-button" data-action="close-mail-account">Cancel</button><button type="submit" class="primary-button" ${draft.busy ? "disabled" : ""}>${draft.busy ? "Saving account" : "Save account"}</button></div>
+        </form>
+      </section>
+    </div>`;
+}
+
+function formatStorage(bytes: number): string {
+	const units = ["bytes", "KB", "MB", "GB", "TB"];
+	let value = bytes;
+	let unit = 0;
+
+	while (value >= 1000 && unit < units.length - 1) {
+		value /= 1000;
+		unit += 1;
+	}
+
+	return `${value >= 10 || unit === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
+}
+
+function invitationStatus(invitation: DomainMailboxInvitation): string {
+	if (invitation.usedAt) return "Used";
+	if (invitation.revokedAt) return "Revoked";
+	if (new Date(invitation.expiresAt).valueOf() <= Date.now()) return "Expired";
+	return "Ready";
+}
+
+function bytesToMiB(bytes: number): string {
+	return String(Math.floor(bytes / (1024 * 1024)));
+}
+
+function mailboxLimitText(invitation: DomainMailboxInvitation): string {
+	const storage = invitation.storageLimitBytes === null ? "Shared storage" : formatStorage(invitation.storageLimitBytes);
+	const sends = invitation.monthlySendLimit === null ? "Shared sends" : `${invitation.monthlySendLimit.toLocaleString()} sends`;
+	return `${storage}, ${sends}`;
+}
+
+function domainManagementDialog(): string {
+	const management = state.domainManagement;
+
+	if (!management.open) {
+		return "";
+	}
+
+	const selected = management.domains.find((domain) => domain.id === management.selectedDomainId);
+	const domainOptions = management.domains
+		.map((domain) => `<option value="${escape(domain.id)}" ${domain.id === management.selectedDomainId ? "selected" : ""}>${escape(domain.name)}</option>`)
+		.join("");
+	const mailboxRows = management.mailboxes
+		.map((mailbox) => {
+			const formId = `mailbox-limits-${mailbox.id}`;
+			return `
+      <tr>
+        <td><strong>${escape(mailbox.email)}</strong>${mailbox.manager ? "<small>Domain manager</small>" : ""}</td>
+        <td><span class="status-pill status-${mailbox.enabled ? "enabled" : "disabled"}">${mailbox.enabled ? "Enabled" : "Suspended"}</span></td>
+        <td class="mailbox-limit-cell"><small>${formatStorage(mailbox.storageUsedBytes)} used</small><label><span>Storage MiB</span><input form="${escape(formId)}" name="storageLimitMiB" type="number" min="1" step="1" value="${mailbox.storageLimitBytes === null ? "" : bytesToMiB(mailbox.storageLimitBytes)}" placeholder="Shared"></label></td>
+        <td class="mailbox-limit-cell"><small>${mailbox.sentThisMonth.toLocaleString()} sent</small><label><span>Monthly sends</span><input form="${escape(formId)}" name="monthlySendLimit" type="number" min="0" step="1" value="${mailbox.monthlySendLimit ?? ""}" placeholder="Shared"></label></td>
+        <td class="mailbox-actions"><form id="${escape(formId)}" data-form="domain-mailbox-limits" data-mailbox="${escape(mailbox.id)}"><button class="table-action" type="submit" ${management.busy ? "disabled" : ""}>Save limits</button></form>${mailbox.manager ? "" : `<button type="button" class="table-action" data-action="toggle-domain-mailbox" data-mailbox="${escape(mailbox.id)}" data-enabled="${mailbox.enabled ? "false" : "true"}" ${management.busy ? "disabled" : ""}>${mailbox.enabled ? "Suspend" : "Enable"}</button>`}</td>
+      </tr>`;
+		})
+		.join("");
+	const invitationRows = management.invitations
+		.map((invitation) => {
+			const status = invitationStatus(invitation);
+			return `
+      <tr>
+        <td><strong>${escape(invitation.email)}</strong><small>${escape(mailboxLimitText(invitation))}</small><small>Expires ${escape(new Date(invitation.expiresAt).toLocaleString())}</small></td>
+        <td><span class="status-pill status-${status.toLowerCase()}">${status}</span></td>
+        <td>${status === "Ready" ? `<button type="button" class="table-action" data-action="revoke-domain-invitation" data-invitation="${escape(invitation.id)}" ${management.busy ? "disabled" : ""}>Revoke</button>` : ""}</td>
+      </tr>`;
+		})
+		.join("");
+	const dnsRows =
+		management.dns?.records
+			.map(
+				(record) => `
+    <tr>
+      <td><strong>${record.type}</strong>${record.priority === undefined ? "" : `<small>Priority ${record.priority}</small>`}</td>
+      <td><code>${escape(record.host)}</code></td>
+      <td><code>${escape(record.value)}</code><small>${escape(record.purpose)}</small></td>
+    </tr>`,
+			)
+			.join("") ?? "";
+	const managerContent = selected
+		? `
+    <section class="domain-section domain-overview">
+      <div class="domain-section-heading"><div><span class="eyebrow">Domain policy</span><h3>${escape(selected.name)}</h3></div><span class="verification-badge">${selected.verifiedAt ? "Verified" : "Pending verification"}</span></div>
+      <div class="domain-metrics">
+        <div><strong>${management.usage.accountCount} of ${selected.maxAccounts}</strong><span>Mailboxes</span></div>
+        <div><strong>${formatStorage(management.usage.storageUsedBytes)} of ${formatStorage(selected.storageLimitBytes)}</strong><span>Shared storage</span></div>
+        <div><strong>${management.usage.sentThisMonth.toLocaleString()} of ${selected.monthlySendLimit.toLocaleString()}</strong><span>Monthly sends</span></div>
+        <div><strong>${management.usage.activeInvitations}</strong><span>Reserved invitations</span></div>
+      </div>
+    </section>
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">DNS ownership and delivery</span><h3>Required DNS records</h3></div><button type="button" class="secondary-button" data-action="verify-managed-domain" ${management.busy || management.dns?.ownershipVerified ? "disabled" : ""}>${management.dns?.ownershipVerified ? "Ownership verified" : "Verify ownership"}</button></div>
+      <p class="domain-help">Create the ownership TXT record first. Native mail records are shown for planning, but production MX publishing should wait until the SMTP security milestones are complete.</p>
+      <div class="domain-table-wrap"><table class="domain-table dns-table"><thead><tr><th>Type</th><th>Host</th><th>Value</th></tr></thead><tbody>${dnsRows || '<tr><td colspan="3">DNS guidance is unavailable</td></tr>'}</tbody></table></div>
+    </section>
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Mailboxes</span><h3>Domain accounts</h3></div></div>
+      <p class="domain-help">Leave a mailbox limit empty to let it use the shared domain allowance.</p>
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Address</th><th>Status</th><th>Storage</th><th>Sends</th><th></th></tr></thead><tbody>${mailboxRows || '<tr><td colspan="5">No mailboxes yet</td></tr>'}</tbody></table></div>
+    </section>
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">New mailbox</span><h3>Send a private setup invitation</h3></div></div>
+      <p class="domain-help">The mailbox owner creates their own passwords and encryption keys. The invitation secret is shown only once.</p>
+      <form class="domain-invite-form" data-form="domain-invitation">
+        <label for="domain-invitation-email"><span>Email address</span><input id="domain-invitation-email" name="domain-invitation-email" data-input="domain-invitation-email" type="email" value="${escape(management.invitationEmail)}" placeholder="name@${escape(selected.name)}" required></label>
+        <label for="domain-invitation-days"><span>Valid for</span><select id="domain-invitation-days" name="domain-invitation-days" data-input="domain-invitation-days"><option value="1" ${management.invitationDays === "1" ? "selected" : ""}>1 day</option><option value="7" ${management.invitationDays === "7" ? "selected" : ""}>7 days</option><option value="14" ${management.invitationDays === "14" ? "selected" : ""}>14 days</option><option value="30" ${management.invitationDays === "30" ? "selected" : ""}>30 days</option></select></label>
+        <label for="domain-invitation-storage"><span>Storage MiB</span><input id="domain-invitation-storage" name="domain-invitation-storage" data-input="domain-invitation-storage" type="number" min="1" step="1" value="${escape(management.invitationStorageMiB)}" placeholder="Shared"></label>
+        <label for="domain-invitation-sends"><span>Monthly sends</span><input id="domain-invitation-sends" name="domain-invitation-sends" data-input="domain-invitation-sends" type="number" min="0" step="1" value="${escape(management.invitationMonthlySends)}" placeholder="Shared"></label>
+        <button class="primary-button" type="submit" ${management.busy ? "disabled" : ""}>Create invitation</button>
+      </form>
+      ${management.createdInvitation ? `<div class="invitation-secret"><div><strong>Copy this invitation now</strong><span>${escape(management.createdInvitation.email)}</span></div><code>${escape(management.createdInvitation.secret)}</code><button type="button" data-action="copy-domain-invitation">Copy</button></div>` : ""}
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Invitation</th><th>Status</th><th></th></tr></thead><tbody>${invitationRows || '<tr><td colspan="3">No invitations yet</td></tr>'}</tbody></table></div>
+    </section>`
+		: `
+    <section class="domain-empty"><span>${icon("shield", 24)}</span><h3>No managed domain yet</h3><p>Accept an rmd_ manager invitation issued by the server administrator. Your signed-in address must belong to that domain.</p></section>`;
+
+	return `
+    <div class="compose-overlay" data-action="domain-management-overlay">
+      <section class="compose-card domain-management-card" role="dialog" aria-modal="true" aria-labelledby="domain-management-title">
+        <div class="compose-header"><div><span class="eyebrow">User portal</span><h2 id="domain-management-title">Account and domain settings</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="Close settings">${icon("x", 19)}</button></div>
+        <div class="domain-management-body">
+          <section class="domain-account-bar"><div><strong>${escape(state.auth.account?.email ?? "Demo account")}</strong><span>${escape(state.auth.serverUrl)}</span></div><button type="button" class="secondary-button" data-action="logout">Sign out</button></section>
+          ${appearanceSection()}
+          ${privacySection()}
+          ${senderIconSection()}
+          ${
+						state.auth.stage === "demo"
+							? `<section class="domain-empty"><h3>Domain management is unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage hosted mailboxes.</p></section>`
+							: `
+            ${securitySection()}
+            ${encryptionKeySection()}
+            ${passkeySection()}
+            ${twoFactorSection()}
+            ${signatureSection()}
+            ${mailRulesSection()}
+            ${filterSection()}
+            ${importSection()}
+            ${mailAppsSection()}
+            <form class="license-redeem-form" data-form="license">
+              <label for="domain-license-key"><span>Storage or send license key</span><input id="domain-license-key" name="domain-license-key" data-input="domain-license-key" type="password" value="${escape(management.licenseKey)}" placeholder="rml_..." required></label>
+              <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>Redeem</button>
+            </form>
+            <form class="license-redeem-form" data-form="domain-manager-invitation">
+              <label for="domain-manager-invitation"><span>Domain manager invitation</span><input id="domain-manager-invitation" name="domain-manager-invitation" data-input="domain-manager-invitation" type="password" value="${escape(management.managerInvitationCode)}" placeholder="rmd_..." required></label>
+              <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>Accept</button>
+            </form>
+            <section class="domain-section license-entitlements">
+              <div class="domain-section-heading"><div><span class="eyebrow">Paid capacity</span><h3>${management.entitlements.scope === "domain" ? "Shared domain licenses" : "Account licenses"}</h3></div></div>
+              <div class="domain-metrics">
+                <div><strong>${formatStorage(management.entitlements.activeStorageBytes)}</strong><span>Active extra storage</span></div>
+                <div><strong>${management.entitlements.sendCreditsRemaining.toLocaleString()}</strong><span>Send credits remaining</span></div>
+                <div><strong>${management.entitlements.sendCreditsUsed.toLocaleString()}</strong><span>Send credits consumed</span></div>
+              </div>
+            </section>
+            ${management.domains.length > 1 ? `<label class="domain-picker" for="managed-domain"><span>Managed domain</span><select id="managed-domain" name="managed-domain" data-input="managed-domain">${domainOptions}</select></label>` : ""}
+            ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}
+            ${management.message ? `<p class="domain-message">${escape(management.message)}</p>` : ""}
+            ${management.error ? `<p class="auth-error domain-error">${escape(management.error)}</p>` : ""}
+          `
+					}
+        </div>
+      </section>
+    </div>`;
+}
+
+function passwordField(label: string, name: string, value: string, autocomplete: string): string {
+	return `<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="password" value="${escape(value)}" autocomplete="${autocomplete}" required></label>`;
+}
+
+function securitySection(): string {
+	const master =
+		state.auth.account?.mode === "zero-access"
+			? `
+      <form class="license-redeem-form security-form" data-form="change-master-password">
+        ${passwordField("Current master password", "security-current-master", security.currentMaster, "current-password")}
+        ${passwordField("New master password", "security-new-master", security.newMaster, "new-password")}
+        ${passwordField("Confirm new master password", "security-confirm-master", security.confirmMaster, "new-password")}
+        <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>Change master password</button>
+      </form>`
+			: "";
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Passwords</h3></div></div>
+      <p class="domain-help">Changing the account password signs out every other device. App passwords keep working.</p>
+      <form class="license-redeem-form security-form" data-form="change-password">
+        ${passwordField("Current password", "security-current-password", security.currentPassword, "current-password")}
+        ${passwordField("New password", "security-new-password", security.newPassword, "new-password")}
+        ${passwordField("Confirm new password", "security-confirm-password", security.confirmPassword, "new-password")}
+        <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>Change password</button>
+      </form>
+      ${master}
+      ${security.message ? `<p class="domain-message">${escape(security.message)}</p>` : ""}
+      ${security.error ? `<p class="auth-error domain-error">${escape(security.error)}</p>` : ""}
+    </section>`;
+}
+
+function keyProgressText(): string {
+	if (keyRotation.remaining === null) {
+		return "";
+	}
+
+	if (keyRotation.remaining === 0) {
+		return "All stored mail uses the current key.";
+	}
+
+	const items = `${keyRotation.remaining.toLocaleString()} ${keyRotation.remaining === 1 ? "item" : "items"}`;
+	return keyRotation.running ? `Re-encrypting stored mail, ${items} left. Keep RabbitMail open until it finishes.` : `${items} still use an earlier key.`;
+}
+
+function encryptionKeySection(): string {
+	if (state.auth.account?.mode !== "zero-access") {
+		return "";
+	}
+
+	const field = (label: string, name: string, value: string, autocomplete: string) =>
+		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="password" value="${escape(value)}" autocomplete="${autocomplete}" required></label>`;
+	const pending = (state.auth.account.vaultRegistration.previousKeys?.length ?? 0) > 0 || (keyRotation.remaining ?? 0) > 0;
+	const recovery = keyRotation.recoveryCode
+		? `<div class="invitation-secret"><div><strong>Save your new recovery code</strong><span>The old recovery code no longer opens this mailbox. This one is shown only once.</span></div><code>${escape(keyRotation.recoveryCode)}</code><button type="button" data-action="copy-key-recovery">Copy</button></div><div class="two-factor-buttons key-actions"><button type="button" class="primary-button" data-action="key-recovery-saved">I saved it</button></div>`
+		: "";
+	const form = keyRotation.open
+		? `
+      <form class="license-redeem-form security-form" data-form="replace-vault-key">
+        ${field("Current master password", "key-current-master", keyRotation.currentMaster, "current-password")}
+        ${field("New master password", "key-new-master", keyRotation.newMaster, "new-password")}
+        ${field("Confirm new master password", "key-confirm-master", keyRotation.confirmMaster, "new-password")}
+        <div class="two-factor-buttons"><button type="button" class="text-button" data-action="key-rotation-cancel">Cancel</button><button class="primary-button" type="submit" ${keyRotation.busy ? "disabled" : ""}>${keyRotation.busy ? "Replacing the key" : "Replace key"}</button></div>
+      </form>`
+		: recovery
+			? ""
+			: `<div class="two-factor-buttons key-actions"><button type="button" class="secondary-button" data-action="key-rotation-open" ${pending ? "disabled" : ""}>Replace encryption key</button>${pending && !keyRotation.running ? `<button type="button" class="secondary-button" data-action="key-rotation-continue">Continue re-encrypting</button>` : ""}</div>`;
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Encryption</span><h3>Encryption key</h3></div></div>
+      <p class="domain-help">Replace the key if your master password, your recovery code or an unlocked device may have been exposed. New mail uses the new key at once and every other device is signed out. This device then re-encrypts your stored mail with the new key in the background, and the old key is deleted when nothing uses it any more. You also get a new recovery code, and passkeys have to be added again.</p>
+      ${recovery}
+      ${form}
+      <p class="domain-help key-progress" data-key-progress>${escape(keyProgressText())}</p>
+      ${keyRotation.message ? `<p class="domain-message">${escape(keyRotation.message)}</p>` : ""}
+      ${keyRotation.error ? `<p class="auth-error domain-error">${escape(keyRotation.error)}</p>` : ""}
+    </section>`;
+}
+
+function passkeySection(): string {
+	const account = state.auth.account;
+
+	if (account?.mode !== "zero-access") {
+		return "";
+	}
+
+	const passkeys = account.vaultRegistration.passkeys ?? [];
+	const list =
+		passkeys.length > 0
+			? `<ul class="passkey-list">${passkeys
+					.map(
+						(passkey) =>
+							`<li><span><strong>${escape(passkey.label)}</strong><small>Added ${escape(new Date(passkey.createdAt).toLocaleDateString())}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(passkey.id)}" ${passkeyForm.busy ? "disabled" : ""}>Remove</button></li>`,
+					)
+					.join("")}</ul>`
+			: "";
+	const form = passkeysSupported()
+		? `
+      <form class="license-redeem-form security-form" data-form="add-passkey">
+        <label for="passkey-label"><span>Name of this device</span><input id="passkey-label" name="passkey-label" data-input="passkey-label" value="${escape(passkeyForm.label)}" maxlength="64" placeholder="Work laptop" required></label>
+        <label for="passkey-master"><span>Master password</span><input id="passkey-master" name="passkey-master" data-input="passkey-master" type="password" value="${escape(passkeyForm.master)}" autocomplete="current-password" required></label>
+        <button class="secondary-button" type="submit" ${passkeyForm.busy ? "disabled" : ""}>${passkeyForm.busy ? "Waiting for the passkey" : "Add passkey"}</button>
+      </form>`
+		: `<p class="domain-help">This browser or app cannot use passkeys, so it unlocks with the master password only.</p>`;
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Unlock</span><h3>Passkeys</h3></div></div>
+      <p class="domain-help">Unlock this mailbox with a passkey on devices you trust instead of typing the master password. The passkey keeps a secret that only comes out after your fingerprint, face or PIN, and that secret opens your vault key. It needs a passkey provider with the PRF extension, such as a recent Chrome, Safari, Windows Hello or a security key. Each passkey works on this address of RabbitMail only. Replacing the encryption key removes all passkeys.</p>
+      ${list}
+      ${form}
+      ${passkeyForm.message ? `<p class="domain-message">${escape(passkeyForm.message)}</p>` : ""}
+      ${passkeyForm.error ? `<p class="auth-error domain-error">${escape(passkeyForm.error)}</p>` : ""}
+    </section>`;
+}
+
+async function submitAddPasskey(): Promise<void> {
+	const account = state.auth.account;
+	const label = passkeyForm.label.trim();
+	passkeyForm.error = "";
+	passkeyForm.message = "";
+
+	if (!account || account.mode !== "zero-access") {
+		return;
+	}
+
+	if (!label || label.length > 64) {
+		passkeyForm.error = "Name the device in up to 64 characters";
+		render();
+		return;
+	}
+
+	passkeyForm.busy = true;
+	render();
+
+	try {
+		try {
+			await unlockVault(account.vaultRegistration, passkeyForm.master);
+		} catch {
+			throw new Error("The master password is incorrect");
+		}
+
+		const enrollment = await createUnlockPasskey(account.email, label);
+
+		try {
+			const registration = await addPasskey(account.vaultRegistration, passkeyForm.master, enrollment);
+			state.auth.account = await updateVaultRegistration(state.auth.serverUrl, registration);
+		} finally {
+			enrollment.prfOutput.fill(0);
+		}
+
+		passkeyForm.label = "";
+		passkeyForm.master = "";
+		passkeyForm.message = `${label} can now unlock this mailbox`;
+	} catch (error) {
+		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be added";
+	} finally {
+		passkeyForm.busy = false;
+		render();
+	}
+}
+
+async function deletePasskey(id: string): Promise<void> {
+	const account = state.auth.account;
+
+	if (!account) {
+		return;
+	}
+
+	passkeyForm.busy = true;
+	passkeyForm.error = "";
+	passkeyForm.message = "";
+	render();
+
+	try {
+		state.auth.account = await updateVaultRegistration(state.auth.serverUrl, removePasskey(account.vaultRegistration, id));
+		passkeyForm.message = "The passkey was removed. You can also delete it from the device's passkey list.";
+	} catch (error) {
+		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be removed";
+	} finally {
+		passkeyForm.busy = false;
+		render();
+	}
+}
+
+async function unlockWithPasskey(): Promise<void> {
+	const account = state.auth.account;
+
+	if (!account?.vaultRegistration.passkeys?.length) {
+		return;
+	}
+
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		const { credentialId, prfOutput } = await evaluatePasskey(account.vaultRegistration.passkeys);
+
+		try {
+			unlockedVault = await unlockVaultWithPasskey(account.vaultRegistration, credentialId, prfOutput);
+		} finally {
+			prfOutput.fill(0);
+		}
+
+		state.auth.masterPassword = "";
+		state.messages = [];
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	} catch (error) {
+		state.auth.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : "This passkey does not unlock this mailbox";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+function showKeyProgress(): void {
+	const element = document.querySelector<HTMLElement>("[data-key-progress]");
+
+	if (element) {
+		element.textContent = keyProgressText();
+	}
+}
+
+async function submitKeyRotation(): Promise<void> {
+	const account = state.auth.account;
+	keyRotation.error = "";
+	keyRotation.message = "";
+
+	if (!account || account.mode !== "zero-access") {
+		return;
+	}
+
+	if (keyRotation.newMaster !== keyRotation.confirmMaster) {
+		keyRotation.error = "The new master passwords do not match";
+		render();
+		return;
+	}
+
+	if (keyRotation.newMaster.length < 10) {
+		keyRotation.error = "The master password must be at least 10 characters";
+		render();
+		return;
+	}
+
+	keyRotation.busy = true;
+	render();
+
+	try {
+		let current: UnlockedVault;
+
+		try {
+			current = await unlockVault(account.vaultRegistration, keyRotation.currentMaster);
+		} catch {
+			throw new Error("The current master password is incorrect");
+		}
+
+		const answer = await answerKeyChallenge(current, await vaultKeyChallenge(state.auth.serverUrl), account.id);
+		const created = await rotateVault(current, keyRotation.newMaster);
+		const updated = await replaceVaultKey(state.auth.serverUrl, answer, created.registration);
+		unlockedVault = await unlockVault(updated.vaultRegistration, keyRotation.newMaster);
+		state.auth.account = updated;
+		keyRotation.recoveryCode = created.recoveryCode;
+		keyRotation.open = false;
+		keyRotation.currentMaster = "";
+		keyRotation.newMaster = "";
+		keyRotation.confirmMaster = "";
+		keyRotation.failed.clear();
+		keyRotation.message = "The encryption key was replaced. Other devices were signed out.";
+		void reencryptStoredMail();
+	} catch (error) {
+		keyRotation.error = error instanceof Error ? error.message : "The key could not be replaced";
+	} finally {
+		keyRotation.busy = false;
+		render();
+	}
+}
+
+async function reencryptRecord(record: VaultObjectRecord): Promise<void> {
+	const account = state.auth.account;
+	const vault = unlockedVault;
+
+	if (!account || !vault) {
+		throw new Error("The mailbox is locked");
+	}
+
+	const registration = account.vaultRegistration;
+	const { object } = await getVaultObject(state.auth.serverUrl, record.id);
+	const plaintext = await decryptVaultObject(vault, object);
+	let summary: Uint8Array | null = null;
+	let summaryObject: EncryptedVaultObject | null = null;
+
+	try {
+		if (record.descriptor.purpose === "message") {
+			summaryObject = (await fetchSummaries(state.auth.serverUrl, [record.id]))[record.id] ?? null;
+			summary = summaryObject ? await decryptVaultObject(vault, summaryObject).catch(() => null) : null;
+		}
+
+		await putVaultObject(state.auth.serverUrl, await encryptVaultObject(registration, object.descriptor, plaintext));
+
+		if (summary && summaryObject) {
+			await putMessageSummary(state.auth.serverUrl, record.id, await encryptVaultObject(registration, summaryObject.descriptor, summary));
+		}
+	} finally {
+		plaintext.fill(0);
+		summary?.fill(0);
+	}
+}
+
+async function reencryptStoredMail(): Promise<void> {
+	if (keyRotation.running || state.auth.stage !== "ready" || state.auth.account?.mode !== "zero-access" || !unlockedVault) {
+		return;
+	}
+
+	keyRotation.running = true;
+	keyRotation.error = "";
+	showKeyProgress();
+
+	try {
+		for (;;) {
+			const status = await vaultKeyStatus(state.auth.serverUrl);
+			keyRotation.remaining = status.previousKeys.reduce((total, key) => total + key.objects, 0);
+			showKeyProgress();
+			const pending = status.previousKeys.find((key) => key.objects > 0);
+
+			if (!pending) {
+				for (const key of status.previousKeys) {
+					state.auth.account = await retireVaultKey(state.auth.serverUrl, key.keyId);
+				}
+
+				break;
+			}
+
+			const records = (await listVaultObjectsByKey(state.auth.serverUrl, pending.keyId)).filter((record) => !keyRotation.failed.has(record.id));
+
+			if (records.length === 0) {
+				keyRotation.error = `${keyRotation.failed.size} stored ${keyRotation.failed.size === 1 ? "item" : "items"} could not be re-encrypted, so the old key is kept for ${keyRotation.failed.size === 1 ? "it" : "them"}`;
+				break;
+			}
+
+			for (const record of records) {
+				try {
+					await reencryptRecord(record);
+				} catch {
+					keyRotation.failed.add(record.id);
+				}
+
+				keyRotation.remaining = Math.max(0, (keyRotation.remaining ?? 1) - 1);
+				showKeyProgress();
+			}
+		}
+	} catch (error) {
+		keyRotation.error = error instanceof Error ? `Re-encrypting stopped: ${error.message}` : "Re-encrypting stopped";
+	} finally {
+		keyRotation.running = false;
+	}
+
+	render();
+}
+
+function twoFactorSection(): string {
+	const status = twoFactor.status;
+	const field = (label: string, name: "two-factor-password" | "two-factor-code", value: string, extra = "") =>
+		`<label for="${name}-${extra || "main"}"><span>${label}</span><input id="${name}-${extra || "main"}" name="${name}" data-input="${name}" type="${name === "two-factor-password" ? "password" : "text"}" value="${escape(value)}" autocomplete="${name === "two-factor-password" ? "current-password" : "one-time-code"}" spellcheck="false" autocapitalize="off" required></label>`;
+	const feedback = `${twoFactor.message ? `<p class="domain-message">${escape(twoFactor.message)}</p>` : ""}${twoFactor.error ? `<p class="auth-error domain-error">${escape(twoFactor.error)}</p>` : ""}`;
+	let body: string;
+
+	if (twoFactor.recoveryCodes) {
+		body = `
+      <p class="domain-help">Each recovery code signs you in once if your phone is lost. Store them in a password manager or print them. They are not shown again.</p>
+      <ol class="two-factor-codes">${twoFactor.recoveryCodes.map((code) => `<li><code>${escape(code)}</code></li>`).join("")}</ol>
+      <div class="two-factor-buttons"><button type="button" class="secondary-button" data-action="copy-two-factor-codes">Copy all</button><button type="button" class="primary-button" data-action="two-factor-saved">I saved them</button></div>`;
+	} else if (twoFactor.enrollment) {
+		body = `
+      <div class="two-factor-setup">
+        <div class="two-factor-qr" role="img" aria-label="QR code for your authenticator app">${toSVG(twoFactor.enrollment.uri, { margin: 2, dark: "#1d1e1b", light: "#ffffff" })}</div>
+        <div>
+          <p class="domain-help">Scan the code with an authenticator app such as Aegis, 2FAS, Google Authenticator or 1Password. If you cannot scan it, enter this key.</p>
+          <code class="two-factor-secret">${escape(twoFactor.enrollment.secret.replace(/(.{4})/gu, "$1 ").trim())}</code>
+          <form class="license-redeem-form security-form" data-form="two-factor-confirm">
+            ${field("Code the app shows now", "two-factor-code", twoFactor.code, "confirm")}
+            <button class="primary-button" type="submit" ${twoFactor.busy ? "disabled" : ""}>Turn on</button>
+          </form>
+          <button type="button" class="text-button" data-action="two-factor-cancel">Cancel</button>
+        </div>
+      </div>`;
+	} else if (!status?.enabled) {
+		body = `
+      <p class="domain-help">Ask for a code from your phone after the password, so a leaked password alone cannot open this account. Mail apps keep using their app passwords.</p>
+      <form class="license-redeem-form security-form" data-form="two-factor-setup">
+        ${field("Your password", "two-factor-password", twoFactor.password, "setup")}
+        <button class="secondary-button" type="submit" ${twoFactor.busy || !status ? "disabled" : ""}>Set up two-factor sign-in</button>
+      </form>`;
+	} else {
+		const left = status.recoveryCodesLeft;
+		body = `
+      <p class="domain-help">${left} unused recovery ${left === 1 ? "code" : "codes"} left.${left <= 3 ? " Make new ones before you run out." : ""} Enter your password and a code to change anything here.</p>
+      <form class="license-redeem-form security-form" data-form="two-factor-codes">
+        ${field("Your password", "two-factor-password", twoFactor.password, "manage")}
+        ${field("Code or recovery code", "two-factor-code", twoFactor.code, "manage")}
+        <div class="two-factor-buttons"><button class="secondary-button" type="submit" ${twoFactor.busy ? "disabled" : ""}>Make new recovery codes</button><button class="danger-text-button" type="submit" data-two-factor-disable ${twoFactor.busy ? "disabled" : ""}>Turn off</button></div>
+      </form>`;
+	}
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Two-factor sign-in <span class="two-factor-state ${status?.enabled ? "two-factor-on" : ""}">${status?.enabled ? "On" : "Off"}</span></h3></div></div>
+      ${body}
+      ${feedback}
+    </section>`;
+}
+
+const FILTER_FIELDS: Array<[FilterField, string]> = [
+	["from", "From"],
+	["to", "To or Cc"],
+	["subject", "Subject"],
+	["list", "Mailing list"],
+];
+const FILTER_OPERATORS: Array<[FilterOperator, string]> = [
+	["contains", "contains"],
+	["not-contains", "does not contain"],
+	["is", "is exactly"],
+];
+
+const filters: { loaded: boolean; rules: FilterRule[]; draft: FilterRule | null; index: number; busy: boolean; error: string; message: string } = {
+	loaded: false,
+	rules: [],
+	draft: null,
+	index: -1,
+	busy: false,
+	error: "",
+	message: "",
+};
+
+function newFilterRule(): FilterRule {
+	return {
+		id: crypto.randomUUID(),
+		name: "",
+		enabled: true,
+		match: "all",
+		conditions: [{ field: "from", operator: "contains", value: "" }],
+		actions: { folder: null, markRead: false, star: false, trash: false },
+		stop: false,
+	};
+}
+
+function filterSummary(rule: FilterRule): string {
+	const conditions = rule.conditions
+		.map(
+			(condition) =>
+				`${FILTER_FIELDS.find(([field]) => field === condition.field)?.[1] ?? condition.field} ${FILTER_OPERATORS.find(([operator]) => operator === condition.operator)?.[1] ?? condition.operator} "${condition.value}"`,
+		)
+		.join(rule.match === "all" ? " and " : " or ");
+	const actions = [
+		rule.actions.trash ? "move to Trash" : rule.actions.folder ? `move to ${rule.actions.folder}` : "",
+		rule.actions.markRead ? "mark as read" : "",
+		rule.actions.star ? "star" : "",
+	].filter(Boolean);
+	return `If ${conditions}, ${actions.join(", ")}${rule.stop ? ", then stop" : ""}`;
+}
+
+function option(value: string, label: string, selected: boolean): string {
+	return `<option value="${escape(value)}" ${selected ? "selected" : ""}>${escape(label)}</option>`;
+}
+
+function filterEditor(draft: FilterRule): string {
+	const folders = ["Archive", ...state.customFolders];
+	return `
+      <form class="filter-editor" data-form="filter-rule">
+        <label class="filter-name" for="filter-name"><span>Rule name</span><input id="filter-name" data-input="filter-name" value="${escape(draft.name)}" maxlength="100" placeholder="Newsletters" required></label>
+        <label for="filter-match"><span>Use it when</span><select id="filter-match" data-input="filter-match">${option("all", "all conditions match", draft.match === "all")}${option("any", "any condition matches", draft.match === "any")}</select></label>
+        <div class="filter-conditions filter-wide">
+          ${draft.conditions
+						.map(
+							(condition, index) => `
+          <div class="filter-condition">
+            <select aria-label="Field" data-input="filter-field" data-index="${index}">${FILTER_FIELDS.map(([value, label]) => option(value, label, condition.field === value)).join("")}</select>
+            <select aria-label="Comparison" data-input="filter-operator" data-index="${index}">${FILTER_OPERATORS.map(([value, label]) => option(value, label, condition.operator === value)).join("")}</select>
+            <input aria-label="Value" data-input="filter-value" data-index="${index}" value="${escape(condition.value)}" maxlength="200" required>
+            ${draft.conditions.length > 1 ? `<button type="button" class="icon-button" data-action="filter-remove-condition" data-index="${index}" aria-label="Remove condition">${icon("x", 15)}</button>` : ""}
+          </div>`,
+						)
+						.join("")}
+          ${draft.conditions.length < 10 ? `<button type="button" class="text-button" data-action="filter-add-condition">Add condition</button>` : ""}
+        </div>
+        <label class="filter-wide" for="filter-folder"><span>Move to folder</span><input id="filter-folder" data-input="filter-folder" list="filter-folder-names" value="${escape(draft.actions.folder ?? "")}" maxlength="200" placeholder="Leave empty to keep it in the Inbox" ${draft.actions.trash ? "disabled" : ""}><datalist id="filter-folder-names">${folders.map((name) => `<option value="${escape(name)}"></option>`).join("")}</datalist></label>
+        <div class="filter-checks filter-wide">
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-read" ${draft.actions.markRead ? "checked" : ""}><span>Mark as read</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-star" ${draft.actions.star ? "checked" : ""}><span>Star</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-trash" ${draft.actions.trash ? "checked" : ""}><span>Move to Trash</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-stop" ${draft.stop ? "checked" : ""}><span>Skip the rules below</span></label>
+        </div>
+        <div class="filter-buttons filter-wide">
+          <button class="primary-button" type="submit" ${filters.busy ? "disabled" : ""}>Save rule</button>
+          <button type="button" class="text-button" data-action="filter-cancel">Cancel</button>
+        </div>
+      </form>`;
+}
+
+function filterSection(): string {
+	if (!filters.loaded) {
+		return "";
+	}
+
+	const zeroAccess =
+		state.auth.account?.mode === "zero-access"
+			? `<p class="domain-help mail-rules-warning">Rules are stored on the server without vault encryption. They read the sender, recipients, subject and mailing list of new mail as it arrives, before it is encrypted for your vault.</p>`
+			: "";
+	const list = filters.rules
+		.map(
+			(rule, index) => `
+        <li class="${rule.enabled ? "" : "filter-off"}">
+          <div><strong>${escape(rule.name)}</strong><span>${escape(filterSummary(rule))}</span></div>
+          <div class="filter-row-actions">
+            <label class="mail-rules-check" title="${rule.enabled ? "Turn off" : "Turn on"}"><input type="checkbox" aria-label="Rule is on" data-input="filter-enabled" data-index="${index}" ${rule.enabled ? "checked" : ""} ${filters.busy ? "disabled" : ""}></label>
+            <button type="button" class="icon-button" data-action="filter-up" data-index="${index}" aria-label="Move up" ${index === 0 || filters.busy ? "disabled" : ""}>${icon("chevronUp", 15)}</button>
+            <button type="button" class="icon-button" data-action="filter-down" data-index="${index}" aria-label="Move down" ${index === filters.rules.length - 1 || filters.busy ? "disabled" : ""}>${icon("chevronDown", 15)}</button>
+            <button type="button" class="text-button" data-action="filter-edit" data-index="${index}" ${filters.busy ? "disabled" : ""}>Edit</button>
+            <button type="button" class="danger-text-button" data-action="filter-delete" data-index="${index}" ${filters.busy ? "disabled" : ""}>Delete</button>
+          </div>
+          ${filters.draft && filters.index === index ? filterEditor(filters.draft) : ""}
+        </li>`,
+		)
+		.join("");
+	return `
+    <section class="domain-section filter-section" id="filter-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Sorting</span><h3>Filter rules</h3></div>${filters.draft ? "" : `<button type="button" class="secondary-button" data-action="filter-add" ${filters.rules.length >= 100 ? "disabled" : ""}>Add rule</button>`}</div>
+      <p class="domain-help">Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created.</p>
+      ${zeroAccess}
+      ${filters.rules.length > 0 ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
+      ${filters.draft && filters.index === -1 ? filterEditor(filters.draft) : ""}
+      ${filters.message ? `<p class="domain-message">${escape(filters.message)}</p>` : ""}${filters.error ? `<p class="auth-error domain-error">${escape(filters.error)}</p>` : ""}
+    </section>`;
+}
+
+function patchFilterSection(): void {
+	const section = root.querySelector("#filter-section");
+
+	if (section) {
+		section.outerHTML = filterSection();
+	}
+}
+
+async function loadFilters(): Promise<void> {
+	if (state.auth.stage !== "ready") {
+		return;
+	}
+
+	try {
+		filters.rules = await filterRules(state.auth.serverUrl);
+		filters.loaded = true;
+	} catch {
+		filters.loaded = false;
+	}
+
+	render();
+}
+
+async function storeFilters(next: FilterRule[], message: string): Promise<boolean> {
+	filters.busy = true;
+	filters.error = "";
+	filters.message = "";
+	patchFilterSection();
+
+	try {
+		filters.rules = await saveFilterRules(state.auth.serverUrl, next);
+		filters.message = message;
+		return true;
+	} catch (error) {
+		filters.error = error instanceof Error ? error.message : "The rules could not be saved";
+		return false;
+	} finally {
+		filters.busy = false;
+		patchFilterSection();
+	}
+}
+
+async function submitFilter(): Promise<void> {
+	const draft = filters.draft;
+
+	if (!draft) {
+		return;
+	}
+
+	const rule: FilterRule = {
+		...draft,
+		name: draft.name.trim(),
+		conditions: draft.conditions.map((condition) => ({ ...condition, value: condition.value.trim() })),
+		actions: { ...draft.actions, folder: draft.actions.trash ? null : draft.actions.folder?.trim() || null },
+	};
+	const next = filters.index === -1 ? [...filters.rules, rule] : filters.rules.map((item, index) => (index === filters.index ? rule : item));
+
+	if (await storeFilters(next, "The rule was saved.")) {
+		filters.draft = null;
+		filters.index = -1;
+		patchFilterSection();
+	}
+}
+
+const mailImport: {
+	loaded: boolean;
+	data: ImportState | null;
+	busy: boolean;
+	error: string;
+	host: string;
+	port: string;
+	security: "tls" | "starttls";
+	username: string;
+	password: string;
+	keepSyncing: boolean;
+	includeJunk: boolean;
+	timer: ReturnType<typeof setTimeout> | null;
+	refreshAfter: boolean;
+} = {
+	loaded: false,
+	data: null,
+	busy: false,
+	error: "",
+	host: "",
+	port: "993",
+	security: "tls",
+	username: "",
+	password: "",
+	keepSyncing: true,
+	includeJunk: false,
+	timer: null,
+	refreshAfter: false,
+};
+
+function importRunning(): boolean {
+	const progress = mailImport.data?.progress;
+	return mailImport.data?.import?.lastStatus === "running" || progress?.phase === "connecting" || progress?.phase === "importing";
+}
+
+function importTime(value: string | null): string {
+	return value ? new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never";
+}
+
+function importSection(): string {
+	const data = mailImport.data;
+	const settings = data?.import;
+	const feedback = mailImport.error ? `<p class="auth-error domain-error">${escape(mailImport.error)}</p>` : "";
+	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">Moving in</span><h3>Import mail from another server</h3></div></div>`;
+
+	if (!mailImport.loaded) {
+		return `<section class="domain-section import-section" id="import-section">${heading}<p class="domain-help">Loading</p></section>`;
+	}
+
+	if (!settings) {
+		return `
+    <section class="domain-section import-section" id="import-section">
+      ${heading}
+      <p class="domain-help">Copies every folder and message from another mail server over IMAP, for example your old Mailu server, with read, flagged and answered marks and the original dates. Each message is encrypted for this mailbox as it arrives. The password is stored encrypted on the server so it can keep copying new mail until you switch over.</p>
+      <form class="license-redeem-form security-form import-form" data-form="imap-import">
+        <label class="import-host" for="import-host"><span>IMAP server</span><input id="import-host" name="import-host" data-input="import-host" value="${escape(mailImport.host)}" placeholder="mail.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
+        <label for="import-port"><span>Port</span><input id="import-port" name="import-port" data-input="import-port" type="number" min="1" max="65535" value="${escape(mailImport.port)}" required></label>
+        <label for="import-security"><span>Security</span><select id="import-security" name="import-security" data-input="import-security"><option value="tls" ${mailImport.security === "tls" ? "selected" : ""}>TLS</option><option value="starttls" ${mailImport.security === "starttls" ? "selected" : ""}>STARTTLS</option></select></label>
+        <label for="import-username"><span>Username</span><input id="import-username" name="import-username" data-input="import-username" value="${escape(mailImport.username)}" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
+        <label for="import-password"><span>Password</span><input id="import-password" name="import-password" data-input="import-password" type="password" value="${escape(mailImport.password)}" autocomplete="new-password" required></label>
+        <label class="mail-rules-check import-wide" for="import-keep"><input id="import-keep" name="import-keep" data-input="import-keep" type="checkbox" ${mailImport.keepSyncing ? "checked" : ""}><span>Keep copying new mail and read marks every 10 minutes until I stop it</span></label>
+        <label class="mail-rules-check import-wide" for="import-junk"><input id="import-junk" name="import-junk" data-input="import-junk" type="checkbox" ${mailImport.includeJunk ? "checked" : ""}><span>Also copy Junk and Trash</span></label>
+        <button class="primary-button" type="submit" ${mailImport.busy ? "disabled" : ""}>${mailImport.busy ? "Connecting" : "Start import"}</button>
+      </form>
+      ${feedback}
+    </section>`;
+	}
+
+	const running = importRunning();
+	const progress = data?.progress;
+	const status = running ? "Running" : settings.lastStatus === "done" ? "Done" : settings.lastStatus === "failed" ? "Failed" : "Not run yet";
+	const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+	const live =
+		running && progress
+			? `<div class="import-progress">
+          <div class="import-bar"><span style="width:${progress.phase === "connecting" ? 0 : percent}%"></span></div>
+          <p>${progress.phase === "connecting" ? "Connecting" : `Folder ${progress.folderIndex} of ${progress.folderCount}: <strong>${escape(progress.folder)}</strong>`}</p>
+          ${progress.phase === "connecting" ? "" : `<p class="domain-help">${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} new messages checked, ${progress.imported.toLocaleString()} copied, ${progress.skipped.toLocaleString()} skipped${progress.flagsUpdated ? `, ${progress.flagsUpdated.toLocaleString()} marks updated` : ""}</p>`}
+        </div>`
+			: "";
+	const last =
+		!running && progress && progress.phase === "finished" && !progress.error
+			? `<p class="domain-message">${progress.imported === 0 && progress.skipped === 0 && progress.flagsUpdated === 0 ? "No new mail since the last run." : `Last run copied ${progress.imported.toLocaleString()} messages${progress.skipped ? ` and skipped ${progress.skipped.toLocaleString()}` : ""}${progress.flagsUpdated ? `, and updated ${progress.flagsUpdated.toLocaleString()} marks` : ""}.`}</p>`
+			: "";
+	const error = !running && settings.lastError ? `<p class="auth-error domain-error">${escape(settings.lastError)}</p>` : "";
+	const folders = (data?.folders ?? []).filter((folder) => folder.total > 0 || folder.imported > 0);
+	const table =
+		folders.length > 0
+			? `<div class="domain-table-wrap"><table class="domain-table import-table"><thead><tr><th>Folder there</th><th>Folder here</th><th>Copied</th><th>Skipped</th><th>In folder</th></tr></thead><tbody>${folders
+					.map(
+						(folder) =>
+							`<tr><td>${escape(folder.source)}</td><td>${escape(folder.target)}</td><td>${folder.imported.toLocaleString()}</td><td>${folder.skipped.toLocaleString()}</td><td>${folder.total.toLocaleString()}</td></tr>`,
+					)
+					.join("")}</tbody></table></div>`
+			: "";
+
+	return `
+    <section class="domain-section import-section" id="import-section">
+      ${heading}
+      <div class="import-summary">
+        <div><strong>${escape(settings.username)}</strong><span>${escape(settings.host)}:${settings.port} ${settings.security === "tls" ? "TLS" : "STARTTLS"}</span></div>
+        <span class="two-factor-state ${running || settings.lastStatus === "done" ? "two-factor-on" : ""}">${status}</span>
+      </div>
+      ${live}
+      ${running ? "" : `<p class="domain-help">Last finished ${escape(importTime(settings.lastFinishedAt))}. Messages already copied are never copied twice, and mail you delete here does not come back.${settings.keepSyncing ? " New mail is copied every 10 minutes." : ""}</p>`}
+      ${last}${error}${feedback}
+      <div class="import-options">
+        <label class="mail-rules-check" for="import-keep-saved"><input id="import-keep-saved" name="import-keep-saved" data-input="import-keep-saved" type="checkbox" ${settings.keepSyncing ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>Keep copying new mail every 10 minutes</span></label>
+        <label class="mail-rules-check" for="import-junk-saved"><input id="import-junk-saved" name="import-junk-saved" data-input="import-junk-saved" type="checkbox" ${settings.includeJunk ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>Also copy Junk and Trash</span></label>
+      </div>
+      <div class="import-actions">
+        ${running ? `<button type="button" class="secondary-button" data-action="import-stop" ${mailImport.busy ? "disabled" : ""}>Stop</button>` : `<button type="button" class="primary-button" data-action="import-run" ${mailImport.busy ? "disabled" : ""}>Copy new mail now</button>`}
+        <button type="button" class="danger-text-button" data-action="import-forget" ${mailImport.busy ? "disabled" : ""}>Forget this server</button>
+      </div>
+      ${table}
+    </section>`;
+}
+
+function patchImportSection(): void {
+	const section = root.querySelector("#import-section");
+
+	if (section) {
+		section.outerHTML = importSection();
+	}
+}
+
+function scheduleImportPoll(): void {
+	if (mailImport.timer) {
+		clearTimeout(mailImport.timer);
+		mailImport.timer = null;
+	}
+
+	if (importRunning() && state.domainManagement.open) {
+		mailImport.timer = setTimeout(() => void pollImport(), 2000);
+	}
+}
+
+async function pollImport(): Promise<void> {
+	mailImport.timer = null;
+
+	if (!state.domainManagement.open || state.auth.stage !== "ready") {
+		return;
+	}
+
+	try {
+		const wasRunning = importRunning();
+		mailImport.data = await importState(state.auth.serverUrl);
+		mailImport.loaded = true;
+
+		if (wasRunning && !importRunning()) {
+			mailImport.refreshAfter = true;
+		}
+	} catch {
+		return scheduleImportPoll();
+	}
+
+	patchImportSection();
+	scheduleImportPoll();
+}
+
+async function loadImport(): Promise<void> {
+	if (state.auth.stage !== "ready") {
+		return;
+	}
+
+	if (!mailImport.username) {
+		mailImport.username = state.auth.account?.email ?? "";
+	}
+
+	await pollImport();
+}
+
+async function importAction(task: () => Promise<ImportState>, after?: () => void): Promise<void> {
+	mailImport.busy = true;
+	mailImport.error = "";
+	patchImportSection();
+
+	try {
+		mailImport.data = await task();
+		after?.();
+	} catch (error) {
+		mailImport.error = error instanceof Error ? error.message : "The import could not be changed";
+	} finally {
+		mailImport.busy = false;
+	}
+
+	patchImportSection();
+	scheduleImportPoll();
+}
+
+function submitImport(): void {
+	const port = Number(mailImport.port);
+	void importAction(
+		() =>
+			startImport(
+				state.auth.serverUrl,
+				{ host: mailImport.host.trim(), port: Number.isInteger(port) ? port : 0, security: mailImport.security, username: mailImport.username.trim() },
+				mailImport.password,
+				mailImport.keepSyncing,
+				mailImport.includeJunk,
+			),
+		() => {
+			mailImport.password = "";
+		},
+	);
+}
+
+function mailRulesSection(): string {
+	const current = rules.state;
+
+	if (!current?.available) {
+		return "";
+	}
+
+	const feedback = `${rules.message ? `<p class="domain-message">${escape(rules.message)}</p>` : ""}${rules.error ? `<p class="auth-error domain-error">${escape(rules.error)}</p>` : ""}`;
+	const forwarding = current.forwarding;
+	const zeroAccess =
+		state.auth.account?.mode === "zero-access"
+			? `<p class="domain-help mail-rules-warning">These rules run on the server. Forwarded mail leaves the server before it is encrypted for your vault, and the auto-reply text is stored without vault encryption.</p>`
+			: "";
+	let forwardingBody: string;
+
+	if (forwarding?.verified) {
+		forwardingBody = `
+      <div class="mail-rules-status"><p class="domain-help">New mail is also sent to <strong>${escape(forwarding.target)}</strong>. A copy stays here and junk is never forwarded.</p><button type="button" class="danger-text-button" data-action="forwarding-remove" ${rules.busy ? "disabled" : ""}>Stop forwarding</button></div>`;
+	} else if (forwarding) {
+		forwardingBody = `
+      <p class="domain-help">A code was sent to <strong>${escape(forwarding.target)}</strong>. Enter it here to start forwarding.</p>
+      <form class="license-redeem-form security-form" data-form="forwarding-confirm">
+        <label for="forwarding-code"><span>Code from the email</span><input id="forwarding-code" name="forwarding-code" data-input="forwarding-code" type="text" inputmode="numeric" value="${escape(rules.code)}" autocomplete="one-time-code" spellcheck="false" required></label>
+        <button class="primary-button" type="submit" ${rules.busy ? "disabled" : ""}>Start forwarding</button>
+        <button type="button" class="text-button" data-action="forwarding-remove" ${rules.busy ? "disabled" : ""}>Cancel</button>
+      </form>`;
+	} else {
+		forwardingBody = `
+      <p class="domain-help">Send a copy of every new message to another address. That address gets a code first, so mail never goes anywhere without its owner agreeing.</p>
+      <form class="license-redeem-form security-form" data-form="forwarding-request">
+        <label for="forwarding-target"><span>Forward to</span><input id="forwarding-target" name="forwarding-target" data-input="forwarding-target" type="email" value="${escape(rules.target)}" placeholder="name@example.org" required></label>
+        <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>Send code</button>
+      </form>`;
+	}
+
+	const reply = rules.autoReply;
+	return `
+    <section class="domain-section mail-rules-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Mail rules</span><h3>Forwarding and auto-reply</h3></div></div>
+      ${zeroAccess}
+      <h4 class="mail-rules-title">Forwarding</h4>
+      ${forwardingBody}
+      <h4 class="mail-rules-title">Auto-reply <span class="two-factor-state ${current.autoReply?.enabled ? "two-factor-on" : ""}">${current.autoReply?.enabled ? "On" : "Off"}</span></h4>
+      <p class="domain-help">Answers each sender once every four days. Mailing lists, newsletters and other automatic mail get no reply.</p>
+      <form class="license-redeem-form security-form mail-rules-form" data-form="auto-reply">
+        <label class="mail-rules-check" for="auto-reply-enabled"><input id="auto-reply-enabled" name="auto-reply-enabled" data-input="auto-reply-enabled" type="checkbox" ${reply.enabled ? "checked" : ""}><span>Send auto-replies</span></label>
+        <label for="auto-reply-subject"><span>Subject</span><input id="auto-reply-subject" name="auto-reply-subject" data-input="auto-reply-subject" type="text" maxlength="200" value="${escape(reply.subject)}" placeholder="Out of office"></label>
+        <label class="mail-rules-wide" for="auto-reply-body"><span>Message</span><textarea id="auto-reply-body" name="auto-reply-body" data-input="auto-reply-body" rows="4" maxlength="10000">${escape(reply.body)}</textarea></label>
+        <label for="auto-reply-starts"><span>First day</span><input id="auto-reply-starts" name="auto-reply-starts" data-input="auto-reply-starts" type="date" value="${escape(reply.startsOn)}"></label>
+        <label for="auto-reply-ends"><span>Last day</span><input id="auto-reply-ends" name="auto-reply-ends" data-input="auto-reply-ends" type="date" value="${escape(reply.endsOn)}"></label>
+        <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>Save auto-reply</button>
+      </form>
+      ${feedback}
+    </section>`;
+}
+
+function applyMailRules(next: MailRules): void {
+	rules.state = next;
+	const reply = next.autoReply;
+	rules.autoReply = {
+		enabled: reply?.enabled ?? false,
+		subject: reply?.subject ?? "",
+		body: reply?.body ?? "",
+		startsOn: reply?.startsOn ?? "",
+		endsOn: reply?.endsOn ?? "",
+	};
+}
+
+function themeSwitch(): string {
+	const current = themePreference();
+	const choices: Array<[ThemePreference, string]> = [
+		["system", "System"],
+		["light", "Light"],
+		["dark", "Dark"],
+	];
+	return `<div class="theme-switch" role="radiogroup" aria-label="Theme">${choices
+		.map(
+			([value, label]) =>
+				`<button type="button" role="radio" aria-checked="${current === value}" data-action="set-theme" data-theme-choice="${value}">${label}</button>`,
+		)
+		.join("")}</div>`;
+}
+
+function privacySection(): string {
+	const senders = trustedSenders(contentOwner());
+	const list =
+		senders.length === 0
+			? `<p class="domain-help">No trusted senders yet. Use Always load in a message to add one.</p>`
+			: `<ul class="trusted-senders">${senders.map((address) => `<li><span>${escape(address)}</span><button type="button" class="text-button" data-action="distrust-sender" data-address="${escape(address)}">Remove</button></li>`).join("")}</ul>`;
+	return `
+    <section class="domain-section privacy-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Privacy</span><h3>Remote content</h3></div></div>
+      <p class="domain-help">Images and other content from the internet are blocked, because loading them tells the sender when and where you opened a message. Messages from trusted senders load it when they pass DMARC. The list is kept on this device.</p>
+      ${list}
+    </section>`;
+}
+
+function senderIconToggle(name: keyof SenderIconPreferences, label: string, help: string, disabled = false): string {
+	const checked = senderIconPreferences()[name];
+	return `<label class="mail-rules-check sender-icon-option" for="sender-icons-${name}"><input id="sender-icons-${name}" name="sender-icons-${name}" data-input="sender-icons-${name}" type="checkbox" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}><span><strong>${escape(label)}</strong><small>${escape(help)}</small></span></label>`;
+}
+
+function senderIconSection(): string {
+	const choice = senderIconPreferences();
+	const notice = senderIconsUnavailable() ? `<p class="domain-help">This server has sender icons turned off.</p>` : "";
+	return `
+    <section class="domain-section sender-icon-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Privacy</span><h3>Sender icons</h3></div></div>
+      <p class="domain-help">Icons are looked up by your RabbitMail server, so logo hosts and Gravatar never see your address, your network or when you read mail. They do learn which sender domains and addresses your server asks about.</p>
+      ${notice}
+      <div class="sender-icon-options">
+        ${senderIconToggle("bimi", "Brand logos (BIMI)", "Logos that sender domains publish in DNS. A check mark means a trusted authority certified the logo and the message passed DMARC.")}
+        ${senderIconToggle("unverified", "Show unverified brand logos", "Also show logos without a valid mark certificate, marked with a warning because anyone can publish them.", !choice.bimi)}
+        ${senderIconToggle("gravatar", "Gravatar pictures", "When there is no brand logo, show the picture the sender registered at Gravatar.")}
+      </div>
+    </section>`;
+}
+
+function appearanceSection(): string {
+	return `
+    <section class="domain-section appearance-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Appearance</span><h3>Theme</h3></div></div>
+      <p class="domain-help">System follows the light or dark setting of this device.</p>
+      ${themeSwitch()}
+    </section>`;
+}
+
+function signatureSection(): string {
+	const feedback = `${signature.message ? `<p class="domain-message">${escape(signature.message)}</p>` : ""}${signature.error ? `<p class="auth-error domain-error">${escape(signature.error)}</p>` : ""}`;
+	return `
+    <section class="domain-section signature-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Signature</h3></div></div>
+      <p class="domain-help">Added below new messages, replies and forwards. Leave it empty for no signature.</p>
+      <div class="signature-editor">
+        ${editorToolbar("signature")}
+        <div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" data-editor="signature" data-placeholder="Your name, role or phone number">${sanitizeComposeHtml(signature.draft)}</div>
+      </div>
+      <div class="signature-actions"><button type="button" class="secondary-button" data-action="save-signature" ${signature.busy ? "disabled" : ""}>Save signature</button></div>
+      ${feedback}
+    </section>`;
+}
+
+async function loadSignature(): Promise<void> {
+	if (state.auth.stage === "demo" || signature.loaded) {
+		return;
+	}
+
+	try {
+		signature.saved = await getSignature(state.auth.serverUrl);
+		signature.draft = signature.saved;
+		signature.loaded = true;
+	} catch {
+		return;
+	}
+}
+
+async function saveSignature(): Promise<void> {
+	signature.busy = true;
+	signature.message = "";
+	signature.error = "";
+	render();
+
+	try {
+		const clean = sanitizeComposeHtml(signature.draft);
+		signature.saved = await putSignature(state.auth.serverUrl, htmlToText(clean).trim() ? clean : "");
+		signature.draft = signature.saved;
+		signature.message = "Signature saved";
+	} catch (error) {
+		signature.error = error instanceof Error ? error.message : "The signature could not be saved";
+	} finally {
+		signature.busy = false;
+		render();
+	}
+}
+
+async function loadMailRules(): Promise<void> {
+	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		applyMailRules(await fetchMailRules(state.auth.serverUrl));
+	} catch (error) {
+		rules.error = error instanceof Error ? error.message : "Mail rules could not be loaded";
+	}
+
+	render();
+}
+
+async function changeMailRules(change: () => Promise<MailRules>, message: string, confirmation?: string): Promise<void> {
+	if (confirmation && !confirm(confirmation)) {
+		return;
+	}
+
+	rules.message = "";
+	rules.error = "";
+	rules.busy = true;
+	render();
+
+	try {
+		applyMailRules(await change());
+		rules.message = message;
+		rules.target = "";
+		rules.code = "";
+	} catch (error) {
+		rules.error = error instanceof Error ? error.message : "The change could not be saved";
+	} finally {
+		rules.busy = false;
+		render();
+	}
+}
+
+async function loadTwoFactor(): Promise<void> {
+	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		twoFactor.status = await twoFactorStatus(state.auth.serverUrl);
+	} catch (error) {
+		twoFactor.error = error instanceof Error ? error.message : "Two-factor status could not be loaded";
+	}
+
+	render();
+}
+
+async function submitTwoFactor(form: string, disable = false): Promise<void> {
+	twoFactor.message = "";
+	twoFactor.error = "";
+	twoFactor.busy = true;
+	render();
+
+	try {
+		if (form === "two-factor-setup") {
+			twoFactor.enrollment = await beginTwoFactor(state.auth.serverUrl, twoFactor.password);
+		} else if (form === "two-factor-confirm") {
+			twoFactor.recoveryCodes = await confirmTwoFactor(state.auth.serverUrl, twoFactor.code);
+			twoFactor.status = { enabled: true, recoveryCodesLeft: twoFactor.recoveryCodes.length };
+			twoFactor.enrollment = null;
+		} else if (disable) {
+			if (!confirm("Turn off two-factor sign-in? Only your password will protect this account.")) {
+				return;
+			}
+
+			twoFactor.status = await disableTwoFactor(state.auth.serverUrl, twoFactor.password, twoFactor.code);
+			twoFactor.message = "Two-factor sign-in is off";
+		} else {
+			twoFactor.recoveryCodes = await regenerateRecoveryCodes(state.auth.serverUrl, twoFactor.password, twoFactor.code);
+			twoFactor.status = { enabled: true, recoveryCodesLeft: twoFactor.recoveryCodes.length };
+		}
+
+		twoFactor.password = "";
+		twoFactor.code = "";
+	} catch (error) {
+		twoFactor.error = error instanceof Error ? error.message : "The change could not be saved";
+	} finally {
+		twoFactor.busy = false;
+		render();
+	}
+}
+
+function resetSecurity(): void {
+	security.currentPassword = "";
+	security.newPassword = "";
+	security.confirmPassword = "";
+	security.currentMaster = "";
+	security.newMaster = "";
+	security.confirmMaster = "";
+	security.recoveryCode = "";
+	security.busy = false;
+}
+
+async function submitPasswordChange(): Promise<void> {
+	security.message = "";
+	security.error = "";
+
+	if (security.newPassword !== security.confirmPassword) {
+		security.error = "The new passwords do not match";
+		render();
+		return;
+	}
+
+	security.busy = true;
+	render();
+
+	try {
+		await changePassword(state.auth.serverUrl, security.currentPassword, security.newPassword);
+		resetSecurity();
+		security.message = "The account password was changed";
+	} catch (error) {
+		security.error = error instanceof Error ? error.message : "The password could not be changed";
+	} finally {
+		security.busy = false;
+		render();
+	}
+}
+
+async function submitMasterPasswordChange(): Promise<void> {
+	const account = state.auth.account;
+	security.message = "";
+	security.error = "";
+
+	if (!account) {
+		return;
+	}
+
+	if (security.newMaster !== security.confirmMaster) {
+		security.error = "The new master passwords do not match";
+		render();
+		return;
+	}
+
+	if (security.newMaster.length < 10) {
+		security.error = "The master password must be at least 10 characters";
+		render();
+		return;
+	}
+
+	security.busy = true;
+	render();
+
+	try {
+		const registration = await changeMasterPassword(account.vaultRegistration, security.currentMaster, security.newMaster);
+		state.auth.account = await updateVaultRegistration(state.auth.serverUrl, registration);
+		resetSecurity();
+		security.message = "The master password was changed";
+	} catch (error) {
+		security.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : "The current master password is incorrect";
+	} finally {
+		security.busy = false;
+		render();
+	}
+}
+
+async function submitRecovery(): Promise<void> {
+	const account = state.auth.account;
+
+	if (!account) {
+		state.auth.stage = "login";
+		render();
+		return;
+	}
+
+	if (security.newMaster !== security.confirmMaster) {
+		state.auth.error = "The new master passwords do not match";
+		render();
+		return;
+	}
+
+	if (security.newMaster.length < 10) {
+		state.auth.error = "The master password must be at least 10 characters";
+		render();
+		return;
+	}
+
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		const registration = await recoverVault(account.vaultRegistration, security.recoveryCode.trim(), security.newMaster);
+		const updated = await updateVaultRegistration(state.auth.serverUrl, registration);
+		unlockedVault = await unlockVault(updated.vaultRegistration, security.newMaster);
+		state.auth.account = updated;
+		resetSecurity();
+		state.messages = [];
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	} catch (error) {
+		state.auth.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : "The recovery code is not valid for this mailbox";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+function mailAppsSection(): string {
+	if (state.auth.account?.mode !== "standard") {
+		return `
+      <section class="domain-section">
+        <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>Not available for zero-access mailboxes</h3></div></div>
+        <p class="domain-help">Only you hold the key to this mailbox, so the server cannot serve it to other mail apps. CalDAV access from other apps also requires a standard mailbox.</p>
+      </section>`;
+	}
+
+	const rows = mailApps.items
+		.map(
+			(item) => `
+    <tr>
+      <td><strong>${escape(item.label)}</strong><small>Created ${escape(new Date(item.createdAt).toLocaleDateString())}</small></td>
+      <td>${item.lastUsedAt ? `Last used ${escape(new Date(item.lastUsedAt).toLocaleDateString())}` : "Never used"}</td>
+      <td><button type="button" class="table-action" data-action="delete-app-password" data-app-password="${escape(item.id)}" ${mailApps.busy ? "disabled" : ""}>Remove</button></td>
+    </tr>`,
+		)
+		.join("");
+	const { imap, submission } = mailApps.settings;
+	const reading = imap
+		? `To read mail, use IMAP server ${escape(imap.host)}, port ${imap.port}, SSL/TLS.`
+		: "This server does not offer IMAP, so other apps cannot read mail.";
+	const sending = submission
+		? submission.tlsPort
+			? `To send, use SMTP server ${escape(submission.host)}, port ${submission.tlsPort} with SSL/TLS, or port ${submission.port} with STARTTLS.`
+			: `To send, use SMTP server ${escape(submission.host)}, port ${submission.port}, STARTTLS.`
+		: "This server does not accept outgoing mail from other apps.";
+	const caldavUrl = state.auth.account ? new URL(`/caldav/calendars/${encodeURIComponent(state.auth.account.id)}/default/`, state.auth.serverUrl).href : "";
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>App passwords</h3></div></div>
+      <p class="domain-help">An app password lets another mail or calendar app sign in without your account password. The user name is your email address. ${reading} ${sending}</p>
+      <p class="domain-help">For CalDAV, use <code>${escape(caldavUrl)}</code> with your email address and an app password.</p>
+      <form class="license-redeem-form" data-form="app-password">
+        <label for="app-password-label"><span>Name of the app or device</span><input id="app-password-label" name="app-password-label" data-input="app-password-label" value="${escape(mailApps.label)}" placeholder="Phone" maxlength="100" required></label>
+        <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>Create</button>
+      </form>
+      ${mailApps.created ? `<div class="invitation-secret"><div><strong>Copy this app password now</strong><span>It is shown only once, for ${escape(mailApps.created.label)}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">Copy</button></div>${imap && submission ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">Profile for iPhone, iPad and Mac</button><p class="domain-help">Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.</p></div>` : ""}` : ""}
+      ${mailApps.error ? `<p class="auth-error domain-error">${escape(mailApps.error)}</p>` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>App password</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+    </section>`;
+}
+
+async function loadMailApps(): Promise<void> {
+	if (state.auth.account?.mode !== "standard") {
+		return;
+	}
+
+	try {
+		const [items, settings] = await Promise.all([listAppPasswords(state.auth.serverUrl), mailAppSettings(state.auth.serverUrl)]);
+		mailApps.items = items;
+		mailApps.settings = settings;
+		mailApps.error = "";
+	} catch (error) {
+		mailApps.error = error instanceof Error ? error.message : "App passwords could not be loaded";
+	}
+
+	render();
+}
+
+async function submitAppPassword(): Promise<void> {
+	if (mailApps.busy) {
+		return;
+	}
+
+	mailApps.busy = true;
+	mailApps.error = "";
+	render();
+
+	try {
+		mailApps.created = await createAppPassword(state.auth.serverUrl, mailApps.label);
+		mailApps.label = "";
+		mailApps.items = await listAppPasswords(state.auth.serverUrl);
+	} catch (error) {
+		mailApps.error = error instanceof Error ? error.message : "The app password could not be created";
+	} finally {
+		mailApps.busy = false;
+		render();
+	}
+}
+
+async function removeAppPassword(id: string): Promise<void> {
+	if (mailApps.busy) {
+		return;
+	}
+
+	mailApps.busy = true;
+	mailApps.error = "";
+	render();
+
+	try {
+		await deleteAppPassword(state.auth.serverUrl, id);
+		mailApps.items = mailApps.items.filter((item) => item.id !== id);
+
+		if (mailApps.created?.id === id) {
+			mailApps.created = null;
+		}
+	} catch (error) {
+		mailApps.error = error instanceof Error ? error.message : "The app password could not be removed";
+	} finally {
+		mailApps.busy = false;
+		render();
+	}
+}
+
+function authField(label: string, name: string, type: "email" | "password" | "url" = "password", value = "", autocomplete = "off", required = true): string {
+	return `
+    <label class="auth-field" for="${name}">
+      <span>${label}</span>
+      <input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" ${required ? "required" : ""}>
+    </label>`;
+}
+
+function modeChoice(mode: MailboxMode, title: string, detail: string): string {
+	return `
+    <label class="mode-choice ${state.auth.mode === mode ? "mode-choice-active" : ""}" for="auth-mode-${mode}">
+      <input id="auth-mode-${mode}" name="auth-mode" data-input="auth-mode" type="radio" value="${mode}" ${state.auth.mode === mode ? "checked" : ""}>
+      <span><strong>${title}</strong><small>${detail}</small></span>
+    </label>`;
+}
+
+function authScreen(): string {
+	const auth = state.auth;
+	let content: string;
+
+	if (auth.stage === "checking") {
+		content = `
+      <div class="auth-loading">
+        <span class="auth-spinner"></span>
+        <h1>Opening your mailbox</h1>
+        <p>Checking the RabbitMail Server session.</p>
+      </div>`;
+	} else if (auth.stage === "register") {
+		content = `
+      <div class="auth-heading"><span class="eyebrow">Create an account</span><h1>Your mail, under your keys</h1><p>Choose who holds the key to this mailbox. Stored mail is encrypted either way.</p></div>
+      <form class="auth-form" data-form="register">
+        ${authField("Email address", "auth-email", "email", auth.email, "email")}
+        ${authField("Invitation, if you have one", "invitation-code", "password", auth.invitationCode, "off", false)}
+        ${authField(auth.mode === "standard" ? "Password" : "Server authentication password", "auth-password", "password", auth.authenticationPassword, "new-password")}
+        <div class="auth-divider"><span>Mailbox type</span></div>
+        <div class="mode-choices">
+          ${modeChoice("zero-access", "Zero-access", "Only you hold the key. The server cannot read your mail. Works in RabbitMail apps only and needs a master password.")}
+          ${modeChoice("standard", "Standard", "The server holds the key, so it can read your mail. One password, and required for other mail apps.")}
+        </div>
+        ${
+					auth.mode === "zero-access"
+						? `
+        ${authField("Master password", "master-password", "password", auth.masterPassword, "new-password")}
+        ${authField("Confirm master password", "confirm-master-password", "password", auth.confirmMasterPassword, "new-password")}`
+						: ""
+				}
+        ${authField("RabbitMail Server", "server-url", "url", auth.serverUrl, "url")}
+        ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Creating encrypted vault" : "Create account"}</button>
+      </form>
+      <p class="auth-switch">Already registered? <button data-action="show-login">Sign in</button></p>`;
+	} else if (auth.stage === "unlock") {
+		content = `
+      <div class="auth-heading"><span class="eyebrow">Vault locked</span><h1>Welcome back</h1><p>Your server session is active for ${escape(auth.account?.email ?? "this account")}. Unlock the private vault key locally.</p></div>
+      <form class="auth-form" data-form="unlock">
+        ${authField("Master password", "master-password", "password", auth.masterPassword, "current-password")}
+        ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Unlocking vault" : "Unlock vault"}</button>
+        ${auth.account?.vaultRegistration.passkeys?.length && passkeysSupported() ? `<button class="auth-secondary" type="button" data-action="unlock-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}Unlock with passkey</button>` : ""}
+      </form>
+      <p class="auth-switch"><button data-action="show-recover">Forgot the master password</button><button data-action="logout">Use another account</button></p>`;
+	} else if (auth.stage === "recover") {
+		content = `
+      <div class="auth-heading"><span class="eyebrow">Recovery</span><h1>Set a new master password</h1><p>Enter the recovery code you saved when this mailbox was created. Your mail stays as it is.</p></div>
+      <form class="auth-form" data-form="recover">
+        ${authField("Recovery code", "recovery-code", "password", security.recoveryCode, "off")}
+        ${authField("New master password", "new-master-password", "password", security.newMaster, "new-password")}
+        ${authField("Confirm new master password", "confirm-new-master-password", "password", security.confirmMaster, "new-password")}
+        ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Recovering vault" : "Recover vault"}</button>
+      </form>
+      <p class="auth-switch"><button data-action="show-unlock">Back</button></p>`;
+	} else if (auth.stage === "recovery") {
+		content = `
+      <div class="auth-heading"><span class="eyebrow">Recovery code</span><h1>Save this somewhere safe</h1><p>This is the only way to reset the master password without an already trusted device.</p></div>
+      <div class="recovery-code"><code>${escape(auth.recoveryCode)}</code><button data-action="copy-recovery">Copy</button></div>
+      <label class="recovery-confirm" for="recovery-saved"><input id="recovery-saved" name="recovery-saved" data-input="recovery-saved" type="checkbox" ${auth.recoverySaved ? "checked" : ""}><span>I stored the recovery code in a safe place</span></label>
+      <button class="auth-primary" data-action="finish-recovery" ${auth.recoverySaved ? "" : "disabled"}>Open RabbitMail</button>`;
+	} else {
+		content = `
+      <div class="auth-heading"><span class="eyebrow">Welcome to RabbitMail</span><h1>One calm place for every inbox</h1><p>Sign in to your server and unlock your encrypted vault on this device.</p></div>
+      <form class="auth-form" data-form="login">
+        ${authField("Email address", "auth-email", "email", auth.email, "email")}
+        ${authField("Password", "auth-password", "password", auth.authenticationPassword, "current-password")}
+        ${
+					auth.twoFactorRequired
+						? `<label class="auth-field" for="auth-code"><span>Code from your authenticator app or a recovery code</span><input id="auth-code" name="auth-code" data-input="auth-code" type="text" value="${escape(auth.twoFactorCode)}" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus></label>`
+						: ""
+				}
+        ${authField("Master password, for zero-access mailboxes", "master-password", "password", auth.masterPassword, "current-password", false)}
+        ${authField("RabbitMail Server", "server-url", "url", auth.serverUrl, "url")}
+        ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
+      </form>
+      <div class="auth-options"><button data-action="show-register">Create an account</button><button data-action="demo">Explore demo</button></div>`;
+	}
+
+	return `
+    <main class="auth-shell">
+      <section class="auth-brand">
+        <div class="auth-logo"><div class="logo">${LOGO_SVG}</div><strong>RabbitMail</strong></div>
+        <div><span class="auth-kicker">Private by architecture</span><h2>Your server stores ciphertext. Your device holds the key.</h2></div>
+        <div class="auth-points"><span>${icon("shield", 16)}Client-controlled vault</span><span>${icon("lock", 16)}OpenPGP ready</span><span>${icon("check", 16)}Multiple profiles</span></div>
+      </section>
+      <section class="auth-panel"><div class="auth-card">${content}</div></section>
+    </main>`;
+}
+
+const iconTip = document.createElement("div");
+iconTip.className = "icon-tip";
+iconTip.setAttribute("role", "tooltip");
+iconTip.hidden = true;
+document.body.append(iconTip);
+
+function showIconTip(target: HTMLElement): void {
+	let lines: unknown;
+
+	try {
+		lines = JSON.parse(target.dataset.iconTip ?? "[]");
+	} catch {
+		return;
+	}
+
+	if (!Array.isArray(lines) || lines.length === 0) {
+		return;
+	}
+
+	iconTip.replaceChildren(
+		...lines.map((line, index) => {
+			const element = document.createElement(index === 0 ? "strong" : "p");
+			element.textContent = String(line);
+			return element;
+		}),
+	);
+	iconTip.dataset.kind = target.dataset.iconKind ?? "";
+	iconTip.hidden = false;
+	const box = target.getBoundingClientRect();
+	const width = iconTip.offsetWidth;
+	const height = iconTip.offsetHeight;
+	const left = Math.min(Math.max(8, box.left), window.innerWidth - width - 8);
+	const below = box.bottom + 8 + height <= window.innerHeight;
+	iconTip.style.left = `${left}px`;
+	iconTip.style.top = `${below ? box.bottom + 8 : Math.max(8, box.top - height - 8)}px`;
+}
+
+function hideIconTip(): void {
+	iconTip.hidden = true;
+}
+
+document.addEventListener("mouseover", (event) => {
+	const target = (event.target as Element | null)?.closest?.<HTMLElement>("[data-icon-tip]");
+
+	if (target) {
+		showIconTip(target);
+	} else if (!iconTip.hidden) {
+		hideIconTip();
+	}
+});
+document.addEventListener("scroll", hideIconTip, true);
+window.addEventListener("blur", hideIconTip);
+
+let iconPatchPending = false;
+
+function patchSenderIcons(): void {
+	if (iconPatchPending) {
+		return;
+	}
+
+	iconPatchPending = true;
+	requestAnimationFrame(() => {
+		iconPatchPending = false;
+
+		for (const element of root.querySelectorAll<HTMLElement>("[data-avatar]")) {
+			const message = state.messages.find((candidate) => candidate.id === element.dataset.avatar);
+
+			if (message) {
+				element.outerHTML = senderAvatar(message, element.classList.contains("avatar-small"));
+			}
+		}
+
+		for (const element of root.querySelectorAll<HTMLElement>("[data-logo-note]")) {
+			const message = state.messages.find((candidate) => candidate.id === element.dataset.logoNote);
+
+			if (message) {
+				element.outerHTML = senderIconNote(message);
+			}
+		}
+	});
+}
+
+function render(): void {
+	if (state.auth.stage !== "ready" && state.auth.stage !== "demo") {
+		root.innerHTML = authScreen();
+		return;
+	}
+
+	const listScroll = root.querySelector(".message-list")?.scrollTop ?? 0;
+	const readerScroll = root.querySelector(".message-reader")?.scrollTop ?? 0;
+	captureCalendarView(root);
+	const dialogKey = (card: Element) => [...card.classList].filter((name) => name !== "settled").join(" ");
+	const openDialogs = new Set([...root.querySelectorAll(".compose-card")].map(dialogKey));
+	pendingFrames.clear();
+	hideIconTip();
+	suggestions.field = "";
+	suggestions.items = [];
+
+	if (state.auth.stage === "ready") {
+		connectSenderIcons(state.auth.serverUrl, patchSenderIcons);
+	}
+
+	root.innerHTML = `
+    <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}">
+      ${profileRail()}
+      ${navigation()}
+      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : `${messageColumn()}${reader()}<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>`}
+      ${composeDialog()}
+      ${mailAccountDialog()}
+      ${domainManagementDialog()}
+      ${detailsDialog()}
+    </main>`;
+	const list = root.querySelector(".message-list");
+	const article = root.querySelector(".message-reader");
+	restoreCalendarView(root);
+
+	for (const card of root.querySelectorAll(".compose-card")) {
+		if (openDialogs.has(dialogKey(card))) {
+			card.classList.add("settled");
+		}
+	}
+
+	if (list) {
+		list.scrollTop = listScroll;
+	}
+
+	if (article) {
+		article.scrollTop = readerScroll;
+	}
+
+	const selected = state.messages.find((message) => message.id === state.selectedId);
+
+	if (selected && !fullMessage(selected) && !messageErrors.has(selected.id)) {
+		void loadFullMessage(selected.id);
+	}
+
+	for (const frame of root.querySelectorAll<HTMLIFrameElement>("iframe.mail-frame")) {
+		const url = frameUrl(frame.dataset.frame ?? "");
+
+		if (url) {
+			frame.src = url;
+		}
+
+		frame.addEventListener("load", () => {
+			routeExternalLinks(frame.contentDocument);
+			const height = Math.min(20_000, Math.max(60, (frame.contentDocument?.documentElement.scrollHeight ?? 240) + 4));
+			const key = frame.dataset.frame ?? "";
+
+			if (frameHeights.get(key) !== height) {
+				frameHeights.set(key, height);
+				frame.style.height = `${height}px`;
+			}
+		});
+	}
+}
+
+function mailboxes(value: Address | Address[] | undefined): Mailbox[] {
+	const addresses = value === undefined ? [] : Array.isArray(value) ? value : [value];
+	return addresses.flatMap((address) => address.group ?? [address]);
+}
+
+function textFromHtml(html: string): string {
+	const documentValue = new DOMParser().parseFromString(html, "text/html");
+	documentValue.querySelectorAll("script, style, template, noscript").forEach((node) => node.remove());
+	return documentValue.body.textContent ?? "";
+}
+
+function readableBody(email: Email): string[] {
+	const source = email.text?.trim() || (email.html ? textFromHtml(email.html).trim() : "");
+
+	if (!source) {
+		return ["This message has no readable text body."];
+	}
+
+	const limited = source.length > 500_000 ? `${source.slice(0, 500_000)}\n\nMessage display was shortened.` : source;
+	const paragraphs = limited
+		.replace(/\r\n?/gu, "\n")
+		.split(/\n{2,}/u)
+		.map((paragraph) => paragraph.replace(/[ \t]+\n/gu, "\n").trim())
+		.filter(Boolean);
+
+	return paragraphs.slice(0, 500);
+}
+
+function attachmentSize(attachment: Attachment): number {
+	if (typeof attachment.content === "string") {
+		return attachment.encoding === "base64" ? Math.floor(attachment.content.length * 0.75) : new TextEncoder().encode(attachment.content).length;
+	}
+
+	return attachment.content.byteLength;
+}
+
+function humanSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function eraseAttachments(attachments: Attachment[]): void {
+	for (const attachment of attachments) {
+		if (attachment.content instanceof ArrayBuffer) {
+			new Uint8Array(attachment.content).fill(0);
+		} else if (ArrayBuffer.isView(attachment.content)) {
+			new Uint8Array(attachment.content.buffer, attachment.content.byteOffset, attachment.content.byteLength).fill(0);
+		}
+	}
+}
+
+function messageDate(value: string | null): { short: string; full: string } {
+	const date = value ? new Date(value) : new Date();
+	const safeDate = Number.isFinite(date.getTime()) ? date : new Date();
+	const today = new Date();
+	const sameDay = safeDate.getFullYear() === today.getFullYear() && safeDate.getMonth() === today.getMonth() && safeDate.getDate() === today.getDate();
+
+	return {
+		short: sameDay
+			? safeDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+			: safeDate.toLocaleDateString([], { month: "short", day: "numeric" }),
+		full: safeDate.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
+	};
+}
+
+function pgpEncrypted(email: Email): boolean {
+	const contentType = email.headers.find((header) => header.key === "content-type")?.value ?? "";
+	return (
+		/multipart\/encrypted|application\/pgp-encrypted/iu.test(contentType) ||
+		email.attachments.some((attachment) => attachment.mimeType === "application/pgp-encrypted")
+	);
+}
+
+function messageFolder(metadata: Pick<StoredMailMessageMetadata, "source" | "mailbox">): Folder {
+	const mailbox = metadata.mailbox.toLowerCase();
+
+	if (metadata.source === "local" && mailbox === "sent") {
+		return "sent";
+	}
+
+	if (/(^|[/.])sent(?:[/.]|$)/u.test(mailbox)) return "sent";
+	if (/(^|[/.])drafts?(?:[/.]|$)/u.test(mailbox)) return "drafts";
+	if (/(^|[/.])archive(?:[/.]|$)/u.test(mailbox)) return "archive";
+	if (/(^|[/.])(?:junk|spam)(?:[/.]|$)/u.test(mailbox)) return "junk";
+	if (/(^|[/.])(?:trash|deleted)(?:[/.]|$)/u.test(mailbox)) return "trash";
+	return "inbox";
+}
+
+async function decryptVaultMail(id: string): Promise<{
+	email: Email;
+	metadata: StoredMailMessageMetadata;
+	release: () => void;
+}> {
+	if (!unlockedVault) {
+		throw new Error("Vault is locked");
+	}
+
+	const stored = await getVaultObject(state.auth.serverUrl, id);
+	const plaintext = await decryptVaultObject(unlockedVault, stored.object);
+
+	try {
+		const decoded = decodeStoredMailMessage(plaintext);
+		const email = await PostalMime.parse(decoded.raw, {
+			attachmentEncoding: "arraybuffer",
+			maxNestingDepth: 64,
+			maxHeadersSize: 2 * 1024 * 1024,
+			maxRfc822NestingDepth: 5,
+		});
+		return {
+			email,
+			metadata: decoded.metadata,
+			release: () => {
+				eraseAttachments(email.attachments);
+				plaintext.fill(0);
+			},
+		};
+	} catch (error) {
+		plaintext.fill(0);
+		throw error;
+	}
+}
+
+function messageFromSummary(id: string, accountId: string, summary: MailSummary): MailMessage {
+	const date = messageDate(summary.date ?? summary.internalDate);
+	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || "Attachment", size: humanSize(attachment.size) }));
+	const entry = mailboxEntries.get(id);
+	const flags = entry?.flags ?? summary.flags;
+
+	return {
+		id,
+		accountId,
+		sender: summary.from?.name || summary.from?.address || "Unknown sender",
+		senderAddress: summary.from?.address || "Unknown address",
+		recipients: summary.to,
+		cc: summary.cc,
+		...(summary.replyTo && { replyTo: summary.replyTo }),
+		...(summary.messageId && { messageId: summary.messageId }),
+		...(summary.references.length > 0 && { references: summary.references }),
+		subject: summary.subject || "No subject",
+		preview: summary.preview,
+		body: [],
+		time: date.short,
+		date: date.full,
+		sortTime: Date.parse(summary.date ?? summary.internalDate ?? "") || 0,
+		unread: !flags.includes("\\Seen"),
+		starred: flags.includes("\\Flagged"),
+		encrypted: summary.encrypted,
+		...(attachments[0] && { attachment: attachments[0], attachments }),
+		folder: entry ? folderIdFor(entry.folder) : messageFolder(summary),
+		...(entry && { indexed: true }),
+		...(summary.analysis && { analysis: summary.analysis }),
+	};
+}
+
+function rememberSummary(id: string, accountId: string, summary: MailSummary): void {
+	messageCache.set(id, messageFromSummary(id, accountId, summary));
+	vaultMetadata.set(id, {
+		id,
+		folder: BUILT_IN_FOLDERS[messageFolder(summary)] ?? "INBOX",
+		flags: summary.flags,
+		internalDate: summary.internalDate ?? new Date().toISOString(),
+		size: summary.rawSize,
+	});
+}
+
+async function openSummaryCache(): Promise<SummaryCache | undefined> {
+	const account = state.auth.account;
+
+	if (!unlockedVault || !account) {
+		return undefined;
+	}
+
+	if (summaryCache?.keyId === unlockedVault.keyId) {
+		return summaryCache;
+	}
+
+	summaryCache?.close();
+	summaryCache = await SummaryCache.open(account.id, unlockedVault.keyId, await deriveLocalStorageKey(unlockedVault, "message summaries"));
+	return summaryCache;
+}
+
+async function encryptSummary(descriptor: VaultObjectRecord["descriptor"], summary: MailSummary): Promise<EncryptedVaultObject | undefined> {
+	const registration = state.auth.account?.vaultRegistration;
+
+	if (!registration) {
+		return undefined;
+	}
+
+	const encoded = encodeMailSummary(summary);
+
+	try {
+		return await encryptVaultObject(registration, { ...descriptor, purpose: "summary" }, encoded);
+	} finally {
+		encoded.fill(0);
+	}
+}
+
+function fullMessageFrom(id: string, accountId: string, email: Email, metadata: StoredMailMessageMetadata): MailMessage {
+	const summary = summarizeMail(email, metadata);
+	const html = email.html && email.html.length <= 2 * 1024 * 1024 ? sanitizeMailHtml(email.html) : "";
+	const calendarInvite = calendarInvitation(email);
+	return {
+		...messageFromSummary(id, accountId, summary),
+		body: readableBody(email),
+		...(html && { html }),
+		...(calendarInvite && { calendarInvite }),
+	};
+}
+
+async function backfillSummary(record: VaultObjectRecord): Promise<MailSummary> {
+	const { email, metadata, release } = await decryptVaultMail(record.id);
+
+	try {
+		const summary = summarizeMail(email, metadata);
+		rememberFull(fullMessageFrom(record.id, record.descriptor.accountId, email, metadata));
+		const encrypted = await encryptSummary(record.descriptor, summary);
+
+		if (encrypted) {
+			await putMessageSummary(state.auth.serverUrl, record.id, encrypted).catch(() => undefined);
+		}
+
+		return summary;
+	} finally {
+		release();
+	}
+}
+
+function rememberFull(message: MailMessage): void {
+	fullMessages.delete(message.id);
+	fullMessages.set(message.id, message);
+
+	while (fullMessages.size > FULL_MESSAGE_CACHE) {
+		const oldest = fullMessages.keys().next().value;
+
+		if (oldest === undefined) {
+			break;
+		}
+
+		fullMessages.delete(oldest);
+	}
+}
+
+async function loadFullMessage(id: string): Promise<void> {
+	const listed = state.messages.find((item) => item.id === id);
+
+	if (!listed || fullMessages.has(id) || loadingMessages.has(id) || state.auth.stage === "demo") {
+		return;
+	}
+
+	loadingMessages.add(id);
+
+	try {
+		const { email, metadata, release } = await decryptVaultMail(id);
+
+		try {
+			rememberFull(fullMessageFrom(id, listed.accountId, email, metadata));
+		} finally {
+			release();
+		}
+	} catch (error) {
+		messageErrors.set(id, error instanceof Error ? error.message : "The message could not be opened");
+	} finally {
+		loadingMessages.delete(id);
+	}
+
+	if (state.selectedId === id) {
+		render();
+	}
+}
+
+function publishMessages(records: VaultObjectRecord[]): void {
+	state.messages = records
+		.map((record) => messageCache.get(record.id))
+		.filter((message): message is MailMessage => message !== undefined)
+		.sort((left, right) => (right.sortTime ?? 0) - (left.sortTime ?? 0));
+
+	if (state.selectedId && !state.messages.some((message) => message.id === state.selectedId) && state.sync.status !== "syncing") {
+		state.selectedId = "";
+	}
+}
+
+async function loadVaultMessages(records: VaultObjectRecord[], onProgress?: () => void): Promise<number> {
+	rangeRecords = records;
+	const listed = new Set(records.map((record) => record.id));
+	const extras = [...searchRecords.values()].filter((record) => !listed.has(record.id));
+	extraIds = new Set(extras.map((record) => record.id));
+	const messageRecords = [...records, ...extras].filter((record) => record.descriptor.purpose === "message");
+	const known = new Set(messageRecords.map((record) => record.id));
+	let failed = 0;
+
+	for (const id of [...messageCache.keys()]) {
+		if (!known.has(id)) {
+			messageCache.delete(id);
+			vaultMetadata.delete(id);
+			fullMessages.delete(id);
+		}
+	}
+
+	const cache = await openSummaryCache().catch(() => undefined);
+	const missing = messageRecords.filter((record) => !messageCache.has(record.id));
+	const cached = (await cache?.getMany(missing.map((record) => record.id)).catch(() => undefined)) ?? new Map<string, MailSummary>();
+
+	for (const record of missing) {
+		const summary = cached.get(record.id);
+
+		if (summary) {
+			rememberSummary(record.id, record.descriptor.accountId, summary);
+		}
+	}
+
+	const remaining = missing
+		.filter((record) => !messageCache.has(record.id))
+		.sort((left, right) => Number(folderOf(right.id) === state.folder) - Number(folderOf(left.id) === state.folder));
+	const backfill: VaultObjectRecord[] = [];
+	publishMessages(messageRecords);
+	onProgress?.();
+
+	for (let start = 0; start < remaining.length; start += SUMMARY_BATCH) {
+		const batch = remaining.slice(start, start + SUMMARY_BATCH);
+		const fetched: Array<[string, MailSummary]> = [];
+
+		try {
+			const summaries = await fetchSummaries(
+				state.auth.serverUrl,
+				batch.map((record) => record.id),
+			);
+			await Promise.all(
+				batch.map(async (record) => {
+					const encrypted = summaries[record.id];
+
+					if (!encrypted || !unlockedVault) {
+						backfill.push(record);
+						return;
+					}
+
+					try {
+						const plaintext = await decryptVaultObject(unlockedVault, encrypted);
+						const summary = decodeMailSummary(plaintext);
+						plaintext.fill(0);
+						rememberSummary(record.id, record.descriptor.accountId, summary);
+						fetched.push([record.id, summary]);
+					} catch {
+						backfill.push(record);
+					}
+				}),
+			);
+		} catch {
+			backfill.push(...batch);
+		}
+
+		await cache?.putMany(fetched).catch(() => undefined);
+		publishMessages(messageRecords);
+		onProgress?.();
+	}
+
+	let next = 0;
+	const workers = Array.from({ length: BACKFILL_WORKERS }, async () => {
+		while (next < backfill.length) {
+			const record = backfill[next];
+			next += 1;
+
+			if (!record) {
+				continue;
+			}
+
+			try {
+				const summary = await backfillSummary(record);
+				rememberSummary(record.id, record.descriptor.accountId, summary);
+				await cache?.putMany([[record.id, summary]]).catch(() => undefined);
+			} catch {
+				failed += 1;
+			}
+
+			if (next % 10 === 0) {
+				publishMessages(messageRecords);
+				onProgress?.();
+			}
+		}
+	});
+	await Promise.all(workers);
+	publishMessages(messageRecords);
+	return failed;
+}
+
+function folderOf(id: string): string | undefined {
+	const entry = mailboxEntries.get(id);
+	return entry ? folderIdFor(entry.folder) : undefined;
+}
+
+function nativeAccountId(): string {
+	return state.auth.account ? `native:${state.auth.account.id}` : "";
+}
+
+function loadedRecords(): VaultObjectRecord[] {
+	const records = new Map(otherAccountRecords.map((record) => [record.id, record]));
+
+	for (const [id, record] of pagedRecords) {
+		records.set(id, record);
+	}
+
+	return [...records.values()];
+}
+
+function forgetPages(): void {
+	mailboxEntries.clear();
+	pagedRecords.clear();
+	otherAccountRecords = [];
+	folderPages.clear();
+	folderTotals.clear();
+}
+
+function applyOverview(overview: MailboxOverview): void {
+	folderTotals.clear();
+
+	for (const folder of overview.folders) {
+		folderTotals.set(folderIdFor(folder.name), { total: folder.total, unread: folder.unread });
+	}
+
+	state.customFolders = overview.folders.map((folder) => folder.name).filter((name) => !(name.toLowerCase() in BUILT_IN_FOLDERS));
+}
+
+function nativeFolderCount(folder: string, unreadOnly: boolean): number | null {
+	if (folderTotals.size === 0 || state.auth.stage !== "ready") {
+		return null;
+	}
+
+	const totals = folderTotals.get(folder) ?? { total: 0, unread: 0 };
+	const native = nativeAccountId();
+	let count = unreadOnly ? totals.unread : totals.total;
+
+	for (const message of rangedMessages()) {
+		const entry = message.accountId === native ? mailboxEntries.get(message.id) : undefined;
+
+		if (!entry) {
+			continue;
+		}
+
+		const before = folderIdFor(entry.folder) === folder && (!unreadOnly || !entry.flags.includes("\\Seen"));
+		const now = message.folder === folder && (!unreadOnly || message.unread);
+		count += Number(now) - Number(before);
+	}
+
+	return Math.max(0, count);
+}
+
+function folderCount(accountIds: string[], folder: string, unreadOnly: boolean): number {
+	const native = nativeAccountId();
+	const server = accountIds.includes(native) ? nativeFolderCount(folder, unreadOnly) : null;
+	return (
+		(server ?? 0) +
+		rangedMessages().filter(
+			(message) =>
+				accountIds.includes(message.accountId) &&
+				(server === null || message.accountId !== native) &&
+				message.folder === folder &&
+				(!unreadOnly || message.unread),
+		).length
+	);
+}
+
+async function loadFolderPage(folder: string, more = false): Promise<boolean> {
+	if (state.auth.stage !== "ready" || !state.auth.account) {
+		return false;
+	}
+
+	const name = folderNameFor(folder);
+	const known = folderPages.get(name);
+
+	if (more && !known?.next) {
+		return false;
+	}
+
+	const changes = localChanges;
+	const page = await getMailboxPage(state.auth.serverUrl, name, selectedRange(), more ? (known?.next ?? null) : null);
+
+	if (!more && localChanges !== changes) {
+		return false;
+	}
+
+	if (!more) {
+		const listed = new Set(page.messages.map((entry) => entry.id));
+		const oldest = page.next === null ? "" : (page.messages.at(-1)?.internalDate ?? "");
+
+		for (const [id, entry] of mailboxEntries) {
+			if (folderIdFor(entry.folder) === folder && !listed.has(id) && entry.internalDate >= oldest) {
+				mailboxEntries.delete(id);
+				pagedRecords.delete(id);
+			}
+		}
+	}
+
+	for (const entry of page.messages) {
+		mailboxEntries.set(entry.id, entry);
+	}
+
+	for (const record of page.records) {
+		pagedRecords.set(record.id, record);
+	}
+
+	folderPages.set(name, !more && known && known.pages > 1 ? known : { next: page.next, pages: (more ? (known?.pages ?? 0) : 0) + 1 });
+	return true;
+}
+
+async function fileUnindexed(overview: MailboxOverview, range: DateRange): Promise<MailboxOverview> {
+	let current = overview;
+
+	for (let round = 0; round < 50 && current.unindexed.length > 0; round += 1) {
+		for (const record of current.unindexed) {
+			pagedRecords.set(record.id, record);
+		}
+
+		await loadVaultMessages(loadedRecords());
+		const reportable = current.unindexed.map((record) => vaultMetadata.get(record.id)).filter((entry): entry is MailboxEntry => entry !== undefined);
+
+		if (reportable.length === 0) {
+			break;
+		}
+
+		for (let start = 0; start < reportable.length; start += 100) {
+			await indexMailboxMessages(state.auth.serverUrl, reportable.slice(start, start + 100));
+		}
+
+		current = await getMailboxOverview(state.auth.serverUrl, range);
+	}
+
+	return current;
+}
+
+function applyEntries(): void {
+	state.messages = state.messages.map((message) => {
+		const entry = mailboxEntries.get(message.id);
+
+		if (!entry) {
+			return message;
+		}
+
+		const updated: MailMessage = {
+			...message,
+			folder: folderIdFor(entry.folder),
+			unread: !entry.flags.includes("\\Seen"),
+			starred: entry.flags.includes("\\Flagged"),
+			indexed: true,
+		};
+		messageCache.set(message.id, updated);
+		return updated;
+	});
+}
+
+async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<number> {
+	const range = selectedRange();
+	const changes = localChanges;
+	const [overview, others] = await Promise.all([getMailboxOverview(state.auth.serverUrl, range), listVaultObjects(state.auth.serverUrl, range, true)]);
+
+	if (full) {
+		forgetPages();
+	}
+
+	otherAccountRecords = others;
+	await loadFolderPage(state.folder);
+	const filed = await fileUnindexed(overview, range);
+	const records = loadedRecords();
+	state.sync.objectCount = records.filter((record) => record.descriptor.purpose === "message").length;
+	const failed = await loadVaultMessages(records, onProgress);
+
+	if (full || localChanges === changes) {
+		applyOverview(filed);
+		applyEntries();
+	}
+
+	return failed;
+}
+
+async function openFolder(folder: string): Promise<void> {
+	if (state.auth.stage !== "ready" || !unlockedVault) {
+		return;
+	}
+
+	pageLoading = folder;
+	render();
+
+	try {
+		if (await loadFolderPage(folder)) {
+			await loadVaultMessages(loadedRecords());
+			applyEntries();
+		}
+	} catch {
+		state.sync.error = "This folder could not be loaded";
+	} finally {
+		pageLoading = "";
+	}
+
+	render();
+}
+
+async function loadOlderMessages(): Promise<void> {
+	if (pageLoading) {
+		return;
+	}
+
+	pageLoading = state.folder;
+	render();
+
+	try {
+		if (await loadFolderPage(state.folder, true)) {
+			await loadVaultMessages(loadedRecords());
+			applyEntries();
+			state.listLimit += 200;
+		}
+	} catch {
+		state.sync.error = "Older messages could not be loaded";
+	} finally {
+		pageLoading = "";
+	}
+
+	render();
+}
+
+async function restoreSession(): Promise<void> {
+	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+
+	try {
+		const account = await currentAccount(state.auth.serverUrl);
+
+		if (account) {
+			state.auth.account = account;
+			state.auth.email = account.email;
+			state.auth.stage = "unlock";
+
+			if (account.mode === "standard") {
+				await openStandardVault(account);
+			}
+		} else {
+			state.auth.stage = "login";
+		}
+	} catch {
+		state.auth.stage = "login";
+		state.auth.error = "RabbitMail Server could not be reached. Check its address or open the demo.";
+	}
+
+	render();
+}
+
+async function synchronizeVaultIndex(): Promise<void> {
+	if (state.auth.stage === "demo" || !unlockedVault) {
+		return;
+	}
+
+	state.sync.status = "syncing";
+	state.sync.error = "";
+	void loadSignature();
+	state.mailAccounts.loading = true;
+	state.mailAccounts.error = "";
+	render();
+
+	const [accountsResult, nativeResult] = await Promise.allSettled([listMailAccounts(state.auth.serverUrl), nativeMailStatus(state.auth.serverUrl)]);
+
+	state.mailAccounts.nativeSending = nativeResult.status === "fulfilled" && nativeResult.value.sending;
+	state.mailAccounts.nativeAddresses = nativeResult.status === "fulfilled" ? nativeResult.value.addresses : [];
+	state.mailAccounts.maxMessageBytes = (nativeResult.status === "fulfilled" && nativeResult.value.maxMessageBytes) || DEFAULT_MAX_MESSAGE_BYTES;
+
+	if (accountsResult.status === "fulfilled") {
+		state.mailAccounts.items = accountsResult.value;
+	} else {
+		state.mailAccounts.error = accountsResult.reason instanceof Error ? accountsResult.reason.message : "Mail accounts could not be loaded";
+	}
+
+	try {
+		const failedMessages = await refreshMailbox(true, render);
+		state.sync.status = failedMessages > 0 ? "error" : "ready";
+		state.sync.error = failedMessages > 0 ? `${failedMessages} encrypted ${failedMessages === 1 ? "message" : "messages"} could not be opened` : "";
+	} catch (error) {
+		state.messages = [];
+		state.selectedId = "";
+		state.sync.status = "error";
+		state.sync.error = error instanceof Error ? error.message : "Encrypted mail sync failed";
+	}
+
+	state.mailAccounts.loading = false;
+	render();
+
+	if ((state.auth.account?.vaultRegistration.previousKeys?.length ?? 0) > 0) {
+		void reencryptStoredMail();
+	}
+}
+
+function mailboxSignature(): string {
+	return (
+		state.messages.map((message) => `${message.id}:${message.folder}:${message.unread}:${message.starred}`).join("|") + `#${state.customFolders.join("|")}`
+	);
+}
+
+function quietRefreshAllowed(): boolean {
+	const active = document.activeElement;
+	return (
+		state.auth.stage === "ready" &&
+		unlockedVault !== undefined &&
+		state.sync.status !== "syncing" &&
+		document.visibilityState === "visible" &&
+		!state.compose.open &&
+		!state.mailAccountDraft.open &&
+		!state.domainManagement.open &&
+		!state.readerMenuOpen &&
+		!details.open &&
+		!(active instanceof HTMLInputElement) &&
+		!(active instanceof HTMLTextAreaElement)
+	);
+}
+
+async function refreshQuietly(): Promise<void> {
+	if (refreshing || !quietRefreshAllowed()) {
+		return;
+	}
+
+	refreshing = true;
+	const before = mailboxSignature();
+
+	try {
+		await refreshMailbox(false);
+	} catch {
+		return;
+	} finally {
+		refreshing = false;
+	}
+
+	if (mailboxSignature() !== before && quietRefreshAllowed()) {
+		render();
+	}
+}
+
+function resetMailAccountDraft(): void {
+	state.mailAccountDraft = {
+		open: false,
+		busy: false,
+		error: "",
+		label: "",
+		email: "",
+		displayName: "",
+		imapHost: "",
+		imapPort: "993",
+		imapSecurity: "tls",
+		imapUsername: "",
+		imapPassword: "",
+		smtpHost: "",
+		smtpPort: "587",
+		smtpSecurity: "starttls",
+		smtpUsername: "",
+		smtpPassword: "",
+	};
+}
+
+async function submitMailAccount(): Promise<void> {
+	const draft = state.mailAccountDraft;
+	draft.busy = true;
+	draft.error = "";
+	render();
+
+	const input: CreateServerMailAccount = {
+		label: draft.label,
+		email: draft.email,
+		displayName: draft.displayName,
+		imap: {
+			host: draft.imapHost,
+			port: Number(draft.imapPort),
+			security: draft.imapSecurity,
+			username: draft.imapUsername,
+		},
+		smtp: {
+			host: draft.smtpHost,
+			port: Number(draft.smtpPort),
+			security: draft.smtpSecurity,
+			username: draft.smtpUsername,
+		},
+		credentials: {
+			imapPassword: draft.imapPassword,
+			smtpPassword: draft.smtpPassword,
+		},
+	};
+
+	try {
+		const account = await createMailAccount(state.auth.serverUrl, input);
+		state.mailAccounts.items = [...state.mailAccounts.items, account];
+		state.mailAccounts.message = `${account.label} was added`;
+		state.mailAccounts.error = "";
+		resetMailAccountDraft();
+	} catch (error) {
+		draft.error = error instanceof Error ? error.message : "Mail account could not be saved";
+		draft.busy = false;
+	} finally {
+		input.credentials.imapPassword = "";
+		input.credentials.smtpPassword = "";
+		render();
+	}
+}
+
+async function testStoredMailAccount(id: string): Promise<void> {
+	const account = state.mailAccounts.items.find((item) => item.id === id);
+
+	if (!account || state.mailAccounts.testingId || state.mailAccounts.syncingId) {
+		return;
+	}
+
+	state.mailAccounts.testingId = id;
+	state.mailAccounts.message = "";
+	state.mailAccounts.error = "";
+	render();
+
+	try {
+		await testMailAccount(state.auth.serverUrl, id);
+		state.mailAccounts.message = `${account.label} connected to IMAP and SMTP`;
+	} catch (error) {
+		state.mailAccounts.error = error instanceof Error ? error.message : `${account.label} connection test failed`;
+	} finally {
+		state.mailAccounts.testingId = "";
+		render();
+	}
+}
+
+async function syncStoredMailAccount(id: string): Promise<void> {
+	const account = state.mailAccounts.items.find((item) => item.id === id);
+
+	if (!account || state.mailAccounts.testingId || state.mailAccounts.syncingId) {
+		return;
+	}
+
+	state.mailAccounts.syncingId = id;
+	state.mailAccounts.message = "";
+	state.mailAccounts.error = "";
+	render();
+
+	try {
+		const result = await syncMailAccount(state.auth.serverUrl, id);
+		state.mailAccounts.message =
+			result.imported === 0
+				? `${account.label} is up to date`
+				: `${result.imported} ${result.imported === 1 ? "message" : "messages"} encrypted from ${account.label}`;
+		await synchronizeVaultIndex();
+	} catch (error) {
+		state.mailAccounts.error = error instanceof Error ? error.message : `${account.label} synchronization failed`;
+	} finally {
+		state.mailAccounts.syncingId = "";
+		render();
+	}
+}
+
+async function syncAllMailAccounts(): Promise<void> {
+	if (state.auth.stage === "demo" || state.mailAccounts.syncingId) {
+		return;
+	}
+
+	if (state.mailAccounts.items.length === 0) {
+		state.mailAccounts.error = "";
+		await synchronizeVaultIndex();
+		render();
+		return;
+	}
+
+	let imported = 0;
+	let failed = 0;
+	state.mailAccounts.message = "";
+	state.mailAccounts.error = "";
+
+	for (const account of state.mailAccounts.items) {
+		state.mailAccounts.syncingId = account.id;
+		render();
+
+		try {
+			const result = await syncMailAccount(state.auth.serverUrl, account.id);
+			imported += result.imported;
+		} catch {
+			failed += 1;
+		}
+	}
+
+	state.mailAccounts.syncingId = "";
+	await synchronizeVaultIndex();
+	state.mailAccounts.message = imported === 0 ? "All accounts are up to date" : `${imported} ${imported === 1 ? "message" : "messages"} encrypted`;
+	state.mailAccounts.error = failed > 0 ? `${failed} ${failed === 1 ? "account" : "accounts"} could not be synchronized` : "";
+	render();
+}
+
+function reportActionError(error: unknown): void {
+	state.sync.status = "error";
+	state.sync.error = error instanceof Error ? error.message : "The change could not be saved";
+	render();
+}
+
+function changeMessages(ids: string[], change: (message: MailMessage) => MailMessage): void {
+	localChanges += 1;
+	const wanted = new Set(ids);
+	state.messages = state.messages.map((message) => {
+		if (!wanted.has(message.id)) {
+			return message;
+		}
+
+		const updated = change(message);
+
+		if (messageCache.has(message.id)) {
+			messageCache.set(message.id, updated);
+		}
+
+		return updated;
+	});
+}
+
+function indexedIds(ids: string[]): string[] {
+	const wanted = new Set(ids);
+	return state.messages.filter((message) => wanted.has(message.id) && message.indexed).map((message) => message.id);
+}
+
+async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: boolean): Promise<void> {
+	changeMessages(ids, (message) => (flag === "\\Seen" ? { ...message, unread: !on } : { ...message, starred: on }));
+	render();
+	const stored = state.auth.stage === "demo" ? [] : indexedIds(ids);
+
+	if (stored.length === 0) {
+		return;
+	}
+
+	try {
+		await changeMailboxFlags(state.auth.serverUrl, stored, on ? [flag] : [], on ? [] : [flag]);
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+function selectAfterRemoval(id: string): void {
+	if (state.selectedId !== id) {
+		return;
+	}
+
+	const visible = visibleMessages();
+	const index = visible.findIndex((message) => message.id === id);
+	const next = visible[index + 1] ?? visible[index - 1];
+	state.selectedId = next?.id ?? "";
+
+	if (!next) {
+		state.mobileView = "messages";
+	} else if (next.unread) {
+		void setMessageFlag([next.id], "\\Seen", true);
+	}
+}
+
+async function moveMessage(id: string, folder: string): Promise<void> {
+	const message = state.messages.find((item) => item.id === id);
+
+	if (!message || !canMove(message) || message.folder === folder) {
+		return;
+	}
+
+	selectAfterRemoval(id);
+	changeMessages([id], (item) => ({ ...item, folder }));
+	render();
+
+	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		await moveMailboxMessages(state.auth.serverUrl, [id], folderNameFor(folder));
+	} catch (error) {
+		changeMessages([id], (item) => ({ ...item, folder: message.folder }));
+		reportActionError(error);
+	}
+}
+
+async function deleteMessage(id: string): Promise<void> {
+	const message = state.messages.find((item) => item.id === id);
+
+	if (!message) {
+		return;
+	}
+
+	if (canMove(message) && message.folder !== "trash") {
+		await moveMessage(id, "trash");
+		return;
+	}
+
+	selectAfterRemoval(id);
+	localChanges += 1;
+	state.messages = state.messages.filter((item) => item.id !== id);
+	render();
+
+	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		if (message.indexed) {
+			await deleteMailboxMessages(state.auth.serverUrl, [id]);
+		} else {
+			await deleteVaultObject(state.auth.serverUrl, id);
+		}
+
+		messageCache.delete(id);
+		vaultMetadata.delete(id);
+		fullMessages.delete(id);
+		void summaryCache?.delete([id]);
+		state.sync.objectCount = Math.max(0, state.sync.objectCount - 1);
+		render();
+	} catch (error) {
+		state.messages = [...state.messages, message];
+		reportActionError(error);
+	}
+}
+
+function openMessage(id: string): void {
+	const message = state.messages.find((item) => item.id === id);
+	state.selectedId = id;
+	state.readerMenuOpen = false;
+	state.mobileView = "reader";
+
+	if (message?.unread) {
+		void setMessageFlag([id], "\\Seen", true);
+	}
+}
+
+function plistText(value: string): string {
+	return value.replace(/[&<>]/gu, (character) => `&#${character.charCodeAt(0)};`);
+}
+
+function appleProfile(email: string, password: string, settings: MailAppSettings): string {
+	const { imap, submission } = settings;
+	const accountId = crypto.randomUUID().toUpperCase();
+	const profileId = crypto.randomUUID().toUpperCase();
+	const entries = (values: [string, string | number | boolean][]) =>
+		values
+			.map(
+				([key, value]) =>
+					`<key>${key}</key>${typeof value === "boolean" ? (value ? "<true/>" : "<false/>") : typeof value === "number" ? `<integer>${value}</integer>` : `<string>${plistText(value)}</string>`}`,
+			)
+			.join("");
+
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>PayloadContent</key><array><dict>${entries([
+		["EmailAccountDescription", email],
+		["EmailAccountType", "EmailTypeIMAP"],
+		["EmailAddress", email],
+		["IncomingMailServerAuthentication", "EmailAuthPassword"],
+		["IncomingMailServerHostName", imap?.host ?? ""],
+		["IncomingMailServerPortNumber", imap?.port ?? 993],
+		["IncomingMailServerUseSSL", true],
+		["IncomingMailServerUsername", email],
+		["IncomingPassword", password],
+		["OutgoingMailServerAuthentication", "EmailAuthPassword"],
+		["OutgoingMailServerHostName", submission?.host ?? ""],
+		["OutgoingMailServerPortNumber", submission?.tlsPort ?? submission?.port ?? 587],
+		["OutgoingMailServerUseSSL", true],
+		["OutgoingMailServerUsername", email],
+		["OutgoingPasswordSameAsIncomingPassword", true],
+		["PayloadDisplayName", email],
+		["PayloadIdentifier", `mail.rabbitmail.account.${accountId}`],
+		["PayloadType", "com.apple.mail.managed"],
+		["PayloadUUID", accountId],
+		["PayloadVersion", 1],
+	])}</dict></array>${entries([
+		["PayloadDescription", `Sets up Apple Mail for ${email}`],
+		["PayloadDisplayName", `RabbitMail ${email}`],
+		["PayloadIdentifier", `mail.rabbitmail.profile.${profileId}`],
+		["PayloadRemovalDisallowed", false],
+		["PayloadType", "Configuration"],
+		["PayloadUUID", profileId],
+		["PayloadVersion", 1],
+	])}</dict></plist>
+`;
+}
+
+function downloadAppleProfile(password: string): void {
+	const email = state.auth.email;
+	const url = URL.createObjectURL(new Blob([appleProfile(email, password, mailApps.settings)], { type: "application/x-apple-aspen-config" }));
+	const link = document.createElement("a");
+	link.href = url;
+	link.download = `${email.replace(/[^a-zA-Z0-9.@_-]/gu, "_")}.mobileconfig`;
+	document.body.append(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function downloadAttachment(id: string, index: number): Promise<void> {
+	try {
+		const { email, release } = await decryptVaultMail(id);
+
+		try {
+			const attachment = email.attachments.filter((item) => item.disposition !== "inline" || !item.contentId)[index];
+
+			if (!attachment) {
+				throw new Error("Attachment was not found");
+			}
+
+			const content = typeof attachment.content === "string" ? new TextEncoder().encode(attachment.content) : new Uint8Array(attachment.content).slice();
+			const url = URL.createObjectURL(new Blob([content], { type: "application/octet-stream" }));
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = (attachment.filename || "attachment").replace(/[\\/:*?"<>|\u0000-\u001f]/gu, "_");
+			document.body.append(link);
+			link.click();
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 60_000);
+		} finally {
+			release();
+		}
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+function prefixedSubject(prefix: string, subject: string): string {
+	return new RegExp(`^${prefix}:`, "iu").test(subject.trim()) ? subject : `${prefix}: ${subject}`;
+}
+
+function senderAddressButton(message: MailMessage): string {
+	const address = message.senderAddress;
+
+	if (!/^[^\s@<>]+@[^\s@<>]+$/u.test(address)) {
+		return `<span class="sender-address">&lt;${escape(address)}&gt;</span>`;
+	}
+
+	return `<button type="button" class="sender-address" data-action="write-to" data-message="${escape(message.id)}" data-address="${escape(address)}" title="Write to ${escape(address)}">&lt;${escape(address)}&gt;</button>`;
+}
+
+type AddressField = "compose-to" | "compose-cc" | "compose-bcc";
+const ADDRESS_FIELDS: Record<AddressField, "to" | "cc" | "bcc"> = { "compose-to": "to", "compose-cc": "cc", "compose-bcc": "bcc" };
+const suggestions: { field: AddressField | ""; items: Contact[]; index: number } = { field: "", items: [], index: 0 };
+let contactIndex: { source: MailMessage[]; own: string; contacts: Map<string, Contact> } | null = null;
+
+function knownContacts(): Map<string, Contact> {
+	const ownList = [...sendingAccounts().map((account) => account.address), state.auth.account?.email ?? ""]
+		.map((address) => address.toLowerCase())
+		.filter(Boolean);
+	const own = ownList.join(",");
+
+	if (!contactIndex || contactIndex.source !== state.messages || contactIndex.own !== own) {
+		contactIndex = { source: state.messages, own, contacts: buildContacts(state.messages, new Set(ownList)) };
+	}
+
+	return contactIndex.contacts;
+}
+
+function suggestionBox(field: AddressField): HTMLElement | null {
+	return root.querySelector<HTMLElement>(`#suggest-${field}`);
+}
+
+function hideSuggestions(): void {
+	if (suggestions.field) {
+		const box = suggestionBox(suggestions.field);
+		box?.setAttribute("hidden", "");
+		box?.replaceChildren();
+		root.querySelector(`#${suggestions.field}`)?.setAttribute("aria-expanded", "false");
+	}
+
+	suggestions.field = "";
+	suggestions.items = [];
+	suggestions.index = 0;
+}
+
+function drawSuggestions(): void {
+	const field = suggestions.field;
+
+	if (!field) {
+		return;
+	}
+
+	const box = suggestionBox(field);
+	const input = root.querySelector<HTMLInputElement>(`#${field}`);
+
+	if (!box || !input) {
+		return;
+	}
+
+	box.innerHTML = suggestions.items
+		.map(
+			(contact, index) =>
+				`<button type="button" role="option" id="suggest-${field}-${index}" class="${index === suggestions.index ? "active" : ""}" aria-selected="${index === suggestions.index}" data-suggest-index="${index}" tabindex="-1">${contact.name ? `<strong>${escape(contact.name)}</strong>` : ""}<span>${escape(contact.address)}</span></button>`,
+		)
+		.join("");
+	box.removeAttribute("hidden");
+	input.setAttribute("aria-expanded", "true");
+	input.setAttribute("aria-activedescendant", `suggest-${field}-${suggestions.index}`);
+}
+
+function updateSuggestions(input: HTMLInputElement, field: AddressField): void {
+	const token = currentToken(input.value, input.selectionStart ?? input.value.length);
+	const items = suggestContacts(knownContacts(), token.text, listedAddresses(input.value));
+
+	if (suggestions.field && suggestions.field !== field) {
+		hideSuggestions();
+	}
+
+	if (items.length === 0 || (items.length === 1 && items[0]!.address === token.text.toLowerCase())) {
+		hideSuggestions();
+		return;
+	}
+
+	suggestions.field = field;
+	suggestions.items = items;
+	suggestions.index = 0;
+	drawSuggestions();
+}
+
+function acceptSuggestion(index: number): void {
+	const field = suggestions.field;
+	const contact = suggestions.items[index];
+	const input = field ? root.querySelector<HTMLInputElement>(`#${field}`) : null;
+
+	if (!field || !contact || !input) {
+		return;
+	}
+
+	const next = insertContact(input.value, input.selectionStart ?? input.value.length, contact.address);
+	input.value = next.value;
+	input.setSelectionRange(next.caret, next.caret);
+	state.compose[ADDRESS_FIELDS[field]] = next.value;
+	markComposeDirty();
+	hideSuggestions();
+	input.focus();
+}
+
+function openWriteTo(address: string, messageId: string): void {
+	const message = state.messages.find((item) => item.id === messageId);
+
+	if (state.compose.dirty) {
+		void saveComposeDraft();
+	}
+
+	const available = sendingAccounts();
+	const addressed = new Set([...(message?.recipients ?? []), ...(message?.cc ?? [])].map((value) => value.toLowerCase()));
+	const account =
+		(message &&
+			(available.find((item) => item.id.startsWith(`${message.accountId}:`) && addressed.has(item.address)) ??
+				available.find((item) => item.id === message.accountId))) ??
+		available[0];
+	clearCompose();
+	openCompose();
+	state.compose.accountId = account?.id ?? state.compose.accountId;
+	state.compose.to = address;
+}
+
+function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
+	const listed = state.messages.find((item) => item.id === id);
+	const message = listed && fullMessage(listed);
+
+	if (!message) {
+		return;
+	}
+
+	if (state.compose.dirty) {
+		void saveComposeDraft();
+	}
+
+	const available = sendingAccounts();
+	const addressed = new Set([...message.recipients, ...(message.cc ?? [])].map((address) => address.toLowerCase()));
+	const account =
+		available.find((item) => item.id.startsWith(`${message.accountId}:`) && addressed.has(item.address)) ??
+		available.find((item) => item.id === message.accountId) ??
+		available[0];
+	const own = new Set(available.map((item) => item.address.toLowerCase()));
+	const others = (addresses: string[]) => [...new Set(addresses)].filter((address) => !own.has(address.toLowerCase()));
+	const author = message.replyTo ?? message.senderAddress;
+	const sentByMe = own.has(message.senderAddress.toLowerCase());
+	clearCompose();
+	state.compose.open = true;
+	state.compose.accountId = account?.id ?? "";
+
+	if (kind === "forward") {
+		state.compose.subject = prefixedSubject("Fwd", message.subject);
+		state.compose.html = `${composeStart()}<p>---------- Forwarded message ----------<br>From: ${escapeHtml(`${message.sender} <${message.senderAddress}>`)}<br>Date: ${escapeHtml(message.date)}<br>Subject: ${escapeHtml(message.subject)}<br>To: ${escapeHtml(message.recipients.join(", "))}</p>${originalHtml(message)}`;
+		return;
+	}
+
+	const to = sentByMe ? message.recipients : [author];
+	const cc = kind === "reply-all" ? others([...(sentByMe ? [] : message.recipients), ...(message.cc ?? [])]).filter((address) => !to.includes(address)) : [];
+	state.compose.to = to.join(", ");
+	state.compose.cc = cc.join(", ");
+	state.compose.showCopies = cc.length > 0;
+	state.compose.subject = prefixedSubject("Re", message.subject);
+	state.compose.html = `${composeStart()}<p>On ${escapeHtml(message.date)}, ${escapeHtml(message.sender)} wrote:</p><blockquote>${originalHtml(message)}</blockquote>`;
+	state.compose.inReplyTo = message.messageId ?? "";
+	state.compose.references = message.messageId ? [...(message.references ?? []), message.messageId].slice(-20) : [];
+}
+
+function composeStart(): string {
+	const saved = sanitizeComposeHtml(signature.saved);
+	return `<p><br></p>${saved ? `<p><br></p><div>${saved}</div>` : ""}`;
+}
+
+function originalHtml(message: MailMessage): string {
+	return message.html ? sanitizeComposeHtml(message.html) : textToHtml(message.body.join("\n\n"));
+}
+
+function openCompose(): void {
+	const availableAccounts = sendingAccounts();
+
+	if (!state.compose.html && !state.compose.draftId) {
+		state.compose.html = composeStart();
+	}
+
+	if (!availableAccounts.some((account) => account.id === state.compose.accountId)) {
+		state.compose.accountId = availableAccounts[0]?.id ?? "";
+	}
+
+	state.compose.open = true;
+	state.compose.sent = false;
+	state.compose.error = "";
+	state.compose.result = "";
+}
+
+function clearCompose(): void {
+	for (const attachment of state.compose.attachments) {
+		attachment.content.fill(0);
+	}
+
+	state.compose = {
+		open: false,
+		sent: false,
+		busy: false,
+		error: "",
+		accountId: "",
+		to: "",
+		cc: "",
+		bcc: "",
+		showCopies: false,
+		subject: "",
+		html: "",
+		result: "",
+		inReplyTo: "",
+		references: [],
+		attachments: [],
+		attaching: false,
+		draftId: "",
+		dirty: false,
+		draftSaving: false,
+		draftStatus: "",
+	};
+}
+
+function composeAttachmentBytes(): number {
+	return state.compose.attachments.reduce((total, attachment) => total + attachment.content.byteLength, 0);
+}
+
+function composeContent(): { text: string; html: string } {
+	const clean = sanitizeComposeHtml(state.compose.html);
+	return { text: htmlToText(clean), html: messageHtml(clean) };
+}
+
+function encodedMessageBytes(text: string, attachmentBytes: number[]): number {
+	const base64Bytes = (length: number) => Math.ceil(length / 57) * 78;
+	return 16 * 1024 + base64Bytes(new TextEncoder().encode(text).byteLength) + attachmentBytes.reduce((total, bytes) => total + 1024 + base64Bytes(bytes), 0);
+}
+
+function composeTooLarge(extra: number[] = []): boolean {
+	const sizes = [...state.compose.attachments.map((attachment) => attachment.content.byteLength), ...extra];
+	return encodedMessageBytes(state.compose.html.repeat(2), sizes) > state.mailAccounts.maxMessageBytes;
+}
+
+function composeSizeError(): string {
+	return `Attachments are too large. This server accepts messages up to ${humanSize(state.mailAccounts.maxMessageBytes)}, and files grow by about a third when sent.`;
+}
+
+function attachmentType(value: string): string {
+	const type = value.trim().toLowerCase();
+	return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/u.test(type) && type.length <= 255 ? type : "application/octet-stream";
+}
+
+function attachmentName(value: string): string {
+	const name = value
+		.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "")
+		.replace(/[\\/]/gu, "_")
+		.trim();
+	return (name || "attachment").slice(0, 255);
+}
+
+function addComposeAttachments(added: ComposeAttachment[]): boolean {
+	if (state.compose.attachments.length + added.length > MAX_COMPOSE_ATTACHMENTS) {
+		state.compose.error = `A message can carry at most ${MAX_COMPOSE_ATTACHMENTS} files`;
+		return false;
+	}
+
+	if (composeTooLarge(added.map((attachment) => attachment.content.byteLength))) {
+		state.compose.error = composeSizeError();
+		return false;
+	}
+
+	state.compose.attachments.push(...added);
+	state.compose.error = "";
+	markComposeDirty();
+	return true;
+}
+
+async function attachComposeFiles(files: File[]): Promise<void> {
+	if (files.length === 0 || state.compose.busy || state.compose.attaching) {
+		return;
+	}
+
+	if (composeTooLarge(files.map((file) => file.size))) {
+		state.compose.error = composeSizeError();
+		render();
+		return;
+	}
+
+	state.compose.attaching = true;
+	state.compose.error = "";
+	render();
+	const compose = state.compose;
+
+	try {
+		const added = await Promise.all(
+			files.map(async (file) => ({ name: attachmentName(file.name), type: attachmentType(file.type), content: new Uint8Array(await file.arrayBuffer()) })),
+		);
+
+		if (state.compose !== compose || !addComposeAttachments(added)) {
+			for (const attachment of added) {
+				attachment.content.fill(0);
+			}
+		}
+	} catch {
+		compose.error = "The files could not be read";
+	} finally {
+		compose.attaching = false;
+		render();
+	}
+}
+
+async function attachForwardedFiles(id: string): Promise<void> {
+	const compose = state.compose;
+	compose.attaching = true;
+	render();
+
+	try {
+		const { email, release } = await decryptVaultMail(id);
+
+		try {
+			const added = email.attachments
+				.filter((item) => item.disposition !== "inline" || !item.contentId)
+				.map((item) => ({
+					name: attachmentName(item.filename ?? ""),
+					type: attachmentType(item.mimeType),
+					content: typeof item.content === "string" ? new TextEncoder().encode(item.content) : new Uint8Array(item.content).slice(),
+				}));
+
+			if (state.compose !== compose || !addComposeAttachments(added)) {
+				for (const attachment of added) {
+					attachment.content.fill(0);
+				}
+
+				if (state.compose === compose) {
+					compose.error = `The original attachments were left out. ${compose.error}`;
+				}
+			}
+		} finally {
+			release();
+		}
+	} catch {
+		compose.error = "The original attachments could not be added";
+	} finally {
+		compose.attaching = false;
+		render();
+	}
+}
+
+function removeComposeAttachment(index: number): void {
+	const [removed] = state.compose.attachments.splice(index, 1);
+	removed?.content.fill(0);
+	markComposeDirty();
+
+	if (state.compose.error === composeSizeError() && !composeTooLarge()) {
+		state.compose.error = "";
+	}
+}
+
+function base64(bytes: Uint8Array): string {
+	const native = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+
+	if (native) {
+		return native.call(bytes);
+	}
+
+	let binary = "";
+
+	for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+	}
+
+	return btoa(binary);
+}
+
+function syncEditor(editor: HTMLElement): void {
+	if (editor.dataset.editor === "compose") {
+		state.compose.html = editor.innerHTML;
+		markComposeDirty();
+	} else if (editor.dataset.editor === "signature") {
+		signature.draft = editor.innerHTML;
+	}
+}
+
+function linkAddress(value: string | null): string | null {
+	const address = (value ?? "").trim();
+
+	if (!address) {
+		return null;
+	}
+
+	if (/^(?:https?:|mailto:)/iu.test(address)) {
+		return address;
+	}
+
+	if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(address)) {
+		return `mailto:${address}`;
+	}
+
+	return /^[^\s/]+\.[^\s]+$/u.test(address) ? `https://${address}` : null;
+}
+
+function applyFormat(format: string, editorName: string): void {
+	const editor = root.querySelector<HTMLElement>(`[data-editor="${editorName}"]`);
+
+	if (!editor) {
+		return;
+	}
+
+	if (!editor.contains(document.activeElement) && document.activeElement !== editor) {
+		editor.focus();
+	}
+
+	if (format === "blockquote") {
+		const quoted = document.queryCommandValue("formatBlock").toLowerCase() === "blockquote";
+		document.execCommand("formatBlock", false, quoted ? "p" : "blockquote");
+	} else if (format === "createLink") {
+		const href = linkAddress(window.prompt("Link address"));
+
+		if (!href) {
+			return;
+		}
+
+		if (window.getSelection()?.isCollapsed) {
+			document.execCommand("insertHTML", false, `<a href="${escapeHtml(href)}">${escapeHtml(href.replace(/^mailto:/u, ""))}</a>&nbsp;`);
+		} else {
+			document.execCommand("createLink", false, href);
+		}
+	} else if (format === "removeFormat") {
+		document.execCommand("removeFormat");
+		document.execCommand("unlink");
+	} else {
+		document.execCommand(format);
+	}
+
+	syncEditor(editor);
+}
+
+function renderDraftStatus(): void {
+	const status = root.querySelector(".draft-status");
+
+	if (status) {
+		status.textContent = state.compose.draftStatus;
+	}
+}
+
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+let draftPromise: Promise<void> | undefined;
+let draftQueued = false;
+
+function markComposeDirty(): void {
+	if (!state.compose.open || state.compose.sent || state.auth.stage === "demo") {
+		return;
+	}
+
+	state.compose.dirty = true;
+	clearTimeout(draftTimer);
+	draftTimer = setTimeout(() => void saveComposeDraft(), DRAFT_DELAY);
+}
+
+function saveComposeDraft(): Promise<void> {
+	clearTimeout(draftTimer);
+	const compose = state.compose;
+
+	if (draftPromise) {
+		draftQueued = true;
+		return draftPromise;
+	}
+
+	if (!compose.dirty || compose.sent || compose.busy || state.auth.stage === "demo") {
+		return Promise.resolve();
+	}
+
+	const account = sendingAccounts().find((item) => item.id === compose.accountId);
+	const content = composeContent();
+	const valid = (value: string) => composeRecipients(value).filter((address) => /^[^\s@]+@[^\s@]+$/u.test(address));
+	const draft = {
+		...(compose.draftId && { draftId: compose.draftId }),
+		...(account && { from: account.address }),
+		to: valid(compose.to),
+		cc: valid(compose.cc),
+		bcc: valid(compose.bcc),
+		subject: compose.subject
+			.replace(/[\r\n]+/gu, " ")
+			.trim()
+			.slice(0, 998),
+		text: content.text,
+		html: content.html,
+		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
+		...(compose.references.length > 0 && { references: compose.references }),
+		...(compose.attachments.length > 0 && {
+			attachments: compose.attachments.map((attachment) => ({ filename: attachment.name, contentType: attachment.type, content: base64(attachment.content) })),
+		}),
+	};
+	compose.dirty = false;
+	compose.draftSaving = true;
+	compose.draftStatus = "Saving draft";
+	renderDraftStatus();
+	draftPromise = (async () => {
+		try {
+			const id = await saveDraft(state.auth.serverUrl, draft);
+			compose.draftId = id;
+			compose.draftStatus = `Draft saved at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+		} catch (error) {
+			compose.dirty = true;
+			compose.draftStatus = error instanceof Error ? `Draft not saved. ${error.message}` : "Draft not saved";
+		} finally {
+			compose.draftSaving = false;
+			draftPromise = undefined;
+
+			if (state.compose === compose) {
+				renderDraftStatus();
+			}
+		}
+
+		if (draftQueued) {
+			draftQueued = false;
+			await saveComposeDraft();
+		} else if (!state.compose.open) {
+			void refreshQuietly();
+		}
+	})();
+	return draftPromise;
+}
+
+async function discardDraft(): Promise<void> {
+	clearTimeout(draftTimer);
+	await draftPromise;
+	const id = state.compose.draftId;
+	clearCompose();
+	render();
+
+	if (!id || state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		await deleteMailboxMessages(state.auth.serverUrl, [id]);
+		localChanges += 1;
+		state.messages = state.messages.filter((message) => message.id !== id);
+		render();
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+async function openDraft(id: string): Promise<void> {
+	if (state.compose.dirty) {
+		void saveComposeDraft();
+	}
+
+	try {
+		const { email, release } = await decryptVaultMail(id);
+
+		try {
+			clearCompose();
+			const from = mailboxes(email.from)[0]?.address?.toLowerCase();
+			const available = sendingAccounts();
+			const list = (value: Address[] | undefined) =>
+				mailboxes(value)
+					.map((item) => item.address)
+					.join(", ");
+			state.compose.accountId = available.find((account) => account.address.toLowerCase() === from)?.id ?? available[0]?.id ?? "";
+			state.compose.to = list(email.to);
+			state.compose.cc = list(email.cc);
+			state.compose.bcc = list(email.bcc);
+			state.compose.showCopies = Boolean(state.compose.cc || state.compose.bcc);
+			state.compose.subject = email.subject ?? "";
+			state.compose.html = email.html ? sanitizeComposeHtml(email.html) : textToHtml(email.text ?? "");
+			state.compose.inReplyTo = email.inReplyTo?.match(/<[^\s<>]+>/u)?.[0] ?? "";
+			state.compose.references = (email.references ?? "").match(/<[^\s<>]+>/gu)?.slice(-20) ?? [];
+			state.compose.attachments = email.attachments
+				.filter((item) => item.disposition !== "inline" || !item.contentId)
+				.map((item) => ({
+					name: attachmentName(item.filename ?? ""),
+					type: attachmentType(item.mimeType),
+					content: typeof item.content === "string" ? new TextEncoder().encode(item.content) : new Uint8Array(item.content).slice(),
+				}));
+			state.compose.draftId = id;
+			state.compose.open = true;
+		} finally {
+			release();
+		}
+	} catch (error) {
+		reportActionError(error);
+		return;
+	}
+
+	render();
+}
+
+function closeCompose(): void {
+	if (state.compose.busy) {
+		return;
+	}
+
+	state.compose.open = false;
+
+	if (state.compose.dirty) {
+		void saveComposeDraft();
+	} else if (state.compose.draftId) {
+		setTimeout(() => void refreshQuietly(), 0);
+	}
+
+	if (state.compose.sent) {
+		clearCompose();
+	}
+}
+
+function composeRecipients(value: string): string[] {
+	return [
+		...new Set(
+			value
+				.split(/[,;\n]+/u)
+				.map((recipient) => recipient.trim())
+				.filter(Boolean),
+		),
+	];
+}
+
+async function submitCompose(): Promise<void> {
+	if (state.compose.busy || state.compose.attaching) {
+		return;
+	}
+
+	if (state.auth.stage === "demo") {
+		state.compose.error = "Demo mode does not contact an SMTP server";
+		render();
+		return;
+	}
+
+	const available = sendingAccounts();
+	const account = available.find((item) => item.id === state.compose.accountId) ?? available[0];
+	const primary = nativeAccountView();
+	const native = Boolean(primary && (account?.id === primary.id || account?.id.startsWith(`${primary.id}:`)));
+	const recipients = composeRecipients(state.compose.to);
+	const subject = state.compose.subject.trim();
+
+	if (!account) {
+		state.compose.error = "Add a mail account before sending";
+		render();
+		return;
+	}
+
+	if (recipients.length === 0) {
+		state.compose.error = "Add at least one recipient";
+		render();
+		return;
+	}
+
+	if (!subject) {
+		state.compose.error = "Add a subject";
+		render();
+		return;
+	}
+
+	const content = composeContent();
+
+	if (!content.text.trim() && state.compose.attachments.length === 0) {
+		state.compose.error = "Write a message before sending";
+		render();
+		return;
+	}
+
+	if (composeTooLarge()) {
+		state.compose.error = composeSizeError();
+		render();
+		return;
+	}
+
+	clearTimeout(draftTimer);
+	state.compose.busy = true;
+	state.compose.error = "";
+	render();
+
+	try {
+		await draftPromise;
+		const cc = composeRecipients(state.compose.cc);
+		const attachments = state.compose.attachments.map((attachment) => ({
+			filename: attachment.name,
+			contentType: attachment.type,
+			content: base64(attachment.content),
+		}));
+		const bcc = composeRecipients(state.compose.bcc);
+		const outgoing = {
+			...(native && account.address !== primary?.address && { from: account.address }),
+			to: recipients,
+			...(cc.length > 0 && { cc }),
+			...(bcc.length > 0 && { bcc }),
+			subject,
+			text: content.text || " ",
+			html: content.html,
+			...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
+			...(state.compose.references.length > 0 && { references: state.compose.references }),
+			...(attachments.length > 0 && { attachments }),
+		};
+		const result = native ? await sendNativeMail(state.auth.serverUrl, outgoing) : await sendMail(state.auth.serverUrl, account.id, outgoing);
+
+		if (result.accepted.length === 0) {
+			throw new Error("The SMTP server rejected every recipient");
+		}
+
+		state.compose.sent = true;
+		state.compose.dirty = false;
+
+		if (state.compose.draftId) {
+			const draftId = state.compose.draftId;
+			state.compose.draftId = "";
+			await deleteMailboxMessages(state.auth.serverUrl, [draftId]).catch(() => undefined);
+		}
+
+		const recipientCount = `${result.accepted.length} ${result.accepted.length === 1 ? "recipient" : "recipients"}`;
+		const deliveryResult = result.queued
+			? `RabbitMail queued delivery to ${recipientCount}. A bounce message arrives in your inbox if delivery fails`
+			: result.rejected.length === 0
+				? `The SMTP server accepted delivery for ${recipientCount}`
+				: `The SMTP server accepted ${result.accepted.length} and rejected ${result.rejected.length} recipients`;
+		state.compose.result = result.archived
+			? `${deliveryResult}. An encrypted copy was saved in Sent`
+			: `${deliveryResult}. The encrypted Sent copy could not be saved, so do not resend automatically`;
+
+		if (result.archived) {
+			await synchronizeVaultIndex();
+		}
+	} catch (error) {
+		state.compose.error = error instanceof Error ? error.message : "The message could not be sent";
+	} finally {
+		state.compose.busy = false;
+		render();
+	}
+}
+
+async function submitLogin(): Promise<void> {
+	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		localStorage.setItem("rabbitmail.serverUrl", state.auth.serverUrl);
+		const account = await login(
+			state.auth.serverUrl,
+			state.auth.email,
+			state.auth.authenticationPassword,
+			state.auth.twoFactorRequired ? state.auth.twoFactorCode : "",
+		);
+		state.auth.account = account;
+		state.auth.stage = "unlock";
+		state.auth.authenticationPassword = "";
+		state.auth.twoFactorRequired = false;
+		state.auth.twoFactorCode = "";
+
+		if (account.mode === "standard") {
+			state.auth.masterPassword = "";
+			await openStandardVault(account);
+			return;
+		}
+
+		if (!state.auth.masterPassword) {
+			return;
+		}
+
+		unlockedVault = await unlockVault(account.vaultRegistration, state.auth.masterPassword);
+		state.auth.masterPassword = "";
+		state.messages = [];
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	} catch (error) {
+		const firstPrompt = error instanceof ApiError && error.twoFactorRequired && !state.auth.twoFactorRequired;
+		state.auth.twoFactorRequired = state.auth.twoFactorRequired || (error instanceof ApiError && error.twoFactorRequired);
+		state.auth.twoFactorCode = "";
+		state.auth.error = firstPrompt ? "" : error instanceof Error ? error.message : "Sign in failed";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+async function openStandardVault(account: ServerAccount): Promise<void> {
+	unlockedVault = await unlockVaultWithKey(account.vaultRegistration, await fetchVaultKey(state.auth.serverUrl));
+	state.messages = [];
+	state.selectedId = "";
+	state.auth.stage = "ready";
+	void synchronizeVaultIndex();
+}
+
+async function submitStandardRegistration(): Promise<void> {
+	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		const created = await createStandardVault();
+		localStorage.setItem("rabbitmail.serverUrl", state.auth.serverUrl);
+		const account = await register(
+			state.auth.serverUrl,
+			state.auth.email,
+			state.auth.authenticationPassword,
+			created.registration,
+			state.auth.invitationCode,
+			created.vaultKey,
+		);
+		unlockedVault = await unlockVaultWithKey(account.vaultRegistration, created.vaultKey);
+		state.auth.account = account;
+		state.auth.authenticationPassword = "";
+		state.auth.masterPassword = "";
+		state.auth.confirmMasterPassword = "";
+		state.auth.invitationCode = "";
+		state.messages = [];
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	} catch (error) {
+		state.auth.error = error instanceof Error ? error.message : "Account creation failed";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+async function submitRegistration(): Promise<void> {
+	if (state.auth.mode === "standard") {
+		await submitStandardRegistration();
+		return;
+	}
+
+	if (state.auth.masterPassword !== state.auth.confirmMasterPassword) {
+		state.auth.error = "The master passwords do not match";
+		render();
+		return;
+	}
+
+	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		const created = await createVault(state.auth.masterPassword);
+		localStorage.setItem("rabbitmail.serverUrl", state.auth.serverUrl);
+		const account = await register(state.auth.serverUrl, state.auth.email, state.auth.authenticationPassword, created.registration, state.auth.invitationCode);
+		unlockedVault = await unlockVault(account.vaultRegistration, state.auth.masterPassword);
+		state.auth.account = account;
+		state.auth.recoveryCode = created.recoveryCode;
+		state.auth.authenticationPassword = "";
+		state.auth.masterPassword = "";
+		state.auth.confirmMasterPassword = "";
+		state.auth.invitationCode = "";
+		state.auth.stage = "recovery";
+		state.sync.status = "ready";
+		state.sync.objectCount = 0;
+	} catch (error) {
+		state.auth.error = error instanceof Error ? error.message : "Account creation failed";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+async function submitUnlock(): Promise<void> {
+	if (!state.auth.account) {
+		state.auth.stage = "login";
+		render();
+		return;
+	}
+
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		unlockedVault = await unlockVault(state.auth.account.vaultRegistration, state.auth.masterPassword);
+		state.auth.masterPassword = "";
+		state.messages = [];
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	} catch {
+		state.auth.error = "The master password could not unlock this vault";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+function resetDomainManagement(): void {
+	resetSecurity();
+	security.message = "";
+	security.error = "";
+	mailApps.items = [];
+	mailApps.created = null;
+	mailApps.label = "";
+	mailApps.error = "";
+	state.domainManagement.open = false;
+	state.domainManagement.loading = false;
+	state.domainManagement.busy = false;
+	state.domainManagement.domains = [];
+	state.domainManagement.selectedDomainId = "";
+	state.domainManagement.mailboxes = [];
+	state.domainManagement.invitations = [];
+	state.domainManagement.usage = {
+		accountCount: 0,
+		activeInvitations: 0,
+		storageUsedBytes: 0,
+		sentThisMonth: 0,
+	};
+	delete state.domainManagement.dns;
+	state.domainManagement.entitlements = {
+		scope: "account",
+		domainId: null,
+		activeStorageBytes: 0,
+		storageGrants: [],
+		sendCreditsTotal: 0,
+		sendCreditsUsed: 0,
+		sendCreditsRemaining: 0,
+	};
+	state.domainManagement.invitationEmail = "";
+	state.domainManagement.invitationDays = "7";
+	state.domainManagement.invitationStorageMiB = "";
+	state.domainManagement.invitationMonthlySends = "";
+	state.domainManagement.licenseKey = "";
+	state.domainManagement.managerInvitationCode = "";
+	delete state.domainManagement.createdInvitation;
+	state.domainManagement.message = "";
+	state.domainManagement.error = "";
+}
+
+async function loadSelectedDomain(): Promise<void> {
+	const management = state.domainManagement;
+
+	if (!management.selectedDomainId || state.auth.stage === "demo") {
+		management.mailboxes = [];
+		management.invitations = [];
+		management.usage = {
+			accountCount: 0,
+			activeInvitations: 0,
+			storageUsedBytes: 0,
+			sentThisMonth: 0,
+		};
+		delete management.dns;
+		return;
+	}
+
+	const domainId = management.selectedDomainId;
+	const [mailboxes, invitations, usage, dns] = await Promise.all([
+		listDomainMailboxes(state.auth.serverUrl, domainId),
+		listDomainInvitations(state.auth.serverUrl, domainId),
+		getDomainUsage(state.auth.serverUrl, domainId),
+		getDomainDns(state.auth.serverUrl, domainId),
+	]);
+
+	if (management.selectedDomainId === domainId) {
+		management.mailboxes = mailboxes;
+		management.invitations = invitations;
+		management.usage = usage;
+		management.dns = dns;
+	}
+}
+
+async function loadDomainManagement(): Promise<void> {
+	const management = state.domainManagement;
+	management.loading = true;
+	management.error = "";
+	render();
+
+	try {
+		const [domains, entitlements] = await Promise.all([listManagedDomains(state.auth.serverUrl), getLicenseEntitlements(state.auth.serverUrl)]);
+		management.domains = domains;
+		management.entitlements = entitlements;
+
+		if (!management.domains.some((domain) => domain.id === management.selectedDomainId)) {
+			management.selectedDomainId = management.domains[0]?.id ?? "";
+		}
+
+		await loadSelectedDomain();
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "Domain settings could not be loaded";
+	} finally {
+		management.loading = false;
+		render();
+	}
+}
+
+function openDomainManagement(): void {
+	state.domainManagement.open = true;
+	state.domainManagement.message = "";
+	state.domainManagement.error = "";
+	render();
+
+	if (state.auth.stage !== "demo") {
+		void loadDomainManagement();
+	}
+}
+
+async function selectManagedDomain(domainId: string): Promise<void> {
+	const management = state.domainManagement;
+	management.selectedDomainId = domainId;
+	management.loading = true;
+	management.message = "";
+	management.error = "";
+	delete management.createdInvitation;
+	delete management.dns;
+	render();
+
+	try {
+		await loadSelectedDomain();
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "Domain details could not be loaded";
+	} finally {
+		management.loading = false;
+		render();
+	}
+}
+
+async function submitDomainLicense(): Promise<void> {
+	const management = state.domainManagement;
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	render();
+
+	try {
+		management.entitlements = await redeemLicense(state.auth.serverUrl, management.licenseKey);
+		management.licenseKey = "";
+		management.message = "License redeemed";
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "The license could not be redeemed";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function submitDomainManagerInvitation(): Promise<void> {
+	const management = state.domainManagement;
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	render();
+
+	try {
+		const domain = await redeemDomainManagerInvitation(state.auth.serverUrl, management.managerInvitationCode);
+		management.managerInvitationCode = "";
+		management.selectedDomainId = domain.id;
+		management.message = `${domain.name} is now available in your portal`;
+		await loadDomainManagement();
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "The domain manager invitation could not be accepted";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function verifySelectedDomain(): Promise<void> {
+	const management = state.domainManagement;
+
+	if (!management.selectedDomainId) {
+		return;
+	}
+
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	render();
+
+	try {
+		const result = await verifyManagedDomain(state.auth.serverUrl, management.selectedDomainId);
+		management.domains = management.domains.map((domain) => (domain.id === result.domain.id ? result.domain : domain));
+		management.dns = result.dns;
+		management.message = `${result.domain.name} ownership was verified`;
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "Domain ownership could not be verified";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function submitDomainInvitation(): Promise<void> {
+	const management = state.domainManagement;
+
+	if (!management.selectedDomainId) {
+		return;
+	}
+
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	delete management.createdInvitation;
+	render();
+
+	try {
+		const invitation = await createDomainInvitation(
+			state.auth.serverUrl,
+			management.selectedDomainId,
+			management.invitationEmail,
+			Number(management.invitationDays),
+			management.invitationStorageMiB === "" ? null : Number(management.invitationStorageMiB) * 1024 * 1024,
+			management.invitationMonthlySends === "" ? null : Number(management.invitationMonthlySends),
+		);
+		management.createdInvitation = invitation;
+		management.invitationEmail = "";
+		management.invitationStorageMiB = "";
+		management.invitationMonthlySends = "";
+		const [invitations, usage] = await Promise.all([
+			listDomainInvitations(state.auth.serverUrl, management.selectedDomainId),
+			getDomainUsage(state.auth.serverUrl, management.selectedDomainId),
+		]);
+		management.invitations = invitations;
+		management.usage = usage;
+		management.message = `Invitation created for ${invitation.email}`;
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "The mailbox invitation could not be created";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function submitMailboxLimits(form: HTMLFormElement): Promise<void> {
+	const accountId = form.dataset.mailbox;
+
+	if (!accountId || !state.domainManagement.selectedDomainId) {
+		return;
+	}
+
+	const values = new FormData(form);
+	const storageValue = String(values.get("storageLimitMiB") ?? "").trim();
+	const sendsValue = String(values.get("monthlySendLimit") ?? "").trim();
+	const storageLimitBytes = storageValue === "" ? null : Number(storageValue) * 1024 * 1024;
+	const monthlySendLimit = sendsValue === "" ? null : Number(sendsValue);
+	const management = state.domainManagement;
+
+	if (
+		(storageLimitBytes !== null && (!Number.isSafeInteger(storageLimitBytes) || storageLimitBytes < 1)) ||
+		(monthlySendLimit !== null && (!Number.isSafeInteger(monthlySendLimit) || monthlySendLimit < 0))
+	) {
+		management.error = "Mailbox limits must be whole non-negative numbers";
+		render();
+		return;
+	}
+
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	render();
+
+	try {
+		const mailbox = await setDomainMailboxLimits(state.auth.serverUrl, management.selectedDomainId, accountId, storageLimitBytes, monthlySendLimit);
+		management.mailboxes = management.mailboxes.map((item) => (item.id === mailbox.id ? mailbox : item));
+		management.message = `Limits saved for ${mailbox.email}`;
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "Mailbox limits could not be saved";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function toggleDomainMailbox(accountId: string, enabled: boolean): Promise<void> {
+	const management = state.domainManagement;
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	render();
+
+	try {
+		const mailbox = await setDomainMailboxEnabled(state.auth.serverUrl, management.selectedDomainId, accountId, enabled);
+		management.mailboxes = management.mailboxes.map((item) => (item.id === mailbox.id ? mailbox : item));
+		management.message = `${mailbox.email} was ${enabled ? "enabled" : "suspended"}`;
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "The mailbox status could not be changed";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function revokeMailboxInvitation(invitationId: string): Promise<void> {
+	const management = state.domainManagement;
+	management.busy = true;
+	management.message = "";
+	management.error = "";
+	render();
+
+	try {
+		await revokeDomainInvitation(state.auth.serverUrl, management.selectedDomainId, invitationId);
+		const [invitations, usage] = await Promise.all([
+			listDomainInvitations(state.auth.serverUrl, management.selectedDomainId),
+			getDomainUsage(state.auth.serverUrl, management.selectedDomainId),
+		]);
+		management.invitations = invitations;
+		management.usage = usage;
+		management.message = "Invitation revoked";
+	} catch (error) {
+		management.error = error instanceof Error ? error.message : "The invitation could not be revoked";
+	} finally {
+		management.busy = false;
+		render();
+	}
+}
+
+async function signOut(): Promise<void> {
+	if (state.auth.stage !== "demo") {
+		try {
+			await logout(state.auth.serverUrl);
+		} catch {
+			state.auth.error = "The server could not be reached. The local vault was still locked.";
+		}
+	}
+
+	unlockedVault = undefined;
+	const signedOutAccount = state.auth.account?.id;
+	delete state.auth.account;
+	state.auth.masterPassword = "";
+	state.auth.authenticationPassword = "";
+	state.auth.twoFactorRequired = false;
+	state.auth.twoFactorCode = "";
+	Object.assign(twoFactor, { status: null, enrollment: null, recoveryCodes: null, password: "", code: "", busy: false, message: "", error: "" });
+	Object.assign(rules, { state: null, target: "", code: "", busy: false, message: "", error: "" });
+	Object.assign(signature, { saved: "", draft: "", loaded: false, busy: false, message: "", error: "" });
+	rules.autoReply = { enabled: false, subject: "", body: "", startsOn: "", endsOn: "" };
+	state.mailAccounts.items = [];
+	state.mailAccounts.nativeSending = false;
+	state.mailAccounts.nativeAddresses = [];
+	state.mailAccounts.testingId = "";
+	state.mailAccounts.syncingId = "";
+	state.mailAccounts.message = "";
+	state.mailAccounts.error = "";
+	state.messages = [];
+	state.selectedId = "";
+	state.customFolders = [];
+	state.range = { from: defaultRangeStart(), to: "" };
+	messageCache.clear();
+	vaultMetadata.clear();
+	forgetPages();
+	fullMessages.clear();
+	calendarInviteStatus.clear();
+	resetCalendar();
+	state.view = "mail";
+	messageErrors.clear();
+	frameHeights.clear();
+
+	for (const url of frameUrls.values()) {
+		URL.revokeObjectURL(url);
+	}
+
+	frameUrls.clear();
+	disconnectSenderIcons();
+	closeDetails();
+	summaryCache?.close();
+	summaryCache = undefined;
+
+	if (signedOutAccount) {
+		void SummaryCache.destroy(signedOutAccount);
+	}
+
+	clearCompose();
+	resetMailAccountDraft();
+	resetDomainManagement();
+	state.auth.stage = "login";
+	render();
+}
+
+function chooseProfile(id: string): void {
+	const profile = activeProfiles().find((item) => item.id === id);
+
+	if (!profile) {
+		return;
+	}
+
+	state.profileId = id;
+	state.view = "mail";
+	state.folder = "inbox";
+	state.listLimit = LIST_PAGE;
+	state.selectedId = state.messages.find((message) => profile.accountIds.includes(message.accountId) && message.folder === "inbox")?.id ?? "";
+	state.mobileView = "messages";
+	void openFolder("inbox");
+}
+
+function chooseFolder(folder: Folder): void {
+	const availableProfiles = activeProfiles();
+	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	state.folder = folder;
+	state.view = "mail";
+	state.listLimit = LIST_PAGE;
+	state.selectedId = state.messages.find((message) => profile.accountIds.includes(message.accountId) && message.folder === folder)?.id ?? "";
+	state.mobileView = "messages";
+	void openFolder(folder);
+}
+
+function updateMailAccountDraft(name: string, value: string): void {
+	const draft = state.mailAccountDraft;
+
+	if (name === "mail-label") draft.label = value;
+	else if (name === "mail-email") draft.email = value;
+	else if (name === "mail-display-name") draft.displayName = value;
+	else if (name === "imap-host") draft.imapHost = value;
+	else if (name === "imap-port") draft.imapPort = value;
+	else if (name === "imap-security") draft.imapSecurity = value as MailTransportSecurity;
+	else if (name === "imap-username") draft.imapUsername = value;
+	else if (name === "imap-password") draft.imapPassword = value;
+	else if (name === "smtp-host") draft.smtpHost = value;
+	else if (name === "smtp-port") draft.smtpPort = value;
+	else if (name === "smtp-security") draft.smtpSecurity = value as MailTransportSecurity;
+	else if (name === "smtp-username") draft.smtpUsername = value;
+	else if (name === "smtp-password") draft.smtpPassword = value;
+}
+
+routeExternalLinks(document);
+
+root.addEventListener("click", (event) => {
+	const target = event.target as HTMLElement;
+	const actionable = target.closest<HTMLElement>("[data-action]");
+
+	if (!actionable) {
+		if (state.readerMenuOpen) {
+			state.readerMenuOpen = false;
+			render();
+		}
+
+		return;
+	}
+
+	const action = actionable.dataset.action;
+	const messageId = actionable.dataset.message ?? "";
+	const menuWasOpen = state.readerMenuOpen;
+	state.readerMenuOpen = false;
+	if (action === "open-calendar") {
+		state.view = "calendar";
+		state.mobileView = "messages";
+		showCalendarDay(actionable.dataset.day);
+		void loadCalendar(state.auth.serverUrl, state.auth.stage === "demo", render);
+		render();
+		return;
+	}
+	if (action === "calendar-add-invite") {
+		const listed = state.messages.find((item) => item.id === messageId);
+		const invite = listed && fullMessage(listed)?.calendarInvite;
+		if (invite && state.auth.stage !== "demo") {
+			calendarInviteStatus.set(messageId, { text: "Adding event", state: "busy" });
+			render();
+			void addInvitation(state.auth.serverUrl, invite.ical, render)
+				.then((message) => {
+					calendarInviteStatus.set(messageId, { text: message, state: "added" });
+					render();
+				})
+				.catch((error: unknown) => {
+					calendarInviteStatus.set(messageId, { text: error instanceof Error ? error.message : "Event could not be added", state: "failed" });
+					render();
+				});
+		}
+		return;
+	}
+	if (action && handleCalendarAction(action, actionable, target, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
+
+	if (
+		(action === "compose-overlay" || action === "mail-account-overlay" || action === "domain-management-overlay" || action === "details-overlay") &&
+		target !== actionable
+	) {
+		return;
+	}
+
+	if (action === "profile" && actionable.dataset.profile) {
+		chooseProfile(actionable.dataset.profile);
+	} else if (action === "folder" && actionable.dataset.folder) {
+		chooseFolder(actionable.dataset.folder as Folder);
+	} else if (action === "message" && actionable.dataset.message) {
+		const listed = state.messages.find((message) => message.id === actionable.dataset.message);
+
+		if (listed?.folder === "drafts" && listed.indexed && state.auth.stage !== "demo") {
+			void openDraft(listed.id);
+			return;
+		}
+
+		openMessage(actionable.dataset.message);
+	} else if (action === "star" && actionable.dataset.message) {
+		const starred = state.messages.find((message) => message.id === messageId)?.starred ?? false;
+		void setMessageFlag([messageId], "\\Flagged", !starred);
+		return;
+	} else if (action === "reader-menu") {
+		state.readerMenuOpen = !menuWasOpen;
+	} else if (action === "mark-unread" || action === "mark-read") {
+		void setMessageFlag([messageId], "\\Seen", action === "mark-read");
+		return;
+	} else if (action === "archive-message") {
+		void moveMessage(messageId, "archive");
+		return;
+	} else if (action === "move-inbox") {
+		void moveMessage(messageId, "inbox");
+		return;
+	} else if (action === "move-junk") {
+		void moveMessage(messageId, "junk");
+		return;
+	} else if (action === "move-folder" && actionable.dataset.folder) {
+		void moveMessage(messageId, actionable.dataset.folder);
+		return;
+	} else if (action === "delete-message") {
+		void deleteMessage(messageId);
+		return;
+	} else if (action === "download-attachment") {
+		void downloadAttachment(messageId, Number(actionable.dataset.index ?? 0));
+		return;
+	} else if (action === "show-remote-images") {
+		state.remoteImagesFor = state.selectedId;
+	} else if (action === "trust-sender") {
+		trustSender(contentOwner(), actionable.dataset.address ?? "");
+	} else if (action === "distrust-sender") {
+		distrustSender(contentOwner(), actionable.dataset.address ?? "");
+
+		if (state.remoteImagesFor === state.selectedId) {
+			state.remoteImagesFor = "";
+		}
+	} else if (action === "discard-draft") {
+		void discardDraft();
+		return;
+	} else if (action === "save-signature") {
+		void saveSignature();
+		return;
+	} else if (action === "show-more-messages") {
+		state.listLimit += LIST_PAGE;
+	} else if (action === "load-older-messages") {
+		void loadOlderMessages();
+		return;
+	} else if (action === "retry-message" && messageId) {
+		messageErrors.delete(messageId);
+	} else if (action === "remove-compose-attachment") {
+		removeComposeAttachment(Number(actionable.dataset.index ?? -1));
+	} else if (action === "reply" || action === "reply-all" || action === "forward") {
+		openReply(messageId, action);
+		render();
+
+		if (action === "forward" && state.auth.stage !== "demo" && state.messages.find((item) => item.id === messageId)?.attachment) {
+			void attachForwardedFiles(messageId);
+		}
+
+		const body = root.querySelector<HTMLElement>('[data-editor="compose"]');
+
+		if (action === "forward") {
+			root.querySelector<HTMLInputElement>('[data-input="compose-to"]')?.focus();
+		} else if (body) {
+			body.focus();
+			const range = document.createRange();
+			range.setStart(body.firstChild ?? body, 0);
+			range.collapse(true);
+			window.getSelection()?.removeAllRanges();
+			window.getSelection()?.addRange(range);
+			body.scrollTop = 0;
+		}
+
+		return;
+	} else if (action === "reset-range") {
+		state.range = { from: defaultRangeStart(), to: "" };
+		void synchronizeVaultIndex();
+		return;
+	} else if (action === "show-copies") {
+		state.compose.showCopies = true;
+	} else if (action === "compose") {
+		openCompose();
+	} else if (action === "write-to" && actionable.dataset.address) {
+		openWriteTo(actionable.dataset.address, actionable.dataset.message ?? "");
+		render();
+		root.querySelector<HTMLInputElement>('[data-input="compose-to"]')?.blur();
+		root.querySelector<HTMLElement>('[data-editor="compose"]')?.focus();
+		return;
+	} else if (action === "close-compose") {
+		closeCompose();
+	} else if (action === "send-message") {
+		void submitCompose();
+		return;
+	} else if (action === "mobile-navigation") {
+		state.mobileView = "navigation";
+	} else if (action === "mobile-messages") {
+		state.mobileView = "messages";
+	} else if (action === "compose-overlay" && target === actionable) {
+		closeCompose();
+	} else if (action === "add-mail-account") {
+		state.mailAccounts.message = "";
+		state.mailAccounts.error = "";
+		state.mailAccountDraft.open = true;
+	} else if (action === "close-mail-account") {
+		resetMailAccountDraft();
+	} else if (action === "mail-account-overlay" && target === actionable) {
+		resetMailAccountDraft();
+	} else if (action === "open-domain-management") {
+		openDomainManagement();
+		void loadMailApps();
+		void loadTwoFactor();
+		void loadMailRules();
+		void loadImport();
+		void loadFilters();
+		void loadSignature().then(render);
+		return;
+	} else if (action === "forwarding-remove") {
+		void changeMailRules(
+			() => removeForwarding(state.auth.serverUrl),
+			"Forwarding is off",
+			rules.state?.forwarding?.verified ? `Stop forwarding to ${rules.state.forwarding.target}?` : undefined,
+		);
+	} else if (action === "two-factor-saved") {
+		twoFactor.recoveryCodes = null;
+		twoFactor.message = "Two-factor sign-in is on. Other devices were signed out.";
+		void loadTwoFactor();
+	} else if (action === "two-factor-cancel") {
+		twoFactor.enrollment = null;
+		twoFactor.code = "";
+	} else if (action === "copy-two-factor-codes" && twoFactor.recoveryCodes) {
+		void navigator.clipboard.writeText(twoFactor.recoveryCodes.join("\n"));
+	} else if (action === "delete-app-password" && actionable.dataset.appPassword) {
+		void removeAppPassword(actionable.dataset.appPassword);
+		return;
+	} else if (action === "copy-app-password" && mailApps.created) {
+		void navigator.clipboard.writeText(mailApps.created.secret);
+	} else if (action === "download-apple-profile" && mailApps.created) {
+		downloadAppleProfile(mailApps.created.secret);
+	} else if (action === "close-domain-management" || (action === "domain-management-overlay" && target === actionable)) {
+		state.domainManagement.open = false;
+
+		if (mailImport.refreshAfter) {
+			mailImport.refreshAfter = false;
+			setTimeout(() => void refreshQuietly(), 0);
+		}
+	} else if ((action === "details-overlay" && target === actionable) || action === "close-details") {
+		closeDetails();
+	} else if (action === "show-details" && actionable.dataset.message) {
+		void showDetails(actionable.dataset.message);
+		return;
+	} else if (action === "download-original" && actionable.dataset.message) {
+		void downloadOriginal(actionable.dataset.message);
+	} else if (action === "details-tab" && actionable.dataset.tab) {
+		details.tab = actionable.dataset.tab as DetailsTab;
+		details.query = "";
+	} else if (action === "copy-details" && details.data) {
+		const text = details.tab === "source" ? details.data.source : details.data.headers.map((header) => `${header.name}: ${header.value}`).join("\n");
+		void navigator.clipboard.writeText(text).then(() => {
+			actionable.textContent = "Copied";
+			setTimeout(() => {
+				actionable.textContent = details.tab === "source" ? "Copy source" : "Copy headers";
+			}, 1500);
+		});
+		return;
+	} else if (action === "toggle-domain-mailbox" && actionable.dataset.mailbox) {
+		void toggleDomainMailbox(actionable.dataset.mailbox, actionable.dataset.enabled === "true");
+		return;
+	} else if (action === "verify-managed-domain") {
+		void verifySelectedDomain();
+		return;
+	} else if (action === "revoke-domain-invitation" && actionable.dataset.invitation) {
+		void revokeMailboxInvitation(actionable.dataset.invitation);
+		return;
+	} else if (action === "copy-domain-invitation" && state.domainManagement.createdInvitation) {
+		void navigator.clipboard.writeText(state.domainManagement.createdInvitation.secret);
+		state.domainManagement.message = "Invitation copied";
+	} else if (action === "test-mail-account" && actionable.dataset.mailAccount) {
+		void testStoredMailAccount(actionable.dataset.mailAccount);
+		return;
+	} else if (action === "sync-mail-account" && actionable.dataset.mailAccount) {
+		void syncStoredMailAccount(actionable.dataset.mailAccount);
+		return;
+	} else if (action === "filter-add") {
+		filters.draft = newFilterRule();
+		filters.index = -1;
+		filters.message = "";
+		filters.error = "";
+		patchFilterSection();
+		root.querySelector<HTMLInputElement>("#filter-name")?.focus();
+		return;
+	} else if (action === "filter-edit") {
+		const index = Number(actionable.dataset.index);
+		const rule = filters.rules[index];
+
+		if (rule) {
+			filters.draft = structuredClone(rule);
+			filters.index = index;
+			filters.message = "";
+			filters.error = "";
+			patchFilterSection();
+		}
+
+		return;
+	} else if (action === "filter-cancel") {
+		filters.draft = null;
+		filters.index = -1;
+		filters.error = "";
+		patchFilterSection();
+		return;
+	} else if (action === "filter-add-condition" && filters.draft) {
+		filters.draft.conditions.push({ field: "subject", operator: "contains", value: "" });
+		patchFilterSection();
+		return;
+	} else if (action === "filter-remove-condition" && filters.draft) {
+		filters.draft.conditions.splice(Number(actionable.dataset.index), 1);
+		patchFilterSection();
+		return;
+	} else if (action === "filter-up" || action === "filter-down") {
+		const index = Number(actionable.dataset.index);
+		const target = action === "filter-up" ? index - 1 : index + 1;
+		const next = [...filters.rules];
+
+		if (next[index] && next[target]) {
+			[next[index], next[target]] = [next[target]!, next[index]!];
+			filters.draft = null;
+			filters.index = -1;
+			void storeFilters(next, "The order was saved.");
+		}
+
+		return;
+	} else if (action === "filter-delete") {
+		const index = Number(actionable.dataset.index);
+		const rule = filters.rules[index];
+
+		if (rule && window.confirm(`Delete the rule ${rule.name}?`)) {
+			filters.draft = null;
+			filters.index = -1;
+			void storeFilters(
+				filters.rules.filter((_, position) => position !== index),
+				"The rule was deleted.",
+			);
+		}
+
+		return;
+	} else if (action === "deep-search") {
+		void runDeepSearch();
+		return;
+	} else if (action === "deep-search-more") {
+		void runDeepSearch(true);
+		return;
+	} else if (action === "import-run") {
+		void importAction(() => runImport(state.auth.serverUrl));
+		return;
+	} else if (action === "import-stop") {
+		void importAction(() => stopImport(state.auth.serverUrl));
+		return;
+	} else if (action === "import-forget") {
+		if (window.confirm("Forget this server? Mail that was already copied stays here.")) {
+			void importAction(() => forgetImport(state.auth.serverUrl));
+		}
+
+		return;
+	} else if (action === "refresh-mail") {
+		void syncAllMailAccounts();
+		return;
+	} else if (action === "show-register") {
+		state.auth.stage = "register";
+		state.auth.error = "";
+	} else if (action === "show-login") {
+		state.auth.stage = "login";
+		state.auth.error = "";
+	} else if (action === "demo") {
+		state.auth.stage = "demo";
+		state.auth.error = "";
+		state.messages = structuredClone(initialMessages);
+		showSampleSenderIcons(DEMO_SENDER_ICONS);
+		state.profileId = "all";
+		state.selectedId = "m1";
+	} else if (action === "show-recover") {
+		state.auth.stage = "recover";
+		state.auth.error = "";
+	} else if (action === "show-unlock") {
+		state.auth.stage = "unlock";
+		state.auth.error = "";
+	} else if (action === "set-theme") {
+		const choice = actionable.dataset.themeChoice;
+
+		if (choice === "system" || choice === "light" || choice === "dark") {
+			setThemePreference(choice);
+		}
+	} else if (action === "logout") {
+		void signOut();
+		return;
+	} else if (action === "passkey-remove" && actionable.dataset.passkey) {
+		void deletePasskey(actionable.dataset.passkey);
+		return;
+	} else if (action === "unlock-passkey") {
+		void unlockWithPasskey();
+		return;
+	} else if (action === "key-rotation-open") {
+		keyRotation.open = true;
+		keyRotation.error = "";
+		keyRotation.message = "";
+	} else if (action === "key-rotation-cancel") {
+		keyRotation.open = false;
+		keyRotation.currentMaster = "";
+		keyRotation.newMaster = "";
+		keyRotation.confirmMaster = "";
+		keyRotation.error = "";
+	} else if (action === "key-rotation-continue") {
+		keyRotation.failed.clear();
+		void reencryptStoredMail();
+	} else if (action === "copy-key-recovery" && keyRotation.recoveryCode) {
+		void navigator.clipboard.writeText(keyRotation.recoveryCode);
+		return;
+	} else if (action === "key-recovery-saved") {
+		keyRotation.recoveryCode = "";
+	} else if (action === "copy-recovery") {
+		void navigator.clipboard.writeText(state.auth.recoveryCode);
+	} else if (action === "finish-recovery" && state.auth.recoverySaved) {
+		state.auth.recoveryCode = "";
+		state.messages = [];
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	}
+
+	render();
+});
+
+root.addEventListener("input", (event) => {
+	const input = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+	if (rememberCalendarFields(root, event.target)) render();
+	const name = input.dataset.input;
+	const editor = (event.target as HTMLElement).closest?.<HTMLElement>("[data-editor]");
+
+	if (editor) {
+		syncEditor(editor);
+		return;
+	}
+
+	if (name === "search") {
+		state.query = input.value;
+		state.listLimit = LIST_PAGE;
+
+		if (deepSearch.query && deepSearch.query !== state.query.trim()) {
+			resetDeepSearch();
+		}
+
+		render();
+		const replacement = root.querySelector<HTMLInputElement>('[data-input="search"]');
+		replacement?.focus();
+		replacement?.setSelectionRange(state.query.length, state.query.length);
+	} else if (name === "compose-to" || name === "compose-cc" || name === "compose-bcc") {
+		state.compose[ADDRESS_FIELDS[name]] = input.value;
+		markComposeDirty();
+		updateSuggestions(input as HTMLInputElement, name);
+	} else if (name === "compose-account") {
+		state.compose.accountId = input.value;
+		markComposeDirty();
+	} else if (name === "compose-subject") {
+		state.compose.subject = input.value;
+		markComposeDirty();
+	} else if (name === "auth-mode") {
+		state.auth.mode = input.value === "standard" ? "standard" : "zero-access";
+		render();
+	} else if (name === "auth-email") {
+		state.auth.email = input.value;
+	} else if (name === "auth-password") {
+		state.auth.authenticationPassword = input.value;
+	} else if (name === "master-password") {
+		state.auth.masterPassword = input.value;
+	} else if (name === "security-current-password") {
+		security.currentPassword = input.value;
+	} else if (name === "security-new-password") {
+		security.newPassword = input.value;
+	} else if (name === "security-confirm-password") {
+		security.confirmPassword = input.value;
+	} else if (name === "passkey-label") {
+		passkeyForm.label = input.value;
+	} else if (name === "passkey-master") {
+		passkeyForm.master = input.value;
+	} else if (name === "key-current-master") {
+		keyRotation.currentMaster = input.value;
+	} else if (name === "key-new-master") {
+		keyRotation.newMaster = input.value;
+	} else if (name === "key-confirm-master") {
+		keyRotation.confirmMaster = input.value;
+	} else if (name === "security-current-master") {
+		security.currentMaster = input.value;
+	} else if (name === "security-new-master" || name === "new-master-password") {
+		security.newMaster = input.value;
+	} else if (name === "security-confirm-master" || name === "confirm-new-master-password") {
+		security.confirmMaster = input.value;
+	} else if (name === "recovery-code") {
+		security.recoveryCode = input.value;
+	} else if (name === "confirm-master-password") {
+		state.auth.confirmMasterPassword = input.value;
+	} else if (name === "invitation-code") {
+		state.auth.invitationCode = input.value;
+	} else if (name === "server-url") {
+		state.auth.serverUrl = input.value;
+	} else if (name === "auth-code") {
+		state.auth.twoFactorCode = input.value;
+	} else if (name === "forwarding-target") {
+		rules.target = input.value;
+	} else if (name === "forwarding-code") {
+		rules.code = input.value;
+	} else if (name === "details-query") {
+		details.query = input.value;
+		refreshDetailsContent();
+	} else if (name === "sender-icons-bimi" || name === "sender-icons-unverified" || name === "sender-icons-gravatar") {
+		setSenderIconPreference(name.slice("sender-icons-".length) as keyof SenderIconPreferences, (input as HTMLInputElement).checked);
+		render();
+	} else if (name?.startsWith("filter-") && name !== "filter-enabled") {
+		const draft = filters.draft;
+		const index = Number(input.dataset.index ?? -1);
+		const condition = draft?.conditions[index];
+		const checked = (input as HTMLInputElement).checked;
+
+		if (!draft) {
+			return;
+		}
+
+		if (name === "filter-name") {
+			draft.name = input.value;
+		} else if (name === "filter-match") {
+			draft.match = input.value === "any" ? "any" : "all";
+		} else if (name === "filter-field" && condition) {
+			condition.field = (FILTER_FIELDS.find(([field]) => field === input.value)?.[0] ?? "from") as FilterField;
+		} else if (name === "filter-operator" && condition) {
+			condition.operator = (FILTER_OPERATORS.find(([operator]) => operator === input.value)?.[0] ?? "contains") as FilterOperator;
+		} else if (name === "filter-value" && condition) {
+			condition.value = input.value;
+		} else if (name === "filter-folder") {
+			draft.actions.folder = input.value;
+		} else if (name === "filter-read") {
+			draft.actions.markRead = checked;
+		} else if (name === "filter-star") {
+			draft.actions.star = checked;
+		} else if (name === "filter-trash") {
+			draft.actions.trash = checked;
+			const folder = root.querySelector<HTMLInputElement>("#filter-folder");
+
+			if (folder) {
+				folder.disabled = checked;
+			}
+		} else if (name === "filter-stop") {
+			draft.stop = checked;
+		}
+	} else if (name === "filter-enabled") {
+		const index = Number(input.dataset.index);
+		const checked = (input as HTMLInputElement).checked;
+		void storeFilters(
+			filters.rules.map((rule, position) => (position === index ? { ...rule, enabled: checked } : rule)),
+			checked ? "The rule is on." : "The rule is off.",
+		);
+	} else if (name === "import-host") {
+		mailImport.host = input.value;
+	} else if (name === "import-port") {
+		mailImport.port = input.value;
+	} else if (name === "import-security") {
+		mailImport.security = input.value === "starttls" ? "starttls" : "tls";
+		mailImport.port =
+			mailImport.security === "starttls" ? (mailImport.port === "993" ? "143" : mailImport.port) : mailImport.port === "143" ? "993" : mailImport.port;
+		const portInput = root.querySelector<HTMLInputElement>("#import-port");
+
+		if (portInput) {
+			portInput.value = mailImport.port;
+		}
+	} else if (name === "import-username") {
+		mailImport.username = input.value;
+	} else if (name === "import-password") {
+		mailImport.password = input.value;
+	} else if (name === "import-keep") {
+		mailImport.keepSyncing = (input as HTMLInputElement).checked;
+	} else if (name === "import-junk") {
+		mailImport.includeJunk = (input as HTMLInputElement).checked;
+	} else if (name === "import-keep-saved") {
+		void importAction(() => updateImport(state.auth.serverUrl, { keepSyncing: (input as HTMLInputElement).checked }));
+	} else if (name === "import-junk-saved") {
+		void importAction(() => updateImport(state.auth.serverUrl, { includeJunk: (input as HTMLInputElement).checked }));
+	} else if (name === "auto-reply-enabled") {
+		rules.autoReply.enabled = (input as HTMLInputElement).checked;
+	} else if (name === "auto-reply-subject") {
+		rules.autoReply.subject = input.value;
+	} else if (name === "auto-reply-body") {
+		rules.autoReply.body = input.value;
+	} else if (name === "auto-reply-starts") {
+		rules.autoReply.startsOn = input.value;
+	} else if (name === "auto-reply-ends") {
+		rules.autoReply.endsOn = input.value;
+	} else if (name === "two-factor-password") {
+		twoFactor.password = input.value;
+	} else if (name === "two-factor-code") {
+		twoFactor.code = input.value;
+	} else if (name === "app-password-label") {
+		mailApps.label = input.value;
+	} else if (name === "domain-license-key") {
+		state.domainManagement.licenseKey = input.value;
+	} else if (name === "domain-manager-invitation") {
+		state.domainManagement.managerInvitationCode = input.value;
+	} else if (name === "domain-invitation-email") {
+		state.domainManagement.invitationEmail = input.value;
+	} else if (name === "domain-invitation-days") {
+		state.domainManagement.invitationDays = input.value;
+	} else if (name === "domain-invitation-storage") {
+		state.domainManagement.invitationStorageMiB = input.value;
+	} else if (name === "domain-invitation-sends") {
+		state.domainManagement.invitationMonthlySends = input.value;
+	} else if (name === "managed-domain") {
+		void selectManagedDomain(input.value);
+	} else if (name === "recovery-saved" && input instanceof HTMLInputElement) {
+		state.auth.recoverySaved = input.checked;
+		render();
+	} else if (name) {
+		updateMailAccountDraft(name, input.value);
+	}
+});
+
+root.addEventListener("submit", (event) => {
+	event.preventDefault();
+	const form = event.target as HTMLFormElement;
+
+	if (submitCalendarForm(form.dataset.form ?? "", state.auth.serverUrl, state.auth.stage === "demo", render)) {
+		return;
+	}
+
+	if (form.dataset.form === "login") {
+		void submitLogin();
+	} else if (form.dataset.form === "register") {
+		void submitRegistration();
+	} else if (form.dataset.form === "unlock") {
+		void submitUnlock();
+	} else if (form.dataset.form === "recover") {
+		void submitRecovery();
+	} else if (form.dataset.form === "change-password") {
+		void submitPasswordChange();
+	} else if (form.dataset.form === "change-master-password") {
+		void submitMasterPasswordChange();
+	} else if (form.dataset.form === "replace-vault-key") {
+		void submitKeyRotation();
+	} else if (form.dataset.form === "add-passkey") {
+		void submitAddPasskey();
+	} else if (form.dataset.form?.startsWith("two-factor-")) {
+		void submitTwoFactor(form.dataset.form, (event as SubmitEvent).submitter?.hasAttribute("data-two-factor-disable") ?? false);
+	} else if (form.dataset.form === "forwarding-request") {
+		void changeMailRules(() => requestForwarding(state.auth.serverUrl, rules.target.trim()), "Check that inbox for the code");
+	} else if (form.dataset.form === "forwarding-confirm") {
+		void changeMailRules(() => confirmForwarding(state.auth.serverUrl, rules.code), "Forwarding is on");
+	} else if (form.dataset.form === "filter-rule") {
+		void submitFilter();
+	} else if (form.dataset.form === "imap-import") {
+		submitImport();
+	} else if (form.dataset.form === "auto-reply") {
+		const reply = rules.autoReply;
+		void changeMailRules(
+			() =>
+				saveAutoReply(state.auth.serverUrl, {
+					enabled: reply.enabled,
+					subject: reply.subject,
+					body: reply.body,
+					startsOn: reply.startsOn || null,
+					endsOn: reply.endsOn || null,
+				}),
+			reply.enabled ? "Auto-reply is on" : "Auto-reply is off",
+		);
+	} else if (form.dataset.form === "mail-account") {
+		void submitMailAccount();
+	} else if (form.dataset.form === "app-password") {
+		void submitAppPassword();
+	} else if (form.dataset.form === "license") {
+		void submitDomainLicense();
+	} else if (form.dataset.form === "domain-manager-invitation") {
+		void submitDomainManagerInvitation();
+	} else if (form.dataset.form === "domain-invitation") {
+		void submitDomainInvitation();
+	} else if (form.dataset.form === "domain-mailbox-limits") {
+		void submitMailboxLimits(form);
+	}
+});
+
+document.addEventListener("keydown", (event) => {
+	if (typeof event.key !== "string") {
+		return;
+	}
+
+	if (event.key === "Enter" && (event.target as HTMLElement | null)?.id === "mail-search" && !event.isComposing) {
+		event.preventDefault();
+		void runDeepSearch();
+		return;
+	}
+
+	if (suggestions.field && (event.target as HTMLElement | null)?.id === suggestions.field && !event.isComposing) {
+		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			event.preventDefault();
+			const step = event.key === "ArrowDown" ? 1 : -1;
+			suggestions.index = (suggestions.index + step + suggestions.items.length) % suggestions.items.length;
+			drawSuggestions();
+			return;
+		}
+
+		if (event.key === "Enter" || event.key === "Tab") {
+			event.preventDefault();
+			acceptSuggestion(suggestions.index);
+			return;
+		}
+
+		if (event.key === "Escape") {
+			event.preventDefault();
+			hideSuggestions();
+			return;
+		}
+	}
+
+	if (event.key === "Escape" && state.view === "calendar" && closeCalendarDialog()) {
+		render();
+		return;
+	}
+
+	if (event.key === "Escape" && details.open) {
+		closeDetails();
+		render();
+		return;
+	}
+
+	if (event.key === "Escape" && (state.compose.open || state.mailAccountDraft.open || state.domainManagement.open)) {
+		if (state.compose.open) {
+			closeCompose();
+		}
+
+		if (state.mailAccountDraft.open) {
+			resetMailAccountDraft();
+		}
+
+		state.domainManagement.open = false;
+
+		render();
+	}
+});
+
+root.addEventListener("mousedown", (event) => {
+	const option = (event.target as Element | null)?.closest?.<HTMLElement>("[data-suggest-index]");
+
+	if (option) {
+		event.preventDefault();
+		acceptSuggestion(Number(option.dataset.suggestIndex));
+	}
+});
+
+root.addEventListener("focusout", (event) => {
+	if (suggestions.field && (event.target as HTMLElement | null)?.id === suggestions.field) {
+		hideSuggestions();
+	}
+});
+
+root.addEventListener("change", (event) => {
+	const input = event.target as HTMLInputElement;
+	if (rememberCalendarFields(root, event.target)) render();
+	const name = input.dataset.change;
+
+	if (name === "compose-files") {
+		void attachComposeFiles([...(input.files ?? [])]);
+		return;
+	}
+
+	if (name !== "range-from" && name !== "range-to") {
+		return;
+	}
+
+	const next = { ...state.range, [name === "range-from" ? "from" : "to"]: input.value };
+
+	if (next.from && next.to && next.from > next.to) {
+		render();
+		return;
+	}
+
+	state.range = next;
+	void synchronizeVaultIndex();
+});
+
+root.addEventListener("dragover", (event) => {
+	if (state.compose.open && !state.compose.sent && (event.target as HTMLElement).closest(".compose-card") && event.dataTransfer?.types.includes("Files")) {
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "copy";
+	}
+});
+
+root.addEventListener("drop", (event) => {
+	if (state.compose.open && !state.compose.sent && (event.target as HTMLElement).closest(".compose-card") && event.dataTransfer?.files.length) {
+		event.preventDefault();
+		void attachComposeFiles([...event.dataTransfer.files]);
+	}
+});
+
+root.addEventListener("mousedown", (event) => {
+	const button = (event.target as HTMLElement).closest<HTMLElement>("[data-format]");
+
+	if (button) {
+		event.preventDefault();
+		applyFormat(button.dataset.format ?? "", button.dataset.editorTarget ?? "");
+	}
+});
+
+root.addEventListener("click", (event) => {
+	const button = (event.target as HTMLElement).closest<HTMLElement>("[data-format]");
+
+	if (button && event.detail === 0) {
+		applyFormat(button.dataset.format ?? "", button.dataset.editorTarget ?? "");
+	}
+});
+
+root.addEventListener("paste", (event) => {
+	const editor = (event.target as HTMLElement).closest?.<HTMLElement>("[data-editor]");
+
+	if (!editor || !event.clipboardData) {
+		return;
+	}
+
+	event.preventDefault();
+
+	if (editor.dataset.editor === "compose" && event.clipboardData.files.length > 0) {
+		void attachComposeFiles([...event.clipboardData.files]);
+		return;
+	}
+
+	const html = event.clipboardData.getData("text/html");
+
+	if (html) {
+		document.execCommand("insertHTML", false, sanitizeComposeHtml(html));
+	} else {
+		document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+	}
+
+	syncEditor(editor);
+});
+
+window.addEventListener("beforeunload", (event) => {
+	if (state.compose.dirty || state.compose.draftSaving) {
+		void saveComposeDraft();
+		event.preventDefault();
+	}
+});
+
+root.addEventListener(
+	"scroll",
+	(event) => {
+		const list = event.target as HTMLElement;
+
+		if (!list.classList?.contains("message-list") || list.scrollTop + list.clientHeight < list.scrollHeight - 400) {
+			return;
+		}
+
+		if (visibleMessages().length > state.listLimit) {
+			state.listLimit += LIST_PAGE;
+			render();
+		}
+	},
+	true,
+);
+
+function refreshInBackground(): void {
+	void refreshQuietly();
+
+	if (state.view === "calendar" && !document.hidden) {
+		void refreshCalendarQuietly(state.auth.serverUrl, state.auth.stage === "demo", render);
+	}
+}
+
+setInterval(refreshInBackground, 60_000);
+document.addEventListener("visibilitychange", refreshInBackground);
+
+startTheme();
+render();
+void restoreSession();
