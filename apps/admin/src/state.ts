@@ -1,3 +1,4 @@
+import { toast } from "./toast.ts";
 import {
 	ApiError,
 	domains,
@@ -46,8 +47,6 @@ export const state = {
 	invitations: [] as AccountInvitation[],
 	settings: null as RuntimeServerSettings | null,
 	period: PERIODS.find((value) => String(value) === localStorage.getItem(PERIOD_KEY)) ?? 30,
-	notice: null as { kind: "error" | "success"; message: string } | null,
-	keepNotice: false,
 	secret: null as Secret | null,
 	twoFactor: null as TwoFactorStatus | null,
 	enrollment: null as TwoFactorEnrollment | null,
@@ -100,7 +99,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export function notify(kind: "error" | "success", message: string): void {
-	state.notice = { kind, message };
+	toast(message, kind);
 }
 
 export async function reload(): Promise<void> {
@@ -144,7 +143,6 @@ export async function run(action: () => Promise<string | void>, options: { confi
 		const target = typeof options.navigate === "function" ? options.navigate() : options.navigate;
 
 		if (target !== undefined && location.hash !== target) {
-			state.keepNotice = true;
 			location.hash = target;
 			return;
 		}

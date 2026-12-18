@@ -70,17 +70,6 @@ function rabbitMark(): string {
 	return `<span class="rabbit-mark">${LOGO_SVG}</span>`;
 }
 
-function noticeBanner(): string {
-	const notice = state.notice;
-
-	return notice && notice.message
-		? `<div class="notice notice-${notice.kind}" role="${notice.kind === "error" ? "alert" : "status"}">
-        <span>${escapeHtml(notice.message)}</span>
-        <button class="text-button" type="button" data-dismiss-notice aria-label="Dismiss">Close</button>
-      </div>`
-		: "";
-}
-
 let pendingLogin: { email: string; password: string } | null = null;
 
 function loginForm(): string {
@@ -125,7 +114,6 @@ function renderLogin(): void {
 						? `Signing in as ${escapeHtml(pendingLogin.email)}`
 						: "Sign in with the administrator email and password. The server prints the first password once when it starts for the first time."
 				}</p>
-        ${noticeBanner()}
         ${loginForm()}
       </section>
     </main>
@@ -133,7 +121,6 @@ function renderLogin(): void {
 
 	root.querySelector<HTMLButtonElement>("[data-restart-login]")?.addEventListener("click", () => {
 		pendingLogin = null;
-		state.notice = null;
 		render();
 	});
 
@@ -158,11 +145,9 @@ function renderLogin(): void {
 			pendingLogin = null;
 			state.session = await adminSession(state.serverUrl);
 			await reload();
-			state.notice = null;
 		} catch (error) {
 			if (error instanceof ApiError && error.twoFactorRequired && !pendingLogin) {
 				pendingLogin = attempt;
-				state.notice = null;
 			} else {
 				notify("error", errorMessage(error));
 			}
@@ -198,7 +183,6 @@ function render(): void {
         </div>
       </aside>
       <main class="content">
-        ${noticeBanner()}
         <div id="secret-slot">${secretBanner()}</div>
         <div class="page">${current.view()}</div>
       </main>
@@ -211,15 +195,10 @@ function render(): void {
 		bindCommon(secretSlot);
 	}
 
-	root.querySelector("[data-dismiss-notice]")?.addEventListener("click", () => {
-		state.notice = null;
-		render();
-	});
 	root.querySelector("#logout-button")?.addEventListener("click", async () => {
 		await logout(state.serverUrl).catch(() => undefined);
 		state.session = null;
 		state.overview = null;
-		state.notice = null;
 		state.secret = null;
 		render();
 	});
@@ -234,12 +213,6 @@ function render(): void {
 setRenderer(render);
 
 window.addEventListener("hashchange", () => {
-	if (!state.keepNotice) {
-		state.notice = null;
-	}
-
-	state.keepNotice = false;
-
 	render();
 	window.scrollTo(0, 0);
 });

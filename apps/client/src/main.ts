@@ -154,6 +154,7 @@ import {
 } from "./calendar.ts";
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { icon } from "./icons.ts";
+import { toast } from "./toast.ts";
 import {
 	contactKeyText,
 	createOwnKey,
@@ -871,8 +872,6 @@ function navigation(): string {
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
       <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
-      ${state.mailAccounts.message ? `<p class="account-notice account-notice-success">${escape(state.mailAccounts.message)}</p>` : ""}
-      ${state.mailAccounts.error ? `<p class="account-notice account-notice-error">${escape(state.mailAccounts.error)}</p>` : ""}
       <div class="sync-status"><span>${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><small>${escape(syncDetail)}</small></div></div>
     </aside>`;
 }
@@ -1877,29 +1876,7 @@ function domainManagementDialog(): string {
 		: `
     <section class="domain-empty"><span>${icon("shield", 24)}</span><h3>No managed domain yet</h3><p>Accept an rmd_ manager invitation issued by the server administrator. Your signed-in address must belong to that domain.</p></section>`;
 
-	return `
-    <div class="compose-overlay" data-action="domain-management-overlay">
-      <section class="compose-card domain-management-card" role="dialog" aria-modal="true" aria-labelledby="domain-management-title">
-        <div class="compose-header"><div><span class="eyebrow">User portal</span><h2 id="domain-management-title">Account and domain settings</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="Close settings">${icon("x", 19)}</button></div>
-        <div class="domain-management-body">
-          <section class="domain-account-bar"><div><strong>${escape(state.auth.account?.email ?? "Demo account")}</strong><span>${escape(state.auth.serverUrl)}</span></div><button type="button" class="secondary-button" data-action="logout">Sign out</button></section>
-          ${appearanceSection()}
-          ${privacySection()}
-          ${senderIconSection()}
-          ${
-						state.auth.stage === "demo"
-							? `<section class="domain-empty"><h3>Domain management is unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage hosted mailboxes.</p></section>`
-							: `
-            ${securitySection()}
-            ${encryptionKeySection()}
-            ${passkeySection()}
-            ${twoFactorSection()}
-            ${openPgpSection()}
-            ${signatureSection()}
-            ${mailRulesSection()}
-            ${filterSection()}
-            ${importSection()}
-            ${mailAppsSection()}
+	const domainContent = `
             <form class="license-redeem-form" data-form="license">
               <label for="domain-license-key"><span>Storage or send license key</span><input id="domain-license-key" name="domain-license-key" data-input="domain-license-key" type="password" value="${escape(management.licenseKey)}" placeholder="rml_..." required></label>
               <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>Redeem</button>
@@ -1917,14 +1894,61 @@ function domainManagementDialog(): string {
               </div>
             </section>
             ${management.domains.length > 1 ? `<label class="domain-picker" for="managed-domain"><span>Managed domain</span><select id="managed-domain" name="managed-domain" data-input="managed-domain">${domainOptions}</select></label>` : ""}
-            ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}
-            ${management.message ? `<p class="domain-message">${escape(management.message)}</p>` : ""}
-            ${management.error ? `<p class="auth-error domain-error">${escape(management.error)}</p>` : ""}
-          `
-					}
+            ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}`;
+	const demo = state.auth.stage === "demo";
+	const tabs = settingsTabs(demo);
+	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : "general";
+	const active = tabs.find((item) => item.id === tab)!;
+	const content: Record<SettingsTab, () => string> = {
+		general: () =>
+			`${appearanceSection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
+		openpgp: () => openPgpSection(),
+		mail: () => `${signatureSection()}${mailRulesSection()}${filterSection()}`,
+		apps: () => `${importSection()}${mailAppsSection()}`,
+		domains: () => domainContent,
+	};
+
+	return `
+    <div class="compose-overlay" data-action="domain-management-overlay">
+      <section class="compose-card domain-management-card" role="dialog" aria-modal="true" aria-labelledby="domain-management-title">
+        <div class="compose-header"><div><span class="eyebrow">Settings</span><h2 id="domain-management-title">${escape(active.label)}</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="Close settings">${icon("x", 19)}</button></div>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Settings sections">
+            <div class="settings-account"><strong>${escape(state.auth.account?.email ?? "Demo account")}</strong><span>${escape(state.auth.serverUrl)}</span></div>
+            <div class="settings-tabs" role="tablist">
+              ${tabs
+								.map(
+									(item) =>
+										`<button type="button" role="tab" class="settings-tab${item.id === tab ? " active" : ""}" data-action="settings-tab" data-tab="${item.id}" aria-selected="${item.id === tab}">${icon(item.icon, 17)}<span>${escape(item.label)}</span></button>`,
+								)
+								.join("")}
+            </div>
+            <button type="button" class="secondary-button settings-sign-out" data-action="logout">Sign out</button>
+          </nav>
+          <div class="domain-management-body settings-panel" role="tabpanel" data-settings-panel>
+            <p class="settings-intro">${escape(active.detail)}</p>
+            ${content[tab]()}
+          </div>
         </div>
       </section>
     </div>`;
+}
+
+type SettingsTab = "general" | "security" | "openpgp" | "mail" | "apps" | "domains";
+
+const settingsView: { tab: SettingsTab } = { tab: "general" };
+
+function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
+	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
+		{ id: "general", label: "General", icon: "sliders", detail: "Theme, privacy and sender pictures." },
+		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
+		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
+		{ id: "mail", label: "Mail", icon: "mail", detail: "Signature, forwarding, auto-replies and filters." },
+		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server and connect other mail apps." },
+		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
+	];
+	return demo ? all.slice(0, 1) : all;
 }
 
 function passwordField(label: string, name: string, value: string, autocomplete: string): string {
@@ -1954,8 +1978,6 @@ function securitySection(): string {
         <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>Change password</button>
       </form>
       ${master}
-      ${security.message ? `<p class="domain-message">${escape(security.message)}</p>` : ""}
-      ${security.error ? `<p class="auth-error domain-error">${escape(security.error)}</p>` : ""}
     </section>`;
 }
 
@@ -2002,8 +2024,6 @@ function encryptionKeySection(): string {
       ${recovery}
       ${form}
       <p class="domain-help key-progress" data-key-progress>${escape(keyProgressText())}</p>
-      ${keyRotation.message ? `<p class="domain-message">${escape(keyRotation.message)}</p>` : ""}
-      ${keyRotation.error ? `<p class="auth-error domain-error">${escape(keyRotation.error)}</p>` : ""}
     </section>`;
 }
 
@@ -2039,8 +2059,6 @@ function passkeySection(): string {
       <p class="domain-help">Unlock this mailbox with a passkey on devices you trust instead of typing the master password. The passkey keeps a secret that only comes out after your fingerprint, face or PIN, and that secret opens your vault key. It needs a passkey provider with the PRF extension, such as a recent Chrome, Safari, Windows Hello or a security key. Each passkey works on this address of RabbitMail only. Replacing the encryption key removes all passkeys.</p>
       ${list}
       ${form}
-      ${passkeyForm.message ? `<p class="domain-message">${escape(passkeyForm.message)}</p>` : ""}
-      ${passkeyForm.error ? `<p class="auth-error domain-error">${escape(passkeyForm.error)}</p>` : ""}
     </section>`;
 }
 
@@ -2294,7 +2312,6 @@ function twoFactorSection(): string {
 	const status = twoFactor.status;
 	const field = (label: string, name: "two-factor-password" | "two-factor-code", value: string, extra = "") =>
 		`<label for="${name}-${extra || "main"}"><span>${label}</span><input id="${name}-${extra || "main"}" name="${name}" data-input="${name}" type="${name === "two-factor-password" ? "password" : "text"}" value="${escape(value)}" autocomplete="${name === "two-factor-password" ? "current-password" : "one-time-code"}" spellcheck="false" autocapitalize="off" required></label>`;
-	const feedback = `${twoFactor.message ? `<p class="domain-message">${escape(twoFactor.message)}</p>` : ""}${twoFactor.error ? `<p class="auth-error domain-error">${escape(twoFactor.error)}</p>` : ""}`;
 	let body: string;
 
 	if (twoFactor.recoveryCodes) {
@@ -2338,7 +2355,6 @@ function twoFactorSection(): string {
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Two-factor sign-in <span class="two-factor-state ${status?.enabled ? "two-factor-on" : ""}">${status?.enabled ? "On" : "Off"}</span></h3></div></div>
       ${body}
-      ${feedback}
     </section>`;
 }
 
@@ -2461,11 +2477,12 @@ function filterSection(): string {
       ${zeroAccess}
       ${filters.rules.length > 0 ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
       ${filters.draft && filters.index === -1 ? filterEditor(filters.draft) : ""}
-      ${filters.message ? `<p class="domain-message">${escape(filters.message)}</p>` : ""}${filters.error ? `<p class="auth-error domain-error">${escape(filters.error)}</p>` : ""}
+      
     </section>`;
 }
 
 function patchFilterSection(): void {
+	flushFeedback();
 	const section = root.querySelector("#filter-section");
 
 	if (section) {
@@ -2571,7 +2588,6 @@ function importTime(value: string | null): string {
 function importSection(): string {
 	const data = mailImport.data;
 	const settings = data?.import;
-	const feedback = mailImport.error ? `<p class="auth-error domain-error">${escape(mailImport.error)}</p>` : "";
 	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">Moving in</span><h3>Import mail from another server</h3></div></div>`;
 
 	if (!mailImport.loaded) {
@@ -2593,7 +2609,6 @@ function importSection(): string {
         <label class="mail-rules-check import-wide" for="import-junk"><input id="import-junk" name="import-junk" data-input="import-junk" type="checkbox" ${mailImport.includeJunk ? "checked" : ""}><span>Also copy Junk and Trash</span></label>
         <button class="primary-button" type="submit" ${mailImport.busy ? "disabled" : ""}>${mailImport.busy ? "Connecting" : "Start import"}</button>
       </form>
-      ${feedback}
     </section>`;
 	}
 
@@ -2634,7 +2649,7 @@ function importSection(): string {
       </div>
       ${live}
       ${running ? "" : `<p class="domain-help">Last finished ${escape(importTime(settings.lastFinishedAt))}. Messages already copied are never copied twice, and mail you delete here does not come back.${settings.keepSyncing ? " New mail is copied every 10 minutes." : ""}</p>`}
-      ${last}${error}${feedback}
+      ${last}${error}
       <div class="import-options">
         <label class="mail-rules-check" for="import-keep-saved"><input id="import-keep-saved" name="import-keep-saved" data-input="import-keep-saved" type="checkbox" ${settings.keepSyncing ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>Keep copying new mail every 10 minutes</span></label>
         <label class="mail-rules-check" for="import-junk-saved"><input id="import-junk-saved" name="import-junk-saved" data-input="import-junk-saved" type="checkbox" ${settings.includeJunk ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>Also copy Junk and Trash</span></label>
@@ -2648,6 +2663,7 @@ function importSection(): string {
 }
 
 function patchImportSection(): void {
+	flushFeedback();
 	const section = root.querySelector("#import-section");
 
 	if (section) {
@@ -2743,7 +2759,6 @@ function mailRulesSection(): string {
 		return "";
 	}
 
-	const feedback = `${rules.message ? `<p class="domain-message">${escape(rules.message)}</p>` : ""}${rules.error ? `<p class="auth-error domain-error">${escape(rules.error)}</p>` : ""}`;
 	const forwarding = current.forwarding;
 	const zeroAccess =
 		state.auth.account?.mode === "zero-access"
@@ -2788,7 +2803,6 @@ function mailRulesSection(): string {
         <label for="auto-reply-ends"><span>Last day</span><input id="auto-reply-ends" name="auto-reply-ends" data-input="auto-reply-ends" type="date" value="${escape(reply.endsOn)}"></label>
         <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>Save auto-reply</button>
       </form>
-      ${feedback}
     </section>`;
 }
 
@@ -2864,7 +2878,6 @@ function appearanceSection(): string {
 }
 
 function signatureSection(): string {
-	const feedback = `${signature.message ? `<p class="domain-message">${escape(signature.message)}</p>` : ""}${signature.error ? `<p class="auth-error domain-error">${escape(signature.error)}</p>` : ""}`;
 	return `
     <section class="domain-section signature-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Signature</h3></div></div>
@@ -2874,7 +2887,6 @@ function signatureSection(): string {
         <div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" data-editor="signature" data-placeholder="Your name, role or phone number">${sanitizeComposeHtml(signature.draft)}</div>
       </div>
       <div class="signature-actions"><button type="button" class="secondary-button" data-action="save-signature" ${signature.busy ? "disabled" : ""}>Save signature</button></div>
-      ${feedback}
     </section>`;
 }
 
@@ -3210,8 +3222,6 @@ function openPgpSection(): string {
         <label for="pgp-contact-file" class="secondary-button pgp-file">Choose file<input id="pgp-contact-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-contact-file"></label>
         <button class="secondary-button" type="submit" ${disabled}>Add key</button>
       </form>
-      ${pgp.message ? `<p class="domain-message">${escape(pgp.message)}</p>` : ""}
-      ${pgp.error ? `<p class="auth-error domain-error">${escape(pgp.error)}</p>` : ""}
     </section>`;
 }
 
@@ -3358,7 +3368,6 @@ function mailAppsSection(): string {
         <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>Create</button>
       </form>
       ${mailApps.created ? `<div class="invitation-secret"><div><strong>Copy this app password now</strong><span>It is shown only once, for ${escape(mailApps.created.label)}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">Copy</button></div>${imap && submission ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">Profile for iPhone, iPad and Mac</button><p class="domain-help">Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.</p></div>` : ""}` : ""}
-      ${mailApps.error ? `<p class="auth-error domain-error">${escape(mailApps.error)}</p>` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>App password</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
     </section>`;
 }
@@ -3615,7 +3624,38 @@ function patchSenderIcons(): void {
 	});
 }
 
+function flushFeedback(): void {
+	const sources: Array<{ message?: string; error: string }> = [
+		state.mailAccounts,
+		state.domainManagement,
+		security,
+		keyRotation,
+		passkeyForm,
+		twoFactor,
+		filters,
+		rules,
+		signature,
+		pgp,
+		mailApps,
+		mailImport,
+	];
+
+	for (const source of sources) {
+		if (source.message) {
+			toast(source.message, "success");
+			source.message = "";
+		}
+
+		if (source.error) {
+			toast(source.error, "error");
+			source.error = "";
+		}
+	}
+}
+
 function render(): void {
+	flushFeedback();
+
 	if (state.auth.stage !== "ready" && state.auth.stage !== "demo") {
 		root.innerHTML = authScreen();
 		return;
@@ -3623,6 +3663,8 @@ function render(): void {
 
 	const listScroll = root.querySelector(".message-list")?.scrollTop ?? 0;
 	const readerScroll = root.querySelector(".message-reader")?.scrollTop ?? 0;
+	const settingsScroll = root.querySelector("[data-settings-panel]")?.scrollTop ?? 0;
+	const settingsNavScroll = root.querySelector(".settings-nav")?.scrollLeft ?? 0;
 	captureCalendarView(root);
 	const dialogKey = (card: Element) => [...card.classList].filter((name) => name !== "settled").join(" ");
 	const openDialogs = new Set([...root.querySelectorAll(".compose-card")].map(dialogKey));
@@ -3663,6 +3705,17 @@ function render(): void {
 		article.scrollTop = readerScroll;
 	}
 
+	const settingsPanel = root.querySelector("[data-settings-panel]");
+	const settingsNav = root.querySelector(".settings-nav");
+
+	if (settingsPanel) {
+		settingsPanel.scrollTop = settingsScroll;
+	}
+
+	if (settingsNav) {
+		settingsNav.scrollLeft = settingsNavScroll;
+	}
+
 	const selected = state.messages.find((message) => message.id === state.selectedId);
 
 	if (selected && !fullMessage(selected) && !messageErrors.has(selected.id)) {
@@ -3678,14 +3731,38 @@ function render(): void {
 
 		frame.addEventListener("load", () => {
 			routeExternalLinks(frame.contentDocument);
-			const height = Math.min(20_000, Math.max(60, (frame.contentDocument?.documentElement.scrollHeight ?? 240) + 4));
-			const key = frame.dataset.frame ?? "";
-
-			if (frameHeights.get(key) !== height) {
-				frameHeights.set(key, height);
-				frame.style.height = `${height}px`;
-			}
+			measureFrame(frame);
 		});
+	}
+}
+
+let frameResizeTimer: ReturnType<typeof setTimeout> | undefined;
+
+window.addEventListener("resize", () => {
+	clearTimeout(frameResizeTimer);
+	frameResizeTimer = setTimeout(() => {
+		for (const frame of root.querySelectorAll<HTMLIFrameElement>("iframe.mail-frame")) {
+			measureFrame(frame);
+		}
+	}, 150);
+});
+
+function measureFrame(frame: HTMLIFrameElement): void {
+	const documentElement = frame.contentDocument?.documentElement;
+
+	if (!documentElement) {
+		return;
+	}
+
+	const key = frame.dataset.frame ?? "";
+	const previous = frame.style.height;
+	frame.style.height = "0px";
+	const height = Math.min(20_000, Math.max(60, Math.ceil(documentElement.scrollHeight) + 4));
+	frame.style.height = previous;
+
+	if (frameHeights.get(key) !== height || previous !== `${height}px`) {
+		frameHeights.set(key, height);
+		frame.style.height = `${height}px`;
 	}
 }
 
@@ -4710,6 +4787,7 @@ async function syncAllMailAccounts(): Promise<void> {
 function reportActionError(error: unknown): void {
 	state.sync.status = "error";
 	state.sync.error = error instanceof Error ? error.message : "The change could not be saved";
+	toast(state.sync.error, "error");
 	render();
 }
 
@@ -6551,6 +6629,11 @@ root.addEventListener("click", (event) => {
 			await removeContactKey(email, fingerprint);
 			return `The key for ${email} was removed`;
 		});
+		return;
+	} else if (action === "settings-tab" && actionable.dataset.tab) {
+		settingsView.tab = actionable.dataset.tab as SettingsTab;
+		render();
+		root.querySelector("[data-settings-panel]")?.scrollTo({ top: 0 });
 		return;
 	} else if (action === "toggle-encryption") {
 		state.compose.encrypt = !state.compose.encrypt;

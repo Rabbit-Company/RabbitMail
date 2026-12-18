@@ -241,7 +241,6 @@ export function bindSettingsPage(root: HTMLElement): void {
 	onSubmit(root, "#two-factor-setup", async (data) => {
 		try {
 			state.enrollment = await beginTwoFactor(state.serverUrl, String(data.get("password") ?? ""));
-			state.notice = null;
 			scrollTo({ top: 0 });
 		} catch (error) {
 			notify("error", errorMessage(error));
@@ -268,7 +267,6 @@ export function bindSettingsPage(root: HTMLElement): void {
 		try {
 			state.recoveryCodes = await regenerateRecoveryCodes(state.serverUrl, String(data.get("password") ?? ""), String(data.get("code") ?? ""));
 			await reload();
-			state.notice = null;
 			scrollTo({ top: 0 });
 		} catch (error) {
 			notify("error", errorMessage(error));

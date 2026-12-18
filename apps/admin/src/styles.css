@@ -1787,3 +1787,118 @@ td small {
 	flex-wrap: wrap;
 	gap: 10px;
 }
+
+.toast-stack {
+	position: fixed;
+	right: 20px;
+	bottom: 20px;
+	z-index: 1000;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 10px;
+	width: min(380px, calc(100vw - 32px));
+	pointer-events: none;
+}
+
+.toast {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: start;
+	gap: 10px;
+	width: 100%;
+	box-sizing: border-box;
+	padding: 13px 12px 15px 16px;
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-left: 4px solid var(--accent);
+	border-radius: 12px;
+	color: var(--ink);
+	background: var(--surface);
+	box-shadow: 0 14px 34px rgba(16, 24, 40, 0.18);
+	pointer-events: auto;
+	animation: toast-in 220ms ease-out;
+}
+
+.toast-success {
+	border-left-color: var(--good);
+}
+
+.toast-error {
+	border-left-color: var(--critical);
+}
+
+.toast p {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
+.toast-close {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	margin: -4px 0 0;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	color: var(--ink-muted);
+	background: transparent;
+	font-size: 19px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.toast-close:hover {
+	background: var(--surface-muted);
+}
+
+.toast-progress {
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	height: 3px;
+	width: 100%;
+	transform-origin: left;
+	background: currentColor;
+	opacity: 0.16;
+	animation: toast-progress linear forwards;
+}
+
+.toast-paused .toast-progress {
+	animation-play-state: paused;
+}
+
+.toast-leaving {
+	animation: toast-out 200ms ease-in forwards;
+}
+
+@keyframes toast-in {
+	from {
+		opacity: 0;
+		transform: translateY(12px);
+	}
+}
+
+@keyframes toast-out {
+	to {
+		opacity: 0;
+		transform: translateX(24px);
+	}
+}
+
+@keyframes toast-progress {
+	to {
+		transform: scaleX(0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.toast,
+	.toast-leaving {
+		animation-duration: 1ms;
+	}
+}
