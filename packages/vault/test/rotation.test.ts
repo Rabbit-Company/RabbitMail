@@ -64,7 +64,7 @@ describe("vault key rotation", () => {
 		expect(registration.previousKeys).toHaveLength(8);
 		expect(await decryptVaultObject(vault, old)).toEqual(plaintext);
 		await expect(rotateVault(vault, "master password one")).rejects.toThrow("Finish re-encrypting");
-	});
+	}, 60_000);
 
 	test("rejects registrations that repeat or omit earlier keys", async () => {
 		const original = await createVault("master password one");

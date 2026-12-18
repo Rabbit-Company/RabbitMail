@@ -36,7 +36,7 @@ describe("encoding", () => {
 		const output = `${await new Response(process.stdout).text()}${await new Response(process.stderr).text()}`;
 		expect(await process.exited).toBe(0);
 		expect(output).toContain("verify OK");
-		expect(output).toContain("CN=mx1.example.net");
+		expect(output).toMatch(/CN ?= ?mx1\.example\.net/u);
 		expect(output).toContain("DNS:mx1.example.net, DNS:mx.example.net");
 		const spki = new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey));
 		expect(createPublicKey({ key: Buffer.from(spki), format: "der", type: "spki" }).asymmetricKeyType).toBe("ec");

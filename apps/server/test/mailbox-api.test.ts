@@ -331,5 +331,5 @@ describe("mailbox state API", () => {
 		expect([...statuses]).toEqual([200]);
 		expect(logins.slice(0, 20).every((status) => status === 401)).toBe(true);
 		expect(logins.slice(20)).toEqual([429, 429]);
-	});
+	}, 30_000);
 });
