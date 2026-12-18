@@ -162,6 +162,7 @@ import {
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import { previewWithoutQuote, splitQuotedHtml, splitQuotedText } from "./quotes.ts";
 import { conversationViewEnabled, groupConversations, setConversationView, type Conversation } from "./threads.ts";
 import {
 	contactKeyText,
@@ -1235,7 +1236,7 @@ function messageCard(conversation: Conversation<MailMessage>): string {
       <span class="unread-marker"></span>
       <div class="message-topline"><div class="sender-wrap">${senderAvatar(avatar, true)}<strong>${escape(sender)}</strong>${thread ? `<span class="thread-count" aria-label="${conversation.members.length} messages">${conversation.members.length}</span>` : ""}</div><time>${escape(latest.time)}</time></div>
       <h3>${escape(conversation.members[0]?.subject ?? message.subject)}</h3>
-      <p>${replied ? `<span class="replied-note">${icon("reply", 13)}You replied</span>` : ""}${escape(latest.preview)}</p>
+      <p>${replied ? `<span class="replied-note">${icon("reply", 13)}You replied</span>` : ""}${escape(previewWithoutQuote(latest.preview))}</p>
       <div class="message-meta">
         <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(account.label)}</span>
         ${conversation.members.some((member) => member.encrypted) ? icon("lock", 14) : ""}
@@ -1322,10 +1323,51 @@ function contentOwner(): string {
 	return state.auth.account?.id ?? "demo";
 }
 
-function messageContent(message: MailMessage): string {
-	if (!message.html) {
-		return `<div class="message-body">${message.body.map((paragraph) => `<p>${escape(paragraph)}</p>`).join("")}</div>`;
+const quotedShown = new Set<string>();
+const quoteCache = new Map<string, { source: string; main: string | null }>();
+
+function htmlWithoutQuote(message: MailMessage): string | null {
+	const source = message.html ?? "";
+	const cached = quoteCache.get(message.id);
+
+	if (cached?.source === source) {
+		return cached.main;
 	}
+
+	let main: string | null = null;
+
+	try {
+		main = splitQuotedHtml(source);
+	} catch {
+		main = null;
+	}
+
+	quoteCache.delete(message.id);
+	quoteCache.set(message.id, { source, main });
+
+	if (quoteCache.size > 60) {
+		quoteCache.delete(quoteCache.keys().next().value!);
+	}
+
+	return main;
+}
+
+function quoteToggle(id: string, open: boolean): string {
+	const label = open ? "Hide quoted text" : "Show quoted text";
+	return `<button type="button" class="quote-toggle" data-action="toggle-quoted" data-message="${escape(id)}" aria-expanded="${open}" aria-label="${label}" title="${label}">${icon("more", 16)}</button>`;
+}
+
+function messageContent(message: MailMessage): string {
+	const open = quotedShown.has(message.id);
+
+	if (!message.html) {
+		const split = splitQuotedText(message.body);
+		const paragraphs = split && !open ? split.main : message.body;
+		return `<div class="message-body">${paragraphs.map((paragraph) => `<p>${escape(paragraph)}</p>`).join("")}${split ? quoteToggle(message.id, open) : ""}</div>`;
+	}
+
+	const trimmed = htmlWithoutQuote(message);
+	const shortened = trimmed !== null && !open;
 
 	const remote = hasRemoteContent(message.html);
 	const trusted = remote && trustedMessage(contentOwner(), message);
@@ -1338,10 +1380,11 @@ function messageContent(message: MailMessage): string {
 			: showImages
 				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
 				: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
-	const key = `${message.id}:${showImages}`;
+	const key = `${message.id}:${showImages}:${shortened ? "short" : "full"}`;
 	const height = frameHeights.get(key) ?? 240;
-	pendingFrames.set(key, () => mailFrameDocument(message.html ?? "", showImages));
-	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`;
+	const html = shortened ? trimmed : (message.html ?? "");
+	pendingFrames.set(key, () => mailFrameDocument(html, showImages));
+	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>${trimmed !== null ? quoteToggle(message.id, open) : ""}`;
 }
 
 function readerMenu(message: MailMessage, conversation?: Conversation<MailMessage>): string {
@@ -1435,7 +1478,7 @@ function detailsOverview(data: MessageDetails): string {
 			? `<table class="details-table"><thead><tr><th>Check</th><th>Result</th><th>Details</th><th>Checked by</th></tr></thead><tbody>${data.authentication
 					.map(
 						(result) =>
-							`<tr><td>${escape(result.method.toUpperCase())}</td><td>${authChip(result.result)}</td><td><code>${escape([...result.properties, result.comment ? `(${result.comment})` : ""].filter(Boolean).join(" "))}</code></td><td>${escape(result.server)}</td></tr>`,
+							`<tr><td>${escape(result.method.toUpperCase())}</td><td>${authChip(result.result)}</td><td class="details-wide"><code>${escape([...result.properties, result.comment ? `(${result.comment})` : ""].filter(Boolean).join(" "))}</code></td><td>${escape(result.server)}</td></tr>`,
 					)
 					.join("")}</tbody></table>`
 			: `<p class="details-empty">This message has no Authentication-Results header.</p>`;
@@ -1444,7 +1487,7 @@ function detailsOverview(data: MessageDetails): string {
 			? `<table class="details-table"><thead><tr><th>Domain</th><th>Selector</th><th>Algorithm</th><th>Signed headers</th></tr></thead><tbody>${data.dkim
 					.map(
 						(signature) =>
-							`<tr><td>${escape(signature.domain)}${fromDomain && organizational(signature.domain.toLowerCase()) !== organizational(fromDomain) ? ` <span class="auth-chip auth-neutral">not the From domain</span>` : ""}</td><td><code>${escape(signature.selector)}</code></td><td>${escape(signature.algorithm)}</td><td><code>${escape(signature.headers.join(", "))}</code></td></tr>`,
+							`<tr><td>${escape(signature.domain)}${fromDomain && organizational(signature.domain.toLowerCase()) !== organizational(fromDomain) ? ` <span class="auth-chip auth-neutral">not the From domain</span>` : ""}</td><td><code>${escape(signature.selector)}</code></td><td>${escape(signature.algorithm)}</td><td class="details-wide"><code>${escape(signature.headers.join(", "))}</code></td></tr>`,
 					)
 					.join("")}</tbody></table>`
 			: `<p class="details-empty">The message is not DKIM signed.</p>`;
@@ -1736,7 +1779,7 @@ function threadEntry(message: MailMessage): string {
 	const elsewhere = message.folder !== state.folder ? `<span class="tag folder-tag">${escape(folderLabel(message.folder))}</span>` : "";
 
 	if (!threadView.expanded.has(message.id)) {
-		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span>${escape(message.preview)}</span><time>${escape(message.time)}</time></button>`;
+		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span class="thread-preview">${escape(previewWithoutQuote(message.preview))}</span><time>${escape(message.time)}</time></button>`;
 	}
 
 	return `<section class="thread-message" data-thread-message="${message.id}"><div class="thread-message-top">${securityLabel(message)}${elsewhere}<button type="button" class="icon-button thread-fold" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse this message" title="Collapse">${icon("chevronUp", 16)}</button></div>${messageBlock(message)}</section>`;
@@ -7057,6 +7100,12 @@ root.addEventListener("click", (event) => {
 		const starred = state.messages.find((message) => message.id === messageId)?.starred ?? false;
 		void setMessageFlag([messageId], "\\Flagged", !starred);
 		return;
+	} else if (action === "toggle-quoted" && messageId) {
+		if (quotedShown.has(messageId)) {
+			quotedShown.delete(messageId);
+		} else {
+			quotedShown.add(messageId);
+		}
 	} else if (action === "toggle-thread-message" && messageId) {
 		if (threadView.expanded.has(messageId)) {
 			threadView.expanded.delete(messageId);
