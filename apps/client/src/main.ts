@@ -1299,10 +1299,10 @@ function canMove(message: MailMessage): boolean {
 }
 
 const pendingFrames = new Map<string, () => string>();
-const frameUrls = new Map<string, string>();
+const frameDocuments = new Map<string, string>();
 
-function frameUrl(key: string): string | null {
-	const cached = frameUrls.get(key);
+function frameDocument(key: string): string | null {
+	const cached = frameDocuments.get(key);
 
 	if (cached) {
 		return cached;
@@ -1314,15 +1314,13 @@ function frameUrl(key: string): string | null {
 		return null;
 	}
 
-	if (frameUrls.size >= 12) {
-		const [oldest, url] = frameUrls.entries().next().value as [string, string];
-		frameUrls.delete(oldest);
-		URL.revokeObjectURL(url);
+	if (frameDocuments.size >= 12) {
+		frameDocuments.delete(frameDocuments.keys().next().value!);
 	}
 
-	const url = URL.createObjectURL(new Blob([build()], { type: "text/html" }));
-	frameUrls.set(key, url);
-	return url;
+	const document = build();
+	frameDocuments.set(key, document);
+	return document;
 }
 
 function contentOwner(): string {
@@ -4151,10 +4149,10 @@ function render(): void {
 	}
 
 	for (const frame of root.querySelectorAll<HTMLIFrameElement>("iframe.mail-frame")) {
-		const url = frameUrl(frame.dataset.frame ?? "");
+		const document = frameDocument(frame.dataset.frame ?? "");
 
-		if (url) {
-			frame.src = url;
+		if (document) {
+			frame.srcdoc = document;
 		}
 
 		frame.addEventListener("load", () => {
@@ -7239,11 +7237,7 @@ async function signOut(): Promise<void> {
 	messageErrors.clear();
 	frameHeights.clear();
 
-	for (const url of frameUrls.values()) {
-		URL.revokeObjectURL(url);
-	}
-
-	frameUrls.clear();
+	frameDocuments.clear();
 	disconnectSenderIcons();
 	closeDetails();
 	summaryCache?.close();
