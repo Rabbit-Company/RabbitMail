@@ -2,8 +2,6 @@
 
 RabbitMail is a self-hosted mail service with a web client, a desktop app, and a separate administration console. It can host mailboxes, connect to existing mail providers, and serve calendars through CalDAV.
 
-The Docker Compose installation has not yet been tested on a real host. Treat your first installation as a test and keep a backup of its data and credential key.
-
 ## What you can do
 
 - Read and send mail in a browser or in the desktop app for Linux, Windows, and macOS.

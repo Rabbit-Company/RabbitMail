@@ -4,7 +4,7 @@ This guide covers a Docker Compose installation, network setup, backups, edge se
 
 ## Docker Compose installation
 
-The release asset `rabbitmail-server-deploy.zip` contains `docker-compose.yml` and `.env.example`. The Compose file pulls RabbitMail Server with its web client and administration console, rspamd and Redis for spam filtering, and Unbound for DNS. All service configuration is included in the published images. The installation has not yet been run on a real host, so treat the first installation as a test.
+The release asset `rabbitmail-server-deploy.zip` contains `docker-compose.yml` and `.env.example`. The Compose file pulls RabbitMail Server with its web client and administration console, rspamd and Redis for spam filtering, and Unbound for DNS. All service configuration is included in the published images.
 
 HTTPS is left to your own reverse proxy. RabbitMail serves plain HTTP on the address in `HTTP_BIND`, which defaults to `127.0.0.1:3000`, and the proxy forwards `https://MAIL_HOSTNAME/` to it. The proxy must pass the original `Host` header and set `X-Forwarded-For`. No path rewriting is needed. The web client is served at `/`, the administration console at `/admin/`, and the API under `/api/`.
 
