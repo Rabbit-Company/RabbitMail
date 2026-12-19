@@ -4558,6 +4558,27 @@ button {
 	list-style: none;
 }
 
+.filter-rules-heading {
+	margin-top: 24px;
+}
+
+.filter-block-form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.filter-block-form input {
+	flex: 1 1 200px;
+	min-width: 0;
+	padding: 9px 11px;
+	border: 1px solid var(--ink-dde1e8);
+	border-radius: 9px;
+	color: var(--ink-1c2536);
+	background: var(--paint-ffffff);
+}
+
 .filter-list > li {
 	display: flex;
 	flex-wrap: wrap;

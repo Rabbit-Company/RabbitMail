@@ -167,14 +167,15 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 		}
 
 		const verdict = assessment?.forRecipient(mailbox.address);
-		const junk = verdict ? verdict.junk : envelope.junk === true;
+		const analyzedJunk = verdict ? verdict.junk : envelope.junk === true;
 		const traced = prepend(traceHeader(this.#serverName, mailbox, envelope, id, receivedAt), raw);
-		const filing = junk
+		const filing = analyzedJunk
 			? null
 			: await this.#filer?.file(mailbox.id, traced, mailbox.address).catch((error: unknown) => {
 					console.error("Filter rules could not run", error instanceof Error ? error.message : error);
 					return null;
 				});
+		const junk = analyzedJunk || filing?.folder === "Junk";
 		const plaintext = encodeLocalStoredMailMessage(
 			{
 				mailbox: junk ? "Junk" : (filing?.folder ?? "INBOX"),

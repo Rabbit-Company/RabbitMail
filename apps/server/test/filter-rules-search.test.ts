@@ -216,6 +216,33 @@ describe("filter rules and search on the server", () => {
 		expect(await store.messages(account.id, "INBOX")).toHaveLength(1);
 	});
 
+	test("a blocked sender rule sends only that address to Junk", async () => {
+		const deliveredJunk: boolean[] = [];
+		delivery.useRules({
+			afterDelivery: async (mail) => {
+				deliveredJunk.push(mail.junk);
+			},
+		});
+		const blocked = rule({
+			id: `blocked-sender-${crypto.randomUUID()}`,
+			name: "Blocked: news@cafe.example",
+			conditions: [{ field: "from", operator: "is", value: "news@cafe.example" }],
+			actions: { folder: "Junk", markRead: false, star: false, trash: false },
+			stop: true,
+		});
+		await filterRules.set(account.id, [blocked]);
+		const envelope = { sender: "news@cafe.example", recipients: ["info@example.com"], remoteAddress: "203.0.113.5", helo: "mx.cafe.example" };
+		await delivery.deliver(envelope, newsletter);
+		await delivery.deliver(
+			{ ...envelope, sender: "other@cafe.example" },
+			new TextEncoder().encode("From: other@cafe.example\r\nTo: info@example.com\r\nSubject: Hello\r\n\r\nHi\r\n"),
+		);
+		await store.sync(account.id, vault);
+		expect(await store.messages(account.id, "Junk")).toHaveLength(1);
+		expect(await store.messages(account.id, "INBOX")).toHaveLength(1);
+		expect(deliveredJunk).toEqual([true, false]);
+	});
+
 	test("searches decoded bodies, headers and attachment names page by page", async () => {
 		const add = (raw: string, date: string) => store.append(account.id, account.vaultRegistration, "INBOX", Buffer.from(raw), [], new Date(date));
 		await add("From: Ana <ana@example.org>\r\nTo: info@example.com\r\nSubject: Invoice 42\r\n\r\nPlease pay soon\r\n", "2026-12-01T10:00:00Z");

@@ -1427,6 +1427,13 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 			}
 		}
 	}
+	const sender = message.senderAddress.trim().toLowerCase();
+	if (state.auth.stage === "ready" && message.folder !== "sent" && message.folder !== "drafts" && /^[^\s<>@"']+@[^\s<>@"']+$/u.test(sender)) {
+		const blocked = filters.rules.some((rule) => rule.enabled && blockedSenderRuleAddress(rule) === sender);
+		items.push(
+			item(blocked ? "unblock-sender" : "block-sender", `${blocked ? "Unblock" : "Block"} ${escape(sender)}`, "shield", ` data-address="${escape(sender)}"`),
+		);
+	}
 
 	items.push(item("show-details", "View details and headers", "info", ""), item("download-original", "Download original (.eml)", "download", ""));
 	return `<div class="reader-menu" role="menu">${items.join("")}</div>`;
@@ -2639,6 +2646,63 @@ const filters: { loaded: boolean; rules: FilterRule[]; draft: FilterRule | null;
 	error: "",
 	message: "",
 };
+let filtersRevision = 0;
+
+function blockedSenderRuleAddress(rule: FilterRule): string | null {
+	const condition = rule.conditions[0];
+	return rule.id.startsWith("blocked-sender-") &&
+		rule.conditions.length === 1 &&
+		condition?.field === "from" &&
+		condition.operator === "is" &&
+		rule.actions.folder === "Junk" &&
+		rule.stop
+		? condition.value.trim().toLowerCase()
+		: null;
+}
+
+async function setSenderBlocked(address: string, blocked: boolean): Promise<void> {
+	address = address.trim().toLowerCase();
+	const accountId = state.auth.account?.id;
+	if (!accountId || state.auth.stage !== "ready" || filters.busy || !/^[^\s<>@"']+@[^\s<>@"']+$/u.test(address) || address.length > 200) return;
+	filtersRevision += 1;
+	filters.busy = true;
+	state.readerMenuOpen = false;
+	render();
+	try {
+		const current = await filterRules(state.auth.serverUrl);
+		if (state.auth.account?.id !== accountId) return;
+		const existing = current.find((rule) => blockedSenderRuleAddress(rule) === address);
+		let next: FilterRule[];
+		if (blocked) {
+			const rule: FilterRule = existing
+				? { ...existing, enabled: true }
+				: {
+						id: `blocked-sender-${crypto.randomUUID()}`,
+						name: `Blocked: ${address}`,
+						enabled: true,
+						match: "all",
+						conditions: [{ field: "from", operator: "is", value: address }],
+						actions: { folder: "Junk", markRead: false, star: false, trash: false },
+						stop: true,
+					};
+			next = [rule, ...current.filter((item) => item.id !== rule.id)];
+		} else {
+			next = current.filter((rule) => blockedSenderRuleAddress(rule) !== address);
+		}
+		const saved = await saveFilterRules(state.auth.serverUrl, next);
+		if (state.auth.account?.id !== accountId) return;
+		filters.rules = saved;
+		filters.loaded = true;
+		toast(blocked ? `Future mail from ${address} will go to Junk.` : `${address} is unblocked. Future mail can reach your Inbox.`);
+	} catch (error) {
+		if (state.auth.account?.id === accountId) reportActionError(error);
+	} finally {
+		if (state.auth.account?.id === accountId) {
+			filters.busy = false;
+			render();
+		}
+	}
+}
 
 function newFilterRule(): FilterRule {
 	return {
@@ -2714,28 +2778,44 @@ function filterSection(): string {
 		state.auth.account?.mode === "zero-access"
 			? `<p class="domain-help mail-rules-warning">Rules are stored on the server without vault encryption. They read the sender, recipients, subject and mailing list of new mail as it arrives, before it is encrypted for your vault.</p>`
 			: "";
-	const list = filters.rules
+	const blocked = filters.rules
+		.map((rule) => ({ rule, address: blockedSenderRuleAddress(rule) }))
+		.filter((item): item is { rule: FilterRule; address: string } => item.address !== null)
 		.map(
-			(rule, index) => `
+			({ rule, address }) =>
+				`<li class="${rule.enabled ? "" : "filter-off"}"><div><strong>${escape(address)}</strong><span>${rule.enabled ? "Future messages go to Junk" : "Blocking paused"}</span></div><div class="filter-row-actions"><button type="button" class="danger-text-button" data-action="unblock-sender" data-address="${escape(address)}" ${filters.busy ? "disabled" : ""}>Unblock</button></div></li>`,
+		)
+		.join("");
+	const list = filters.rules
+		.flatMap((rule, index) =>
+			blockedSenderRuleAddress(rule)
+				? []
+				: [
+						`
         <li class="${rule.enabled ? "" : "filter-off"}">
           <div><strong>${escape(rule.name)}</strong><span>${escape(filterSummary(rule))}</span></div>
           <div class="filter-row-actions">
             <label class="mail-rules-check" title="${rule.enabled ? "Turn off" : "Turn on"}"><input type="checkbox" aria-label="Rule is on" data-input="filter-enabled" data-index="${index}" ${rule.enabled ? "checked" : ""} ${filters.busy ? "disabled" : ""}></label>
-            <button type="button" class="icon-button" data-action="filter-up" data-index="${index}" aria-label="Move up" ${index === 0 || filters.busy ? "disabled" : ""}>${icon("chevronUp", 15)}</button>
+            <button type="button" class="icon-button" data-action="filter-up" data-index="${index}" aria-label="Move up" ${index === 0 || blockedSenderRuleAddress(filters.rules[index - 1]!) || filters.busy ? "disabled" : ""}>${icon("chevronUp", 15)}</button>
             <button type="button" class="icon-button" data-action="filter-down" data-index="${index}" aria-label="Move down" ${index === filters.rules.length - 1 || filters.busy ? "disabled" : ""}>${icon("chevronDown", 15)}</button>
             <button type="button" class="text-button" data-action="filter-edit" data-index="${index}" ${filters.busy ? "disabled" : ""}>Edit</button>
             <button type="button" class="danger-text-button" data-action="filter-delete" data-index="${index}" ${filters.busy ? "disabled" : ""}>Delete</button>
           </div>
           ${filters.draft && filters.index === index ? filterEditor(filters.draft) : ""}
         </li>`,
+					],
 		)
 		.join("");
 	return `
     <section class="domain-section filter-section" id="filter-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Sorting</span><h3>Filter rules</h3></div>${filters.draft ? "" : `<button type="button" class="secondary-button" data-action="filter-add" ${filters.rules.length >= 100 ? "disabled" : ""}>Add rule</button>`}</div>
-      <p class="domain-help">Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">Mail safety</span><h3>Blocked senders</h3></div></div>
+      <p class="domain-help">Future mail from blocked addresses goes to Junk. Existing messages stay where they are, and senders are not notified.</p>
       ${zeroAccess}
-      ${filters.rules.length > 0 ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
+      <form class="filter-block-form" data-form="block-sender"><input type="email" name="address" aria-label="Email address to block" placeholder="name@example.com" maxlength="200" required><button type="submit" class="secondary-button" ${filters.busy ? "disabled" : ""}>Block address</button></form>
+      ${blocked ? `<ul class="filter-list">${blocked}</ul>` : `<p class="domain-help">No blocked senders.</p>`}
+      <div class="domain-section-heading filter-rules-heading"><div><h3>Filter rules</h3></div>${filters.draft ? "" : `<button type="button" class="secondary-button" data-action="filter-add" ${filters.rules.length >= 100 ? "disabled" : ""}>Add rule</button>`}</div>
+      <p class="domain-help">Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created.</p>
+      ${list ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
       ${filters.draft && filters.index === -1 ? filterEditor(filters.draft) : ""}
       
     </section>`;
@@ -2754,11 +2834,16 @@ async function loadFilters(): Promise<void> {
 	if (state.auth.stage !== "ready") {
 		return;
 	}
+	const accountId = state.auth.account?.id;
+	const revision = filtersRevision;
 
 	try {
-		filters.rules = await filterRules(state.auth.serverUrl);
+		const loaded = await filterRules(state.auth.serverUrl);
+		if (state.auth.account?.id !== accountId || state.auth.stage !== "ready" || filtersRevision !== revision) return;
+		filters.rules = loaded;
 		filters.loaded = true;
 	} catch {
+		if (state.auth.account?.id !== accountId || filtersRevision !== revision) return;
 		filters.loaded = false;
 	}
 
@@ -2766,6 +2851,7 @@ async function loadFilters(): Promise<void> {
 }
 
 async function storeFilters(next: FilterRule[], message: string): Promise<boolean> {
+	filtersRevision += 1;
 	filters.busy = true;
 	filters.error = "";
 	filters.message = "";
@@ -4856,6 +4942,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 	state.sync.status = "syncing";
 	state.sync.error = "";
 	void loadSignature();
+	if (!filters.loaded) void loadFilters();
 	state.mailAccounts.loading = true;
 	state.mailAccounts.error = "";
 	render();
@@ -7085,6 +7172,8 @@ async function signOut(): Promise<void> {
 	Object.assign(twoFactor, { status: null, enrollment: null, recoveryCodes: null, password: "", code: "", busy: false, message: "", error: "" });
 	Object.assign(rules, { state: null, target: "", code: "", busy: false, message: "", error: "" });
 	Object.assign(signature, { saved: "", draft: "", htmlMode: false, loaded: false, busy: false, message: "", error: "" });
+	Object.assign(filters, { loaded: false, rules: [], draft: null, index: -1, busy: false, error: "", message: "" });
+	filtersRevision += 1;
 	rules.autoReply = { enabled: false, subject: "", body: "", startsOn: "", endsOn: "" };
 	state.mailAccounts.items = [];
 	state.mailAccounts.nativeSending = false;
@@ -7274,6 +7363,9 @@ root.addEventListener("click", (event) => {
 		return;
 	} else if (action === "move-junk") {
 		void moveMessages(threadTargets(actionable, messageId), "junk");
+		return;
+	} else if ((action === "block-sender" || action === "unblock-sender") && actionable.dataset.address) {
+		void setSenderBlocked(actionable.dataset.address, action === "block-sender");
 		return;
 	} else if (action === "move-folder" && actionable.dataset.folder) {
 		void moveMessages(threadTargets(actionable, messageId), actionable.dataset.folder);
@@ -7626,7 +7718,7 @@ root.addEventListener("click", (event) => {
 		const target = action === "filter-up" ? index - 1 : index + 1;
 		const next = [...filters.rules];
 
-		if (next[index] && next[target]) {
+		if (next[index] && next[target] && !blockedSenderRuleAddress(next[index]) && !blockedSenderRuleAddress(next[target])) {
 			[next[index], next[target]] = [next[target]!, next[index]!];
 			filters.draft = null;
 			filters.index = -1;
@@ -7993,6 +8085,8 @@ root.addEventListener("submit", (event) => {
 		void changeMailRules(() => confirmForwarding(state.auth.serverUrl, rules.code), "Forwarding is on");
 	} else if (form.dataset.form === "filter-rule") {
 		void submitFilter();
+	} else if (form.dataset.form === "block-sender") {
+		void setSenderBlocked(String(new FormData(form).get("address") ?? ""), true);
 	} else if (form.dataset.form === "imap-import") {
 		submitImport();
 	} else if (form.dataset.form === "auto-reply") {
