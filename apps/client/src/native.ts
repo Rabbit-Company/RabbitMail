@@ -71,6 +71,18 @@ export function openExternal(url: string): void {
 	void invoke("open_url", { url }).catch(() => undefined);
 }
 
+export async function beginNativeTurnstileNavigation(page: string): Promise<void> {
+	if (nativeApp) {
+		await invoke("begin_turnstile_navigation", { page });
+	}
+}
+
+export async function endNativeTurnstileNavigation(): Promise<void> {
+	if (nativeApp) {
+		await invoke("end_turnstile_navigation").catch(() => undefined);
+	}
+}
+
 function externalLink(event: MouseEvent): string | null {
 	if (event.defaultPrevented || event.button > 1) {
 		return null;
