@@ -6716,7 +6716,8 @@ button {
 	margin: 6px 0 12px;
 }
 
-.message-display-section .mail-rules-check {
+.message-display-section .mail-rules-check,
+.conversation-section .mail-rules-check {
 	display: flex;
 	align-items: flex-start;
 	gap: 10px;
@@ -6724,17 +6725,21 @@ button {
 	cursor: pointer;
 }
 
-.message-display-section .mail-rules-check input {
+.message-display-section .mail-rules-check input,
+.conversation-section .mail-rules-check input {
 	flex: 0 0 auto;
 	margin: 3px 0 0;
 }
 
 .message-display-section .mail-rules-check strong,
-.message-display-section .mail-rules-check small {
+.message-display-section .mail-rules-check small,
+.conversation-section .mail-rules-check strong,
+.conversation-section .mail-rules-check small {
 	display: block;
 }
 
-.message-display-section .mail-rules-check small {
+.message-display-section .mail-rules-check small,
+.conversation-section .mail-rules-check small {
 	margin-top: 3px;
 	color: var(--ink-6f7682);
 	font-size: 12px;
