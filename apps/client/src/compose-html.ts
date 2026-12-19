@@ -290,6 +290,14 @@ export function isHtmlDocument(html: string): boolean {
 	return /<!doctype\s+html\b|<html\b|<head\b|<style\b/iu.test(html);
 }
 
+export function isVisualEditorDocument(html: string): boolean {
+	// messageHtml wraps visual-editor fragments in this minimal document for MIME storage.
+	// Keep recognizing existing saved drafts, which have no explicit editor marker.
+	return /^\s*(?:<!doctype\s+html\s*>\s*)?<html\s*>\s*<head\s*>\s*<meta\s+charset\s*=\s*["']?utf-8["']?\s*\/?>\s*<\/head\s*>\s*<body\s*>[\s\S]*<\/body\s*>\s*<\/html\s*>\s*$/iu.test(
+		html,
+	);
+}
+
 export function sanitizeEmailDocument(html: string): string {
 	const parsed = new DOMParser().parseFromString(html.slice(0, 4 * 1024 * 1024), "text/html");
 	const output = document.implementation.createHTMLDocument("");

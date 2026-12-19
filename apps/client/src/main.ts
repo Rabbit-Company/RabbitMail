@@ -38,6 +38,7 @@ import {
 	hasHtmlFormatting,
 	htmlToText,
 	isHtmlDocument,
+	isVisualEditorDocument,
 	messageHtml,
 	sanitizeComposeHtml,
 	sanitizeEmailDocument,
@@ -5584,7 +5585,7 @@ function composeStart(): string {
 }
 
 function cleanEditorHtml(html: string): string {
-	return isHtmlDocument(html) ? sanitizeEmailDocument(html) : sanitizeComposeHtml(html);
+	return isHtmlDocument(html) && !isVisualEditorDocument(html) ? sanitizeEmailDocument(html) : sanitizeComposeHtml(html);
 }
 
 function originalHtml(message: MailMessage): string {
@@ -6007,6 +6008,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 
 	const account = sendingAccounts().find((item) => item.id === compose.accountId);
 	const content = composeContent(compose);
+	const draftHtml = content.html && !isHtmlDocument(compose.html) ? sanitizeComposeHtml(compose.html) : content.html;
 	const valid = (value: string) => composeRecipients(value).filter((address) => /^[^\s@]+@[^\s@]+$/u.test(address));
 	const draft = {
 		...(compose.draftId && { draftId: compose.draftId }),
@@ -6019,7 +6021,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 			.trim()
 			.slice(0, 998),
 		text: content.text,
-		...(content.html && { html: content.html }),
+		...(draftHtml && { html: draftHtml }),
 		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
 		...(compose.references.length > 0 && { references: compose.references }),
 		...(compose.attachments.length > 0 && {
