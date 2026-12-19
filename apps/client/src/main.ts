@@ -1622,7 +1622,7 @@ function detailsDialog(): string {
 	const tools = `${searchable ? `<label class="search-box details-search" for="details-query">${icon("search", 16)}<input id="details-query" name="details-query" data-input="details-query" value="${escape(details.query)}" placeholder="${details.tab === "headers" ? "Filter headers" : "Find in source"}" spellcheck="false" autocomplete="off"></label>` : ""}<button type="button" class="secondary-button" data-action="copy-details" ${details.data ? "" : "disabled"}>${details.tab === "source" ? "Copy source" : "Copy headers"}</button><button type="button" class="secondary-button" data-action="download-original" data-message="${escape(details.messageId)}">${icon("download", 15)}Download .eml</button>`;
 
 	return `
-    <div class="compose-overlay" data-action="details-overlay">
+    <div class="compose-overlay">
       <section class="compose-card details-card" role="dialog" aria-modal="true" aria-labelledby="details-title">
         <div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="details-title">${escape(message?.subject ?? "Message")}</h2></div><button class="icon-button" data-action="close-details" aria-label="Close details">${icon("x", 19)}</button></div>
         <div class="details-bar"><div class="details-tabs" role="tablist">${tabs}</div><div class="details-tools">${tools}</div></div>
@@ -1787,7 +1787,7 @@ function securityDialog(): string {
 		? `<section class="security-modal-section${picture.kind === "unverified" ? " security-modal-warning" : ""}"><h3>Sender logo</h3><p>${escape(picture.heading)}</p>${picture.details.length > 0 ? `<ul>${picture.details.map((detail) => `<li>${escape(detail)}</li>`).join("")}</ul>` : ""}</section>`
 		: "";
 
-	return `<div class="compose-overlay security-modal-overlay" data-action="security-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
+	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
 }
 
 function messageBlock(message: MailMessage): string {
@@ -1889,7 +1889,7 @@ function composeDialog(): string {
 
 	if (state.compose.sent) {
 		return `
-      <div class="compose-overlay" data-action="compose-overlay">
+      <div class="compose-overlay">
         <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.scheduledFor ? "clock" : "check", 22)}</span><h2>${state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
       </div>`;
 	}
@@ -1921,7 +1921,7 @@ function composeDialog(): string {
 			: "";
 
 	return `
-    <div class="compose-overlay" data-action="compose-overlay">
+    <div class="compose-overlay">
       <div class="compose-card" role="dialog" aria-modal="true" aria-label="New message">
         <div class="compose-header"><div><span class="eyebrow">New message</span><h2>Write something thoughtful</h2></div><button class="icon-button" data-action="close-compose" aria-label="Close compose" ${pending ? "disabled" : ""}>${icon("x", 19)}</button></div>
         <div class="compose-fields"${pending ? " inert" : ""}>
@@ -1977,7 +1977,7 @@ function mailAccountDialog(): string {
 	}
 
 	return `
-    <div class="compose-overlay" data-action="mail-account-overlay">
+    <div class="compose-overlay">
       <section class="compose-card mail-account-card" role="dialog" aria-modal="true" aria-labelledby="mail-account-title">
         <div class="compose-header"><div><span class="eyebrow">Mail provider</span><h2 id="mail-account-title">Add a mail account</h2></div><button class="icon-button" data-action="close-mail-account" aria-label="Close account setup">${icon("x", 19)}</button></div>
         <form class="mail-account-form" data-form="mail-account">
@@ -2161,7 +2161,7 @@ function domainManagementDialog(): string {
 	};
 
 	return `
-    <div class="compose-overlay" data-action="domain-management-overlay">
+    <div class="compose-overlay">
       <section class="compose-card domain-management-card" role="dialog" aria-modal="true" aria-labelledby="domain-management-title">
         <div class="compose-header"><div><span class="eyebrow">Settings</span><h2 id="domain-management-title">${escape(active.label)}</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="Close settings">${icon("x", 19)}</button></div>
         <div class="settings-layout">
@@ -7137,18 +7137,7 @@ root.addEventListener("click", (event) => {
 		}
 		return;
 	}
-	if (action && handleCalendarAction(action, actionable, target, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
-
-	if (
-		(action === "compose-overlay" ||
-			action === "mail-account-overlay" ||
-			action === "domain-management-overlay" ||
-			action === "details-overlay" ||
-			action === "security-overlay") &&
-		target !== actionable
-	) {
-		return;
-	}
+	if (action && handleCalendarAction(action, actionable, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
 
 	if (action === "profile" && actionable.dataset.profile) {
 		chooseProfile(actionable.dataset.profile);
@@ -7421,15 +7410,11 @@ root.addEventListener("click", (event) => {
 		state.mobileView = "navigation";
 	} else if (action === "mobile-messages") {
 		state.mobileView = "messages";
-	} else if (action === "compose-overlay" && target === actionable) {
-		closeCompose();
 	} else if (action === "add-mail-account") {
 		state.mailAccounts.message = "";
 		state.mailAccounts.error = "";
 		state.mailAccountDraft.open = true;
 	} else if (action === "close-mail-account") {
-		resetMailAccountDraft();
-	} else if (action === "mail-account-overlay" && target === actionable) {
 		resetMailAccountDraft();
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
@@ -7463,21 +7448,21 @@ root.addEventListener("click", (event) => {
 		void navigator.clipboard.writeText(mailApps.created.secret);
 	} else if (action === "download-apple-profile" && mailApps.created) {
 		downloadAppleProfile(mailApps.created.secret);
-	} else if (action === "close-domain-management" || (action === "domain-management-overlay" && target === actionable)) {
+	} else if (action === "close-domain-management") {
 		state.domainManagement.open = false;
 
 		if (mailImport.refreshAfter) {
 			mailImport.refreshAfter = false;
 			setTimeout(() => void refreshQuietly(), 0);
 		}
-	} else if ((action === "details-overlay" && target === actionable) || action === "close-details") {
+	} else if (action === "close-details") {
 		closeDetails();
 	} else if (action === "open-security" && actionable.dataset.message) {
 		state.securityMessageId = actionable.dataset.message;
 		render();
 		root.querySelector<HTMLElement>('[data-action="close-security"]')?.focus();
 		return;
-	} else if ((action === "security-overlay" && target === actionable) || action === "close-security") {
+	} else if (action === "close-security") {
 		const previous = state.securityMessageId;
 		state.securityMessageId = "";
 		render();

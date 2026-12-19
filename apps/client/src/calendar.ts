@@ -356,7 +356,7 @@ function sourceList(demo: boolean): string {
 }
 
 function dialog(label: string, content: string): string {
-	return `<div class="calendar-overlay" data-action="calendar-overlay"><section class="calendar-dialog" role="dialog" aria-modal="true" aria-label="${escape(label)}">${content}</section></div>`;
+	return `<div class="calendar-overlay"><section class="calendar-dialog" role="dialog" aria-modal="true" aria-label="${escape(label)}">${content}</section></div>`;
 }
 
 function dialogHeader(title: string, before = ""): string {
@@ -937,14 +937,7 @@ function setView(view: CalendarView): void {
 	remember(VIEW_KEY, view);
 }
 
-export function handleCalendarAction(
-	action: string,
-	target: HTMLElement,
-	clicked: EventTarget,
-	serverUrl: string,
-	demo: boolean,
-	repaint: () => void,
-): boolean {
+export function handleCalendarAction(action: string, target: HTMLElement, serverUrl: string, demo: boolean, repaint: () => void): boolean {
 	if (!action.startsWith("calendar-")) return false;
 	const go = (day: string) => goTo(day, serverUrl, demo, repaint);
 	const day = target.dataset.day ?? calendarState.day;
@@ -1002,9 +995,6 @@ export function handleCalendarAction(
 		case "calendar-delete":
 			if (calendarState.selected) void deleteEvent(calendarState.selected, scope, serverUrl, demo, repaint);
 			return true;
-		case "calendar-overlay":
-			if (clicked !== target || editorDirty() || !closeCalendarDialog()) return true;
-			break;
 		case "calendar-close":
 			closeCalendarDialog(false);
 			break;
