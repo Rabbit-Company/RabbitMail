@@ -432,6 +432,7 @@ const state = {
 	customFolders: [] as string[],
 	range: { from: defaultRangeStart(), to: "" },
 	readerMenuOpen: false,
+	securityMessageId: "",
 	remoteImagesFor: "",
 	messages: structuredClone(initialMessages),
 	profileId: "all",
@@ -772,16 +773,6 @@ const BADGE_MARKS: Record<SenderIconView["kind"], string> = {
 
 function iconBadge(picture: SenderIconView): string {
 	return `<span class="avatar-badge badge-${picture.kind}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${BADGE_MARKS[picture.kind]}</svg></span>`;
-}
-
-function senderIconNote(message: MailMessage): string {
-	const picture = senderIcon(message);
-
-	if (picture?.kind !== "unverified") {
-		return `<span hidden data-logo-note="${escape(message.id)}"></span>`;
-	}
-
-	return `<span class="logo-note logo-unverified" data-logo-note="${escape(message.id)}" ${iconTipAttributes(picture)}>${icon("shieldAlert", 12)}${escape(picture.heading)}</span>`;
 }
 
 function unreadForAccount(accountId: string): number {
@@ -1174,7 +1165,7 @@ function scoreBar(label: string, value: number, inverse = false): string {
 	return `<div class="trust-score"><span>${escape(label)}</span><div class="trust-track" role="meter" aria-label="${escape(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"><i class="trust-${tone}" style="width:${value}%"></i></div><strong>${value}</strong></div>`;
 }
 
-function trustPanel(message: MailMessage): string {
+function trustSection(message: MailMessage): string {
 	const analysis = message.analysis;
 
 	if (!analysis) {
@@ -1182,7 +1173,6 @@ function trustPanel(message: MailMessage): string {
 	}
 
 	const rating = analysis.rating;
-	const warn = rating === "suspicious" || rating === "dangerous";
 	const reasons = analysis.reasons.map((reason) => REASON_TEXT[reason]);
 	const auth = (["spf", "dkim", "dmarc"] as const)
 		.map((name) => `<span class="auth-chip auth-${analysis.auth[name]}">${name.toUpperCase()} ${escape(analysis.auth[name])}</span>`)
@@ -1196,15 +1186,15 @@ function trustPanel(message: MailMessage): string {
 			: "";
 
 	return `
-    <details class="trust-panel trust-${rating}" ${warn ? "open" : ""}>
-      <summary>${icon(rating === "dangerous" ? "alert" : rating === "suspicious" ? "shieldAlert" : "shield", 16)}<strong>${escape(RATING_LABELS[rating])}</strong>${analysis.score === null ? "" : `<span class="trust-score-value">Spam score ${escape(String(analysis.score))}</span>`}</summary>
+    <section class="trust-panel trust-${rating}">
+      <div class="trust-panel-heading">${icon(rating === "dangerous" ? "alert" : rating === "suspicious" ? "shieldAlert" : "shield", 16)}<strong>${escape(RATING_LABELS[rating])}</strong>${analysis.score === null ? "" : `<span class="trust-score-value">Spam score ${escape(String(analysis.score))}</span>`}</div>
       <div class="trust-body">
         ${reasons.length > 0 ? `<ul>${reasons.map((reason) => `<li>${escape(reason)}</li>`).join("")}</ul>` : ""}
         ${attachments}
         <div class="auth-chips">${auth}</div>
         ${ai}
       </div>
-    </details>`;
+    </section>`;
 }
 
 function conversationNames(conversation: Conversation<MailMessage>): string {
@@ -1738,15 +1728,53 @@ function readerBody(message: MailMessage, full: MailMessage | undefined): string
 		: `<div class="message-loading"><span class="auth-spinner"></span><p>Opening message</p></div>`;
 }
 
-function securityLabel(message: MailMessage): string {
+function securityButton(message: MailMessage): string {
 	const pgp = pgpStates.get(message.id);
+	const rating = message.analysis?.rating;
+	const logoUnverified = senderIcon(message)?.kind === "unverified";
+	const signature = pgp?.signature.status;
+	let label = pgp?.kind === "signed" ? "OpenPGP signed" : message.encrypted ? "OpenPGP encrypted" : "Vault protected";
+	let tone = "good";
+	let symbol = message.encrypted ? "lock" : "shield";
 
-	if (!pgp) {
-		return `<div class="security-label">${icon(message.encrypted ? "lock" : "shield", 14)}${message.encrypted ? "OpenPGP encrypted" : "Vault protected"}</div>`;
+	if (pgp?.kind === "decrypted" && signature === "verified") label = "Encrypted & signed";
+	if (pgp?.kind === "signed" && signature === "verified") label = "Signature verified";
+	if (rating === "dangerous" || rating === "suspicious") {
+		label = RATING_LABELS[rating];
+		tone = rating === "dangerous" ? "bad" : "warn";
+		symbol = rating === "dangerous" ? "alert" : "shieldAlert";
+	} else if (pgp?.kind === "locked") {
+		label = "Cannot decrypt";
+		tone = "warn";
+		symbol = "shieldAlert";
+	} else if (signature === "invalid" || signature === "mismatch") {
+		label = signature === "mismatch" ? "Signer mismatch" : "Invalid signature";
+		tone = "bad";
+		symbol = "alert";
+	} else if (logoUnverified) {
+		label = "Logo unverified";
+		tone = "warn";
+		symbol = "shieldAlert";
 	}
 
-	const described = describeState(pgp);
-	return `<div class="security-label pgp-${described.tone}" title="${escape(described.detail)}">${icon(pgp.kind === "signed" ? "shield" : "lock", 14)}${escape(described.label)}<span>${escape(described.detail)}</span></div>`;
+	return `<div class="message-security-row" data-message-security="${escape(message.id)}"><button type="button" class="message-security-button security-${tone}" data-action="open-security" data-message="${escape(message.id)}" aria-haspopup="dialog" title="${escape(label)}. Open security details"><span class="message-security-main">${icon(symbol, 15)}<span>${escape(label)}</span></span><span class="message-security-separator" aria-hidden="true">|</span><span class="message-security-action">Security details</span></button></div>`;
+}
+
+function securityDialog(): string {
+	const message = state.messages.find((item) => item.id === state.securityMessageId);
+
+	if (!message || state.view !== "mail") return "";
+
+	const pgp = pgpStates.get(message.id);
+	const described = pgp ? describeState(pgp) : null;
+	const protectionLabel = described?.label ?? (message.encrypted ? "OpenPGP encrypted" : "Vault protected");
+	const protectionDetail = described?.detail ?? (message.encrypted ? "OpenPGP details are not available yet." : "This message is protected in your vault.");
+	const picture = senderIcon(message);
+	const logo = picture
+		? `<section class="security-modal-section${picture.kind === "unverified" ? " security-modal-warning" : ""}"><h3>Sender logo</h3><p>${escape(picture.heading)}</p>${picture.details.length > 0 ? `<ul>${picture.details.map((detail) => `<li>${escape(detail)}</li>`).join("")}</ul>` : ""}</section>`
+		: "";
+
+	return `<div class="compose-overlay security-modal-overlay" data-action="security-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
 }
 
 function messageBlock(message: MailMessage): string {
@@ -1771,8 +1799,8 @@ function messageBlock(message: MailMessage): string {
 				}</div>`
 			: "";
 	return `
-        ${trustPanel(message)}
-        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p>${senderIconNote(message)}<span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
+        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p><span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
+        ${securityButton(message)}
         ${inviteNotice}
         ${readerBody(message, full)}
 		${full ? messageDisplayControls(full) : ""}
@@ -1791,7 +1819,7 @@ function threadEntry(message: MailMessage): string {
 		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span class="thread-preview">${escape(previewWithoutQuote(message.preview))}</span><time>${escape(message.time)}</time></button>`;
 	}
 
-	return `<section class="thread-message" data-thread-message="${message.id}"><div class="thread-message-top">${securityLabel(message)}${elsewhere}<button type="button" class="icon-button thread-fold" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse this message" title="Collapse">${icon("chevronUp", 16)}</button></div>${messageBlock(message)}</section>`;
+	return `<section class="thread-message" data-thread-message="${message.id}"><div class="thread-message-top">${elsewhere}<button type="button" class="icon-button thread-fold" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse this message" title="Collapse">${icon("chevronUp", 16)}</button></div>${messageBlock(message)}</section>`;
 }
 
 function reader(): string {
@@ -1815,7 +1843,7 @@ function reader(): string {
 	const body = thread
 		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${conversation.members.length} messages</span></div>
         <div class="thread-list">${conversation.members.map(threadEntry).join("")}</div>`
-		: `<div class="reader-subject">${securityLabel(message)}<h2>${escape(message.subject)}</h2></div>
+		: `<div class="reader-subject"><h2>${escape(message.subject)}</h2></div>
         ${messageBlock(message)}`;
 
 	return `
@@ -3856,11 +3884,11 @@ function patchSenderIcons(): void {
 			}
 		}
 
-		for (const element of root.querySelectorAll<HTMLElement>("[data-logo-note]")) {
-			const message = state.messages.find((candidate) => candidate.id === element.dataset.logoNote);
+		for (const element of root.querySelectorAll<HTMLElement>("[data-message-security]")) {
+			const message = state.messages.find((candidate) => candidate.id === element.dataset.messageSecurity);
 
 			if (message) {
-				element.outerHTML = senderIconNote(message);
+				element.outerHTML = securityButton(message);
 			}
 		}
 	});
@@ -3928,6 +3956,7 @@ function render(): void {
       ${mailAccountDialog()}
       ${domainManagementDialog()}
       ${detailsDialog()}
+      ${securityDialog()}
     </main>`;
 	const list = root.querySelector(".message-list");
 	const article = root.querySelector(".message-reader");
@@ -7088,7 +7117,11 @@ root.addEventListener("click", (event) => {
 	if (action && handleCalendarAction(action, actionable, target, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
 
 	if (
-		(action === "compose-overlay" || action === "mail-account-overlay" || action === "domain-management-overlay" || action === "details-overlay") &&
+		(action === "compose-overlay" ||
+			action === "mail-account-overlay" ||
+			action === "domain-management-overlay" ||
+			action === "details-overlay" ||
+			action === "security-overlay") &&
 		target !== actionable
 	) {
 		return;
@@ -7404,6 +7437,17 @@ root.addEventListener("click", (event) => {
 		}
 	} else if ((action === "details-overlay" && target === actionable) || action === "close-details") {
 		closeDetails();
+	} else if (action === "open-security" && actionable.dataset.message) {
+		state.securityMessageId = actionable.dataset.message;
+		render();
+		root.querySelector<HTMLElement>('[data-action="close-security"]')?.focus();
+		return;
+	} else if ((action === "security-overlay" && target === actionable) || action === "close-security") {
+		const previous = state.securityMessageId;
+		state.securityMessageId = "";
+		render();
+		root.querySelector<HTMLElement>(`[data-action="open-security"][data-message="${CSS.escape(previous)}"]`)?.focus();
+		return;
 	} else if (action === "show-details" && actionable.dataset.message) {
 		void showDetails(actionable.dataset.message);
 		return;
@@ -7920,6 +7964,14 @@ document.addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && details.open) {
 		closeDetails();
 		render();
+		return;
+	}
+
+	if (event.key === "Escape" && state.securityMessageId) {
+		const previous = state.securityMessageId;
+		state.securityMessageId = "";
+		render();
+		root.querySelector<HTMLElement>(`[data-action="open-security"][data-message="${CSS.escape(previous)}"]`)?.focus();
 		return;
 	}
 

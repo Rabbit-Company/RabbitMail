@@ -1069,38 +1069,9 @@ button {
 	overflow-y: auto;
 }
 
-.security-label {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 6px;
-	min-height: 25px;
-	padding: 3px 9px;
-	box-sizing: border-box;
-	border-radius: 8px;
-	color: var(--ink-39745e);
-	background: var(--paint-e8f2ed);
-	font-size: 12px;
-	font-weight: 650;
-}
-
-.security-label span {
-	font-weight: 500;
-}
-
-.security-label.pgp-warn {
-	color: var(--ink-8a5a00);
-	background: var(--paint-fdf1d6);
-}
-
-.security-label.pgp-bad {
-	color: var(--ink-b42a2b);
-	background: var(--paint-fbe5e5);
-}
-
 .reader-subject h2 {
 	max-width: 960px;
-	margin: 15px 0 29px;
+	margin: 0 0 29px;
 	font-size: clamp(25px, 2.6vw, 37px);
 	font-weight: 720;
 	letter-spacing: -0.045em;
@@ -1112,8 +1083,75 @@ button {
 	grid-template-columns: 48px minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 14px;
-	padding-bottom: 24px;
+}
+
+.message-security-row {
+	display: flex;
+	justify-content: left;
+	width: 100%;
+	padding: 17px 0 21px;
 	border-bottom: 1px solid var(--ink-eaedf2);
+}
+
+.message-security-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 9px;
+	max-width: 100%;
+	min-height: 34px;
+	padding: 7px 11px;
+	border: 1px solid var(--ink-eaedf2);
+	border-radius: 9px;
+	color: var(--ink-39745e);
+	background: var(--paint-f8fafd);
+	font-size: 12px;
+	font-weight: 650;
+	line-height: 1.2;
+	text-align: center;
+}
+
+.message-security-button:hover {
+	background: var(--paint-e8f2ed);
+}
+
+.message-security-button:focus-visible {
+	outline: 2px solid var(--ink-257de0);
+	outline-offset: 3px;
+}
+
+.message-security-main {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.message-security-main svg {
+	flex: none;
+}
+
+.message-security-separator {
+	color: currentColor;
+	opacity: 0.45;
+	font-weight: 400;
+}
+
+.message-security-action {
+	font-weight: 500;
+}
+
+.message-security-button.security-warn {
+	border-color: var(--ink-f1dca8);
+	color: var(--ink-8a5a00);
+	background: var(--paint-fefaf0);
+}
+
+.message-security-button.security-bad {
+	border-color: var(--ink-f2c4c4);
+	color: var(--ink-b42a2b);
+	background: var(--paint-fdf4f4);
 }
 
 .sender-detail strong,
@@ -1334,6 +1372,68 @@ button {
 
 .compose-card.settled {
 	animation: none;
+}
+
+.security-modal-card {
+	display: flex;
+	flex-direction: column;
+	width: min(520px, 100%);
+	max-height: min(760px, calc(100dvh - 56px));
+}
+
+.security-modal-card .compose-header {
+	flex: none;
+}
+
+.security-modal-content {
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.security-modal-section {
+	padding: 18px 22px;
+	border-bottom: 1px solid var(--ink-eaedf2);
+	font-size: 13px;
+}
+
+.security-modal-section h3 {
+	margin: 0 0 8px;
+	color: var(--ink-1c2536);
+	font-size: 13px;
+}
+
+.security-modal-section p {
+	margin: 0 0 7px;
+	color: var(--ink-505762);
+	line-height: 1.5;
+}
+
+.security-modal-section p:last-child {
+	margin-bottom: 0;
+}
+
+.security-modal-section ul {
+	margin: 8px 0 0;
+	padding-left: 18px;
+	color: var(--ink-505762);
+	line-height: 1.5;
+}
+
+.security-modal-warning {
+	background: var(--paint-fefaf0);
+}
+
+.security-modal-warning h3,
+.security-modal-warning p {
+	color: var(--ink-8a5a00);
+}
+
+.security-modal-footer {
+	display: flex;
+	flex: none;
+	justify-content: flex-end;
+	padding: 14px 22px;
+	border-top: 1px solid var(--ink-eaedf2);
 }
 
 @keyframes compose-in {
@@ -3191,46 +3291,15 @@ button {
 }
 
 .trust-panel {
-	margin: -12px 0 24px;
-	border: 1px solid var(--ink-eaedf2);
-	border-radius: 12px;
-	background: var(--paint-f8fafd);
+	border-bottom: 1px solid var(--ink-eaedf2);
 	font-size: 13px;
 }
 
-.trust-panel summary {
+.trust-panel-heading {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	padding: 10px 14px;
-	cursor: pointer;
-	list-style: none;
-}
-
-.trust-panel summary::-webkit-details-marker {
-	display: none;
-}
-
-.trust-panel summary::after {
-	content: "";
-	width: 7px;
-	height: 7px;
-	margin-left: auto;
-	border-right: 1.5px solid currentColor;
-	border-bottom: 1.5px solid currentColor;
-	transform: rotate(45deg) translateY(-2px);
-	opacity: 0.6;
-	transition: transform 0.15s ease;
-}
-
-.trust-panel[open] summary::after {
-	transform: rotate(-135deg) translateY(-2px);
-}
-
-.trust-panel summary:focus-visible {
-	outline: 2px solid var(--ink-257de0);
-	outline-offset: 2px;
-	border-radius: 12px;
+	padding: 17px 22px 10px;
 }
 
 .trust-score-value {
@@ -3238,36 +3307,34 @@ button {
 	font-variant-numeric: tabular-nums;
 }
 
-.trust-trusted summary {
+.trust-trusted .trust-panel-heading {
 	color: var(--ink-2f6b55);
 }
 
-.trust-neutral summary {
+.trust-neutral .trust-panel-heading {
 	color: var(--ink-414c5e);
 }
 
 .trust-suspicious {
-	border-color: var(--ink-f1dca8);
 	background: var(--paint-fefaf0);
 }
 
-.trust-suspicious summary {
+.trust-suspicious .trust-panel-heading {
 	color: var(--ink-8a5a00);
 }
 
 .trust-dangerous {
-	border-color: var(--ink-f2c4c4);
 	background: var(--paint-fdf4f4);
 }
 
-.trust-dangerous summary {
+.trust-dangerous .trust-panel-heading {
 	color: var(--ink-b42a2b);
 }
 
 .trust-body {
 	display: grid;
 	gap: 12px;
-	padding: 0 14px 14px;
+	padding: 0 22px 18px;
 	color: var(--ink-343e50);
 }
 
@@ -3686,25 +3753,7 @@ button {
 	background: #7b8496;
 }
 
-.sender-detail .logo-note {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	width: fit-content;
-	margin-top: 5px;
-	padding: 2px 7px;
-	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 650;
-}
-
-.sender-detail .logo-unverified {
-	color: var(--ink-8a5a00);
-	background: var(--paint-fdf1d6);
-}
-
-.avatar-picture,
-.logo-note {
+.avatar-picture {
 	cursor: help;
 }
 
@@ -6436,12 +6485,29 @@ button {
 	margin-left: auto;
 }
 
-.thread-message .sender-detail {
-	padding-bottom: 18px;
-}
-
 .thread-message .reply-row {
 	margin-top: 20px;
+}
+
+@media (max-width: 680px) {
+	.security-modal-overlay {
+		align-items: end;
+		padding: 0;
+	}
+
+	.security-modal-card {
+		width: 100%;
+		max-height: 88dvh;
+		border-radius: 22px 22px 0 0;
+	}
+
+	.message-security-row {
+		padding-top: 15px;
+	}
+
+	.message-security-button {
+		font-size: 11px;
+	}
 }
 
 @media (max-width: 680px) {
