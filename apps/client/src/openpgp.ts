@@ -18,6 +18,7 @@ import {
 	verifyDetached,
 	type KeyProfile,
 	type KeySummary,
+	type KeyUse,
 	type PgpKey,
 	type SignatureResult,
 } from "@rabbitmail/openpgp";
@@ -44,11 +45,13 @@ export interface ContactKey {
 export interface SignatureState {
 	status: "verified" | "mismatch" | "invalid" | "unknown" | "none";
 	signer: string;
+	evidence?: Array<Omit<SignatureResult, "signer"> & { signerEmail?: string; matchesSender: boolean | null }>;
 }
 
 export interface PgpState {
 	kind: "decrypted" | "signed" | "locked";
 	signature: SignatureState;
+	decryptionKey?: KeyUse;
 	reason?: string;
 }
 
@@ -545,16 +548,24 @@ function verificationKeys(): PgpKey[] {
 
 function signatureState(results: SignatureResult[], sender: string): SignatureState {
 	if (results.length === 0) return { status: "none", signer: "" };
-	const valid = results.find((result) => result.valid === true);
+	const evidence = results.map(({ signer, ...details }) => {
+		const emails = signer ? summarize(signer).emails : [];
+		const signerEmail = sender && emails.includes(sender) ? sender : emails[0];
+		return { ...details, ...(signerEmail && { signerEmail }), matchesSender: details.valid === true ? !sender || emails.includes(sender) : null };
+	});
+	const valid =
+		results.find((result) => result.valid === true && (!sender || (result.signer && summarize(result.signer).emails.includes(sender)))) ??
+		results.find((result) => result.valid === true);
 
 	if (valid) {
 		const emails = valid.signer ? summarize(valid.signer).emails : [];
-		const signer = emails[0] ?? valid.fingerprint ?? valid.keyId;
-		return { status: !sender || emails.includes(sender) ? "verified" : "mismatch", signer };
+		const signer = (sender && emails.includes(sender) ? sender : emails[0]) ?? valid.fingerprint ?? valid.keyId;
+		return { status: !sender || emails.includes(sender) ? "verified" : "mismatch", signer, evidence };
 	}
 
-	if (results.some((result) => result.valid === false)) return { status: "invalid", signer: results[0]!.fingerprint ?? results[0]!.keyId };
-	return { status: "unknown", signer: results[0]!.fingerprint ?? results[0]!.keyId };
+	const invalid = results.find((result) => result.valid === false);
+	if (invalid) return { status: "invalid", signer: invalid.fingerprint ?? invalid.keyId, evidence };
+	return { status: "unknown", signer: results[0]!.fingerprint ?? results[0]!.keyId, evidence };
 }
 
 async function learnSigner(sender: string): Promise<boolean> {
@@ -675,7 +686,7 @@ async function decryptPayload(payload: Uint8Array | string, sender: string): Pro
 			);
 		}
 
-		const state: PgpState = { kind: "decrypted", signature: signatureState(result.signatures, sender) };
+		const state: PgpState = { kind: "decrypted", signature: signatureState(result.signatures, sender), decryptionKey: result.decryptionKey };
 
 		if (looksLikeMime(result.data)) {
 			const nested = await verifySigned(result.data, sender);

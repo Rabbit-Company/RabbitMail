@@ -142,6 +142,8 @@ describe.if(hasSq)("Sequoia", () => {
 				const result = await decrypt(incoming.out, [ours.key], [theirs]);
 				expect(decoder.decode(result.data)).toBe(text);
 				expect(result.signatures[0]?.valid).toBe(true);
+				expect(result.signatures[0]?.signingKey?.version).toBe(6);
+				expect(result.signatures[0]?.signingKey?.postQuantum).toBe(suite.startsWith("mldsa"));
 			}
 		}, 120_000);
 	}

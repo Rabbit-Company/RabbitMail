@@ -1377,7 +1377,7 @@ button {
 .security-modal-card {
 	display: flex;
 	flex-direction: column;
-	width: min(520px, 100%);
+	width: min(600px, 100%);
 	max-height: min(760px, calc(100dvh - 56px));
 }
 
@@ -1419,6 +1419,103 @@ button {
 	line-height: 1.5;
 }
 
+.security-modal-section .security-signature-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.security-proof-status,
+.security-quantum {
+	display: inline-flex;
+	align-items: center;
+	min-height: 22px;
+	padding: 2px 8px;
+	border-radius: 6px;
+	background: var(--paint-eef1f6);
+	color: var(--ink-455062);
+	font-size: 11px;
+	font-weight: 700;
+}
+
+.security-proof-good,
+.security-quantum-hybrid {
+	background: var(--paint-e8f2ed);
+	color: var(--ink-2f6b55);
+}
+
+.security-proof-warn {
+	background: var(--paint-fbf3df);
+	color: var(--ink-8a5a00);
+}
+
+.security-proof-bad {
+	background: var(--paint-fdf4f4);
+	color: var(--ink-a44239);
+}
+
+.security-key-facts {
+	margin: 12px 0 0;
+}
+
+.security-key-facts > div {
+	display: grid;
+	grid-template-columns: 130px minmax(0, 1fr);
+	gap: 10px;
+	padding: 8px 0;
+	border-top: 1px solid var(--ink-eaedf2);
+	line-height: 1.45;
+}
+
+.security-key-facts dt {
+	color: var(--ink-707783);
+}
+
+.security-key-facts dd {
+	min-width: 0;
+	margin: 0;
+	color: var(--ink-1c2536);
+}
+
+.security-fingerprint {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.security-fingerprint code {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: 11px;
+}
+
+.security-fingerprint .text-button {
+	flex: none;
+	padding: 0;
+	font-size: 11px;
+}
+
+.security-modal-section .security-key-note,
+.security-format-note {
+	margin: 12px 0 0;
+	color: var(--ink-707783);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.security-format-note {
+	padding: 14px 22px;
+	border-bottom: 1px solid var(--ink-eaedf2);
+}
+
+@media (max-width: 560px) {
+	.security-key-facts > div {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 3px;
+	}
+}
+
 .security-modal-warning {
 	background: var(--paint-fefaf0);
 }
@@ -1426,6 +1523,15 @@ button {
 .security-modal-warning h3,
 .security-modal-warning p {
 	color: var(--ink-8a5a00);
+}
+
+.security-modal-invalid {
+	background: var(--paint-fdf4f4);
+}
+
+.security-modal-invalid h3,
+.security-modal-invalid p {
+	color: var(--ink-a44239);
 }
 
 .security-modal-footer {

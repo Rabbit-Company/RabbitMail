@@ -174,6 +174,7 @@ import {
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import type { KeyUse } from "@rabbitmail/openpgp";
 import { previewWithoutQuote, splitQuotedHtml, splitQuotedText } from "./quotes.ts";
 import { conversationViewEnabled, groupConversations, setConversationView, type Conversation } from "./threads.ts";
 import {
@@ -1781,6 +1782,21 @@ function securityButton(message: MailMessage): string {
 	return `<div class="message-security-row" data-message-security="${escape(message.id)}"><button type="button" class="message-security-button security-${tone}" data-action="open-security" data-message="${escape(message.id)}" aria-haspopup="dialog" title="${escape(label)}. Open security details"><span class="message-security-main">${icon(symbol, 15)}<span>${escape(label)}</span></span><span class="message-security-separator" aria-hidden="true">|</span><span class="message-security-action">Security details</span></button></div>`;
 }
 
+function securityFingerprint(label: string, fingerprint: string): string {
+	const grouped = fingerprint.match(/.{1,4}/gu)?.join(" ") ?? fingerprint;
+	return `<div><dt>${escape(label)}</dt><dd class="security-fingerprint"><code>${escape(grouped)}</code><button type="button" class="text-button" data-action="copy-pgp-fingerprint" data-fingerprint="${escape(fingerprint)}" aria-label="Copy ${escape(label.toLowerCase())}">Copy</button></dd></div>`;
+}
+
+function securityKeyFacts(key: KeyUse): string {
+	return `<dl class="security-key-facts">
+		<div><dt>Key format</dt><dd>OpenPGP v${key.version}</dd></div>
+		<div><dt>Algorithm</dt><dd>${escape(key.algorithm)}</dd></div>
+		<div><dt>Quantum status</dt><dd><span class="security-quantum ${key.postQuantum ? "security-quantum-hybrid" : ""}">${key.postQuantum ? "Hybrid post-quantum algorithm" : "Classical algorithm"}</span></dd></div>
+		${securityFingerprint("Key fingerprint", key.fingerprint)}
+		${key.primaryFingerprint !== key.fingerprint ? securityFingerprint("Primary key fingerprint", key.primaryFingerprint) : ""}
+	</dl>`;
+}
+
 function securityDialog(): string {
 	const message = state.messages.find((item) => item.id === state.securityMessageId);
 
@@ -1790,12 +1806,37 @@ function securityDialog(): string {
 	const described = pgp ? describeState(pgp) : null;
 	const protectionLabel = described?.label ?? (message.encrypted ? "OpenPGP encrypted" : "Vault protected");
 	const protectionDetail = described?.detail ?? (message.encrypted ? "OpenPGP details are not available yet." : "This message is protected in your vault.");
+	const encryption = pgp?.decryptionKey
+		? `<section class="security-modal-section"><h3>Encryption key</h3><p>This copy was decrypted with your key.</p>${securityKeyFacts(pgp.decryptionKey)}${pgp.decryptionKey.postQuantum ? '<p class="security-key-note">This describes your recipient key. Other recipients may have received copies encrypted to different algorithms.</p>' : ""}</section>`
+		: "";
+	const evidence = pgp?.signature.evidence ?? [];
+	const signatures = evidence
+		.map((proof, index) => {
+			const status =
+				proof.valid === true
+					? proof.matchesSender === false
+						? "Valid signature, sender mismatch"
+						: "Verified signature"
+					: proof.valid === false
+						? "Invalid signature"
+						: "Signer key unavailable";
+			const statusTone = proof.valid === false ? "bad" : proof.valid !== true || proof.matchesSender === false ? "warn" : "good";
+			const facts = proof.signingKey
+				? securityKeyFacts(proof.signingKey)
+				: `<dl class="security-key-facts"><div><dt>Claimed algorithm</dt><dd>${escape(proof.signatureAlgorithm)}</dd></div>${proof.fingerprint ? securityFingerprint("Claimed fingerprint", proof.fingerprint) : proof.keyId ? `<div><dt>Claimed key ID</dt><dd><code>${escape(proof.keyId)}</code></dd></div>` : ""}</dl>`;
+			return `<section class="security-modal-section${proof.valid === false ? " security-modal-invalid" : proof.matchesSender === false ? " security-modal-warning" : ""}"><h3>${evidence.length > 1 ? `Signature ${index + 1}` : "Signature"}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${statusTone}">${escape(status)}</span>${proof.signerEmail ? `<span>${escape(proof.signerEmail)}</span>` : ""}</p>${facts}<dl class="security-key-facts"><div><dt>Signature packet</dt><dd>OpenPGP v${proof.signatureVersion}</dd></div><div><dt>Hash</dt><dd>${escape(proof.hashAlgorithm)}</dd></div>${proof.created ? `<div><dt>Signed at</dt><dd>${escape(new Date(proof.created).toLocaleString())}</dd></div>` : ""}</dl>${proof.valid !== true ? '<p class="security-key-note">These signature fields do not establish the sender’s identity until the signature is verified.</p>' : ""}</section>`;
+		})
+		.join("");
+	const formatNote =
+		pgp && (encryption || signatures)
+			? '<p class="security-format-note">OpenPGP v6 describes the key format. Post-quantum protection depends on the algorithm used, not the version number.</p>'
+			: "";
 	const picture = senderIcon(message);
 	const logo = picture
 		? `<section class="security-modal-section${picture.kind === "unverified" ? " security-modal-warning" : ""}"><h3>Sender logo</h3><p>${escape(picture.heading)}</p>${picture.details.length > 0 ? `<ul>${picture.details.map((detail) => `<li>${escape(detail)}</li>`).join("")}</ul>` : ""}</section>`
 		: "";
 
-	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
+	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${encryption}${signatures}${formatNote}${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
 }
 
 function messageBlock(message: MailMessage): string {
@@ -7642,6 +7683,9 @@ root.addEventListener("click", (event) => {
 		state.securityMessageId = "";
 		render();
 		root.querySelector<HTMLElement>(`[data-action="open-security"][data-message="${CSS.escape(previous)}"]`)?.focus();
+		return;
+	} else if (action === "copy-pgp-fingerprint" && actionable.dataset.fingerprint) {
+		void navigator.clipboard.writeText(actionable.dataset.fingerprint).then(() => toast("Key fingerprint copied."), reportActionError);
 		return;
 	} else if (action === "show-details" && actionable.dataset.message) {
 		void showDetails(actionable.dataset.message);

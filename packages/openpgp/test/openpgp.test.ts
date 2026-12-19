@@ -49,6 +49,18 @@ describe("OpenPGP", async () => {
 			const result = await decrypt(message, [reader], [await readKey(bob.publicKey)]);
 			expect(decoder.decode(result.data)).toBe(decoder.decode(data));
 			expect(result.signatures[0]?.valid).toBe(true);
+			expect(result.signatures[0]?.signingKey).toMatchObject({
+				version: 6,
+				algorithm: "ML-DSA-87 with Ed448",
+				postQuantum: true,
+				primaryFingerprint: bob.fingerprint,
+			});
+			expect(result.signatures[0]?.signatureVersion).toBe(6);
+			expect(result.decryptionKey).toMatchObject({
+				version: reader === alice.key ? 4 : 6,
+				postQuantum: reader === bob.key,
+				primaryFingerprint: reader === alice.key ? alice.fingerprint : bob.fingerprint,
+			});
 		}
 
 		await expect(decrypt(message, [eve.key])).rejects.toThrow("not encrypted to any of your keys");
@@ -58,6 +70,8 @@ describe("OpenPGP", async () => {
 		const message = await encrypt({ data: encoder.encode("hi"), recipients: [alice.key], signingKey: eve.key });
 		const result = await decrypt(message, [alice.key], [bob.key]);
 		expect(result.signatures[0]?.valid).toBeNull();
+		expect(result.signatures[0]?.signingKey).toBeUndefined();
+		expect(result.signatures[0]?.signatureAlgorithm).toBe("Ed25519");
 	});
 
 	test("changed ciphertext is refused", async () => {

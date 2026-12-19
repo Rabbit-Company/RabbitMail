@@ -15,7 +15,7 @@ import {
 } from "./keys.ts";
 import { Aead, aeadDecrypt, aeadEncrypt, cfb, Cipher, hkdf, keyLength, nonceLength } from "./modes.ts";
 import { armor, binaryOrArmored, dearmor, packet, readPackets, Tag, type Packet } from "./packets.ts";
-import { decryptSessionKey, encryptSessionKey } from "./public-key.ts";
+import { Algorithm, algorithmName, decryptSessionKey, encryptSessionKey } from "./public-key.ts";
 import { parseSignature, sign, SignatureType, verify, type Signature } from "./signature.ts";
 
 const CHUNK_OCTET = 16;
@@ -36,6 +36,18 @@ export interface SignatureResult {
 	valid: boolean | null;
 	created: string | null;
 	signer: PgpKey | undefined;
+	signingKey?: KeyUse;
+	signatureVersion: number;
+	signatureAlgorithm: string;
+	hashAlgorithm: string;
+}
+
+export interface KeyUse {
+	primaryFingerprint: string;
+	fingerprint: string;
+	version: 4 | 6;
+	algorithm: string;
+	postQuantum: boolean;
 }
 
 export interface DecryptResult {
@@ -43,6 +55,36 @@ export interface DecryptResult {
 	filename: string;
 	signatures: SignatureResult[];
 	decryptedWith: string;
+	decryptionKey: KeyUse;
+}
+
+function keyUse(primary: PgpKey, packet: KeyPacket): KeyUse {
+	return {
+		primaryFingerprint: toHex(primary.primary.fingerprint).toUpperCase(),
+		fingerprint: toHex(packet.fingerprint).toUpperCase(),
+		version: packet.version,
+		algorithm: algorithmName(packet.algorithm, packet.material),
+		postQuantum:
+			packet.algorithm === Algorithm.MLDSA65Ed25519 ||
+			packet.algorithm === Algorithm.MLDSA87Ed448 ||
+			packet.algorithm === Algorithm.MLKEM768X25519 ||
+			packet.algorithm === Algorithm.MLKEM1024X448,
+	};
+}
+
+function hashName(hash: number): string {
+	return (
+		(
+			{
+				[Hash.SHA1]: "SHA-1",
+				[Hash.SHA256]: "SHA-256",
+				[Hash.SHA384]: "SHA-384",
+				[Hash.SHA512]: "SHA-512",
+				[Hash.SHA3_256]: "SHA3-256",
+				[Hash.SHA3_512]: "SHA3-512",
+			} as Record<number, string>
+		)[hash] ?? `Hash ${hash}`
+	);
 }
 
 function literal(data: Uint8Array, filename: string): Uint8Array<ArrayBuffer> {
@@ -342,6 +384,10 @@ export async function checkSignatures(signatures: Signature[], data: Uint8Array,
 			valid,
 			created: signature.created ? new Date(signature.created * 1000).toISOString() : null,
 			signer,
+			...(signer && candidate && { signingKey: keyUse(signer, candidate) }),
+			signatureVersion: signature.version,
+			signatureAlgorithm: candidate ? algorithmName(candidate.algorithm, candidate.material) : algorithmName(signature.algorithm),
+			hashAlgorithm: hashName(signature.hash),
 		});
 	}
 
@@ -428,6 +474,7 @@ export async function decrypt(input: string | Uint8Array, privateKeys: PgpKey[],
 					filename: unpacked.filename,
 					signatures: await checkSignatures(unpacked.signatures, unpacked.data, verificationKeysIn),
 					decryptedWith: toHex(key.primary.fingerprint).toUpperCase(),
+					decryptionKey: keyUse(key, item),
 				};
 			} finally {
 				session.key.fill(0);

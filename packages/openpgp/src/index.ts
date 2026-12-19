@@ -27,6 +27,7 @@ export {
 	type CleartextResult,
 	type DecryptResult,
 	type EncryptOptions,
+	type KeyUse,
 	type SignatureResult,
 } from "./message.ts";
 export { dearmor, isArmored } from "./packets.ts";
