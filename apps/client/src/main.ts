@@ -1877,9 +1877,17 @@ function reader(): string {
 }
 
 function editorToolbar(editor: string): string {
-	const button = (format: string, label: string, name: string) =>
-		`<button type="button" class="icon-button" data-format="${format}" data-editor-target="${editor}" aria-label="${label}" title="${label}">${icon(name, 16)}</button>`;
-	return `<div class="editor-toolbar" role="toolbar" aria-label="Formatting">${button("bold", "Bold", "bold")}${button("italic", "Italic", "italic")}${button("underline", "Underline", "underline")}${button("strikeThrough", "Strikethrough", "strike")}<span></span>${button("insertUnorderedList", "Bulleted list", "list")}${button("insertOrderedList", "Numbered list", "listOrdered")}${button("blockquote", "Quote", "quote")}<span></span>${button("createLink", "Link", "link")}${button("removeFormat", "Clear formatting", "eraser")}</div>`;
+	const button = (format: string, label: string, name: string, toggle = true) =>
+		`<button type="button" class="icon-button" data-format="${format}" data-editor-target="${editor}" aria-label="${label}" title="${label}"${toggle ? ' aria-pressed="false"' : ""}>${icon(name, 16)}</button>`;
+	return `<div class="editor-toolbar" role="toolbar" aria-label="Formatting" data-editor-toolbar="${editor}">
+		<select data-format-select="block" data-editor-target="${editor}" aria-label="Paragraph style" title="Paragraph style"><option value="p">Normal text</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option></select>
+		<select data-format-select="size" data-editor-target="${editor}" aria-label="Font size" title="Font size"><option value="">Font size</option><option value="1">10 px</option><option value="2">13 px</option><option value="3">16 px</option><option value="4">18 px</option><option value="5">24 px</option><option value="6">32 px</option><option value="7">48 px</option></select>
+		<span></span>${button("bold", "Bold", "bold")}${button("italic", "Italic", "italic")}${button("underline", "Underline", "underline")}${button("strikeThrough", "Strikethrough", "strike")}
+		<span></span><label class="editor-color-control" title="Text color"><span>Text color</span><input type="color" value="#1c2536" data-format-color="foreColor" data-editor-target="${editor}" aria-label="Text color"></label><label class="editor-color-control" title="Highlight color"><span>Highlight</span><input type="color" value="#fff2a8" data-format-color="hiliteColor" data-editor-target="${editor}" aria-label="Highlight color"></label>
+		<span></span>${button("insertUnorderedList", "Bulleted list", "list")}${button("insertOrderedList", "Numbered list", "listOrdered")}${button("blockquote", "Quote", "quote")}
+		<span></span>${button("justifyLeft", "Align left", "alignLeft")}${button("justifyCenter", "Center", "alignCenter")}${button("justifyRight", "Align right", "alignRight")}
+		<span></span>${button("createLink", "Insert link", "link")}${button("unlink", "Remove link", "unlink", false)}${button("removeFormat", "Clear formatting", "eraser", false)}
+	</div>`;
 }
 
 function composeDialog(): string {
@@ -5832,6 +5840,78 @@ function syncEditor(editor: HTMLElement): void {
 	} else if (editor.dataset.editor === "signature") {
 		signature.draft = editor.innerHTML;
 	}
+	saveEditorSelection(editor);
+	updateEditorToolbar(editor.dataset.editor ?? "");
+}
+
+const editorSelections = new Map<string, Range>();
+
+function selectionElement(node: Node | null): Element | null {
+	return node instanceof Element ? node : (node?.parentElement ?? null);
+}
+
+function editorSelection(editor: HTMLElement): boolean {
+	const selection = window.getSelection();
+	return !!selection?.rangeCount && editor.contains(selection.anchorNode) && editor.contains(selection.focusNode);
+}
+
+function saveEditorSelection(editor: HTMLElement): void {
+	if (editorSelection(editor)) {
+		editorSelections.set(editor.dataset.editor ?? "", window.getSelection()!.getRangeAt(0).cloneRange());
+	}
+}
+
+function restoreEditorSelection(editor: HTMLElement): void {
+	const saved = editorSelections.get(editor.dataset.editor ?? "");
+	editor.focus();
+	if (!saved || !editor.contains(saved.startContainer) || !editor.contains(saved.endContainer)) return;
+	const selection = window.getSelection();
+	selection?.removeAllRanges();
+	selection?.addRange(saved);
+}
+
+function colorHex(value: string): string | null {
+	if (/^#[0-9a-f]{6}$/iu.test(value)) return value.toLowerCase();
+	const rgb = value.match(/^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/iu);
+	if (!rgb) return null;
+	return `#${rgb
+		.slice(1, 4)
+		.map((part) => Math.min(255, Number(part)).toString(16).padStart(2, "0"))
+		.join("")}`;
+}
+
+function updateEditorToolbar(editorName: string): void {
+	const editor = root.querySelector<HTMLElement>(`[data-editor="${editorName}"]`);
+	const toolbar = root.querySelector<HTMLElement>(`[data-editor-toolbar="${editorName}"]`);
+	if (!editor || !toolbar || !editorSelection(editor) || toolbar.contains(document.activeElement)) return;
+	const selected = selectionElement(window.getSelection()?.anchorNode ?? null);
+	const block = selected?.closest("h1, h2, h3");
+	const style = toolbar.querySelector<HTMLSelectElement>('[data-format-select="block"]');
+	if (style) style.value = block?.tagName.toLowerCase() ?? "p";
+	const size = toolbar.querySelector<HTMLSelectElement>('[data-format-select="size"]');
+	if (size) {
+		const sized = selected?.closest<HTMLElement>("font[size], [style*='font-size']");
+		const sizes = ["", "10px", "13px", "16px", "18px", "24px", "32px", "48px"];
+		const explicit = sized?.tagName === "FONT" ? sized.getAttribute("size") : String(sizes.indexOf(sized?.style.fontSize ?? ""));
+		size.value = explicit && /^[1-7]$/u.test(explicit) ? explicit : "";
+	}
+	for (const button of toolbar.querySelectorAll<HTMLButtonElement>("[data-format][aria-pressed]")) {
+		const format = button.dataset.format ?? "";
+		const active =
+			format === "blockquote" ? !!selected?.closest("blockquote") : format === "createLink" ? !!selected?.closest("a") : document.queryCommandState(format);
+		button.setAttribute("aria-pressed", String(active));
+		button.classList.toggle("active", active);
+	}
+	const textColor = toolbar.querySelector<HTMLInputElement>('[data-format-color="foreColor"]');
+	const highlight = toolbar.querySelector<HTMLInputElement>('[data-format-color="hiliteColor"]');
+	const foreground = selected && colorHex(getComputedStyle(selected).color);
+	const background = selected?.closest<HTMLElement>("[style*='background-color']")?.style.backgroundColor;
+	if (textColor && foreground) textColor.value = foreground;
+	if (highlight && background) {
+		const current = colorHex(background);
+		if (current) highlight.value = current;
+	}
+	highlight?.closest(".editor-color-control")?.classList.toggle("active", !!background);
 }
 
 function linkAddress(value: string | null): string | null {
@@ -5852,26 +5932,27 @@ function linkAddress(value: string | null): string | null {
 	return /^[^\s/]+\.[^\s]+$/u.test(address) ? `https://${address}` : null;
 }
 
-function applyFormat(format: string, editorName: string): void {
+function applyFormat(format: string, editorName: string, value?: string): void {
 	const editor = root.querySelector<HTMLElement>(`[data-editor="${editorName}"]`);
 
 	if (!editor) {
 		return;
 	}
 
-	if (!editor.contains(document.activeElement) && document.activeElement !== editor) {
-		editor.focus();
-	}
+	restoreEditorSelection(editor);
 
 	if (format === "blockquote") {
-		const quoted = document.queryCommandValue("formatBlock").toLowerCase() === "blockquote";
+		const quoted = !!selectionElement(window.getSelection()?.anchorNode ?? null)?.closest("blockquote");
 		document.execCommand("formatBlock", false, quoted ? "p" : "blockquote");
+	} else if (format === "formatBlock" || format === "fontSize" || format === "foreColor" || format === "hiliteColor") {
+		if (value) document.execCommand(format, false, value);
 	} else if (format === "createLink") {
 		const href = linkAddress(window.prompt("Link address"));
 
 		if (!href) {
 			return;
 		}
+		restoreEditorSelection(editor);
 
 		if (window.getSelection()?.isCollapsed) {
 			document.execCommand("insertHTML", false, `<a href="${escapeHtml(href)}">${escapeHtml(href.replace(/^mailto:/u, ""))}</a>&nbsp;`);
@@ -8032,6 +8113,14 @@ root.addEventListener("focusout", (event) => {
 
 root.addEventListener("change", (event) => {
 	const input = event.target as HTMLInputElement;
+	if (input.dataset.formatSelect) {
+		applyFormat(input.dataset.formatSelect === "block" ? "formatBlock" : "fontSize", input.dataset.editorTarget ?? "", input.value);
+		return;
+	}
+	if (input.dataset.formatColor) {
+		applyFormat(input.dataset.formatColor, input.dataset.editorTarget ?? "", input.value);
+		return;
+	}
 	if (rememberCalendarFields(root, event.target)) render();
 	const name = input.dataset.change;
 
@@ -8108,7 +8197,21 @@ root.addEventListener("mousedown", (event) => {
 	if (button) {
 		event.preventDefault();
 		applyFormat(button.dataset.format ?? "", button.dataset.editorTarget ?? "");
+	} else {
+		const control = (event.target as HTMLElement).closest<HTMLElement>("[data-format-select], [data-format-color]");
+		if (control) {
+			const editor = root.querySelector<HTMLElement>(`[data-editor="${control.dataset.editorTarget ?? ""}"]`);
+			if (editor) saveEditorSelection(editor);
+		}
 	}
+});
+
+document.addEventListener("selectionchange", () => {
+	const selected = selectionElement(window.getSelection()?.anchorNode ?? null);
+	const editor = selected?.closest<HTMLElement>("[data-editor]");
+	if (!editor || !editorSelection(editor)) return;
+	saveEditorSelection(editor);
+	updateEditorToolbar(editor.dataset.editor ?? "");
 });
 
 root.addEventListener("click", (event) => {

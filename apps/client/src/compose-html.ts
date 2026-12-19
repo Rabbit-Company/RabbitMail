@@ -268,6 +268,9 @@ function copyInto(source: Node, target: Node, output: Document, depth: number, p
 			if (color && /^[#a-z0-9(),.%\s-]{1,60}$/iu.test(color)) (copy as HTMLElement).style.color = color;
 			const face = element.getAttribute("face");
 			if (face && /^[a-z0-9,\s"'-]{1,120}$/iu.test(face)) (copy as HTMLElement).style.fontFamily = face;
+			const sizes = ["", "10px", "13px", "16px", "18px", "24px", "32px", "48px"];
+			const size = Number(element.getAttribute("size"));
+			if (!copy.style.fontSize && Number.isInteger(size) && size >= 1 && size <= 7) copy.style.fontSize = sizes[size] ?? "";
 		}
 
 		if (tag !== "IMG") copyInto(element, copy, output, depth + 1, preserveClasses);

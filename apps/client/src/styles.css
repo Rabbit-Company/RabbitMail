@@ -1633,11 +1633,85 @@ button {
 	border-radius: 8px;
 }
 
+.editor-toolbar .icon-button.active,
+.editor-toolbar .icon-button[aria-pressed="true"] {
+	color: var(--ink-2459c9);
+	background: var(--paint-dbe6fc);
+}
+
+.editor-toolbar select {
+	max-width: 120px;
+	height: 30px;
+	padding: 0 7px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	color: var(--ink-1c2536);
+	background: transparent;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.editor-toolbar select:hover,
+.editor-toolbar select:focus-visible,
+.editor-color-control:hover,
+.editor-color-control:focus-within {
+	border-color: var(--ink-dfe3ea);
+	background: var(--paint-ffffff);
+}
+
+.editor-color-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 30px;
+	padding: 0 6px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	color: var(--ink-455062);
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.editor-color-control.active {
+	background: var(--paint-dbe6fc);
+}
+
+.editor-color-control input {
+	width: 21px;
+	height: 21px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
 .editor-toolbar > span {
 	width: 1px;
 	height: 18px;
 	margin: 0 4px;
 	background: var(--paint-dfe3ea);
+}
+
+@media (max-width: 560px) {
+	.editor-toolbar {
+		gap: 3px;
+	}
+
+	.editor-toolbar > span,
+	.editor-color-control > span {
+		display: none;
+	}
+
+	.editor-toolbar select {
+		max-width: 110px;
+	}
+
+	.editor-color-control {
+		width: 30px;
+		justify-content: center;
+		padding: 0;
+	}
 }
 
 .compose-send {
