@@ -1528,13 +1528,59 @@ button {
 }
 
 .rich-editor table {
-	border-collapse: collapse;
+	max-width: 100%;
 }
 
-.rich-editor td,
-.rich-editor th {
-	padding: 2px 6px;
+.rich-editor img {
+	max-width: 100%;
+}
+
+.editor-mode-switch {
+	display: flex;
+	width: fit-content;
+	gap: 2px;
+	margin: 10px 22px 0;
+	padding: 3px;
+	border-radius: 9px;
+	background: var(--paint-eceff4);
+}
+
+.editor-mode-switch button {
+	padding: 5px 11px;
+	border-radius: 7px;
+	color: var(--ink-686f7b);
+	background: transparent;
+	font-size: 11px;
+	font-weight: 650;
+}
+
+.editor-mode-switch button.active {
+	color: var(--ink-1c2536);
+	background: var(--paint-ffffff);
+	box-shadow: 0 1px 3px rgba(17, 24, 39, 0.1);
+}
+
+.compose-html-source,
+.signature-html-source {
+	display: block;
+	width: 100%;
+	padding: 12px;
 	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 9px;
+	color: var(--ink-1c2536);
+	background: var(--paint-ffffff);
+	font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.5;
+	resize: vertical;
+	tab-size: 2;
+}
+
+.compose-html-source {
+	width: calc(100% - 44px);
+	min-height: 280px;
+	max-height: 52vh;
+	margin: 10px 22px 0;
 }
 
 .editor-toolbar {
@@ -1599,6 +1645,18 @@ button {
 .signature-editor .editor-toolbar {
 	margin: 0;
 	border-width: 0 0 1px;
+	border-radius: 0;
+}
+
+.signature-editor .editor-mode-switch {
+	margin: 8px 10px;
+}
+
+.signature-html-source {
+	min-height: 160px;
+	max-height: 320px;
+	border: 0;
+	border-top: 1px solid var(--ink-dfe3ea);
 	border-radius: 0;
 }
 

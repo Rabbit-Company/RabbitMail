@@ -1,6 +1,8 @@
 const KEPT = new Set([
 	"P",
 	"DIV",
+	"SPAN",
+	"FONT",
 	"BR",
 	"B",
 	"STRONG",
@@ -26,6 +28,7 @@ const KEPT = new Set([
 	"TR",
 	"TD",
 	"TH",
+	"IMG",
 ]);
 const DROPPED = new Set([
 	"SCRIPT",
@@ -47,18 +50,88 @@ const DROPPED = new Set([
 	"BUTTON",
 	"SELECT",
 	"TEXTAREA",
-	"IMG",
 	"PICTURE",
 	"VIDEO",
 	"AUDIO",
 	"CANVAS",
 ]);
 const BLOCKS = new Set(["P", "DIV", "UL", "OL", "LI", "BLOCKQUOTE", "H1", "H2", "H3", "PRE", "HR", "TABLE", "TR"]);
-const QUOTE_STYLE = "margin:0 0 0 0.8ex;border-left:2px solid #ccc;padding-left:1ex";
+const SAFE_STYLES = new Set([
+	"background-color",
+	"border",
+	"border-bottom",
+	"border-collapse",
+	"border-color",
+	"border-left",
+	"border-right",
+	"border-spacing",
+	"border-style",
+	"border-top",
+	"border-width",
+	"color",
+	"font",
+	"font-family",
+	"font-size",
+	"font-style",
+	"font-weight",
+	"height",
+	"letter-spacing",
+	"line-height",
+	"margin",
+	"margin-bottom",
+	"margin-left",
+	"margin-right",
+	"margin-top",
+	"max-width",
+	"min-width",
+	"padding",
+	"padding-bottom",
+	"padding-left",
+	"padding-right",
+	"padding-top",
+	"text-align",
+	"text-decoration",
+	"text-decoration-color",
+	"text-decoration-line",
+	"text-transform",
+	"vertical-align",
+	"white-space",
+	"width",
+]);
 
 function safeLink(value: string | null): string | null {
 	const href = (value ?? "").trim();
-	return /^(?:https?:|mailto:)/iu.test(href.replace(/[\u0000- ]/gu, "")) ? href : null;
+	if (!href || /[\u0000-\u001f\u007f]/u.test(href)) return null;
+
+	try {
+		const url = new URL(href);
+		return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:" ? url.href : null;
+	} catch {
+		return null;
+	}
+}
+
+function safeImage(value: string | null): string | null {
+	const src = (value ?? "").trim();
+	if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/iu.test(src) && src.length <= 1_500_000) return src;
+	const url = safeLink(src);
+	return url && /^https?:/u.test(url) ? url : null;
+}
+
+function copyStyle(source: Element, target: HTMLElement): void {
+	const input = (source as HTMLElement).style;
+
+	for (let index = 0; index < input.length; index += 1) {
+		const name = input.item(index).toLowerCase();
+		const value = input.getPropertyValue(name).trim();
+		if (!SAFE_STYLES.has(name) || !value || value.length > 200 || /(?:url|var|expression)\s*\(|[@\\\u0000-\u001f\u007f]/iu.test(value)) continue;
+		target.style.setProperty(name, value);
+	}
+}
+
+function copySize(source: Element, target: Element, name: "width" | "height"): void {
+	const value = source.getAttribute(name)?.trim();
+	if (value && /^(?:\d{1,4}|\d{1,3}%)$/u.test(value)) target.setAttribute(name, value);
 }
 
 function copyInto(source: Node, target: Node, output: Document, depth: number): void {
@@ -88,7 +161,7 @@ function copyInto(source: Node, target: Node, output: Document, depth: number): 
 			continue;
 		}
 
-		const copy = output.createElement(tag === "STRIKE" ? "s" : tag.toLowerCase());
+		const copy = output.createElement(tag === "STRIKE" ? "s" : tag === "FONT" ? "span" : tag.toLowerCase());
 
 		if (tag === "A") {
 			const href = safeLink(element.getAttribute("href"));
@@ -100,8 +173,46 @@ function copyInto(source: Node, target: Node, output: Document, depth: number): 
 
 			copy.setAttribute("href", href);
 		}
+		if (tag === "IMG") {
+			const src = safeImage(element.getAttribute("src"));
+			if (!src) continue;
+			copy.setAttribute("src", src);
+			copy.setAttribute("alt", (element.getAttribute("alt") ?? "").slice(0, 300));
+			copy.setAttribute("referrerpolicy", "no-referrer");
+			copySize(element, copy, "width");
+			copySize(element, copy, "height");
+		}
+		if (tag === "TD" || tag === "TH") {
+			for (const name of ["colspan", "rowspan"] as const) {
+				const value = Number(element.getAttribute(name));
+				if (Number.isInteger(value) && value >= 1 && value <= 50) copy.setAttribute(name, String(value));
+			}
+		}
+		if (tag === "IMG" || tag === "TABLE" || tag === "TD" || tag === "TH") {
+			copySize(element, copy, "width");
+			copySize(element, copy, "height");
+		}
+		const direction = element.getAttribute("dir")?.toLowerCase();
+		if (direction === "ltr" || direction === "rtl" || direction === "auto") copy.setAttribute("dir", direction);
+		if (tag === "TABLE") {
+			for (const name of ["cellpadding", "cellspacing", "border"] as const) {
+				const raw = element.getAttribute(name);
+				if (raw === null) continue;
+				const value = Number(raw);
+				if (Number.isInteger(value) && value >= 0 && value <= 50) copy.setAttribute(name, String(value));
+			}
+		}
+		copyStyle(element, copy as HTMLElement);
+		const align = element.getAttribute("align")?.toLowerCase();
+		if (align === "left" || align === "center" || align === "right") (copy as HTMLElement).style.textAlign = align;
+		if (tag === "FONT") {
+			const color = element.getAttribute("color");
+			if (color && /^[#a-z0-9(),.%\s-]{1,60}$/iu.test(color)) (copy as HTMLElement).style.color = color;
+			const face = element.getAttribute("face");
+			if (face && /^[a-z0-9,\s"'-]{1,120}$/iu.test(face)) (copy as HTMLElement).style.fontFamily = face;
+		}
 
-		copyInto(element, copy, output, depth + 1);
+		if (tag !== "IMG") copyInto(element, copy, output, depth + 1);
 		target.appendChild(copy);
 	}
 }
@@ -177,6 +288,10 @@ function textOf(node: Node, lines: string[], prefix: string, listIndex: { value:
 			current += href && href !== label && !href.startsWith("mailto:") ? `${label} (${href})` : label;
 			continue;
 		}
+		if (tag === "IMG") {
+			current += element.getAttribute("alt") || "[Image]";
+			continue;
+		}
 
 		if (!BLOCKS.has(tag)) {
 			const inner: string[] = [];
@@ -222,14 +337,17 @@ export function htmlToText(html: string): string {
 
 export function hasHtmlFormatting(sanitizedHtml: string): boolean {
 	// Contenteditable uses p, div and br for line breaks. Preformatted text can also be represented in text/plain.
-	return /<\/?(?!p\b|div\b|br\b|pre\b)[a-z][a-z0-9]*\b/iu.test(sanitizedHtml);
+	return /<\/?(?!p\b|div\b|br\b|pre\b)[a-z][a-z0-9]*\b|<[a-z][^>]*\sstyle=/iu.test(sanitizedHtml);
 }
 
 export function messageHtml(html: string): string {
 	const parsed = new DOMParser().parseFromString(sanitizeComposeHtml(html), "text/html");
 
 	for (const quote of parsed.querySelectorAll("blockquote")) {
-		quote.setAttribute("style", QUOTE_STYLE);
+		const style = (quote as HTMLElement).style;
+		if (!style.marginLeft) style.marginLeft = "0.8ex";
+		if (!style.borderLeft) style.borderLeft = "2px solid #ccc";
+		if (!style.paddingLeft) style.paddingLeft = "1ex";
 	}
 
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${parsed.body.innerHTML}</body></html>`;

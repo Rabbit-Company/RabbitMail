@@ -4,7 +4,7 @@ interface SignatureRow {
 	html: string;
 }
 
-export const MAX_SIGNATURE_LENGTH = 20_000;
+export const MAX_SIGNATURE_LENGTH = 256_000;
 
 export class SignatureRepository {
 	readonly #database: SQL;

@@ -253,7 +253,8 @@ describe("webmail API", () => {
 		expect((await call("PUT", "/api/v1/settings/signature", cookie, { signature: "<b>Info</b>" })).status).toBe(200);
 		expect(await signature()).toBe("<b>Info</b>");
 		expect(((await (await call("GET", "/api/v1/settings/signature", await cookieFor(zeroAccess))).json()) as { signature: string }).signature).toBe("");
-		expect((await call("PUT", "/api/v1/settings/signature", cookie, { signature: "x".repeat(20_001) })).status).toBe(400);
+		expect((await call("PUT", "/api/v1/settings/signature", cookie, { signature: "x".repeat(20_001) })).status).toBe(200);
+		expect((await call("PUT", "/api/v1/settings/signature", cookie, { signature: "x".repeat(256_001) })).status).toBe(400);
 		expect((await call("PUT", "/api/v1/settings/signature", cookie, { signature: "" })).status).toBe(200);
 		expect(await signature()).toBe("");
 	});

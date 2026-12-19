@@ -12,7 +12,9 @@ describe("outgoing message format", () => {
 	test("keeps an HTML part for visible formatting", () => {
 		for (const html of [
 			"<p><strong>Important</strong></p>",
+			'<p style="color:#c00;font-size:16px">Styled text</p>',
 			'<p><a href="https://example.com">Link</a></p>',
+			'<p><img src="https://example.com/logo.png" alt="Logo"></p>',
 			"<ul><li>One</li></ul>",
 			"<blockquote>Reply</blockquote>",
 		]) {

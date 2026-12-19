@@ -199,6 +199,7 @@ interface ComposeState {
 	showCopies: boolean;
 	subject: string;
 	html: string;
+	htmlMode: boolean;
 	result: string;
 	inReplyTo: string;
 	references: string[];
@@ -536,6 +537,7 @@ const state = {
 		showCopies: false,
 		subject: "",
 		html: "",
+		htmlMode: false,
 		result: "",
 		inReplyTo: "",
 		references: [],
@@ -579,6 +581,7 @@ const twoFactor = {
 const signature = {
 	saved: "",
 	draft: "",
+	htmlMode: false,
 	loaded: false,
 	busy: false,
 	message: "",
@@ -1922,8 +1925,8 @@ function composeDialog(): string {
 						: ""
 				}
         <label class="compose-field" for="compose-subject"><span>Subject</span><input id="compose-subject" name="compose-subject" data-input="compose-subject" value="${escape(state.compose.subject)}" placeholder="What is this about?" autocomplete="off"></label>
-        ${editorToolbar("compose")}
-        <div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" data-editor="compose" data-placeholder="Write your message">${sanitizeComposeHtml(state.compose.html)}</div>
+		<div class="editor-mode-switch" role="group" aria-label="Message editor mode"><button type="button" class="${state.compose.htmlMode ? "" : "active"}" data-action="compose-editor-mode" data-mode="visual" aria-pressed="${!state.compose.htmlMode}">Visual</button><button type="button" class="${state.compose.htmlMode ? "active" : ""}" data-action="compose-editor-mode" data-mode="html" aria-pressed="${state.compose.htmlMode}">HTML</button></div>
+		${state.compose.htmlMode ? `<textarea id="compose-body" class="compose-html-source" data-input="compose-html-source" aria-label="Message HTML source" spellcheck="false" placeholder="Paste HTML here">${escape(state.compose.html)}</textarea>` : `${editorToolbar("compose")}<div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" data-editor="compose" data-placeholder="Write your message">${sanitizeComposeHtml(state.compose.html)}</div>`}
         ${attachments}
         </div>
         ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
@@ -3151,10 +3154,10 @@ function signatureSection(): string {
 	return `
     <section class="domain-section signature-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Signature</h3></div></div>
-      <p class="domain-help">Added below new messages, replies and forwards. Leave it empty for no signature.</p>
+      <p class="domain-help">Added below new messages, replies and forwards. Paste a formatted signature or choose HTML to paste its source. Leave it empty for no signature.</p>
       <div class="signature-editor">
-        ${editorToolbar("signature")}
-        <div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" data-editor="signature" data-placeholder="Your name, role or phone number">${sanitizeComposeHtml(signature.draft)}</div>
+		<div class="editor-mode-switch" role="group" aria-label="Signature editor mode"><button type="button" class="${signature.htmlMode ? "" : "active"}" data-action="signature-editor-mode" data-mode="visual" aria-pressed="${!signature.htmlMode}">Visual</button><button type="button" class="${signature.htmlMode ? "active" : ""}" data-action="signature-editor-mode" data-mode="html" aria-pressed="${signature.htmlMode}">HTML</button></div>
+		${signature.htmlMode ? `<textarea class="signature-html-source" data-input="signature-html-source" aria-label="Signature HTML source" spellcheck="false" placeholder="Paste signature HTML here">${escape(signature.draft)}</textarea>` : `${editorToolbar("signature")}<div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" data-editor="signature" data-placeholder="Your name, role or phone number">${sanitizeComposeHtml(signature.draft)}</div>`}
       </div>
       <div class="signature-actions"><button type="button" class="secondary-button" data-action="save-signature" ${signature.busy ? "disabled" : ""}>Save signature</button></div>
     </section>`;
@@ -5633,6 +5636,7 @@ function blankCompose(): ComposeState {
 		showCopies: false,
 		subject: "",
 		html: "",
+		htmlMode: false,
 		result: "",
 		inReplyTo: "",
 		references: [],
@@ -6978,7 +6982,7 @@ async function signOut(): Promise<void> {
 	state.auth.twoFactorCode = "";
 	Object.assign(twoFactor, { status: null, enrollment: null, recoveryCodes: null, password: "", code: "", busy: false, message: "", error: "" });
 	Object.assign(rules, { state: null, target: "", code: "", busy: false, message: "", error: "" });
-	Object.assign(signature, { saved: "", draft: "", loaded: false, busy: false, message: "", error: "" });
+	Object.assign(signature, { saved: "", draft: "", htmlMode: false, loaded: false, busy: false, message: "", error: "" });
 	rules.autoReply = { enabled: false, subject: "", body: "", startsOn: "", endsOn: "" };
 	state.mailAccounts.items = [];
 	state.mailAccounts.nativeSending = false;
@@ -7205,6 +7209,18 @@ root.addEventListener("click", (event) => {
 	} else if (action === "save-signature") {
 		void saveSignature();
 		return;
+	} else if (action === "signature-editor-mode" && actionable.dataset.mode) {
+		signature.htmlMode = actionable.dataset.mode === "html";
+		if (!signature.htmlMode) signature.draft = sanitizeComposeHtml(signature.draft);
+	} else if (action === "compose-editor-mode" && actionable.dataset.mode) {
+		state.compose.htmlMode = actionable.dataset.mode === "html";
+		if (!state.compose.htmlMode) {
+			const clean = sanitizeComposeHtml(state.compose.html);
+			if (clean !== state.compose.html) {
+				state.compose.html = clean;
+				markComposeDirty();
+			}
+		}
 	} else if (action === "show-more-messages") {
 		state.listLimit += LIST_PAGE;
 	} else if (action === "load-older-messages") {
@@ -7665,6 +7681,11 @@ root.addEventListener("input", (event) => {
 	} else if (name === "compose-subject") {
 		state.compose.subject = input.value;
 		markComposeDirty();
+	} else if (name === "compose-html-source") {
+		state.compose.html = input.value;
+		markComposeDirty();
+	} else if (name === "signature-html-source") {
+		signature.draft = input.value;
 	} else if (name === "auth-mode") {
 		state.auth.mode = input.value === "standard" ? "standard" : "zero-access";
 		render();
@@ -8103,15 +8124,14 @@ root.addEventListener("paste", (event) => {
 
 	event.preventDefault();
 
-	if (editor.dataset.editor === "compose" && event.clipboardData.files.length > 0) {
+	const html = event.clipboardData.getData("text/html");
+	const clean = html ? sanitizeComposeHtml(html) : "";
+
+	if (clean) {
+		document.execCommand("insertHTML", false, clean);
+	} else if (editor.dataset.editor === "compose" && event.clipboardData.files.length > 0) {
 		void attachComposeFiles([...event.clipboardData.files]);
 		return;
-	}
-
-	const html = event.clipboardData.getData("text/html");
-
-	if (html) {
-		document.execCommand("insertHTML", false, sanitizeComposeHtml(html));
 	} else {
 		document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
 	}
