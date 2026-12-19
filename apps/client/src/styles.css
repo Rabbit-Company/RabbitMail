@@ -1583,6 +1583,38 @@ button {
 	margin: 10px 22px 0;
 }
 
+.html-template-note {
+	margin: 10px 22px 0;
+	color: var(--ink-686f7b);
+	font-size: 11px;
+}
+
+.compose-html-preview,
+.signature-html-preview {
+	display: block;
+	width: 100%;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 9px;
+	background: #fff;
+}
+
+.compose-html-preview {
+	width: calc(100% - 44px);
+	height: min(52vh, 500px);
+	margin: 10px 22px 0;
+}
+
+.signature-html-preview {
+	height: 240px;
+	border: 0;
+	border-top: 1px solid var(--ink-dfe3ea);
+	border-radius: 0;
+}
+
+.signature-editor .html-template-note {
+	margin: 8px 12px;
+}
+
 .editor-toolbar {
 	display: flex;
 	flex-wrap: wrap;

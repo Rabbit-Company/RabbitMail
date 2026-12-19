@@ -129,12 +129,64 @@ function copyStyle(source: Element, target: HTMLElement): void {
 	}
 }
 
+function safeClassList(value: string | null): string {
+	return (value ?? "")
+		.split(/\s+/u)
+		.filter((name) => /^[a-z0-9_-]{1,80}$/iu.test(name))
+		.slice(0, 20)
+		.join(" ");
+}
+
+function safeCssValue(value: string): boolean {
+	return value.length <= 500 && !/(?:url|var|expression)\s*\(|[@\\<>\u0000-\u001f\u007f]/iu.test(value);
+}
+
+function safeCssRules(rules: CSSRuleList): string {
+	const output: string[] = [];
+
+	for (const rule of rules) {
+		if (rule instanceof CSSStyleRule) {
+			const selector = rule.selectorText;
+			if (selector.length > 500 || /[<>@\\\u0000-\u001f\u007f]/u.test(selector)) continue;
+			const declarations: string[] = [];
+
+			for (let index = 0; index < rule.style.length; index += 1) {
+				const name = rule.style.item(index).toLowerCase();
+				const value = rule.style.getPropertyValue(name).trim();
+				if (!/^-?[a-z][a-z0-9-]*$/u.test(name) || name.startsWith("--") || name === "behavior" || name === "-moz-binding" || !safeCssValue(value)) continue;
+				declarations.push(`${name}:${value}${rule.style.getPropertyPriority(name) === "important" ? "!important" : ""}`);
+			}
+
+			if (declarations.length > 0) output.push(`${selector}{${declarations.join(";")}}`);
+		} else if (rule instanceof CSSMediaRule) {
+			const condition = rule.conditionText;
+			if (condition.length > 200 || /[<>@\\\u0000-\u001f\u007f]/u.test(condition)) continue;
+			const nested = safeCssRules(rule.cssRules);
+			if (nested) output.push(`@media ${condition}{${nested}}`);
+		}
+	}
+
+	return output.join("\n");
+}
+
+function safeStylesheet(css: string): string {
+	if (css.length > 500_000) return "";
+
+	try {
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(css);
+		return safeCssRules(sheet.cssRules);
+	} catch {
+		return "";
+	}
+}
+
 function copySize(source: Element, target: Element, name: "width" | "height"): void {
 	const value = source.getAttribute(name)?.trim();
 	if (value && /^(?:\d{1,4}|\d{1,3}%)$/u.test(value)) target.setAttribute(name, value);
 }
 
-function copyInto(source: Node, target: Node, output: Document, depth: number): void {
+function copyInto(source: Node, target: Node, output: Document, depth: number, preserveClasses = false): void {
 	if (depth > 64) {
 		return;
 	}
@@ -157,17 +209,23 @@ function copyInto(source: Node, target: Node, output: Document, depth: number): 
 		}
 
 		if (!KEPT.has(tag)) {
-			copyInto(element, target, output, depth + 1);
+			copyInto(element, target, output, depth + 1, preserveClasses);
 			continue;
 		}
 
 		const copy = output.createElement(tag === "STRIKE" ? "s" : tag === "FONT" ? "span" : tag.toLowerCase());
+		if (preserveClasses) {
+			const classes = safeClassList(element.getAttribute("class"));
+			if (classes) copy.setAttribute("class", classes);
+			const id = element.getAttribute("id");
+			if (id && /^[a-z][a-z0-9_-]{0,79}$/iu.test(id)) copy.setAttribute("id", id);
+		}
 
 		if (tag === "A") {
 			const href = safeLink(element.getAttribute("href"));
 
 			if (!href) {
-				copyInto(element, target, output, depth + 1);
+				copyInto(element, target, output, depth + 1, preserveClasses);
 				continue;
 			}
 
@@ -212,7 +270,7 @@ function copyInto(source: Node, target: Node, output: Document, depth: number): 
 			if (face && /^[a-z0-9,\s"'-]{1,120}$/iu.test(face)) (copy as HTMLElement).style.fontFamily = face;
 		}
 
-		if (tag !== "IMG") copyInto(element, copy, output, depth + 1);
+		if (tag !== "IMG") copyInto(element, copy, output, depth + 1, preserveClasses);
 		target.appendChild(copy);
 	}
 }
@@ -223,6 +281,61 @@ export function sanitizeComposeHtml(html: string): string {
 	const container = output.createElement("div");
 	copyInto(parsed.body, container, output, 0);
 	return container.innerHTML;
+}
+
+export function isHtmlDocument(html: string): boolean {
+	return /<!doctype\s+html\b|<html\b|<head\b|<style\b/iu.test(html);
+}
+
+export function sanitizeEmailDocument(html: string): string {
+	const parsed = new DOMParser().parseFromString(html.slice(0, 4 * 1024 * 1024), "text/html");
+	const output = document.implementation.createHTMLDocument("");
+	copyInto(parsed.body, output.body, output, 0, true);
+	copyStyle(parsed.body, output.body);
+	const bodyClass = safeClassList(parsed.body.getAttribute("class"));
+	if (bodyClass) output.body.className = bodyClass;
+	const css = [...parsed.querySelectorAll("style")]
+		.map((style) => safeStylesheet(style.textContent ?? ""))
+		.filter(Boolean)
+		.join("\n");
+	const style = css ? `<style>${css}</style>` : "";
+	return `<!doctype html><html><head><meta charset="utf-8">${style}</head><body${output.body.className ? ` class="${output.body.className}"` : ""}${output.body.getAttribute("style") ? ` style="${escapeHtml(output.body.getAttribute("style") ?? "")}"` : ""}>${output.body.innerHTML}</body></html>`;
+}
+
+export function emailDocumentFragment(html: string): string {
+	const parsed = new DOMParser().parseFromString(sanitizeEmailDocument(html), "text/html");
+	const stylesheet = parsed.head.querySelector("style")?.textContent ?? "";
+	const originalStyles = new Map<HTMLElement, string>();
+
+	for (const element of [parsed.body, ...parsed.body.querySelectorAll<HTMLElement>("*")]) {
+		originalStyles.set(element, element.getAttribute("style") ?? "");
+		element.removeAttribute("style");
+	}
+
+	if (stylesheet) {
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(stylesheet);
+
+		for (const rule of sheet.cssRules) {
+			if (!(rule instanceof CSSStyleRule)) continue;
+			try {
+				for (const element of parsed.querySelectorAll<HTMLElement>(rule.selectorText)) {
+					for (let index = 0; index < rule.style.length; index += 1) {
+						const name = rule.style.item(index);
+						element.style.setProperty(name, rule.style.getPropertyValue(name), rule.style.getPropertyPriority(name));
+					}
+				}
+			} catch {
+				continue;
+			}
+		}
+	}
+
+	for (const [element, style] of originalStyles) {
+		if (style) element.style.cssText += `;${style}`;
+	}
+
+	return sanitizeComposeHtml(`<div style="${escapeHtml(parsed.body.getAttribute("style") ?? "")}">${parsed.body.innerHTML}</div>`);
 }
 
 export function escapeHtml(value: string): string {

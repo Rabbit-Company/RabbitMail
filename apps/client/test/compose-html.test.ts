@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { hasHtmlFormatting } from "../src/compose-html.ts";
+import { hasHtmlFormatting, isHtmlDocument } from "../src/compose-html.ts";
 import { buildMime } from "../src/openpgp.ts";
 
 describe("outgoing message format", () => {
+	test("recognizes complete HTML templates and stylesheet fragments", () => {
+		expect(isHtmlDocument("<!doctype html><html><head><style>.main{color:blue}</style></head><body></body></html>")).toBe(true);
+		expect(isHtmlDocument('<style>.name{color:blue}</style><p class="name">Hello</p>')).toBe(true);
+		expect(isHtmlDocument('<p style="color:blue">Hello</p>')).toBe(false);
+	});
+
 	test("treats contenteditable paragraphs, line breaks and pasted preformatted text as plain text", () => {
 		expect(hasHtmlFormatting("<p>Hello<br>world</p><div>Second paragraph</div>")).toBe(false);
 		expect(hasHtmlFormatting("<p>Literal &lt;b&gt; tags</p>")).toBe(false);
