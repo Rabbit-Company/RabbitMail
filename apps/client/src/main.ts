@@ -27,6 +27,15 @@ import {
 } from "./sender-icons.ts";
 import { SEND_DELAY_CHOICES, sendDelaySeconds, setSendDelaySeconds } from "./send-delay.ts";
 import { defaultMessageWrap, messageWrapEnabled, setDefaultMessageWrap, toggleMessageWrap } from "./message-wrap.ts";
+import {
+	dateFormatPreference,
+	displayDate,
+	displayDateTime,
+	displayTime,
+	setDateFormatPreference,
+	setTimeFormatPreference,
+	timeFormatPreference,
+} from "./date-time-format.ts";
 import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
 import { buildContacts, currentToken, insertContact, listedAddresses, suggestContacts, type Contact } from "./contacts.ts";
 import { demoRawMessage } from "./demo-source.ts";
@@ -1822,7 +1831,7 @@ function securityDialog(): string {
 			const facts = proof.signingKey
 				? securityKeyFacts(proof.signingKey)
 				: `<dl class="security-key-facts"><div><dt>Claimed algorithm</dt><dd>${escape(proof.signatureAlgorithm)}</dd></div>${proof.fingerprint ? securityFingerprint("Claimed fingerprint", proof.fingerprint) : proof.keyId ? `<div><dt>Claimed key ID</dt><dd><code>${escape(proof.keyId)}</code></dd></div>` : ""}</dl>`;
-			return `<section class="security-modal-section${proof.valid === false ? " security-modal-invalid" : proof.matchesSender === false ? " security-modal-warning" : ""}"><h3>${evidence.length > 1 ? `Signature ${index + 1}` : "Signature"}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${statusTone}">${escape(status)}</span>${proof.signerEmail ? `<span>${escape(proof.signerEmail)}</span>` : ""}</p>${facts}<dl class="security-key-facts"><div><dt>Signature packet</dt><dd>OpenPGP v${proof.signatureVersion}</dd></div><div><dt>Hash</dt><dd>${escape(proof.hashAlgorithm)}</dd></div>${proof.created ? `<div><dt>Signed at</dt><dd>${escape(new Date(proof.created).toLocaleString())}</dd></div>` : ""}</dl>${proof.valid !== true ? '<p class="security-key-note">These signature fields do not establish the sender’s identity until the signature is verified.</p>' : ""}</section>`;
+			return `<section class="security-modal-section${proof.valid === false ? " security-modal-invalid" : proof.matchesSender === false ? " security-modal-warning" : ""}"><h3>${evidence.length > 1 ? `Signature ${index + 1}` : "Signature"}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${statusTone}">${escape(status)}</span>${proof.signerEmail ? `<span>${escape(proof.signerEmail)}</span>` : ""}</p>${facts}<dl class="security-key-facts"><div><dt>Signature packet</dt><dd>OpenPGP v${proof.signatureVersion}</dd></div><div><dt>Hash</dt><dd>${escape(proof.hashAlgorithm)}</dd></div>${proof.created ? `<div><dt>Signed at</dt><dd>${escape(displayDateTime(new Date(proof.created)))}</dd></div>` : ""}</dl>${proof.valid !== true ? '<p class="security-key-note">These signature fields do not establish the sender’s identity until the signature is verified.</p>' : ""}</section>`;
 		})
 		.join("");
 	const formatNote =
@@ -2128,7 +2137,7 @@ function domainManagementDialog(): string {
 			const status = invitationStatus(invitation);
 			return `
       <tr>
-        <td><strong>${escape(invitation.email)}</strong><small>${escape(mailboxLimitText(invitation))}</small><small>Expires ${escape(new Date(invitation.expiresAt).toLocaleString())}</small></td>
+        <td><strong>${escape(invitation.email)}</strong><small>${escape(mailboxLimitText(invitation))}</small><small>Expires ${escape(displayDateTime(new Date(invitation.expiresAt)))}</small></td>
         <td><span class="status-pill status-${status.toLowerCase()}">${status}</span></td>
         <td>${status === "Ready" ? `<button type="button" class="table-action" data-action="revoke-domain-invitation" data-invitation="${escape(invitation.id)}" ${management.busy ? "disabled" : ""}>Revoke</button>` : ""}</td>
       </tr>`;
@@ -2207,7 +2216,7 @@ function domainManagementDialog(): string {
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
 		general: () =>
-			`${appearanceSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -2247,7 +2256,7 @@ const settingsView: { tab: SettingsTab } = { tab: "general" };
 
 function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
-		{ id: "general", label: "General", icon: "sliders", detail: "Theme, message display, privacy and sender pictures." },
+		{ id: "general", label: "General", icon: "sliders", detail: "Theme, date and time, message display, privacy and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
@@ -2346,7 +2355,7 @@ function passkeySection(): string {
 			? `<ul class="passkey-list">${passkeys
 					.map(
 						(passkey) =>
-							`<li><span><strong>${escape(passkey.label)}</strong><small>Added ${escape(new Date(passkey.createdAt).toLocaleDateString())}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(passkey.id)}" ${passkeyForm.busy ? "disabled" : ""}>Remove</button></li>`,
+							`<li><span><strong>${escape(passkey.label)}</strong><small>Added ${escape(displayDate(new Date(passkey.createdAt)))}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(passkey.id)}" ${passkeyForm.busy ? "disabled" : ""}>Remove</button></li>`,
 					)
 					.join("")}</ul>`
 			: "";
@@ -2967,7 +2976,7 @@ function importRunning(): boolean {
 }
 
 function importTime(value: string | null): string {
-	return value ? new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never";
+	return value ? displayDateTime(new Date(value)) : "never";
 }
 
 function importSection(): string {
@@ -3259,6 +3268,31 @@ function appearanceSection(): string {
       <div class="domain-section-heading"><div><span class="eyebrow">Appearance</span><h3>Theme</h3></div></div>
       <p class="domain-help">System follows the light or dark setting of this device.</p>
       ${themeSwitch()}
+    </section>`;
+}
+
+function dateTimeSection(): string {
+	const today = new Date();
+	const dateChoice = dateFormatPreference();
+	const timeChoice = timeFormatPreference();
+	return `
+    <section class="domain-section date-time-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Appearance</span><h3>Date and time</h3></div></div>
+      <p class="domain-help">Use your device’s language and region, or choose how dates and times are displayed. Date picker fields follow your device. The choices are kept on this device.</p>
+      <div class="date-time-choices">
+        <label class="domain-picker" for="date-format"><span>Date format</span><select id="date-format" data-input="date-format">
+          ${option("system", `Device setting (${today.toLocaleDateString()})`, dateChoice === "system")}
+          ${option("yyyy-mm-dd", "YYYY-MM-DD (2026-12-19)", dateChoice === "yyyy-mm-dd")}
+          ${option("dd/mm/yyyy", "DD/MM/YYYY (19/12/2026)", dateChoice === "dd/mm/yyyy")}
+          ${option("mm/dd/yyyy", "MM/DD/YYYY (12/19/2026)", dateChoice === "mm/dd/yyyy")}
+          ${option("dd.mm.yyyy", "DD.MM.YYYY (19.12.2026)", dateChoice === "dd.mm.yyyy")}
+        </select></label>
+        <label class="domain-picker" for="time-format"><span>Time format</span><select id="time-format" data-input="time-format">
+          ${option("system", `Device setting (${today.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})`, timeChoice === "system")}
+          ${option("24-hour", "24-hour (23:15)", timeChoice === "24-hour")}
+          ${option("12-hour", "12-hour (11:15 PM)", timeChoice === "12-hour")}
+        </select></label>
+      </div>
     </section>`;
 }
 
@@ -3561,7 +3595,7 @@ function groupedFingerprint(value: string): string {
 }
 
 function keyDate(value: string | null): string {
-	return value ? new Date(value).toLocaleDateString() : "Never";
+	return value ? displayDate(new Date(value), {}) : "Never";
 }
 
 function openPgpSection(): string {
@@ -3758,8 +3792,8 @@ function mailAppsSection(): string {
 		.map(
 			(item) => `
     <tr>
-      <td><strong>${escape(item.label)}</strong><small>Created ${escape(new Date(item.createdAt).toLocaleDateString())}</small></td>
-      <td>${item.lastUsedAt ? `Last used ${escape(new Date(item.lastUsedAt).toLocaleDateString())}` : "Never used"}</td>
+      <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}` : "Never used"}</td>
       <td><button type="button" class="table-action" data-action="delete-app-password" data-app-password="${escape(item.id)}" ${mailApps.busy ? "disabled" : ""}>Remove</button></td>
     </tr>`,
 		)
@@ -4251,10 +4285,8 @@ function messageDate(value: string | null): { short: string; full: string } {
 	const sameDay = safeDate.getFullYear() === today.getFullYear() && safeDate.getMonth() === today.getMonth() && safeDate.getDate() === today.getDate();
 
 	return {
-		short: sameDay
-			? safeDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-			: safeDate.toLocaleDateString([], { month: "short", day: "numeric" }),
-		full: safeDate.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
+		short: sameDay ? displayTime(safeDate, { hour: "2-digit", minute: "2-digit" }) : displayDate(safeDate, { month: "short", day: "numeric" }),
+		full: displayDateTime(safeDate),
 	};
 }
 
@@ -6162,7 +6194,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 		try {
 			const id = await saveDraft(state.auth.serverUrl, draft);
 			compose.draftId = id;
-			compose.draftStatus = `Draft saved at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+			compose.draftStatus = `Draft saved at ${displayTime(new Date(), { hour: "2-digit", minute: "2-digit" })}`;
 		} catch (error) {
 			compose.dirty = true;
 			compose.draftStatus = error instanceof Error ? `Draft not saved. ${error.message}` : "Draft not saved";
@@ -6351,7 +6383,7 @@ function localInputValue(date: Date): string {
 function scheduleTimeText(date: Date): string {
 	const today = new Date();
 	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-	const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+	const time = displayTime(date, { hour: "2-digit", minute: "2-digit" });
 
 	if (date.toDateString() === today.toDateString()) {
 		return `today at ${time}`;
@@ -6361,7 +6393,7 @@ function scheduleTimeText(date: Date): string {
 		return `tomorrow at ${time}`;
 	}
 
-	return `on ${date.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }) })} at ${time}`;
+	return `on ${displayDate(date, { weekday: "long", day: "numeric", month: "long", ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }) })} at ${time}`;
 }
 
 function schedulePresets(now = new Date()): Array<{ label: string; at: Date }> {
@@ -6381,7 +6413,7 @@ function schedulePanel(): string {
 	const presets = schedulePresets(now)
 		.map(
 			(preset) =>
-				`<button type="button" class="schedule-preset" data-action="schedule-preset" data-at="${escape(preset.at.toISOString())}"><strong>${escape(preset.label)}</strong><small>${escape(preset.at.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</small></button>`,
+				`<button type="button" class="schedule-preset" data-action="schedule-preset" data-at="${escape(preset.at.toISOString())}"><strong>${escape(preset.label)}</strong><small>${escape(displayDateTime(preset.at, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</small></button>`,
 		)
 		.join("");
 	const latest = new Date(now.valueOf() + 365 * 24 * 60 * 60_000);
@@ -7955,6 +7987,12 @@ root.addEventListener("input", (event) => {
 		state.compose.scheduleAt = input.value;
 	} else if (name === "send-delay") {
 		setSendDelaySeconds(Number(input.value));
+	} else if (name === "date-format") {
+		setDateFormatPreference(input.value);
+		render();
+	} else if (name === "time-format") {
+		setTimeFormatPreference(input.value);
+		render();
 	} else if (name === "message-wrap-default") {
 		setDefaultMessageWrap((input as HTMLInputElement).checked);
 		render();

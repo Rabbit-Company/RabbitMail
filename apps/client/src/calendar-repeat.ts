@@ -1,4 +1,5 @@
 import { dayDate, localDay } from "./calendar-layout.ts";
+import { displayDate } from "./date-time-format.ts";
 
 export type RepeatChoice = "none" | "daily" | "weekdays" | "weekly" | "fortnightly" | "monthly" | "yearly" | "custom";
 
@@ -75,5 +76,5 @@ export function describeRepeat(rule: string | null, startDay: string): string {
 	const repeat = readRepeat(rule, startDay);
 	if (repeat.choice === "none") return "";
 	const label = repeatOptions(startDay, true).find((option) => option.value === repeat.choice)!.label;
-	return repeat.until ? `${label}, until ${dayDate(repeat.until).toLocaleDateString([], { dateStyle: "medium" })}` : label;
+	return repeat.until ? `${label}, until ${displayDate(dayDate(repeat.until), { dateStyle: "medium" })}` : label;
 }

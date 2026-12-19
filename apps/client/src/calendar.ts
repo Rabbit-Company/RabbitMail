@@ -40,6 +40,7 @@ import {
 	type Lane,
 } from "./calendar-layout.ts";
 import { describeRepeat, readRepeat, repeatOptions, writeRepeat, type RepeatChoice } from "./calendar-repeat.ts";
+import { displayDate, displayDateTime, displayTime } from "./date-time-format.ts";
 import { icon } from "./icons.ts";
 
 type CalendarView = "month" | "week" | "day";
@@ -170,11 +171,11 @@ function visibleDays(): string[] {
 }
 
 function clock(date: Date): string {
-	return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	return displayTime(date, { hour: "numeric", minute: "2-digit" });
 }
 
 export function eventSchedule(event: Pick<CalendarEvent, "start" | "end" | "allDay">): string {
-	const label = (day: string) => dayDate(day).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+	const label = (day: string) => displayDate(dayDate(day), { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 	const first = firstEventDay(event);
 	const last = lastEventDay(event);
 	if (event.allDay) return first === last ? label(first) : `${label(first)} to ${label(last)}`;
@@ -243,7 +244,7 @@ function monthView(): string {
 			];
 			const here = lanes.filter((item) => item.from <= index && item.to >= index);
 			const hidden = here.filter((item) => item.lane >= limit).length;
-			const label = dayDate(day).toLocaleDateString([], { dateStyle: "full" });
+			const label = displayDate(dayDate(day), { dateStyle: "full" });
 			const dots = here
 				.slice(0, 4)
 				.map((item) => `<i style="--event:${colorOf(item.event.calendarId)}"></i>`)
@@ -305,7 +306,7 @@ function agenda(): string {
 			return `<button type="button" class="calendar-agenda-event" style="--event:${colorOf(event.calendarId)}" ${eventAttributes(event)}><strong>${escape(event.summary)}</strong><time>${escape(time)}</time>${event.location ? `<small>${escape(event.location)}</small>` : ""}</button>`;
 		})
 		.join("");
-	const heading = dayDate(calendarState.day).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+	const heading = displayDate(dayDate(calendarState.day), { weekday: "long", month: "long", day: "numeric" });
 	const empty = calendarState.loading && !calendarState.loaded ? "Loading events" : "Nothing planned";
 	return `<section class="calendar-agenda"><h3>${escape(heading)}</h3>${items || `<p>${empty}</p>`}<button type="button" class="calendar-add" data-action="calendar-new">${icon("plus", 14)}Add event</button></section>`;
 }
@@ -319,7 +320,7 @@ function miniMonth(): string {
 		.flat()
 		.map((day) => {
 			const classes = [day.slice(0, 7) === calendarState.day.slice(0, 7) ? "" : "outside", day === today ? "today" : "", shown.has(day) ? "shown" : ""];
-			return `<button type="button" class="${classes.filter(Boolean).join(" ")}" data-action="calendar-go" data-day="${day}" aria-label="${escape(dayDate(day).toLocaleDateString([], { dateStyle: "full" }))}">${Number(day.slice(8))}</button>`;
+			return `<button type="button" class="${classes.filter(Boolean).join(" ")}" data-action="calendar-go" data-day="${day}" aria-label="${escape(displayDate(dayDate(day), { dateStyle: "full" }))}">${Number(day.slice(8))}</button>`;
 		})
 		.join("");
 	return `<section class="calendar-mini"><h3>${escape(monthName(calendarState.day))}</h3><div>${names}${days}</div></section>`;
@@ -338,7 +339,7 @@ function syncLabel(source: CalendarSource): string {
 		? "Synced just now"
 		: minutes < 60
 			? `Synced ${minutes} min ago`
-			: `Synced ${new Date(source.lastSyncedAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`;
+			: `Synced ${displayDateTime(new Date(source.lastSyncedAt), { dateStyle: "short", timeStyle: "short" })}`;
 }
 
 function sourceList(demo: boolean): string {
@@ -460,8 +461,9 @@ function detailsDialog(): string {
 export function calendarScreen(demo: boolean): string {
 	const view = activeView();
 	const day = calendarState.day;
-	const title = view === "day" ? dayDate(day).toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }) : monthName(day);
-	const shortTitle = dayDate(day).toLocaleDateString([], view === "day" ? { month: "short", day: "numeric" } : { month: "short", year: "numeric" });
+	const title = view === "day" ? displayDate(dayDate(day), { month: "long", day: "numeric", year: "numeric" }) : monthName(day);
+	const shortTitle =
+		view === "day" ? displayDate(dayDate(day), { month: "short", day: "numeric" }) : dayDate(day).toLocaleDateString([], { month: "short", year: "numeric" });
 	const hint =
 		view === "day"
 			? dayDate(day).toLocaleDateString([], { weekday: "long" })

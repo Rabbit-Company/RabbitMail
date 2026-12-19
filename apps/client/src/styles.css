@@ -2347,6 +2347,18 @@ button {
 	max-width: 320px;
 }
 
+.date-time-choices {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+	gap: 16px;
+	max-width: 720px;
+	margin-top: 16px;
+}
+
+.date-time-choices .domain-picker {
+	max-width: none;
+}
+
 .domain-section {
 	padding: 18px;
 	border: 1px solid var(--ink-dfe3ea);
