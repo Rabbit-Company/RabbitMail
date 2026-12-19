@@ -154,6 +154,17 @@ function textOf(node: Node, lines: string[], prefix: string, listIndex: { value:
 		const element = child as Element;
 		const tag = element.tagName.toUpperCase();
 
+		if (tag === "PRE") {
+			flush();
+			lines.push(
+				...(element.textContent ?? "")
+					.replace(/\r\n?/gu, "\n")
+					.split("\n")
+					.map((line) => `${prefix}${line}`),
+			);
+			continue;
+		}
+
 		if (tag === "BR") {
 			current += "\u0000";
 			flush();
@@ -207,6 +218,11 @@ export function htmlToText(html: string): string {
 		.join("\n")
 		.replace(/\n{3,}/gu, "\n\n")
 		.trim();
+}
+
+export function hasHtmlFormatting(sanitizedHtml: string): boolean {
+	// Contenteditable uses p, div and br for line breaks. Preformatted text can also be represented in text/plain.
+	return /<\/?(?!p\b|div\b|br\b|pre\b)[a-z][a-z0-9]*\b/iu.test(sanitizedHtml);
 }
 
 export function messageHtml(html: string): string {

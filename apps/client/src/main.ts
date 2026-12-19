@@ -26,12 +26,13 @@ import {
 	type SenderIconView,
 } from "./sender-icons.ts";
 import { SEND_DELAY_CHOICES, sendDelaySeconds, setSendDelaySeconds } from "./send-delay.ts";
+import { defaultMessageWrap, messageWrapEnabled, setDefaultMessageWrap, toggleMessageWrap } from "./message-wrap.ts";
 import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
 import { buildContacts, currentToken, insertContact, listedAddresses, suggestContacts, type Contact } from "./contacts.ts";
 import { demoRawMessage } from "./demo-source.ts";
 import { firstHeader, formatDelay, messageDetails, type MessageDetails } from "./message-details.ts";
 import { setThemePreference, startTheme, themePreference, type ThemePreference } from "./theme.ts";
-import { escapeHtml, htmlToText, messageHtml, sanitizeComposeHtml, textToHtml } from "./compose-html.ts";
+import { escapeHtml, hasHtmlFormatting, htmlToText, messageHtml, sanitizeComposeHtml, textToHtml } from "./compose-html.ts";
 import {
 	addPasskey,
 	answerKeyChallenge,
@@ -1357,13 +1358,20 @@ function quoteToggle(id: string, open: boolean): string {
 	return `<button type="button" class="quote-toggle" data-action="toggle-quoted" data-message="${escape(id)}" aria-expanded="${open}" aria-label="${label}" title="${label}">${icon("more", 16)}</button>`;
 }
 
+function messageDisplayControls(message: MailMessage): string {
+	const wrap = messageWrapEnabled(message.id);
+	const quote = message.html ? htmlWithoutQuote(message) !== null : splitQuotedText(message.body) !== null;
+	return `<div class="message-display-controls">${quote ? quoteToggle(message.id, quotedShown.has(message.id)) : ""}<button type="button" class="message-wrap-toggle" data-action="toggle-message-wrap" data-message="${escape(message.id)}" aria-label="Wrap text" aria-pressed="${wrap}" title="${wrap ? "Show original layout" : "Wrap text"}">${icon("wrapText", 16)}</button></div>`;
+}
+
 function messageContent(message: MailMessage): string {
 	const open = quotedShown.has(message.id);
+	const wrap = messageWrapEnabled(message.id);
 
 	if (!message.html) {
 		const split = splitQuotedText(message.body);
 		const paragraphs = split && !open ? split.main : message.body;
-		return `<div class="message-body">${paragraphs.map((paragraph) => `<p>${escape(paragraph)}</p>`).join("")}${split ? quoteToggle(message.id, open) : ""}</div>`;
+		return `<div class="message-body${wrap ? "" : " message-body-original"}">${paragraphs.map((paragraph) => `<p>${escape(paragraph)}</p>`).join("")}</div>`;
 	}
 
 	const trimmed = htmlWithoutQuote(message);
@@ -1380,11 +1388,11 @@ function messageContent(message: MailMessage): string {
 			: showImages
 				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
 				: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
-	const key = `${message.id}:${showImages}:${shortened ? "short" : "full"}`;
+	const key = `${message.id}:${showImages}:${shortened ? "short" : "full"}:${wrap ? "wrap" : "original"}`;
 	const height = frameHeights.get(key) ?? 240;
 	const html = shortened ? trimmed : (message.html ?? "");
-	pendingFrames.set(key, () => mailFrameDocument(html, showImages));
-	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>${trimmed !== null ? quoteToggle(message.id, open) : ""}`;
+	pendingFrames.set(key, () => mailFrameDocument(html, showImages, wrap));
+	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`;
 }
 
 function readerMenu(message: MailMessage, conversation?: Conversation<MailMessage>): string {
@@ -1767,6 +1775,7 @@ function messageBlock(message: MailMessage): string {
         <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p>${senderIconNote(message)}<span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
         ${inviteNotice}
         ${readerBody(message, full)}
+		${full ? messageDisplayControls(full) : ""}
         ${attachments}
         ${full ? `<div class="reply-row"><button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button></div>` : ""}`;
 }
@@ -2102,7 +2111,7 @@ function domainManagementDialog(): string {
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
 		general: () =>
-			`${appearanceSection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+			`${appearanceSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -2142,7 +2151,7 @@ const settingsView: { tab: SettingsTab } = { tab: "general" };
 
 function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
-		{ id: "general", label: "General", icon: "sliders", detail: "Theme, privacy and sender pictures." },
+		{ id: "general", label: "General", icon: "sliders", detail: "Theme, message display, privacy and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
@@ -3075,6 +3084,15 @@ function appearanceSection(): string {
       <div class="domain-section-heading"><div><span class="eyebrow">Appearance</span><h3>Theme</h3></div></div>
       <p class="domain-help">System follows the light or dark setting of this device.</p>
       ${themeSwitch()}
+    </section>`;
+}
+
+function messageDisplaySection(): string {
+	return `
+    <section class="domain-section message-display-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Reading</span><h3>Message text</h3></div></div>
+      <p class="domain-help">Choose how messages open on this device. You can change each message with the button below it.</p>
+      <label class="mail-rules-check" for="message-wrap-default"><input id="message-wrap-default" name="message-wrap-default" data-input="message-wrap-default" type="checkbox" ${defaultMessageWrap() ? "checked" : ""}><span><strong>Wrap text by default</strong><small>Fit long lines to the message width instead of scrolling sideways.</small></span></label>
     </section>`;
 }
 
@@ -5608,9 +5626,9 @@ function composeAttachmentBytes(): number {
 	return state.compose.attachments.reduce((total, attachment) => total + attachment.content.byteLength, 0);
 }
 
-function composeContent(compose: ComposeState = state.compose): { text: string; html: string } {
+function composeContent(compose: ComposeState = state.compose): { text: string; html?: string } {
 	const clean = sanitizeComposeHtml(compose.html);
-	return { text: htmlToText(clean), html: messageHtml(clean) };
+	return { text: htmlToText(clean), ...(hasHtmlFormatting(clean) && { html: messageHtml(clean) }) };
 }
 
 function encodedMessageBytes(text: string, attachmentBytes: number[]): number {
@@ -5620,7 +5638,8 @@ function encodedMessageBytes(text: string, attachmentBytes: number[]): number {
 
 function composeTooLarge(extra: number[] = []): boolean {
 	const sizes = [...state.compose.attachments.map((attachment) => attachment.content.byteLength), ...extra];
-	return encodedMessageBytes(state.compose.html.repeat(2), sizes) > state.mailAccounts.maxMessageBytes;
+	const content = composeContent();
+	return encodedMessageBytes(content.text + (content.html ?? ""), sizes) > state.mailAccounts.maxMessageBytes;
 }
 
 function composeSizeError(): string {
@@ -5867,7 +5886,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 			.trim()
 			.slice(0, 998),
 		text: content.text,
-		html: content.html,
+		...(content.html && { html: content.html }),
 		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
 		...(compose.references.length > 0 && { references: compose.references }),
 		...(compose.attachments.length > 0 && {
@@ -6009,7 +6028,7 @@ async function encryptCompose(
 	cc: string[],
 	bcc: string[],
 	subject: string,
-	content: { text: string; html: string },
+	content: { text: string; html?: string },
 ): Promise<string> {
 	if (!(await ensureKeyring())) {
 		throw new Error("Your OpenPGP keys could not be loaded");
@@ -6022,7 +6041,7 @@ async function encryptCompose(
 		bcc,
 		subject,
 		text: content.text,
-		html: content.html,
+		html: content.html ?? "",
 		attachments: state.compose.attachments,
 		...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
 		...(state.compose.references.length > 0 && { references: state.compose.references }),
@@ -6390,7 +6409,7 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			...threading,
 			...(encrypted
 				? { subject: "...", text: "", openpgp: encrypted }
-				: { subject, text: content.text || " ", html: content.html, ...(attachments.length > 0 && { attachments }) }),
+				: { subject, text: content.text || " ", ...(content.html && { html: content.html }), ...(attachments.length > 0 && { attachments }) }),
 		};
 		if (sendAt) {
 			const item = await scheduleNativeMail(state.auth.serverUrl, outgoing, sendAt);
@@ -7106,6 +7125,8 @@ root.addEventListener("click", (event) => {
 		} else {
 			quotedShown.add(messageId);
 		}
+	} else if (action === "toggle-message-wrap" && messageId) {
+		toggleMessageWrap(messageId);
 	} else if (action === "toggle-thread-message" && messageId) {
 		if (threadView.expanded.has(messageId)) {
 			threadView.expanded.delete(messageId);
@@ -7652,6 +7673,9 @@ root.addEventListener("input", (event) => {
 		state.compose.scheduleAt = input.value;
 	} else if (name === "send-delay") {
 		setSendDelaySeconds(Number(input.value));
+	} else if (name === "message-wrap-default") {
+		setDefaultMessageWrap((input as HTMLInputElement).checked);
+		render();
 	} else if (name === "conversation-view") {
 		setConversationView((input as HTMLInputElement).checked);
 		conversationMemo = null;

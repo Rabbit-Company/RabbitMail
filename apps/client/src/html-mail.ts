@@ -138,16 +138,19 @@ function withoutRemoteContent(html: string): string {
 	return result;
 }
 
-export function mailFrameDocument(source: string, allowRemoteImages: boolean): string {
+export function mailFrameDocument(source: string, allowRemoteImages: boolean, wrapText = true): string {
 	const clean = sanitizeMailHtml(source);
 	const html = allowRemoteImages ? clean : withoutRemoteContent(clean);
 	const images = allowRemoteImages ? "data: https: http:" : "data:";
+	const wrapping = wrapText
+		? "html,body{overflow-wrap:anywhere}body *{overflow-wrap:anywhere!important}pre{white-space:pre-wrap!important}img,table{max-width:100%!important}img{height:auto}td,th{overflow-wrap:anywhere!important}"
+		: "html{overflow-x:auto}";
 	return (
 		`<!doctype html><html><head><meta charset="utf-8">` +
 		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${images}; style-src 'unsafe-inline'; font-src data:">` +
 		`<meta name="referrer" content="no-referrer">` +
 		`<base target="_blank">` +
-		`<style>html,body{margin:0;padding:0;background:#fff;color:#131c2c;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere}body{padding:2px}img{max-width:100%;height:auto}table{max-width:100%}blockquote{margin:0 0 0 12px;padding-left:12px;border-left:3px solid #d9dde4;color:#5b626d}a{color:#2459c9}</style>` +
+		`<style>html,body{margin:0;padding:0;background:#fff;color:#131c2c;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{padding:2px}blockquote{margin:0 0 0 12px;padding-left:12px;border-left:3px solid #d9dde4;color:#5b626d}a{color:#2459c9}${wrapping}</style>` +
 		`</head><body>${html}</body></html>`
 	);
 }

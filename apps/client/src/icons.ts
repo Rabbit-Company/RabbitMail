@@ -23,6 +23,7 @@ const paths: Record<string, string> = {
 	pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
 	repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
 	notes: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/>',
+	wrapText: '<path d="M3 5h18M3 10h13a4 4 0 0 1 0 8h-4"/><path d="m15 15-3 3 3 3"/><path d="M3 15h6M3 20h6"/>',
 	chevronUp: '<path d="m6 15 6-6 6 6"/>',
 	key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
 	draft: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',

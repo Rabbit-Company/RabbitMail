@@ -45,6 +45,9 @@ describe("SMTP message composition", () => {
 		expect(raw).toContain("To: first@example.com, second@example.com");
 		expect(raw).toContain("Subject: Saved delivery");
 		expect(raw).toContain("The exact wire message is archived.");
+		expect(raw).toContain("Content-Type: text/plain");
+		expect(raw).not.toContain("multipart/alternative");
+		expect(raw).not.toContain("text/html");
 	});
 
 	test("adds copies and reply threading without exposing hidden recipients", async () => {

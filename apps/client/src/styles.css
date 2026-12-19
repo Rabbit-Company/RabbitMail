@@ -1200,7 +1200,7 @@ button {
 }
 
 .message-body {
-	padding: 27px 0 22px;
+	padding: 27px 0 0;
 	color: var(--ink-353f51);
 	font-family: Georgia, "Times New Roman", serif;
 	font-size: 15px;
@@ -1211,6 +1211,18 @@ button {
 	margin: 0 0 18px;
 	white-space: pre-line;
 	overflow-wrap: anywhere;
+}
+
+.message-body-original {
+	max-width: 100%;
+	overflow-x: auto;
+}
+
+.message-body-original p {
+	width: max-content;
+	min-width: 100%;
+	white-space: pre;
+	overflow-wrap: normal;
 }
 
 .attachment-card {
@@ -6446,13 +6458,44 @@ button {
 	}
 }
 
-.quote-toggle {
+.message-display-controls {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 6px 0 12px;
+}
+
+.message-display-section .mail-rules-check {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	margin-top: 14px;
+	cursor: pointer;
+}
+
+.message-display-section .mail-rules-check input {
+	flex: 0 0 auto;
+	margin: 3px 0 0;
+}
+
+.message-display-section .mail-rules-check strong,
+.message-display-section .mail-rules-check small {
+	display: block;
+}
+
+.message-display-section .mail-rules-check small {
+	margin-top: 3px;
+	color: var(--ink-6f7682);
+	font-size: 12px;
+}
+
+.quote-toggle,
+.message-wrap-toggle {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	width: 34px;
-	height: 20px;
-	margin-top: 6px;
+	height: 24px;
 	padding: 0;
 	border: 1px solid var(--ink-dfe3ea);
 	border-radius: 7px;
@@ -6462,11 +6505,9 @@ button {
 }
 
 .quote-toggle:hover,
-.quote-toggle[aria-expanded="true"] {
+.quote-toggle[aria-expanded="true"],
+.message-wrap-toggle:hover,
+.message-wrap-toggle[aria-pressed="true"] {
 	color: var(--ink-151e2e);
 	background: var(--paint-edf0f5);
-}
-
-.message-body .quote-toggle {
-	margin-top: 0;
 }
