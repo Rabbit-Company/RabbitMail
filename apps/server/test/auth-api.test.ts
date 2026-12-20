@@ -82,6 +82,29 @@ describe("authentication API", () => {
 		expect(me.status).toBe(200);
 	});
 
+	test("saves the signed-in account's display name across sessions", async () => {
+		const { response } = await register();
+		const cookie = response.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+		const save = (displayName: string) =>
+			app.handle(
+				new Request("http://localhost/api/v1/auth/profile", {
+					method: "PUT",
+					headers: { "Content-Type": "application/json", Origin: allowedOrigin, Cookie: cookie },
+					body: JSON.stringify({ displayName }),
+				}),
+			);
+
+		const saved = await save("  Ziga Zajc  ");
+		const savedBody = (await saved.json()) as { account: { displayName: string } };
+		const me = await app.handle(new Request("http://localhost/api/v1/auth/me", { headers: { Cookie: cookie } }));
+		const meBody = (await me.json()) as { account: { displayName: string } };
+		expect(saved.status).toBe(200);
+		expect(savedBody.account.displayName).toBe("Ziga Zajc");
+		expect(meBody.account.displayName).toBe("Ziga Zajc");
+		expect((await save("Bad\nName")).status).toBe(400);
+		expect((await accounts.findByEmail("user@example.com"))?.displayName).toBe("Ziga Zajc");
+	});
+
 	test("logs in and invalidates the session on logout", async () => {
 		await register();
 		const login = await app.handle(

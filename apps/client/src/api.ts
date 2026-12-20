@@ -30,6 +30,7 @@ export interface StoredCalendarEntry {
 export interface ServerAccount {
 	id: string;
 	email: string;
+	displayName?: string;
 	mode: MailboxMode;
 	vaultRegistration: VaultRegistration;
 	createdAt: string;
@@ -438,6 +439,14 @@ export async function currentAccount(serverUrl: string): Promise<ServerAccount |
 
 		throw error;
 	}
+}
+
+export async function updateAccountDisplayName(serverUrl: string, displayName: string): Promise<ServerAccount> {
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/profile", {
+		method: "PUT",
+		body: JSON.stringify({ displayName }),
+	});
+	return response.account;
 }
 
 export async function login(serverUrl: string, email: string, authenticationPassword: string, code = ""): Promise<ServerAccount> {

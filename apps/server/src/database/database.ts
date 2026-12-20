@@ -968,6 +968,10 @@ async function addDaneHosts(database: SQL): Promise<void> {
   `;
 }
 
+async function addAccountDisplayName(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_accounts ADD COLUMN display_name VARCHAR(120) NOT NULL DEFAULT ''`;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -992,6 +996,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 17, name: "scheduled messages", apply: addScheduledMessages },
 	{ version: 18, name: "DKIM selector transition", apply: addDkimLegacySelector },
 	{ version: 19, name: "optional inbound DANE hosts", apply: addDaneHosts },
+	{ version: 20, name: "account display names", apply: addAccountDisplayName },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

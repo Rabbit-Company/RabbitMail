@@ -92,6 +92,7 @@ import {
 	createDomainInvitation,
 	createMailAccount,
 	currentAccount,
+	updateAccountDisplayName,
 	getDomainUsage,
 	getDomainDns,
 	getLicenseEntitlements,
@@ -638,6 +639,13 @@ const security = {
 	error: "",
 };
 
+const accountProfile = {
+	draft: "",
+	busy: false,
+	message: "",
+	error: "",
+};
+
 const passkeyForm = {
 	label: "",
 	master: "",
@@ -705,12 +713,16 @@ function nativeAccountView(): MailAccount | null {
 		return null;
 	}
 
+	const displayName = account.displayName?.trim() ?? "";
+	const words = displayName.split(/\s+/u).filter(Boolean);
+	const initials = words.length > 1 ? `${words[0]![0] ?? ""}${words.at(-1)?.[0] ?? ""}`.toUpperCase() : displayName.slice(0, 2).toUpperCase();
+
 	return {
 		id: `native:${account.id}`,
 		address: account.email,
-		label: "RabbitMail mailbox",
+		label: displayName || "RabbitMail mailbox",
 		color: accountColor(account.id),
-		initials: account.email.slice(0, 2).toUpperCase(),
+		initials: initials || account.email.slice(0, 2).toUpperCase(),
 	};
 }
 
@@ -2120,6 +2132,11 @@ function storageSettingsSection(): string {
 	return `<section class="domain-section storage-settings-section"><div class="domain-section-heading"><h3>Storage</h3></div>${storageUsageContent()}</section>`;
 }
 
+function accountProfileSection(): string {
+	if (state.auth.stage !== "ready") return "";
+	return `<section class="domain-section account-profile-section"><div class="domain-section-heading"><div><span class="eyebrow">Account</span><h3>Display name</h3></div></div><p class="domain-help">Shown beside your address in RabbitMail and on messages sent with its composer. Leave it empty to show RabbitMail mailbox.</p><form class="license-redeem-form account-profile-form" data-form="account-profile"><label for="account-display-name"><span>Name</span><input id="account-display-name" name="account-display-name" data-input="account-display-name" type="text" autocomplete="name" maxlength="120" value="${escape(accountProfile.draft)}" placeholder="Your name"></label><button class="secondary-button" type="submit" ${accountProfile.busy ? "disabled" : ""}>${accountProfile.busy ? "Saving" : "Save name"}</button></form>${accountProfile.error ? `<p class="auth-error">${escape(accountProfile.error)}</p>` : ""}${accountProfile.message ? `<p class="domain-help">${escape(accountProfile.message)}</p>` : ""}</section>`;
+}
+
 function storageDetailsDialog(): string {
 	if (!state.storageDetailsOpen) return "";
 	const syncTitle =
@@ -2253,7 +2270,7 @@ function domainManagementDialog(): string {
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
 		general: () =>
-			`${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+			`${accountProfileSection()}${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -2293,7 +2310,7 @@ const settingsView: { tab: SettingsTab } = { tab: "general" };
 
 function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
-		{ id: "general", label: "General", icon: "sliders", detail: "Storage, theme, date and time, message display, privacy and sender pictures." },
+		{ id: "general", label: "General", icon: "sliders", detail: "Account name, storage, theme, date and time, message display, privacy and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
@@ -3506,6 +3523,26 @@ function resetSecurity(): void {
 	security.confirmMaster = "";
 	security.recoveryCode = "";
 	security.busy = false;
+}
+
+async function submitAccountProfile(): Promise<void> {
+	if (accountProfile.busy || state.auth.stage !== "ready") return;
+	accountProfile.busy = true;
+	accountProfile.error = "";
+	accountProfile.message = "";
+	render();
+
+	try {
+		const account = await updateAccountDisplayName(state.auth.serverUrl, accountProfile.draft);
+		state.auth.account = account;
+		accountProfile.draft = account.displayName ?? "";
+		accountProfile.message = "Display name saved";
+	} catch (error) {
+		accountProfile.error = error instanceof Error ? error.message : "The display name could not be saved";
+	} finally {
+		accountProfile.busy = false;
+		render();
+	}
 }
 
 async function submitPasswordChange(): Promise<void> {
@@ -7075,6 +7112,9 @@ async function loadDomainManagement(): Promise<void> {
 
 function openDomainManagement(): void {
 	state.domainManagement.open = true;
+	accountProfile.draft = state.auth.account?.displayName ?? "";
+	accountProfile.message = "";
+	accountProfile.error = "";
 	state.domainManagement.message = "";
 	state.domainManagement.error = "";
 	render();
@@ -7312,6 +7352,7 @@ async function signOut(): Promise<void> {
 	state.auth.twoFactorRequired = false;
 	state.auth.twoFactorCode = "";
 	Object.assign(twoFactor, { status: null, enrollment: null, recoveryCodes: null, password: "", code: "", busy: false, message: "", error: "" });
+	Object.assign(accountProfile, { draft: "", busy: false, message: "", error: "" });
 	Object.assign(rules, { state: null, target: "", code: "", busy: false, message: "", error: "" });
 	Object.assign(signature, { saved: "", draft: "", htmlMode: false, loaded: false, busy: false, message: "", error: "" });
 	Object.assign(filters, { loaded: false, rules: [], draft: null, index: -1, busy: false, error: "", message: "" });
@@ -8073,6 +8114,10 @@ root.addEventListener("input", (event) => {
 		state.compose.scheduleAt = input.value;
 	} else if (name === "send-delay") {
 		setSendDelaySeconds(Number(input.value));
+	} else if (name === "account-display-name") {
+		accountProfile.draft = input.value;
+		accountProfile.message = "";
+		accountProfile.error = "";
 	} else if (name === "date-format") {
 		setDateFormatPreference(input.value);
 		render();
@@ -8231,6 +8276,8 @@ root.addEventListener("submit", (event) => {
 		void submitUnlock();
 	} else if (form.dataset.form === "recover") {
 		void submitRecovery();
+	} else if (form.dataset.form === "account-profile") {
+		void submitAccountProfile();
 	} else if (form.dataset.form === "change-password") {
 		void submitPasswordChange();
 	} else if (form.dataset.form === "change-master-password") {

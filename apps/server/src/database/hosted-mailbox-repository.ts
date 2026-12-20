@@ -19,6 +19,7 @@ export interface HostedMailbox {
 interface HostedSenderRow {
 	id: string;
 	email: string;
+	display_name: string;
 	domain_id: string;
 	domain_name: string;
 }
@@ -26,6 +27,7 @@ interface HostedSenderRow {
 export interface HostedSender {
 	id: string;
 	email: string;
+	displayName: string;
 	domainId: string;
 	domainName: string;
 }
@@ -272,13 +274,13 @@ export class HostedMailboxRepository {
     `;
 		const alias = rows[0];
 		return alias && alias.address.endsWith(`@${alias.domain_name}`)
-			? { id: primary.id, email: alias.address, domainId: alias.domain_id, domainName: alias.domain_name }
+			? { id: primary.id, email: alias.address, displayName: primary.displayName, domainId: alias.domain_id, domainName: alias.domain_name }
 			: null;
 	}
 
 	async #primarySender(accountId: string): Promise<HostedSender | null> {
 		const rows = await this.#database<HostedSenderRow[]>`
-      SELECT account.id, account.email,
+		SELECT account.id, account.email, account.display_name,
              hosted_domain.id AS domain_id, hosted_domain.name AS domain_name
       FROM rabbitmail_accounts account
       JOIN rabbitmail_account_status status ON status.account_id = account.id
@@ -298,6 +300,7 @@ export class HostedMailboxRepository {
 		return {
 			id: row.id,
 			email: row.email,
+			displayName: row.display_name,
 			domainId: row.domain_id,
 			domainName: row.domain_name,
 		};

@@ -8,6 +8,8 @@ A zero-access mailbox works as described in the [encryption model](#encryption-m
 
 A standard mailbox has no master password. The client creates the vault and gives its key to the server, which stores it encrypted with the server credential key. Stored mail is still encrypted, but the server can decrypt it. This is what allows server-side access for other mail apps. It protects against disclosure of storage or backups alone, not against a compromised server or its operator.
 
+Each user can set a display name under Settings, General in the RabbitMail client. It replaces the default RabbitMail mailbox label beside the account address and appears as the sender name on messages sent with the RabbitMail composer. The name is saved on the server and follows the user across devices.
+
 ## Other mail apps
 
 A standard mailbox can be used from other mail apps such as Thunderbird, Apple Mail, or a phone's mail app. Zero-access mailboxes cannot, because the server is unable to read them.

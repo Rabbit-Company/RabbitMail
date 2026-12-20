@@ -165,6 +165,7 @@ export async function publicAccount(account: Account, services: AuthServices): P
 	return {
 		id: account.id,
 		email: account.email,
+		displayName: account.displayName ?? "",
 		mode: (await services.vaultKeys?.mode(account.id)) ?? "zero-access",
 		vaultRegistration: account.vaultRegistration,
 		createdAt: account.createdAt,
@@ -669,6 +670,22 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 		}
 
 		return context.json({ account: await publicAccount(account, services) }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.put("/api/v1/auth/profile", async (context) => {
+		if (!originAllowed(context, config)) return context.json({ error: "Origin is not allowed" }, 403);
+		if (!jsonRequest(context)) return context.json({ error: "Content-Type must be application/json" }, 415);
+		const account = await currentAccount(context, services);
+		if (!account) return context.json({ error: "Authentication required" }, 401);
+		const body = exactRecord(await requestBody(context), ["displayName"]);
+		if (!body || typeof body.displayName !== "string") return context.json({ error: "Request body is invalid" }, 400);
+
+		try {
+			const updated = await services.accounts.setDisplayName(account.id, body.displayName);
+			return context.json({ account: updated ? await publicAccount(updated, services) : null }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			return context.json({ error: error instanceof Error ? error.message : "Display name is invalid" }, 400);
+		}
 	});
 
 	app.put("/api/v1/auth/vault-registration", async (context) => {

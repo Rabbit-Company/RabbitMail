@@ -313,7 +313,9 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 		let stored;
 
 		try {
-			const composed = await composeRawMail({ email: message.from ?? account.email, displayName: "" }, message, now, undefined, { keepBcc: true });
+			const composed = await composeRawMail({ email: message.from ?? account.email, displayName: account.displayName ?? "" }, message, now, undefined, {
+				keepBcc: true,
+			});
 
 			try {
 				stored = await services.mailboxStore.append(account.id, account.vaultRegistration, "Drafts", composed.raw, ["\\Draft", "\\Seen"], now);

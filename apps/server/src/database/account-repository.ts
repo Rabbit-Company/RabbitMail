@@ -5,6 +5,7 @@ import { hashServerPassword, verifyServerPassword } from "../auth/password.ts";
 interface AccountRow {
 	id: string;
 	email: string;
+	display_name: string;
 	password_hash: string;
 	vault_registration: string;
 	created_at: string;
@@ -16,6 +17,7 @@ const DUMMY_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=2,p=1$tFq+9AVr1bfPxQdh6E8D
 export interface Account {
 	id: string;
 	email: string;
+	displayName?: string;
 	vaultRegistration: VaultRegistration;
 	createdAt: string;
 	updatedAt: string;
@@ -37,10 +39,21 @@ function normalizeEmail(value: string): string {
 	return email;
 }
 
+function normalizeDisplayName(value: string): string {
+	const name = value.trim().normalize("NFC");
+
+	if (name.length > 120 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name)) {
+		throw new TypeError("Display name must be at most 120 characters and contain no control characters");
+	}
+
+	return name;
+}
+
 function accountFromRow(row: AccountRow): Account {
 	return {
 		id: row.id,
 		email: row.email,
+		displayName: row.display_name,
 		vaultRegistration: parseVaultRegistration(JSON.parse(row.vault_registration)),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
@@ -105,6 +118,7 @@ export class AccountRepository {
 		return {
 			id,
 			email,
+			displayName: "",
 			vaultRegistration: registration,
 			createdAt,
 			updatedAt: createdAt,
@@ -113,13 +127,23 @@ export class AccountRepository {
 
 	async findById(id: string): Promise<Account | null> {
 		const rows = await this.#database<AccountRow[]>`
-      SELECT id, email, password_hash, vault_registration, created_at, updated_at
+			SELECT id, email, display_name, password_hash, vault_registration, created_at, updated_at
       FROM rabbitmail_accounts
       WHERE id = ${id}
       LIMIT 1
     `;
 		const row = rows[0];
 		return row ? accountFromRow(row) : null;
+	}
+
+	async setDisplayName(accountId: string, value: string, now = new Date()): Promise<Account | null> {
+		const displayName = normalizeDisplayName(value);
+		await this.#database`
+      UPDATE rabbitmail_accounts
+      SET display_name = ${displayName}, updated_at = ${now.toISOString()}
+      WHERE id = ${accountId}
+    `;
+		return this.findById(accountId);
 	}
 
 	async addressInUse(email: string): Promise<boolean> {
@@ -142,7 +166,7 @@ export class AccountRepository {
 		}
 
 		const rows = await this.#database<AccountRow[]>`
-      SELECT id, email, password_hash, vault_registration, created_at, updated_at
+			SELECT id, email, display_name, password_hash, vault_registration, created_at, updated_at
       FROM rabbitmail_accounts
       WHERE email = ${normalized}
       LIMIT 1
@@ -161,7 +185,7 @@ export class AccountRepository {
 		}
 
 		const rows = await this.#database<AccountRow[]>`
-      SELECT account.id, account.email, account.password_hash,
+			SELECT account.id, account.email, account.display_name, account.password_hash,
              account.vault_registration, account.created_at, account.updated_at
       FROM rabbitmail_accounts account
       JOIN rabbitmail_account_status status ON status.account_id = account.id
@@ -269,7 +293,7 @@ export class AccountRepository {
 
 	async verifyPassword(accountId: string, password: string): Promise<boolean> {
 		const rows = await this.#database<AccountRow[]>`
-      SELECT id, email, password_hash, vault_registration, created_at, updated_at
+		SELECT id, email, display_name, password_hash, vault_registration, created_at, updated_at
       FROM rabbitmail_accounts
       WHERE id = ${accountId}
       LIMIT 1

@@ -227,6 +227,7 @@ describe("native outbound mail", () => {
 	});
 
 	test("signs, queues encrypted, delivers and then removes the message", async () => {
+		await new AccountRepository(database).setDisplayName(sender.id, "Ziga Zajc");
 		const outbound = service();
 		const submission = await outbound.submit(sender.id, {
 			to: ["friend@remote.example", "other@remote.example", "solo@elsewhere.example"],
@@ -249,6 +250,7 @@ describe("native outbound mail", () => {
 		expect(remote.from).toBe("info@example.com");
 		expect(remote.recipients.sort()).toEqual(["friend@remote.example", "other@remote.example"]);
 		expect(remote.raw).toContain("Confidential outbound text");
+		expect(remote.raw).toContain("From: Ziga Zajc <info@example.com>");
 		expect(verifyDkim(remote.raw, published.publicKey)).toEqual({
 			domain: "example.com",
 			selector: published.selector,
