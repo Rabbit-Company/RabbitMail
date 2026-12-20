@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export const nativeApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export const nativeAndroid = nativeApp && /Android/iu.test(navigator.userAgent);
 
 const SESSION_MODE_HEADER = "RabbitMail-Session";
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/u;
@@ -69,6 +70,25 @@ export async function forgetSessionToken(serverUrl: string): Promise<void> {
 
 export function openExternal(url: string): void {
 	void invoke("open_url", { url }).catch(() => undefined);
+}
+
+export function setAndroidBars(dark: boolean, color: string): void {
+	if (nativeAndroid && /^#[0-9a-f]{6}$/iu.test(color)) {
+		void invoke("android_bars", { dark, color }).catch(() => undefined);
+	}
+}
+
+export function moveAndroidToBack(): void {
+	if (nativeAndroid) void invoke("android_move_to_back").catch(() => undefined);
+}
+
+export async function saveAndroidFile(name: string, mimeType: string, bytes: Uint8Array): Promise<boolean> {
+	if (!nativeAndroid) return false;
+	let binary = "";
+	for (let offset = 0; offset < bytes.length; offset += 8192) {
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+	}
+	return invoke<boolean>("android_save_file", { name, mimeType, base64: btoa(binary) });
 }
 
 export async function beginNativeTurnstileNavigation(page: string): Promise<void> {

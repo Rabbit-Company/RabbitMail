@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+mod mobile;
 mod session;
 mod updater;
 
@@ -133,6 +134,7 @@ fn open_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
 pub fn run() {
 	let turnstile = TurnstileNavigation::default();
 	let builder = tauri::Builder::default();
+	let builder = builder.plugin(mobile::plugin());
 	#[cfg(all(feature = "updater", desktop))]
 	let builder = builder
 		.plugin(tauri_plugin_updater::Builder::new().build())
@@ -148,6 +150,9 @@ pub fn run() {
 			session::session_token,
 			session::set_session_token,
 			session::clear_session_token,
+			mobile::android_save_file,
+			mobile::android_bars,
+			mobile::android_move_to_back,
 			updater::update_supported,
 			updater::update_check,
 			updater::update_install

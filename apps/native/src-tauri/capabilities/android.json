@@ -1,0 +1,8 @@
+{
+	"$schema": "../gen/schemas/mobile-schema.json",
+	"identifier": "android",
+	"description": "The Android window handles the system back button in the mail client.",
+	"platforms": ["android"],
+	"windows": ["main"],
+	"permissions": ["core:app:allow-register-listener", "core:app:allow-remove-listener"]
+}

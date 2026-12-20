@@ -11,7 +11,8 @@ import {
 	type StoredMailMessageMetadata,
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
-import { nativeApp, routeExternalLinks } from "./native.ts";
+import { moveAndroidToBack, nativeAndroid, nativeApp, routeExternalLinks, saveAndroidFile } from "./native.ts";
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import { checkDesktopUpdates, desktopUpdateSettings, startDesktopUpdates } from "./updater.ts";
 import { LOGO_SVG } from "./logo.ts";
 import { distrustSender, trustedMessage, trustedSenders, trustSender, verifiedSender } from "./remote-content.ts";
@@ -1746,6 +1747,14 @@ function emlName(subject: string): string {
 async function downloadOriginal(id: string): Promise<void> {
 	try {
 		const raw = details.open && details.messageId === id && details.raw ? details.raw.slice() : await originalMessage(id);
+		if (nativeAndroid) {
+			try {
+				await saveAndroidFile(emlName(state.messages.find((item) => item.id === id)?.subject ?? ""), "message/rfc822", raw);
+			} finally {
+				raw.fill(0);
+			}
+			return;
+		}
 		const url = URL.createObjectURL(new Blob([raw], { type: "message/rfc822" }));
 		raw.fill(0);
 		const link = document.createElement("a");
@@ -3764,6 +3773,10 @@ async function readKeyFile(file: File, kind: "PRIVATE" | "PUBLIC"): Promise<stri
 }
 
 function downloadText(name: string, text: string, type = "application/pgp-keys"): void {
+	if (nativeAndroid) {
+		void saveAndroidFile(name.replace(/[^a-zA-Z0-9.@_-]/gu, "_"), type, new TextEncoder().encode(text)).catch(reportActionError);
+		return;
+	}
 	const url = URL.createObjectURL(new Blob([text], { type }));
 	const link = document.createElement("a");
 	link.href = url;
@@ -3893,7 +3906,7 @@ function mailAppsSection(): string {
         <label for="app-password-label"><span>Name of the app or device</span><input id="app-password-label" name="app-password-label" data-input="app-password-label" value="${escape(mailApps.label)}" placeholder="Phone" maxlength="100" required></label>
         <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>Create</button>
       </form>
-      ${mailApps.created ? `<div class="invitation-secret"><div><strong>Copy this app password now</strong><span>It is shown only once, for ${escape(mailApps.created.label)}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">Copy</button></div>${imap && submission ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">Profile for iPhone, iPad and Mac</button><p class="domain-help">Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.</p></div>` : ""}` : ""}
+      ${mailApps.created ? `<div class="invitation-secret"><div><strong>Copy this app password now</strong><span>It is shown only once, for ${escape(mailApps.created.label)}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">Copy</button></div>${imap && submission && !nativeAndroid ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">Profile for iPhone, iPad and Mac</button><p class="domain-help">Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.</p></div>` : ""}` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>App password</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
     </section>`;
 }
@@ -5612,6 +5625,10 @@ async function downloadAttachment(id: string, index: number): Promise<void> {
 			}
 
 			const content = typeof attachment.content === "string" ? new TextEncoder().encode(attachment.content) : new Uint8Array(attachment.content).slice();
+			if (nativeAndroid) {
+				await saveAndroidFile((attachment.filename || "attachment").replace(/[\\/:*?"<>|\u0000-\u001f]/gu, "_"), "application/octet-stream", content);
+				return;
+			}
 			const url = URL.createObjectURL(new Blob([content], { type: "application/octet-stream" }));
 			const link = document.createElement("a");
 			link.href = url;
@@ -8646,6 +8663,57 @@ function refreshInBackground(): void {
 
 setInterval(refreshInBackground, 60_000);
 document.addEventListener("visibilitychange", refreshInBackground);
+
+function androidBack(): boolean {
+	if (suggestions.field) {
+		hideSuggestions();
+		return true;
+	}
+	if (state.view === "calendar" && closeCalendarDialog()) {
+		render();
+		return true;
+	}
+	if (details.open) {
+		closeDetails();
+		render();
+		return true;
+	}
+	if (state.securityMessageId) {
+		state.securityMessageId = "";
+		render();
+		return true;
+	}
+	if (state.storageDetailsOpen) {
+		state.storageDetailsOpen = false;
+		render();
+		return true;
+	}
+	if (state.compose.open || state.mailAccountDraft.open || state.domainManagement.open) {
+		if (state.compose.open) closeCompose();
+		if (state.mailAccountDraft.open) resetMailAccountDraft();
+		state.domainManagement.open = false;
+		render();
+		return true;
+	}
+	if (state.view !== "mail") {
+		state.view = "mail";
+		state.mobileView = "messages";
+		render();
+		return true;
+	}
+	if (state.mobileView !== "messages") {
+		state.mobileView = "messages";
+		render();
+		return true;
+	}
+	return false;
+}
+
+if (nativeAndroid) {
+	void onBackButtonPress(() => {
+		if (!androidBack()) moveAndroidToBack();
+	});
+}
 
 startTheme();
 render();

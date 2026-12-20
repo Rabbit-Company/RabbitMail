@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -27,8 +27,23 @@ function run(command: string[], env: Record<string, string | undefined>, input?:
 	return { ok: result.exitCode === 0, out: result.stdout.toString(), err: result.stderr.toString() };
 }
 
+const gpgHomes: string[] = [];
+
+function gpgEnv(): Record<string, string | undefined> {
+	const home = mkdtempSync(join(tmpdir(), "rabbitmail-gpg-"));
+	gpgHomes.push(home);
+	return { ...process.env, GNUPGHOME: home };
+}
+
+afterAll(() => {
+	for (const home of gpgHomes.splice(0)) {
+		Bun.spawnSync(["gpgconf", "--homedir", home, "--kill", "all"], { stdout: "ignore", stderr: "ignore" });
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
 describe.if(hasGpg)("GnuPG", () => {
-	const env = { ...process.env, GNUPGHOME: mkdtempSync(join(tmpdir(), "rabbitmail-gpg-")) };
+	const env = gpgEnv();
 	const gpg = (args: string[], input?: string | Uint8Array, passphrase = "") =>
 		run(["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", passphrase, "--trust-model", "always", ...args], env, input);
 	const make = (userId: string, algorithm: string) => {
@@ -95,7 +110,7 @@ describe.if(hasGpg)("GnuPG", () => {
 		await unlockKey(protectedKey, "hunter2");
 
 		const ourExport = await exportPrivateKey(ours.key, "export pass");
-		const fresh = { ...process.env, GNUPGHOME: mkdtempSync(join(tmpdir(), "rabbitmail-gpg-")) };
+		const fresh = gpgEnv();
 		expect(run(["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "export pass", "--import"], fresh, ourExport).ok).toBe(true);
 	}, 120_000);
 });
@@ -151,7 +166,7 @@ describe.if(hasSq)("Sequoia", () => {
 
 describe.if(hasGpg && hasSq)("Mixed recipients", () => {
 	test("GnuPG and post-quantum recipients need separate messages", async () => {
-		const env = { ...process.env, GNUPGHOME: mkdtempSync(join(tmpdir(), "rabbitmail-gpg-")) };
+		const env = gpgEnv();
 		run(
 			["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key", "Old <old@example.org>", "future-default", "default", "never"],
 			env,

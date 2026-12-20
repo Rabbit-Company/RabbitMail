@@ -17,4 +17,5 @@ deploy/edge/data/
 deploy/edge/.env
 deploy/edge/certs/
 apps/native/src-tauri/target/
-apps/native/src-tauri/gen/
+apps/native/src-tauri/gen/*
+!apps/native/src-tauri/gen/android/

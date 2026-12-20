@@ -7042,9 +7042,9 @@ button {
 	align-items: center;
 	gap: 8px;
 	width: calc(100% + var(--thread-gutter) + var(--thread-gutter));
-	min-height: 50px;
+	min-height: 68px;
 	margin: -18px calc(0px - var(--thread-gutter)) 14px;
-	padding: 18px var(--thread-gutter) 0;
+	padding: 0 var(--thread-gutter);
 	border-radius: 15px 15px 0 0;
 	color: inherit;
 	background: transparent;

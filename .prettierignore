@@ -5,4 +5,5 @@ bun.lock
 deploy/edge/data/
 deploy/edge/certs/
 packages/edge-link/test/fixtures/
+apps/native/src-tauri/gen/android/
 deploy/rspamd/antivirus/options.inc

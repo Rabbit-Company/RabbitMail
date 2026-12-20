@@ -98,6 +98,95 @@ jobs:
           tauriScript: bunx tauri
           args: ${{ steps.desktop-options.outputs.args }}
 
+  android:
+    needs: test
+    runs-on: ubuntu-24.04
+    env:
+      SIGNED: ${{ secrets.ANDROID_KEYSTORE != '' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android packages
+        run: sdkmanager "platforms;android-37" "ndk;29.0.14206865"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/native/src-tauri
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Prepare Android signing
+        if: env.SIGNED == 'true'
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/rabbitmail.keystore"
+          {
+            echo "storeFile=$RUNNER_TEMP/rabbitmail.keystore"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > apps/native/src-tauri/gen/android/keystore.properties
+
+      - name: Build APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: bun run build:android
+
+      - name: Name signed APK
+        if: env.SIGNED == 'true'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          apk=$(find apps/native/src-tauri/gen/android/app/build/outputs/apk/universal/release -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$apk"
+          cp "$apk" "RabbitMail_${version}_android.apk"
+
+      - name: Build signed Android App Bundle
+        if: env.SIGNED == 'true'
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+        run: |
+          bun run --cwd apps/native tauri android build --aab
+          version="${GITHUB_REF_NAME#v}"
+          cp apps/native/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab "RabbitMail_${version}_android.aab"
+
+      - name: Upload signed Android builds
+        if: env.SIGNED == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            RabbitMail_*_android.apk
+            RabbitMail_*_android.aab
+
   web:
     needs: test
     runs-on: ubuntu-24.04

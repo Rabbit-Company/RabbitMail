@@ -1,3 +1,5 @@
+import { setAndroidBars } from "./native.ts";
+
 export type ThemePreference = "system" | "light" | "dark";
 
 const STORAGE_KEY = "rabbitmail.theme";
@@ -23,6 +25,7 @@ function apply(): void {
 	if (meta && background) {
 		meta.content = background;
 	}
+	setAndroidBars(dark, background);
 }
 
 export function themePreference(): ThemePreference {

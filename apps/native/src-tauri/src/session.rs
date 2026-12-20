@@ -88,24 +88,69 @@ pub async fn clear_session_token(server: String) -> Result<(), String> {
 
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn session_token(server: String) -> Result<Option<String>, String> {
-	server_origin(&server)?;
-	Err("The system keychain is not available on this device yet".to_string())
+pub async fn session_token<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+) -> Result<Option<String>, String> {
+	let server = server_origin(&server)?;
+	let result = tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"sessionToken",
+			serde_json::json!({ "server": server }),
+		)
+	})
+	.await
+	.map_err(|error| error.to_string())??;
+	Ok(
+		result
+			.get("token")
+			.and_then(serde_json::Value::as_str)
+			.filter(|token| valid_token(token))
+			.map(str::to_string),
+	)
 }
 
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn set_session_token(server: String, token: String) -> Result<(), String> {
-	server_origin(&server)?;
-	let _ = token;
-	Err("The system keychain is not available on this device yet".to_string())
+pub async fn set_session_token<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	token: String,
+) -> Result<(), String> {
+	let server = server_origin(&server)?;
+	if !valid_token(&token) {
+		return Err("The session token is invalid".to_string());
+	}
+	tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"setSessionToken",
+			serde_json::json!({ "server": server, "token": token }),
+		)
+		.map(|_| ())
+	})
+	.await
+	.map_err(|error| error.to_string())?
 }
 
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn clear_session_token(server: String) -> Result<(), String> {
-	server_origin(&server)?;
-	Ok(())
+pub async fn clear_session_token<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+) -> Result<(), String> {
+	let server = server_origin(&server)?;
+	tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"clearSessionToken",
+			serde_json::json!({ "server": server }),
+		)
+		.map(|_| ())
+	})
+	.await
+	.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
