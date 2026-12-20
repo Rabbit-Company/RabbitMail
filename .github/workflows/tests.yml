@@ -39,6 +39,7 @@ jobs:
         run: |
           bun run build:client
           bun run build:admin
+          bun run build:website
           bun run --cwd apps/edge build
 
       - name: Check deployment files

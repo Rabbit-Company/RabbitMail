@@ -63,6 +63,10 @@
         "postal-mime": "^4.2.1",
       },
     },
+    "apps/website": {
+      "name": "@rabbitmail/website",
+      "version": "0.1.0",
+    },
     "packages/acme": {
       "name": "@rabbitmail/acme",
       "version": "0.1.0",
@@ -171,6 +175,8 @@
     "@rabbitmail/storage": ["@rabbitmail/storage@workspace:packages/storage"],
 
     "@rabbitmail/vault": ["@rabbitmail/vault@workspace:packages/vault"],
+
+    "@rabbitmail/website": ["@rabbitmail/website@workspace:apps/website"],
 
     "@stablelib/base64": ["@stablelib/base64@1.0.1", "", {}, "sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ=="],
 

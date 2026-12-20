@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta name="theme-color" content="#f3f5fa" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#171a1f" media="(prefers-color-scheme: dark)" />
+		<meta name="color-scheme" content="light dark" />
+		<meta
+			name="description"
+			content="RabbitMail is a self-hosted mail server with web, desktop and Android apps. Zero-access mailboxes are encrypted with X448 and ML-KEM-1024, so only your devices can read them."
+		/>
+		<link rel="canonical" href="https://rabbitemail.org/" />
+		<meta property="og:type" content="website" />
+		<meta property="og:url" content="https://rabbitemail.org/" />
+		<meta property="og:title" content="RabbitMail: private mail on your own server" />
+		<meta property="og:description" content="Self-hosted mail with zero-access mailboxes, post-quantum encryption, calendars, and apps for every device." />
+		<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+		<link rel="stylesheet" href="./styles.css" />
+		<title>RabbitMail: private mail on your own server</title>
+	</head>
+	<body>
+		<a class="skip" href="#main">Skip to content</a>
+
+		<header class="site-header">
+			<nav class="nav wrap" aria-label="Main">
+				<a class="brand" href="#top" aria-label="RabbitMail home">
+					<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="32 32 960 960" aria-hidden="true" focusable="false">
+						<rect x="32" y="32" width="960" height="960" rx="220" fill="#2f6fec" />
+						<g transform="translate(113 150) scale(0.78)">
+							<rect x="112" y="430" width="800" height="500" rx="96" fill="#d3def5" />
+							<g transform="rotate(-10 392 470)">
+								<ellipse cx="392" cy="302" rx="78" ry="210" fill="#ffffff" />
+								<ellipse cx="392" cy="298" rx="37" ry="147" fill="#f6b6c3" />
+							</g>
+							<g transform="rotate(10 632 470)">
+								<ellipse cx="632" cy="302" rx="78" ry="210" fill="#ffffff" />
+								<ellipse cx="632" cy="298" rx="37" ry="147" fill="#f6b6c3" />
+							</g>
+							<circle cx="512" cy="560" r="230" fill="#ffffff" />
+							<circle cx="428" cy="545" r="36" fill="#1d2a44" />
+							<circle cx="596" cy="545" r="36" fill="#1d2a44" />
+							<path d="M487 607 Q512 599 537 607 Q544 611 538 621 L520 639 Q512 647 504 639 L486 621 Q480 611 487 607 Z" fill="#e99aab" />
+							<path d="M112 560 L512 760 L912 560 L912 834 Q912 930 816 930 L208 930 Q112 930 112 834 Z" fill="#ffffff" />
+							<clipPath id="header-envelope"><rect x="112" y="430" width="800" height="500" rx="96" /></clipPath>
+							<path d="M90 549 L512 760 L934 549" fill="none" stroke="#1d3f8f" stroke-width="44" stroke-linejoin="round" clip-path="url(#header-envelope)" />
+						</g>
+					</svg>
+					<span>RabbitMail</span>
+				</a>
+				<button class="menu-button" type="button" aria-expanded="false" aria-controls="nav-links" data-menu>
+					<span class="sr-only">Menu</span>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+				</button>
+				<div class="nav-links" id="nav-links">
+					<a href="#mailboxes">Mailboxes</a>
+					<a href="#security">Security</a>
+					<a href="#features">Features</a>
+					<a href="#self-host">Self-host</a>
+					<a href="#apps">Apps</a>
+					<a class="button button-small" href="https://github.com/Rabbit-Company/RabbitMail">
+						<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+							<path
+								class="fill"
+								d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.56 9.56 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.94.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"
+							/>
+						</svg>
+						GitHub
+					</a>
+				</div>
+			</nav>
+		</header>
+
+		<main id="main">
+			<section class="hero" id="top">
+				<div class="wrap hero-grid">
+					<div class="hero-copy">
+						<p class="eyebrow">Open source mail server</p>
+						<h1>Your mail on your server. Readable only on your devices.</h1>
+						<p class="lead">
+							RabbitMail is a self-hosted mail service with a web client, apps for Linux, Windows, macOS and Android, calendars, and an administration console.
+							Zero-access mailboxes are encrypted with X448 and ML-KEM-1024, so even the server that stores them cannot read them.
+						</p>
+						<div class="actions">
+							<a class="button button-primary" href="#self-host">Self-host RabbitMail</a>
+							<a class="button" href="#apps">Get the apps</a>
+						</div>
+						<ul class="facts">
+							<li>EUPL-1.2 licensed</li>
+							<li>Docker on amd64 and arm64</li>
+							<li>IMAP, SMTP and CalDAV</li>
+						</ul>
+					</div>
+
+					<div class="mock" aria-hidden="true">
+						<div class="mock-bar">
+							<span></span><span></span><span></span>
+							<div class="mock-address">mail.example.org</div>
+						</div>
+						<div class="mock-body">
+							<aside class="mock-side">
+								<div class="mock-compose">Compose</div>
+								<div class="mock-folder active">Inbox <b>3</b></div>
+								<div class="mock-folder">Starred</div>
+								<div class="mock-folder">Sent</div>
+								<div class="mock-folder">Drafts</div>
+								<div class="mock-folder">Archive</div>
+								<div class="mock-folder">Calendar</div>
+							</aside>
+							<div class="mock-list">
+								<div class="mock-row unread selected">
+									<i style="--hue: 218">A</i>
+									<div><strong>Ana Novak</strong><span>Plans for the weekend</span></div>
+									<time>09:41</time>
+								</div>
+								<div class="mock-row unread">
+									<i style="--hue: 150">M</i>
+									<div><strong>Mark Horvat</strong><span>Invoice for December</span></div>
+									<time>08:15</time>
+								</div>
+								<div class="mock-row unread">
+									<i style="--hue: 340">L</i>
+									<div><strong>Lea Kranjc</strong><span>Photos from the trip</span></div>
+									<time>Mon</time>
+								</div>
+								<div class="mock-row">
+									<i style="--hue: 35">T</i>
+									<div><strong>Team calendar</strong><span>Invitation: Monday review</span></div>
+									<time>Sun</time>
+								</div>
+								<div class="mock-row">
+									<i style="--hue: 270">P</i>
+									<div><strong>Peter Zupan</strong><span>Re: Server move</span></div>
+									<time>Sat</time>
+								</div>
+							</div>
+							<div class="mock-read">
+								<div class="mock-lock">
+									<svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z" /></svg>
+									Zero-access mailbox
+								</div>
+								<div class="mock-subject">Plans for the weekend</div>
+								<div class="mock-from">Ana Novak to you</div>
+								<div class="mock-line" style="width: 92%"></div>
+								<div class="mock-line" style="width: 84%"></div>
+								<div class="mock-line" style="width: 88%"></div>
+								<div class="mock-line" style="width: 46%"></div>
+								<div class="mock-key">Decrypted on this device</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="section" id="mailboxes">
+				<div class="wrap">
+					<div class="section-head">
+						<p class="eyebrow">Two kinds of mailbox</p>
+						<h2>Pick the privacy you need, mailbox by mailbox</h2>
+						<p>Every mailbox is encrypted at rest. The difference is who holds the key that opens it.</p>
+					</div>
+					<div class="compare">
+						<article class="card card-accent">
+							<div class="card-top">
+								<span class="badge">Zero-access</span>
+								<h3>Only your devices hold the key</h3>
+							</div>
+							<ul class="checks">
+								<li>Mail is encrypted to your vault key the moment it arrives</li>
+								<li>The server never receives your master password, root key or private key</li>
+								<li>Unlock with your master password or a passkey</li>
+								<li>A stolen disk, database backup or storage bucket reveals no message content</li>
+							</ul>
+							<p class="note">Used through the RabbitMail web client and apps. Other mail apps cannot open it, because they would need the key.</p>
+						</article>
+						<article class="card">
+							<div class="card-top">
+								<span class="badge badge-muted">Standard</span>
+								<h3>Works with every mail app</h3>
+							</div>
+							<ul class="checks">
+								<li>IMAP and SMTP for Thunderbird, Apple Mail, Outlook and phones</li>
+								<li>Separate app passwords for each app or device</li>
+								<li>Stored mail is still encrypted, with the key held by the server</li>
+								<li>Convert to zero-access later and replace the key</li>
+							</ul>
+							<p class="note">The server can read a standard mailbox. Choose it when compatibility matters more than zero-access.</p>
+						</article>
+					</div>
+				</div>
+			</section>
+
+			<section class="section section-tint" id="security">
+				<div class="wrap">
+					<div class="section-head">
+						<p class="eyebrow">Security model</p>
+						<h2>Post-quantum encryption from the first byte</h2>
+						<p>
+							Each message gets its own key, and that key is wrapped with a hybrid of X448 and ML-KEM-1024. An attacker has to break both to read it, so a
+							future quantum computer is not enough on its own.
+						</p>
+					</div>
+
+					<div class="flows">
+						<div class="flow">
+							<h3>When mail arrives</h3>
+							<ol class="steps">
+								<li>
+									<b>Message received</b>
+									<span>The server accepts it over SMTP and checks it for spam and viruses</span>
+								</li>
+								<li>
+									<b>Random data key</b>
+									<span>AES-256-GCM encrypts the message in authenticated 256 KiB chunks</span>
+								</li>
+								<li>
+									<b>Hybrid key wrap</b>
+									<span>The data key is wrapped to your public X448 and ML-KEM-1024 key</span>
+								</li>
+								<li>
+									<b>Stored sealed</b>
+									<span>Only the matching private key, kept in your vault, can unwrap it</span>
+								</li>
+							</ol>
+						</div>
+						<div class="flow">
+							<h3>When you open your mailbox</h3>
+							<ol class="steps">
+								<li>
+									<b>Master password or passkey</b>
+									<span>Never sent to the server</span>
+								</li>
+								<li>
+									<b>Argon2id or WebAuthn PRF</b>
+									<span>Derives the key that unlocks your vault root key</span>
+								</li>
+								<li>
+									<b>Vault root key</b>
+									<span>Opens your private ingestion key on this device</span>
+								</li>
+								<li>
+									<b>Your mail</b>
+									<span>Decrypted in the client, nowhere else</span>
+								</li>
+							</ol>
+						</div>
+					</div>
+
+					<div class="split">
+						<div class="panel">
+							<h3>The server never receives</h3>
+							<ul class="checks">
+								<li>Your master password</li>
+								<li>Your vault root key or recovery key</li>
+								<li>Your private ingestion key</li>
+								<li>The content, senders or subjects of zero-access mail</li>
+							</ul>
+						</div>
+						<div class="panel">
+							<h3>What the server still knows</h3>
+							<ul class="dots">
+								<li>Sizes and arrival times of messages</li>
+								<li>Which folder each message is in, and whether it is read or starred</li>
+								<li>Mail travelling between servers, before it reaches your vault</li>
+							</ul>
+							<p class="note">
+								Vault encryption protects stored mail. For end-to-end encryption between people, RabbitMail also supports OpenPGP, including post-quantum keys.
+							</p>
+						</div>
+					</div>
+					<p class="center"><a class="link" href="https://github.com/Rabbit-Company/RabbitMail/blob/main/docs/security.md">Read the full security model</a></p>
+				</div>
+			</section>
+
+			<section class="section" id="features">
+				<div class="wrap">
+					<div class="section-head">
+						<p class="eyebrow">Everything in one server</p>
+						<h2>A complete mail service, not just a mailbox</h2>
+					</div>
+					<div class="features">
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18" />
+							</svg>
+							<h3>Your own domains</h3>
+							<p>Host mailboxes on as many domains as you like, with catch-all and alternative domains. DNS records are shown step by step.</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+							<h3>Administration console</h3>
+							<p>
+								Manage domains, mailboxes, limits and spam settings, with charts of mail received and sent per day for the server, each domain and each mailbox.
+							</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6zM9 12l2 2 4-4" /></svg>
+							<h3>Spam and virus filtering</h3>
+							<p>Incoming mail passes through rspamd and ClamAV, which run as their own containers next to the server.</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4" /></svg>
+							<h3>Calendars with CalDAV</h3>
+							<p>Use calendars in the RabbitMail apps or connect them to other apps through CalDAV. Email invitations work both ways.</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
+							<h3>Edge servers</h3>
+							<p>No public port 25 at home? A small VPS running the edge server receives and sends mail for you, and hides your server's address.</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11M4 12h7M4 17h9M15 14l3 3 3-3M18 17V7" /></svg>
+							<h3>Import from any IMAP server</h3>
+							<p>Copy every folder and all history from your old provider. Keep copying new mail until DNS points to RabbitMail.</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11a4 4 0 1 1 3.9-5M11 9h10l-2 2 2 2-2 2h-2l-2-2" /></svg>
+							<h3>OpenPGP built in</h3>
+							<p>Create, import and publish OpenPGP keys through Web Key Directory, including post-quantum keys with ML-KEM-1024 and ML-DSA-87.</p>
+						</article>
+						<article class="feature">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v3M7 8a5 5 0 0 1 10 0v3H7zM5 11h14v10H5z" /></svg>
+							<h3>Passkeys and two-factor</h3>
+							<p>Unlock a zero-access mailbox with a passkey on devices you trust, and protect every account with two-factor sign-in.</p>
+						</article>
+					</div>
+				</div>
+			</section>
+
+			<section class="section section-tint" id="self-host">
+				<div class="wrap self-host">
+					<div>
+						<p class="eyebrow">Self-host</p>
+						<h2>Running in minutes with Docker Compose</h2>
+						<p>
+							Download <code>rabbitmail-server-deploy.zip</code> from the latest release, set your mail hostname, and start the published images. The first
+							start prints an administrator password. Open <code>/admin/</code> on your mail hostname to add your first domain.
+						</p>
+						<ul class="checks">
+							<li>Images for amd64 and arm64, from a small home server to a rack</li>
+							<li>Gets its own certificate for SMTP and IMAP</li>
+							<li>Works behind Cloudflare and a home router with an edge server</li>
+							<li>One backup command for the database, stored mail and keys</li>
+						</ul>
+						<div class="actions">
+							<a class="button button-primary" href="https://github.com/Rabbit-Company/RabbitMail/blob/main/docs/deployment.md">Deployment guide</a>
+							<a class="button" href="https://github.com/Rabbit-Company/RabbitMail/releases/latest">Latest release</a>
+						</div>
+					</div>
+					<div class="terminal">
+						<div class="terminal-bar">
+							<span>Terminal</span>
+							<button class="copy" type="button" data-copy="terminal-commands">Copy</button>
+						</div>
+						<pre id="terminal-commands"><code>unzip rabbitmail-server-deploy.zip -d rabbitmail
+cd rabbitmail
+mv .env.example .env
+nano .env
+
+docker compose pull
+docker compose up -d
+docker compose logs rabbitmail</code></pre>
+					</div>
+				</div>
+			</section>
+
+			<section class="section" id="apps">
+				<div class="wrap">
+					<div class="section-head">
+						<p class="eyebrow">Apps</p>
+						<h2>The same client on every device</h2>
+						<p>
+							The web client comes with every server. The apps sign in to any RabbitMail server and keep your session in the system keychain, or in Android
+							Keystore on phones.
+						</p>
+					</div>
+					<div class="platforms">
+						<a class="platform" href="#self-host">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4" /></svg>
+							<b>Web</b>
+							<span>Included with the server</span>
+						</a>
+						<a class="platform" href="https://github.com/Rabbit-Company/RabbitMail/releases/latest">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l8-1v7.5H3zM13 3.7 21 2.5v9H13zM3 12.5h8V20l-8-1zM13 12.5h8v9l-8-1.2z" /></svg>
+							<b>Windows</b>
+							<span>Installer</span>
+						</a>
+						<a class="platform" href="https://github.com/Rabbit-Company/RabbitMail/releases/latest">
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path
+									d="M15.5 3c.2 1.4-1.3 3.2-2.9 3.1-.2-1.4 1.4-3 2.9-3.1zM19 16.5c-.7 1.7-1.9 4-3.4 4-1.3 0-1.7-.8-3.3-.8s-2.1.8-3.3.8c-1.6 0-3.9-3.7-3.9-7.3 0-3.2 2.1-4.8 4-4.8 1.3 0 2.3.9 3.2.9.8 0 2.1-1 3.6-.9 1.2.1 2.4.6 3.1 1.7-2.9 1.8-2.3 5.6 0 6.4z"
+								/>
+							</svg>
+							<b>macOS</b>
+							<span>Universal for Intel and Apple silicon</span>
+						</a>
+						<a class="platform" href="https://github.com/Rabbit-Company/RabbitMail/releases/latest">
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path
+									d="M12 3c-2.5 0-4 2.2-4 5 0 1.6-.5 2.6-1.6 4.1C5 14 4 15.6 4.6 17.5c.4 1.2 1.8 1.6 3 2.2 1.3.7 2.6 1.3 4.4 1.3s3.1-.6 4.4-1.3c1.2-.6 2.6-1 3-2.2.6-1.9-.4-3.5-1.8-5.4C16.5 10.6 16 9.6 16 8c0-2.8-1.5-5-4-5zM10 8h.01M14 8h.01"
+								/>
+							</svg>
+							<b>Linux</b>
+							<span>AppImage, deb and rpm</span>
+						</a>
+						<a class="platform" href="https://github.com/Rabbit-Company/RabbitMail/releases/latest">
+							<svg viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M6 10h12v8a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1zM6 9a6 6 0 0 1 12 0zM8 4l1.5 2M16 4l-1.5 2M3.5 11v5M20.5 11v5M9.5 19v2.5M14.5 19v2.5" />
+							</svg>
+							<b>Android</b>
+							<span>Signed APK</span>
+						</a>
+					</div>
+				</div>
+			</section>
+
+			<section class="section section-cta">
+				<div class="wrap cta">
+					<h2>Open source, from the protocol to the apps</h2>
+					<p>
+						RabbitMail is licensed under the European Union Public Licence 1.2. Read the code, run your own server, and check every claim on this page for
+						yourself.
+					</p>
+					<div class="actions">
+						<a class="button button-light" href="https://github.com/Rabbit-Company/RabbitMail">View on GitHub</a>
+						<a class="button button-ghost" href="https://github.com/Rabbit-Company/RabbitMail/tree/main/docs">Documentation</a>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<footer class="footer">
+			<div class="wrap footer-grid">
+				<div>
+					<a class="brand" href="#top">
+						<img class="logo" src="./favicon.svg" alt="" width="32" height="32" />
+						<span>RabbitMail</span>
+					</a>
+					<p>Private mail on your own server.</p>
+				</div>
+				<div>
+					<h3>Project</h3>
+					<a href="https://github.com/Rabbit-Company/RabbitMail">Source code</a>
+					<a href="https://github.com/Rabbit-Company/RabbitMail/releases">Releases</a>
+					<a href="https://github.com/Rabbit-Company/RabbitMail/issues">Report an issue</a>
+				</div>
+				<div>
+					<h3>Guides</h3>
+					<a href="https://github.com/Rabbit-Company/RabbitMail/blob/main/docs/deployment.md">Deployment</a>
+					<a href="https://github.com/Rabbit-Company/RabbitMail/blob/main/docs/mailboxes.md">Mailboxes and mail apps</a>
+					<a href="https://github.com/Rabbit-Company/RabbitMail/blob/main/docs/security.md">Security model</a>
+				</div>
+				<div>
+					<h3>Rabbit Company</h3>
+					<a href="https://rabbit-company.com">Website</a>
+					<a href="mailto:info@rabbit-company.com">info@rabbit-company.com</a>
+				</div>
+			</div>
+			<div class="wrap footer-bottom">
+				<span>Copyright Rabbit Company</span>
+				<span>Licensed under EUPL-1.2</span>
+			</div>
+		</footer>
+
+		<script type="module" src="./src/main.ts"></script>
+	</body>
+</html>

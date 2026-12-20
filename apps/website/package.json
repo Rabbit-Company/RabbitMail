@@ -1,0 +1,14 @@
+{
+	"name": "@rabbitmail/website",
+	"version": "0.1.0",
+	"description": "RabbitMail project website",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"scripts": {
+		"build": "bun run build.ts",
+		"check": "bun check --no-script",
+		"dev": "bun --hot dev.ts"
+	}
+}

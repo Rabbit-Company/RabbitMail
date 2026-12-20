@@ -121,7 +121,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install Android packages
-        run: sdkmanager "platforms;android-37" "ndk;29.0.14206865"
+        run: sdkmanager "platforms;android-37.0" "ndk;29.0.14206865"
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
