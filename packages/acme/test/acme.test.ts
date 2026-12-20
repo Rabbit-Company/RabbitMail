@@ -3,7 +3,17 @@ import { X509Certificate, createPublicKey } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AcmeClient, AcmeError, certificateInfo, createCsr, generateAccountKey, jwkThumbprint, needsRenewal, type Http01Challenge } from "../src/index.ts";
+import {
+	AcmeClient,
+	AcmeError,
+	certificateInfo,
+	certificateKeyPair,
+	createCsr,
+	generateAccountKey,
+	jwkThumbprint,
+	needsRenewal,
+	type Http01Challenge,
+} from "../src/index.ts";
 import { integer, objectIdentifier, sequence } from "../src/der.ts";
 
 const opensslAvailable = Bun.which("openssl") !== null;
@@ -40,6 +50,22 @@ describe("encoding", () => {
 		expect(output).toContain("DNS:mx1.example.net, DNS:mx.example.net");
 		const spki = new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey));
 		expect(createPublicKey({ key: Buffer.from(spki), format: "der", type: "spki" }).asymmetricKeyType).toBe("ec");
+	});
+
+	test.skipIf(!opensslAvailable)("renews with the existing SMTP key in a valid certificate request", async () => {
+		const privateKey = await Bun.file(join(import.meta.dir, "../../../apps/server/test/fixtures/smtp-test-key.pem")).text();
+		const keys = await certificateKeyPair(privateKey);
+		const csr = await createCsr(["mx1.example.net"], keys);
+		const process = Bun.spawn(["openssl", "req", "-inform", "DER", "-pubkey", "-noout", "-verify"], {
+			stdin: csr,
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const output = await new Response(process.stdout).text();
+		const error = await new Response(process.stderr).text();
+		expect(await process.exited).toBe(0);
+		expect(`${output}${error}`).toContain("verify OK");
+		expect(createPublicKey(output).export({ type: "spki", format: "der" })).toEqual(createPublicKey(privateKey).export({ type: "spki", format: "der" }));
 	});
 
 	test("renews certificates a month before they expire or when names change", () => {

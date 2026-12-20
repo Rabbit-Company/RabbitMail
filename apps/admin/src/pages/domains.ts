@@ -288,7 +288,9 @@ const DANE_STATUS: Record<AdminDomain["dane"][number]["status"], string> = {
 	"resolver-required": "Set RABBITMAIL_DNSSEC_RESOLVER to check DNSSEC",
 	"mx-insecure": "MX record is not DNSSEC authenticated",
 	"mx-mismatch": "Published MX does not point to this host",
-	"tlsa-missing": "TLSA is missing or not DNSSEC authenticated",
+	"tlsa-missing": "TLSA record not found by RabbitMail's resolver",
+	"tlsa-insecure": "TLSA answer was not DNSSEC authenticated",
+	"tlsa-unusable": "TLSA record format is unsupported",
 	"tlsa-mismatch": "Published TLSA does not match the SMTP certificate",
 	ready: "DNSSEC and TLSA match",
 	"dns-error": "DNS check failed",
@@ -302,6 +304,15 @@ const DANE_PHASE: Record<AdminDomain["dane"][number]["phase"], string> = {
 	error: "RabbitMail could not update or verify DNS. The current certificate stays active. Check the certificate page or edge logs.",
 };
 
+const DANE_STATUS_HELP: Partial<Record<AdminDomain["dane"][number]["status"], string>> = {
+	"tlsa-missing":
+		"RabbitMail's DNS resolver has no TLSA answer yet. A recently added record can remain hidden by a cached no-record answer. Wait for the cache to expire, then check again.",
+	"tlsa-insecure":
+		"RabbitMail's DNS resolver did not validate the TLSA answer. Check DNSSEC for the MX host and the server's RABBITMAIL_DNSSEC_RESOLVER setting.",
+	"tlsa-unusable": "A TLSA record exists, but its format cannot protect SMTP delivery. Publish the 3 1 1 record shown below.",
+	"dns-error": "RabbitMail's DNS resolver could not complete the DANE lookup. Check that the configured resolver is reachable and validating DNSSEC.",
+};
+
 function daneCard(domain: AdminDomain): string {
 	if (domain.dane.length === 0) return "";
 	return `<section class="card">
@@ -312,7 +323,8 @@ function daneCard(domain: AdminDomain): string {
 				(host) => `<div class="alternative">
 			<div class="card-heading dane-heading"><h3>${escapeHtml(host.hostname)}</h3><span class="status ${host.automated && host.phase === "error" ? "status-warning" : host.status === "ready" ? "status-good" : host.status === "off" ? "status-paused" : "status-warning"}">${escapeHtml(host.automated && host.phase === "error" ? "Renewal needs attention" : DANE_STATUS[host.status])}</span></div>
 			<label class="dane-toggle"><input type="checkbox" data-dane-host="${escapeHtml(host.hostname)}" ${host.enabled ? "checked" : ""} /> Check this MX host's DANE records</label>
-			<p class="muted">${host.automated ? escapeHtml(DANE_PHASE[host.phase]) : host.dnsConfigured ? "DNS access is configured, but RabbitMail's automatic certificate is off. Turn it on under Mail apps to automate TLSA updates." : "DNS updates are manual for this host. Copy the TLSA record below to your DNS provider and update it before the SMTP key changes. To automate this, configure Cloudflare or RFC 2136 DNS updates on the server that handles this MX host."}</p>
+			${DANE_STATUS_HELP[host.status] ? `<p class="muted">${escapeHtml(DANE_STATUS_HELP[host.status] ?? "")}</p>` : ""}
+			<p class="muted">${host.automated ? escapeHtml(DANE_PHASE[host.phase]) : host.dnsConfigured ? "DNS access is configured, but RabbitMail's automatic certificate is off. Turn it on under Mail apps to automate TLSA updates." : "DNS updates are manual for this host. RabbitMail-issued edge certificates keep the same key on routine renewals, so their TLSA record stays the same. If you replace the key or use certificate files that rotate it, update DNS before switching. Cloudflare or RFC 2136 DNS updates can automate key rotation."}</p>
 			${host.record ? recordTable([{ type: "TLSA", host: host.record.host, value: host.record.value, purpose: "DANE-EE: SMTP leaf public key, SHA-256", phase: "extras" }]) : `<p class="muted">Connect the edge or configure a TLS certificate for SMTP to generate this record.</p>`}
 		</div>`,
 			)
@@ -327,7 +339,7 @@ function daneCard(domain: AdminDomain): string {
 			<li>For Cloudflare, create a token with DNS read and edit access for that zone. For RFC 2136, use a TSIG key that can update this host's TLSA record.</li>
 			<li>Set the DNS method and credentials in the server or edge deployment settings. Use RabbitMail's automatic certificate.</li>
 		</ol>
-		<p>On renewal, RabbitMail publishes the new key, waits for DNS caches, then switches certificates and removes the old record. If DNS fails, it keeps the current certificate and retries. Certificates supplied through files need their own DNS update process.</p>
+		<p>With automatic DNS updates, RabbitMail publishes the new key, waits for DNS caches, then switches certificates and removes the old record. Without them, RabbitMail Edge renews its own certificate with the same key, so the TLSA record stays the same. Plan a key change after a compromise or as part of routine maintenance. Certificates supplied through files need their own DNS update process.</p>
 		<div class="dialog-actions"><button class="primary-button" type="button" data-close-dialog>Close</button></div>
 	</dialog>`;
 }

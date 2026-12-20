@@ -57,7 +57,7 @@ Everything the server needs before it can start, or that decides what the networ
 | `RABBITMAIL_ACME_DIRECTORY`, `RABBITMAIL_ACME_CA_PATH`                                                                        | Let's Encrypt, none              | Another certificate authority for the automatic certificate, and the root certificate to trust for it             |
 | `RABBITMAIL_SEND_HOURLY_LIMIT`, `RABBITMAIL_SMTP_MAX_MESSAGE_BYTES`, `RABBITMAIL_IMAP_SEARCH_DAYS`, `RABBITMAIL_SENDER_ICONS` | `100`, `33554432`, `365`, `true` | Starting values for the matching console settings. A value saved in the console wins                              |
 
-An edge uses the same DANE DNS settings with the `RABBITMAIL_EDGE_` prefix. For example, set `RABBITMAIL_EDGE_DANE_DNS_PROVIDER` and `RABBITMAIL_EDGE_DNSSEC_RESOLVER` on each edge that should update its own TLSA record. These settings only manage RabbitMail's automatic certificates. Certificate files remain under the control of the process that provides them.
+An edge uses the same DANE DNS settings with the `RABBITMAIL_EDGE_` prefix. For example, set `RABBITMAIL_EDGE_DANE_DNS_PROVIDER` and `RABBITMAIL_EDGE_DNSSEC_RESOLVER` on each edge that should update its own TLSA record. With DNS automation off, RabbitMail Edge reuses its SMTP key for routine automatic certificate renewals, keeping the `3 1 1` TLSA value stable. With DNS automation on, it rotates the key after publishing and verifying the new TLSA record. Certificate files remain under the control of the process that provides them.
 
 ## Storage and connection defaults
 

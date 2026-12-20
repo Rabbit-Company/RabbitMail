@@ -1,3 +1,4 @@
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { createCsr } from "./csr.ts";
 import { base64Url, buffer, pem } from "./encoding.ts";
 
@@ -24,6 +25,7 @@ export interface Http01Challenge {
 
 export interface IssueOptions {
 	domains: string[];
+	existingPrivateKey?: string;
 	setChallenge: (challenge: Http01Challenge) => void | Promise<void>;
 	clearChallenge?: (challenge: Http01Challenge) => void | Promise<void>;
 	pollIntervalMs?: number;
@@ -90,6 +92,19 @@ export async function jwkThumbprint(key: JsonWebKey): Promise<string> {
 export async function generateAccountKey(): Promise<JsonWebKey> {
 	const pair = (await crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"])) as CryptoKeyPair;
 	return await crypto.subtle.exportKey("jwk", pair.privateKey);
+}
+
+export async function certificateKeyPair(existingPrivateKey?: string): Promise<CryptoKeyPair> {
+	if (!existingPrivateKey) return (await crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"])) as CryptoKeyPair;
+	const privateKey = createPrivateKey(existingPrivateKey);
+	const publicKey = createPublicKey(privateKey);
+	if (privateKey.asymmetricKeyType !== "ec" || privateKey.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+		throw new TypeError("The existing certificate key must use ECDSA P-256");
+	}
+	return {
+		privateKey: await crypto.subtle.importKey("pkcs8", privateKey.export({ type: "pkcs8", format: "der" }), KEY_ALGORITHM, true, ["sign"]),
+		publicKey: await crypto.subtle.importKey("spki", publicKey.export({ type: "spki", format: "der" }), KEY_ALGORITHM, true, ["verify"]),
+	};
 }
 
 function sleep(milliseconds: number): Promise<void> {
@@ -280,7 +295,7 @@ export class AcmeClient {
 			}
 		}
 
-		const keys = (await crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"])) as CryptoKeyPair;
+		const keys = await certificateKeyPair(options.existingPrivateKey);
 		const csr = await createCsr(options.domains, keys);
 		await this.#signed(order.finalize, { csr: base64Url(csr) });
 		order = await this.#poll<Order>(orderUrl, (body) => body.status === "valid" || body.status === "invalid", { intervalMs, deadline });

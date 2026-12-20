@@ -173,7 +173,18 @@ export interface AdminDomain {
 		dnsConfigured: boolean;
 		phase: "idle" | "publishing" | "waiting" | "cleaning" | "error";
 		record: { type: "TLSA"; host: string; value: string } | null;
-		status: "off" | "no-certificate" | "resolver-required" | "mx-insecure" | "mx-mismatch" | "tlsa-missing" | "tlsa-mismatch" | "ready" | "dns-error";
+		status:
+			| "off"
+			| "no-certificate"
+			| "resolver-required"
+			| "mx-insecure"
+			| "mx-mismatch"
+			| "tlsa-missing"
+			| "tlsa-insecure"
+			| "tlsa-unusable"
+			| "tlsa-mismatch"
+			| "ready"
+			| "dns-error";
 	}>;
 	maxAccounts: number;
 	storageLimitBytes: number;

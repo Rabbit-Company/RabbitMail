@@ -23,11 +23,13 @@ describe("optional inbound DANE setup", () => {
 			expect(digest).toBe(expected);
 			let mxSecure = true;
 			let published = digest;
+			let emptyTlsaAuthenticated: boolean | null = null;
 			const resolver: DaneLookup = {
 				async exchanges() {
 					return { secure: mxSecure, exchanges: [hostname] };
 				},
 				async state() {
+					if (emptyTlsaAuthenticated !== null) return { kind: "none", authenticated: emptyTlsaAuthenticated };
 					return { kind: "required", records: [{ usage: 3, selector: 1, matchingType: 1, data: Buffer.from(published, "hex") }] };
 				},
 			};
@@ -41,6 +43,10 @@ describe("optional inbound DANE setup", () => {
 			expect((await setup.view("example.org", [hostname], false))[0]?.status).toBe("ready");
 			published = "00".repeat(32);
 			expect((await setup.view("example.org", [hostname], false))[0]?.status).toBe("tlsa-mismatch");
+			emptyTlsaAuthenticated = true;
+			expect((await setup.view("example.org", [hostname], false))[0]?.status).toBe("tlsa-missing");
+			emptyTlsaAuthenticated = false;
+			expect((await setup.view("example.org", [hostname], false))[0]?.status).toBe("tlsa-insecure");
 			mxSecure = false;
 			expect((await setup.view("example.org", [hostname], false))[0]?.status).toBe("mx-insecure");
 			await hosts.set(hostname, false);

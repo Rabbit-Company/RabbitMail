@@ -93,6 +93,7 @@ const certificates =
 				...(config.acmeEmail && { email: config.acmeEmail }),
 				...(config.acmeCaPath && { ca: await Bun.file(config.acmeCaPath).text() }),
 				onCertificate: useCertificate,
+				reuseKeyOnRenewal: daneRotation === null,
 				...(daneRotation && {
 					beforeActivate: (current: SmtpTlsMaterial | null, next: SmtpTlsMaterial) => daneRotation.beforeActivate(current, next),
 					afterActivate: (current: SmtpTlsMaterial | null, next: SmtpTlsMaterial) => daneRotation.afterActivate(current, next),

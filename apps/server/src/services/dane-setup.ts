@@ -8,7 +8,18 @@ export interface DaneHostView {
 	dnsConfigured: boolean;
 	phase: "idle" | "publishing" | "waiting" | "cleaning" | "error";
 	record: { type: "TLSA"; host: string; value: string } | null;
-	status: "off" | "no-certificate" | "resolver-required" | "mx-insecure" | "mx-mismatch" | "tlsa-missing" | "tlsa-mismatch" | "ready" | "dns-error";
+	status:
+		| "off"
+		| "no-certificate"
+		| "resolver-required"
+		| "mx-insecure"
+		| "mx-mismatch"
+		| "tlsa-missing"
+		| "tlsa-insecure"
+		| "tlsa-unusable"
+		| "tlsa-mismatch"
+		| "ready"
+		| "dns-error";
 }
 
 export class DaneSetup {
@@ -43,7 +54,8 @@ export class DaneSetup {
 						else if (!Array.isArray(mx.exchanges) || !mx.exchanges.some((name) => name.replace(/\.$/u, "").toLowerCase() === hostname)) status = "mx-mismatch";
 						else {
 							const tlsa = await this.resolver.state(hostname);
-							if (tlsa.kind === "none" || tlsa.kind === "tls-only") status = "tlsa-missing";
+							if (tlsa.kind === "none") status = tlsa.authenticated === false ? "tlsa-insecure" : "tlsa-missing";
+							else if (tlsa.kind === "tls-only") status = "tlsa-unusable";
 							else if (tlsa.kind === "unavailable") status = "dns-error";
 							else
 								status = tlsa.records.some(

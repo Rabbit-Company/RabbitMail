@@ -16,7 +16,8 @@ export function smtpTlsaDigest(pem: string): string {
 		.digest("hex");
 }
 
-export type DaneState = { kind: "none" } | { kind: "required"; records: TlsaRecord[] } | { kind: "tls-only" } | { kind: "unavailable"; reason: string };
+export type DaneState =
+	{ kind: "none"; authenticated?: boolean } | { kind: "required"; records: TlsaRecord[] } | { kind: "tls-only" } | { kind: "unavailable"; reason: string };
 
 export interface SecureExchanges {
 	secure: boolean;
@@ -168,7 +169,7 @@ export class DaneResolver implements DaneLookup {
 		const records = response.answers.filter((record) => record.type === DNS_TYPE.TLSA).map((record) => parseTlsa(record.data));
 
 		if (!response.authenticated || records.length === 0) {
-			return { kind: "none" };
+			return { kind: "none", authenticated: response.authenticated };
 		}
 
 		const valid = records.filter((record): record is TlsaRecord => record !== null && usable(record));

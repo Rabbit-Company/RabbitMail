@@ -34,6 +34,7 @@ export interface CertificateManagerOptions {
 	beforeActivate?: (current: CertificateMaterial | null, next: CertificateMaterial) => Promise<void>;
 	afterActivate?: (current: CertificateMaterial | null, next: CertificateMaterial) => Promise<void>;
 	reconcile?: (current: CertificateMaterial) => Promise<void>;
+	reuseKeyOnRenewal?: boolean;
 	issue?: () => Promise<CertificateMaterial>;
 	log?: (message: string) => void;
 }
@@ -231,6 +232,21 @@ export class CertificateManager {
 
 	async #issue(): Promise<void> {
 		const { hostname, directoryUrl, ca, store } = this.#options;
+		let existingPrivateKey: string | undefined;
+		if (this.#options.reuseKeyOnRenewal) {
+			const current = await store.loadCertificate();
+			if (current) {
+				try {
+					if (certificateInfo(current.cert).domains.includes(hostname)) {
+						const certificate = new X509Certificate(current.cert);
+						if (!certificate.checkPrivateKey(createPrivateKey(current.key))) throw new Error("The stored certificate and private key do not match");
+						existingPrivateKey = current.key;
+					}
+				} catch (error) {
+					throw new Error(`Cannot safely reuse the current SMTP certificate key: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			}
+		}
 		this.#options.log?.(`Requesting a certificate for ${hostname}`);
 		const client = new AcmeClient({
 			directoryUrl,
@@ -241,6 +257,7 @@ export class CertificateManager {
 			? await this.#options.issue().then(({ cert, key }) => ({ certificate: cert, privateKey: key }))
 			: await client.issueCertificate({
 					domains: [hostname],
+					...(existingPrivateKey && { existingPrivateKey }),
 					setChallenge: async (challenge) => {
 						this.#challenges.set(challenge.token, challenge.keyAuthorization);
 						await this.#options.publishChallenge?.(challenge.token, challenge.keyAuthorization);
@@ -256,6 +273,13 @@ export class CertificateManager {
 		}
 
 		const material = { cert: issued.certificate, key: issued.privateKey };
+		const certificate = new X509Certificate(material.cert);
+		if (!certificateInfo(material.cert).domains.includes(hostname) || !certificate.checkPrivateKey(createPrivateKey(material.key))) {
+			throw new Error("The issued certificate does not match its hostname and private key");
+		}
+		if (existingPrivateKey && !certificate.checkPrivateKey(createPrivateKey(existingPrivateKey))) {
+			throw new Error("The renewed certificate changed the SMTP key, so its DANE TLSA record would no longer match");
+		}
 		await this.#activate(material);
 		if (this.#stopped) return;
 		this.#options.log?.(`Got a certificate for ${hostname}, valid until ${certificateInfo(material.cert).notAfter.toISOString().slice(0, 10)}`);
