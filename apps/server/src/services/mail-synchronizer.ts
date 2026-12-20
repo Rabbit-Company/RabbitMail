@@ -20,6 +20,13 @@ export interface MailSyncService {
 	sync(ownerId: string, registration: VaultRegistration, account: MailAccount, credentials: MailAccountCredentials): Promise<MailSyncResult>;
 }
 
+export class MailSyncRunningError extends Error {
+	constructor() {
+		super("Mail synchronization is already running for this account");
+		this.name = "MailSyncRunningError";
+	}
+}
+
 interface MailSynchronizerOptions {
 	maxMessages: number;
 	maxMessageBytes: number;
@@ -59,7 +66,7 @@ export class MailSynchronizer implements MailSyncService {
 		const key = `${ownerId}:${account.id}`;
 
 		if (this.#active.has(key)) {
-			throw new Error("Mail synchronization is already running for this account");
+			throw new MailSyncRunningError();
 		}
 
 		this.#active.add(key);

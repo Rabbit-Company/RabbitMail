@@ -972,6 +972,12 @@ async function addAccountDisplayName(database: SQL): Promise<void> {
 	await database`ALTER TABLE rabbitmail_accounts ADD COLUMN display_name VARCHAR(120) NOT NULL DEFAULT ''`;
 }
 
+async function addMailAccountAutoSync(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_mail_accounts ADD COLUMN sync_interval_minutes INTEGER NOT NULL DEFAULT 10`;
+	await database`ALTER TABLE rabbitmail_mail_accounts ADD COLUMN last_synced_at VARCHAR(32)`;
+	await database`ALTER TABLE rabbitmail_mail_accounts ADD COLUMN last_sync_error VARCHAR(300)`;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -997,6 +1003,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 18, name: "DKIM selector transition", apply: addDkimLegacySelector },
 	{ version: 19, name: "optional inbound DANE hosts", apply: addDaneHosts },
 	{ version: 20, name: "account display names", apply: addAccountDisplayName },
+	{ version: 21, name: "mail account auto sync", apply: addMailAccountAutoSync },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

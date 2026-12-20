@@ -522,6 +522,16 @@ button {
 	text-transform: uppercase;
 }
 
+.profile-heading > div {
+	min-width: 0;
+}
+
+.profile-heading h1 {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .profile-heading h1,
 .compose-header h2 {
 	margin: 0;
@@ -2739,6 +2749,19 @@ button {
 	text-align: right;
 }
 
+.domain-table select {
+	height: 32px;
+	padding: 0 8px;
+	border: 1px solid var(--ink-d6dae2);
+	border-radius: 8px;
+	background: var(--paint-f6f9fe);
+	font-size: 12px;
+}
+
+.domain-table td.sync-error {
+	color: var(--ink-b42a2b);
+}
+
 .table-action {
 	padding: 7px 10px;
 	border-radius: 8px;
@@ -3184,6 +3207,10 @@ button {
 	justify-content: space-between;
 	margin-top: 22px;
 	font-size: 12px;
+}
+
+.auth-mailboxes span {
+	flex-basis: 100%;
 }
 
 .auth-options button:last-child {

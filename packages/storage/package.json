@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/storage",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Encrypted blob storage on the filesystem or S3",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

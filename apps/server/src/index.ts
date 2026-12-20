@@ -24,6 +24,7 @@ import { MailConnectionTester } from "./mail/connection-tester.ts";
 import { MailSyncStateRepository } from "./database/mail-sync-state-repository.ts";
 import { ImapMailSource } from "./mail/imap-source.ts";
 import { MailSynchronizer } from "./services/mail-synchronizer.ts";
+import { MailAccountAutoSync } from "./services/mail-account-auto-sync.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
 import { MAX_OUTGOING_RECIPIENTS } from "./mail/types.ts";
 import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
@@ -311,6 +312,20 @@ setInterval(
 	5 * 60 * 1000,
 ).unref();
 const sentMessages = new EncryptedSentMessageArchive(vaultObjects, encryptedMessages, quota);
+const mailAccounts = new MailAccountRepository(database, new CredentialCipher(credentialKey));
+const mailSynchronizer = new MailSynchronizer(
+	new ImapMailSource(config.allowPrivateMailServers),
+	new MailSyncStateRepository(database),
+	vaultObjects,
+	encryptedMessages,
+	{
+		maxMessages: config.mailSyncInitialLimit,
+		get maxMessageBytes() {
+			return live.maxMessageBytes;
+		},
+	},
+	quota,
+);
 const scheduledMail = new ScheduledMailService({
 	repository: new ScheduledMessageRepository(database),
 	blobs,
@@ -379,7 +394,7 @@ const app = createServerApp(config, {
 	encryptedMessages,
 	storageQuota: quota,
 	mailboxStorageUsage: (accountId: string) => quota.storageUsage(accountId),
-	mailAccounts: new MailAccountRepository(database, new CredentialCipher(credentialKey)),
+	mailAccounts,
 	mailConnections: new MailConnectionTester(config.allowPrivateMailServers),
 	mailSender: new SmtpMailSender(config.allowPrivateMailServers),
 	imapImports,
@@ -407,20 +422,21 @@ const app = createServerApp(config, {
 	dkimKeys,
 	vaultKeys,
 	...(outboundMail && { outboundMail }),
-	mailSynchronizer: new MailSynchronizer(
-		new ImapMailSource(config.allowPrivateMailServers),
-		new MailSyncStateRepository(database),
-		vaultObjects,
-		encryptedMessages,
-		{
-			maxMessages: config.mailSyncInitialLimit,
-			get maxMessageBytes() {
-				return live.maxMessageBytes;
-			},
-		},
-		quota,
-	),
+	mailSynchronizer,
 });
+
+const mailAccountAutoSync = new MailAccountAutoSync({
+	accounts: mailAccounts,
+	synchronizer: mailSynchronizer,
+	owner: async (ownerId) => {
+		const owner = await accounts.findById(ownerId);
+		return owner ? { enabled: await accounts.isEnabled(ownerId), vaultRegistration: owner.vaultRegistration } : null;
+	},
+	log: (message) => console.log(message),
+});
+setInterval(() => {
+	void mailAccountAutoSync.runDue().catch((error: unknown) => console.error("Automatic mail account sync failed", error));
+}, 60 * 1000).unref();
 
 await app.listen({
 	hostname: config.host,

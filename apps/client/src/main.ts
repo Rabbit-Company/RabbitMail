@@ -11,7 +11,18 @@ import {
 	type StoredMailMessageMetadata,
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
-import { moveAndroidToBack, nativeAndroid, nativeApp, routeExternalLinks, saveAndroidFile } from "./native.ts";
+import { moveAndroidToBack, nativeAndroid, nativeApp, routeExternalLinks, saveAndroidFile, sessionSlot, setSessionSlot } from "./native.ts";
+import {
+	activeMailboxSlot,
+	addingMailbox,
+	canAddMailbox,
+	forgetMailbox,
+	mailboxInitials,
+	rememberMailbox,
+	savedMailboxes,
+	selectMailbox,
+	startAddingMailbox,
+} from "./mailboxes.ts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { checkDesktopUpdates, desktopUpdateSettings, startDesktopUpdates } from "./updater.ts";
 import { LOGO_SVG } from "./logo.ts";
@@ -150,6 +161,7 @@ import {
 	setDomainMailboxEnabled,
 	setDomainMailboxLimits,
 	syncMailAccount,
+	setMailAccountSyncInterval,
 	testMailAccount,
 	verifyManagedDomain,
 	type CreatedDomainMailboxInvitation,
@@ -166,7 +178,7 @@ import {
 	type VaultObjectRecord,
 	type MailboxMode,
 } from "./api.ts";
-import { filterRules, saveFilterRules, searchMailbox, type FilterField, type FilterOperator, type FilterRule } from "./api.ts";
+import { filterRules, inboxUnread, saveFilterRules, searchMailbox, type FilterField, type FilterOperator, type FilterRule } from "./api.ts";
 import { forgetImport, importState, runImport, startImport, stopImport, updateImport, type ImportState } from "./api.ts";
 import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
 import { publishedKeys, publishKey, unpublishKey, type PublishedKey } from "./api.ts";
@@ -827,22 +839,54 @@ function unreadForProfile(accountIds: string[]): number {
 	return accountIds.reduce((total, accountId) => total + unreadForAccount(accountId), 0);
 }
 
-function profileRail(): string {
-	const buttons = activeProfiles()
-		.map((profile) => {
-			const unread = unreadForProfile(profile.accountIds);
+function unreadBadge(unread: number | null | undefined): string {
+	if (unread === null) {
+		return "<b>!</b>";
+	}
+
+	return unread && unread > 0 ? `<b>${unread > 99 ? "99+" : unread}</b>` : "";
+}
+
+function mailboxRailButtons(): string {
+	const active = sessionSlot();
+	const native = nativeAccountView();
+	const buttons = savedMailboxes()
+		.map((mailbox) => {
+			const current = mailbox.slot === active;
+			const unread = current ? (native ? unreadForAccount(native.id) : 0) : otherMailboxUnread.get(mailbox.slot);
+			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
 			return `
+      <button class="profile-button${current ? " profile-active" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
+        <span style="background-color:${accountColor(mailbox.email)}">${escape(mailboxInitials(mailbox.email))}</span>
+        ${unreadBadge(unread)}
+      </button>`;
+		})
+		.join("");
+	const add = canAddMailbox()
+		? `<button class="profile-button add-profile" data-action="add-mailbox" aria-label="Add mailbox" title="Add mailbox"><span>${icon("plus", 17)}</span></button>`
+		: "";
+	return `${buttons}${add}`;
+}
+
+function profileRail(): string {
+	const buttons =
+		state.auth.stage !== "demo"
+			? mailboxRailButtons()
+			: activeProfiles()
+					.map((profile) => {
+						const unread = unreadForProfile(profile.accountIds);
+						return `
       <button class="profile-button${profile.id === state.profileId ? " profile-active" : ""}" data-action="profile" data-profile="${profile.id}" aria-label="${escape(profile.name)}, ${unread} unread" title="${escape(profile.name)}">
         <span style="background-color:${profile.color}">${escape(profile.initials)}</span>
         ${unread > 0 ? `<b>${unread > 9 ? "9+" : unread}</b>` : ""}
       </button>`;
-		})
-		.join("");
+					})
+					.join("");
 
 	return `
     <aside class="profile-rail">
       <div class="logo" role="img" aria-label="RabbitMail">${LOGO_SVG}</div>
-      <div class="profile-stack" aria-label="Profiles">
+      <div class="profile-stack" aria-label="${state.auth.stage === "demo" ? "Profiles" : "Mailboxes"}">
         ${buttons}
       </div>
       <button class="rail-settings" data-action="open-domain-management" aria-label="Account and domain settings" title="Account and domain settings">${icon("settings", 20)}</button>
@@ -883,7 +927,7 @@ function navigation(): string {
         <span><strong>${escape(account.label)}</strong><small>${escape(account.email)}</small></span>
         <span class="account-actions">
           <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="Test ${escape(account.label)} connections" title="Test IMAP and SMTP" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
-          <button class="account-icon-button${syncing ? " account-working" : ""}" data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
+          <button class="account-icon-button${syncing ? " account-working" : ""}" data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX. ${escape(mailAccountSyncStatus(account))}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
         </span>
       </div>`;
 		})
@@ -913,7 +957,11 @@ function navigation(): string {
 	return `
     <aside class="mail-navigation">
       <div class="profile-heading">
-        <div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>
+        ${
+					state.auth.stage === "demo" || !state.auth.account
+						? `<div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>`
+						: `<div><span class="eyebrow">Mailbox</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1></div>`
+				}
       </div>
       <button class="compose-button" data-action="compose">${icon("pen")}Compose</button>
       <button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
@@ -2284,7 +2332,7 @@ function domainManagementDialog(): string {
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
-		apps: () => `${importSection()}${mailAppsSection()}`,
+		apps: () => `${importSection()}${connectedAccountsSection()}${mailAppsSection()}`,
 		domains: () => domainContent,
 	};
 
@@ -2324,7 +2372,7 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
-		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server and connect other mail apps." },
+		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server, check connected accounts and connect other mail apps." },
 		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
 	];
 	return demo ? all.slice(0, 1) : all;
@@ -3867,6 +3915,68 @@ function submitPgpExport(): void {
 	});
 }
 
+const SYNC_INTERVAL_CHOICES: Array<[number, string]> = [
+	[0, "Only when I ask"],
+	[5, "Every 5 minutes"],
+	[10, "Every 10 minutes"],
+	[30, "Every 30 minutes"],
+	[60, "Every hour"],
+];
+
+function mailAccountSyncStatus(account: ServerMailAccount): string {
+	const { lastSyncedAt, lastError } = account.sync;
+
+	if (!lastSyncedAt) {
+		return "Not checked yet";
+	}
+
+	const when = displayDate(new Date(lastSyncedAt), {});
+	return lastError ? `Last check failed ${when}: ${lastError}` : `Last checked ${when}`;
+}
+
+function connectedAccountsSection(): string {
+	if (state.mailAccounts.items.length === 0) {
+		return "";
+	}
+
+	const rows = state.mailAccounts.items
+		.map((account) => {
+			const options = SYNC_INTERVAL_CHOICES.map(
+				([minutes, label]) => `<option value="${minutes}" ${account.sync.intervalMinutes === minutes ? "selected" : ""}>${label}</option>`,
+			).join("");
+			return `
+    <tr>
+      <td><strong>${escape(account.label)}</strong><small>${escape(account.email)}</small></td>
+      <td><select aria-label="How often to check ${escape(account.label)}" data-change="mail-account-sync-interval" data-id="${escape(account.id)}">${options}</select></td>
+      <td${account.sync.lastError ? ' class="sync-error"' : ""}>${escape(mailAccountSyncStatus(account))}</td>
+    </tr>`;
+		})
+		.join("");
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Connected accounts</span><h3>Checking for new mail</h3></div></div>
+      <p class="domain-help">The server checks connected accounts for new mail and encrypts it into your vault, even while this app is closed.</p>
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Account</th><th>Check</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </section>`;
+}
+
+async function changeMailAccountSyncInterval(id: string, minutes: number): Promise<void> {
+	try {
+		const updated = await setMailAccountSyncInterval(state.auth.serverUrl, id, minutes);
+		state.mailAccounts.items = state.mailAccounts.items.map((item) => (item.id === id ? updated : item));
+		toast(
+			minutes === 0
+				? `${updated.label} is checked only when you ask`
+				: `${updated.label} is checked ${SYNC_INTERVAL_CHOICES.find(([value]) => value === minutes)?.[1].toLowerCase()}`,
+		);
+	} catch (error) {
+		reportActionError(error);
+	}
+
+	render();
+}
+
 function mailAppsSection(): string {
 	if (state.auth.account?.mode !== "standard") {
 		return `
@@ -3989,8 +4099,22 @@ function modeChoice(mode: MailboxMode, title: string, detail: string): string {
     </label>`;
 }
 
+function mailboxSwitchLinks(): string {
+	const others = otherMailboxes();
+
+	if (addingMailbox() || others.length === 0) {
+		return "";
+	}
+
+	return `<p class="auth-switch auth-mailboxes"><span>Open another mailbox</span>${others
+		.map((mailbox) => `<button data-action="open-mailbox" data-slot="${escape(mailbox.slot)}">${escape(mailbox.email)}</button>`)
+		.join("")}</p>`;
+}
+
 function authScreen(): string {
 	const auth = state.auth;
+	const adding = addingMailbox() !== null;
+	const savedHere = !adding && savedMailboxes().some((mailbox) => mailbox.slot === sessionSlot());
 	let content: string;
 
 	if (auth.stage === "checking") {
@@ -4023,7 +4147,7 @@ function authScreen(): string {
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Creating encrypted vault" : "Create account"}</button>
       </form>
-      <p class="auth-switch">Already registered? <button data-action="show-login">Sign in</button></p>`;
+      <p class="auth-switch">Already registered? <button data-action="show-login">Sign in</button>${adding ? `<button data-action="cancel-add-mailbox">Cancel</button>` : ""}</p>`;
 	} else if (auth.stage === "unlock") {
 		content = `
       <div class="auth-heading"><span class="eyebrow">Vault locked</span><h1>Welcome back</h1><p>Your server session is active for ${escape(auth.account?.email ?? "this account")}. Unlock the private vault key locally.</p></div>
@@ -4033,7 +4157,8 @@ function authScreen(): string {
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Unlocking vault" : "Unlock vault"}</button>
         ${auth.account?.vaultRegistration.passkeys?.length && passkeysSupported() ? `<button class="auth-secondary" type="button" data-action="unlock-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}Unlock with passkey</button>` : ""}
       </form>
-      <p class="auth-switch"><button data-action="show-recover">Forgot the master password</button><button data-action="logout">Use another account</button></p>`;
+      <p class="auth-switch"><button data-action="show-recover">Forgot the master password</button><button data-action="logout">Sign out of this mailbox</button></p>
+      ${mailboxSwitchLinks()}`;
 	} else if (auth.stage === "recover") {
 		content = `
       <div class="auth-heading"><span class="eyebrow">Recovery</span><h1>Set a new master password</h1><p>Enter the recovery code you saved when this mailbox was created. Your mail stays as it is.</p></div>
@@ -4053,7 +4178,11 @@ function authScreen(): string {
       <button class="auth-primary" data-action="finish-recovery" ${auth.recoverySaved ? "" : "disabled"}>Open RabbitMail</button>`;
 	} else {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Welcome to RabbitMail</span><h1>One calm place for every inbox</h1><p>Sign in to your server and unlock your encrypted vault on this device.</p></div>
+      ${
+				adding
+					? `<div class="auth-heading"><span class="eyebrow">Add a mailbox</span><h1>Sign in to another mailbox</h1><p>It stays signed in next to your other mailboxes. Switch between them from the bar on the left.</p></div>`
+					: `<div class="auth-heading"><span class="eyebrow">Welcome to RabbitMail</span><h1>One calm place for every inbox</h1><p>Sign in to your server and unlock your encrypted vault on this device.</p></div>`
+			}
       <form class="auth-form" data-form="login">
         ${authField("Email address", "auth-email", "email", auth.email, "email")}
         ${authField("Password", "auth-password", "password", auth.authenticationPassword, "current-password")}
@@ -4067,7 +4196,14 @@ function authScreen(): string {
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
       </form>
-      <div class="auth-options"><button data-action="show-register">Create an account</button><button data-action="demo">Explore demo</button></div>`;
+      <div class="auth-options"><button data-action="show-register">Create an account</button>${
+				adding
+					? `<button data-action="cancel-add-mailbox">Cancel</button>`
+					: savedHere
+						? `<button data-action="logout">Remove from this device</button>`
+						: `<button data-action="demo">Explore demo</button>`
+			}</div>
+      ${mailboxSwitchLinks()}`;
 	}
 
 	return `
@@ -4075,7 +4211,7 @@ function authScreen(): string {
       <section class="auth-brand">
         <div class="auth-logo"><div class="logo">${LOGO_SVG}</div><strong>RabbitMail</strong></div>
         <div><span class="auth-kicker">Private by architecture</span><h2>Your server stores ciphertext. Your device holds the key.</h2></div>
-        <div class="auth-points"><span>${icon("shield", 16)}Client-controlled vault</span><span>${icon("lock", 16)}OpenPGP ready</span><span>${icon("check", 16)}Multiple profiles</span></div>
+        <div class="auth-points"><span>${icon("shield", 16)}Client-controlled vault</span><span>${icon("lock", 16)}OpenPGP ready</span><span>${icon("check", 16)}Multiple mailboxes</span></div>
       </section>
       <section class="auth-panel"><div class="auth-card">${content}</div></section>
     </main>`;
@@ -5077,12 +5213,24 @@ async function loadOlderMessages(): Promise<void> {
 }
 
 async function restoreSession(): Promise<void> {
-	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+	const slot = activeMailboxSlot();
+	const saved = savedMailboxes().find((mailbox) => mailbox.slot === slot);
+	const adding = addingMailbox();
+	const serverOf = saved ?? savedMailboxes().find((mailbox) => mailbox.slot === adding?.from);
+	setSessionSlot(slot);
+	state.auth.serverUrl = normalizeServerUrl(serverOf?.serverUrl ?? state.auth.serverUrl);
+
+	if (adding) {
+		state.auth.stage = "login";
+		render();
+		return;
+	}
 
 	try {
 		const account = await currentAccount(state.auth.serverUrl);
 
 		if (account) {
+			rememberActiveMailbox(account);
 			state.auth.account = account;
 			state.auth.email = account.email;
 			state.auth.stage = "unlock";
@@ -5092,13 +5240,104 @@ async function restoreSession(): Promise<void> {
 			}
 		} else {
 			state.auth.stage = "login";
+			state.auth.email = saved?.email ?? "";
 		}
 	} catch {
 		state.auth.stage = "login";
+		state.auth.email = saved?.email ?? "";
 		state.auth.error = "RabbitMail Server could not be reached. Check its address or open the demo.";
 	}
 
 	render();
+}
+
+const otherMailboxUnread = new Map<string, number | null>();
+let otherMailboxesRefreshing = false;
+
+function rememberActiveMailbox(account: ServerAccount): void {
+	const slot = sessionSlot();
+	const replaced = rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: account.email, accountId: account.id });
+	selectMailbox(slot);
+
+	for (const mailbox of replaced) {
+		otherMailboxUnread.delete(mailbox.slot);
+		void logout(mailbox.serverUrl, mailbox.slot).catch(() => undefined);
+	}
+}
+
+function otherMailboxes() {
+	return savedMailboxes().filter((mailbox) => mailbox.slot !== sessionSlot());
+}
+
+async function refreshOtherMailboxes(): Promise<void> {
+	const others = otherMailboxes();
+
+	if (otherMailboxesRefreshing || state.auth.stage !== "ready" || others.length === 0) {
+		return;
+	}
+
+	otherMailboxesRefreshing = true;
+	let changed = false;
+
+	try {
+		await Promise.all(
+			others.map(async (mailbox) => {
+				try {
+					const unread = await inboxUnread(mailbox.serverUrl, mailbox.slot);
+
+					if (otherMailboxUnread.get(mailbox.slot) !== unread) {
+						otherMailboxUnread.set(mailbox.slot, unread);
+						changed = true;
+					}
+				} catch {
+					return;
+				}
+			}),
+		);
+	} finally {
+		otherMailboxesRefreshing = false;
+	}
+
+	if (changed && quietRefreshAllowed()) {
+		render();
+	}
+}
+
+function openMailbox(slot: string): void {
+	if (slot === sessionSlot() && !addingMailbox()) {
+		state.mobileView = "messages";
+		render();
+		return;
+	}
+
+	if (state.compose.open) {
+		toast("Send or close the message you are writing before opening another mailbox.", "error");
+		return;
+	}
+
+	selectMailbox(slot);
+	location.reload();
+}
+
+function addMailbox(): void {
+	if (state.compose.open) {
+		toast("Send or close the message you are writing before adding a mailbox.", "error");
+		return;
+	}
+
+	if (!canAddMailbox()) {
+		toast("This device already holds the most mailboxes it can keep signed in.", "error");
+		return;
+	}
+
+	startAddingMailbox(sessionSlot());
+	location.reload();
+}
+
+function cancelAddingMailbox(): void {
+	const adding = addingMailbox();
+	selectMailbox(adding?.from ?? "");
+	location.reload();
 }
 
 async function synchronizeVaultIndex(): Promise<void> {
@@ -5144,6 +5383,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 
 	state.mailAccounts.loading = false;
 	render();
+	void refreshOtherMailboxes();
 
 	if ((state.auth.account?.vaultRegistration.previousKeys?.length ?? 0) > 0) {
 		void reencryptStoredMail();
@@ -6886,6 +7126,7 @@ async function submitLogin(): Promise<void> {
 			state.auth.authenticationPassword,
 			state.auth.twoFactorRequired ? state.auth.twoFactorCode : "",
 		);
+		rememberActiveMailbox(account);
 		state.auth.account = account;
 		state.auth.stage = "unlock";
 		state.auth.authenticationPassword = "";
@@ -6947,6 +7188,7 @@ async function submitStandardRegistration(): Promise<void> {
 			state.auth.invitationCode,
 			created.vaultKey,
 		);
+		rememberActiveMailbox(account);
 		unlockedVault = await unlockVaultWithKey(account.vaultRegistration, created.vaultKey);
 		state.auth.account = account;
 		state.auth.authenticationPassword = "";
@@ -6986,6 +7228,7 @@ async function submitRegistration(): Promise<void> {
 		const created = await createVault(state.auth.masterPassword);
 		localStorage.setItem("rabbitmail.serverUrl", state.auth.serverUrl);
 		const account = await register(state.auth.serverUrl, state.auth.email, state.auth.authenticationPassword, created.registration, state.auth.invitationCode);
+		rememberActiveMailbox(account);
 		unlockedVault = await unlockVault(account.vaultRegistration, state.auth.masterPassword);
 		state.auth.account = account;
 		state.auth.recoveryCode = created.recoveryCode;
@@ -7352,6 +7595,8 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 }
 
 async function signOut(): Promise<void> {
+	const leavingMailbox = state.auth.stage !== "demo" && !addingMailbox();
+
 	if (state.auth.stage !== "demo") {
 		try {
 			await logout(state.auth.serverUrl);
@@ -7414,6 +7659,20 @@ async function signOut(): Promise<void> {
 	clearCompose();
 	resetMailAccountDraft();
 	resetDomainManagement();
+
+	if (leavingMailbox) {
+		const remaining = forgetMailbox(sessionSlot());
+
+		if (remaining[0]) {
+			selectMailbox(remaining[0].slot);
+			location.reload();
+			return;
+		}
+
+		selectMailbox("");
+		setSessionSlot("");
+	}
+
 	state.auth.stage = "login";
 	render();
 }
@@ -8009,6 +8268,15 @@ root.addEventListener("click", (event) => {
 	} else if (action === "logout") {
 		void signOut();
 		return;
+	} else if (action === "open-mailbox" && actionable.dataset.slot !== undefined) {
+		openMailbox(actionable.dataset.slot);
+		return;
+	} else if (action === "add-mailbox") {
+		addMailbox();
+		return;
+	} else if (action === "cancel-add-mailbox") {
+		cancelAddingMailbox();
+		return;
 	} else if (action === "passkey-remove" && actionable.dataset.passkey) {
 		void deletePasskey(actionable.dataset.passkey);
 		return;
@@ -8512,6 +8780,11 @@ root.addEventListener("change", (event) => {
 		return;
 	}
 
+	if (name === "mail-account-sync-interval" && input.dataset.id) {
+		void changeMailAccountSyncInterval(input.dataset.id, Number(input.value));
+		return;
+	}
+
 	if (name === "pgp-import-file" || name === "pgp-contact-file") {
 		const file = input.files?.[0];
 
@@ -8651,6 +8924,7 @@ root.addEventListener(
 
 function refreshInBackground(): void {
 	void refreshQuietly();
+	void refreshOtherMailboxes();
 
 	if (state.view === "calendar" && !document.hidden) {
 		void refreshCalendarQuietly(state.auth.serverUrl, state.auth.stage === "demo", render);

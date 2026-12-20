@@ -17,6 +17,23 @@ pub fn server_origin(server: &str) -> Result<String, String> {
 	Ok(url.origin().ascii_serialization())
 }
 
+pub fn session_key(server: &str, slot: Option<&str>) -> Result<String, String> {
+	let origin = server_origin(server)?;
+
+	match slot.filter(|slot| !slot.is_empty()) {
+		None => Ok(origin),
+		Some(slot)
+			if (8..=32).contains(&slot.len())
+				&& slot
+					.bytes()
+					.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()) =>
+		{
+			Ok(format!("{origin}#{slot}"))
+		}
+		Some(_) => Err("The mailbox slot is invalid".to_string()),
+	}
+}
+
 pub fn valid_token(token: &str) -> bool {
 	(16..=256).contains(&token.len())
 		&& token
@@ -46,10 +63,10 @@ fn entry(origin: &str) -> Result<keyring::Entry, String> {
 
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn session_token(server: String) -> Result<Option<String>, String> {
-	let origin = server_origin(&server)?;
+pub async fn session_token(server: String, slot: Option<String>) -> Result<Option<String>, String> {
+	let key = session_key(&server, slot.as_deref())?;
 
-	keychain(move || match entry(&origin)?.get_password() {
+	keychain(move || match entry(&key)?.get_password() {
 		Ok(token) if valid_token(&token) => Ok(Some(token)),
 		Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
 		Err(error) => Err(error.to_string()),
@@ -59,15 +76,19 @@ pub async fn session_token(server: String) -> Result<Option<String>, String> {
 
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn set_session_token(server: String, token: String) -> Result<(), String> {
-	let origin = server_origin(&server)?;
+pub async fn set_session_token(
+	server: String,
+	slot: Option<String>,
+	token: String,
+) -> Result<(), String> {
+	let key = session_key(&server, slot.as_deref())?;
 
 	if !valid_token(&token) {
 		return Err("The session token is invalid".to_string());
 	}
 
 	keychain(move || {
-		entry(&origin)?
+		entry(&key)?
 			.set_password(&token)
 			.map_err(|error| error.to_string())
 	})
@@ -76,10 +97,10 @@ pub async fn set_session_token(server: String, token: String) -> Result<(), Stri
 
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn clear_session_token(server: String) -> Result<(), String> {
-	let origin = server_origin(&server)?;
+pub async fn clear_session_token(server: String, slot: Option<String>) -> Result<(), String> {
+	let key = session_key(&server, slot.as_deref())?;
 
-	keychain(move || match entry(&origin)?.delete_credential() {
+	keychain(move || match entry(&key)?.delete_credential() {
 		Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
 		Err(error) => Err(error.to_string()),
 	})
@@ -91,8 +112,9 @@ pub async fn clear_session_token(server: String) -> Result<(), String> {
 pub async fn session_token<R: tauri::Runtime>(
 	app: tauri::AppHandle<R>,
 	server: String,
+	slot: Option<String>,
 ) -> Result<Option<String>, String> {
-	let server = server_origin(&server)?;
+	let server = session_key(&server, slot.as_deref())?;
 	let result = tauri::async_runtime::spawn_blocking(move || {
 		crate::mobile::call(
 			&app,
@@ -116,9 +138,10 @@ pub async fn session_token<R: tauri::Runtime>(
 pub async fn set_session_token<R: tauri::Runtime>(
 	app: tauri::AppHandle<R>,
 	server: String,
+	slot: Option<String>,
 	token: String,
 ) -> Result<(), String> {
-	let server = server_origin(&server)?;
+	let server = session_key(&server, slot.as_deref())?;
 	if !valid_token(&token) {
 		return Err("The session token is invalid".to_string());
 	}
@@ -139,8 +162,9 @@ pub async fn set_session_token<R: tauri::Runtime>(
 pub async fn clear_session_token<R: tauri::Runtime>(
 	app: tauri::AppHandle<R>,
 	server: String,
+	slot: Option<String>,
 ) -> Result<(), String> {
-	let server = server_origin(&server)?;
+	let server = session_key(&server, slot.as_deref())?;
 	tauri::async_runtime::spawn_blocking(move || {
 		crate::mobile::call(
 			&app,
@@ -175,6 +199,29 @@ mod tests {
 			"tauri://localhost",
 		] {
 			assert!(server_origin(invalid).is_err(), "{invalid}");
+		}
+	}
+
+	#[test]
+	fn keys_extra_mailboxes_by_slot() {
+		assert_eq!(
+			session_key("https://mail.example.com/", None).unwrap(),
+			"https://mail.example.com"
+		);
+		assert_eq!(
+			session_key("https://mail.example.com/", Some("")).unwrap(),
+			"https://mail.example.com"
+		);
+		assert_eq!(
+			session_key("https://mail.example.com/", Some("k3x9q2m7a1")).unwrap(),
+			"https://mail.example.com#k3x9q2m7a1"
+		);
+
+		for invalid in ["short", "UPPERCASE1", "has-dash12", &"a".repeat(33)] {
+			assert!(
+				session_key("https://mail.example.com", Some(invalid)).is_err(),
+				"{invalid}"
+			);
 		}
 	}
 

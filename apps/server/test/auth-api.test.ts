@@ -142,6 +142,38 @@ describe("authentication API", () => {
 		expect(me.status).toBe(401);
 	});
 
+	test("keeps a separate session cookie for each mailbox slot", async () => {
+		const { response } = await register();
+		const first = response.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+		const login = await app.handle(
+			new Request("http://localhost/api/v1/auth/login", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Origin: allowedOrigin, "RabbitMail-Slot": "k3x9q2m7a1" },
+				body: JSON.stringify({ email: "user@example.com", authenticationPassword: "server authentication password" }),
+			}),
+		);
+		const second = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+		const cookies = `${first}; ${second}`;
+		const me = (headers: Record<string, string>) => app.handle(new Request("http://localhost/api/v1/auth/me", { headers: { Cookie: cookies, ...headers } }));
+
+		expect(first.startsWith("rabbitmail_session=")).toBe(true);
+		expect(second.startsWith("rabbitmail_session_k3x9q2m7a1=")).toBe(true);
+		expect((await me({ "RabbitMail-Slot": "k3x9q2m7a1" })).status).toBe(200);
+		expect((await me({ "RabbitMail-Slot": "a0b1c2d3e4" })).status).toBe(401);
+		expect((await me({ "RabbitMail-Slot": "Not a slot" })).status).toBe(200);
+
+		const logout = await app.handle(
+			new Request("http://localhost/api/v1/auth/logout", {
+				method: "POST",
+				headers: { Cookie: cookies, Origin: allowedOrigin, "RabbitMail-Slot": "k3x9q2m7a1" },
+			}),
+		);
+
+		expect(logout.headers.get("set-cookie")).toStartWith("rabbitmail_session_k3x9q2m7a1=;");
+		expect((await me({ "RabbitMail-Slot": "k3x9q2m7a1" })).status).toBe(401);
+		expect((await me({})).status).toBe(200);
+	});
+
 	test("gives native apps a bearer token instead of relying on cookies", async () => {
 		await register();
 		const login = (headers: Record<string, string>) =>

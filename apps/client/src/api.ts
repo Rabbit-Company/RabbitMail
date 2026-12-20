@@ -1,6 +1,6 @@
 import type { CalendarOccurrence, EncryptedVaultObject, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
 import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
-import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders } from "./native.ts";
+import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders, sessionSlot } from "./native.ts";
 
 export type MailboxMode = "standard" | "zero-access";
 
@@ -67,8 +67,15 @@ export interface ServerMailAccount {
 	displayName: string;
 	imap: ServerMailSettings;
 	smtp: ServerMailSettings;
+	sync: ServerMailAccountSync;
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface ServerMailAccountSync {
+	intervalMinutes: number;
+	lastSyncedAt: string | null;
+	lastError: string | null;
 }
 
 export interface CreateServerMailAccount {
@@ -357,21 +364,25 @@ function endpoint(serverUrl: string, path: string): string {
 	return `${serverUrl.replace(/\/+$/u, "")}${path}`;
 }
 
-async function request<T>(serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
-	await loadNativeSession(serverUrl);
+function request<T>(serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
+	return requestIn<T>(sessionSlot(), serverUrl, path, options);
+}
+
+async function requestIn<T>(slot: string, serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
+	await loadNativeSession(serverUrl, slot);
 	const response = await fetch(endpoint(serverUrl, path), {
 		...options,
 		credentials: nativeApp ? "omit" : "include",
 		headers: {
 			...(options.body ? { "Content-Type": "application/json" } : {}),
-			...sessionHeaders(serverUrl),
+			...sessionHeaders(serverUrl, slot),
 			...options.headers,
 		},
 	});
 	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
 	if (response.ok && "sessionToken" in body) {
-		await rememberSessionToken(serverUrl, body.sessionToken);
+		await rememberSessionToken(serverUrl, body.sessionToken, slot);
 		delete body.sessionToken;
 	}
 
@@ -662,11 +673,25 @@ export async function listVaultObjectsByKey(serverUrl: string, keyId: string, li
 	return (await request<{ records: VaultObjectRecord[] }>(serverUrl, `/api/v1/vault/objects?key=${encodeURIComponent(keyId)}&limit=${limit}`)).records;
 }
 
-export async function logout(serverUrl: string): Promise<void> {
+export async function logout(serverUrl: string, slot = sessionSlot()): Promise<void> {
 	try {
-		await request(serverUrl, "/api/v1/auth/logout", { method: "POST" });
+		await requestIn(slot, serverUrl, "/api/v1/auth/logout", { method: "POST" });
 	} finally {
-		await forgetSessionToken(serverUrl);
+		await forgetSessionToken(serverUrl, slot);
+	}
+}
+
+export async function inboxUnread(serverUrl: string, slot: string): Promise<number | null> {
+	try {
+		const overview = await requestIn<MailboxOverview>(slot, serverUrl, "/api/v1/mailbox/overview");
+		const inbox = overview.folders.find((folder) => folder.specialUse === "\\Inbox" || folder.name.toUpperCase() === "INBOX");
+		return (inbox?.unread ?? 0) + overview.unindexed.filter((record) => record.descriptor.purpose === "message").length;
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 401) {
+			return null;
+		}
+
+		throw error;
 	}
 }
 
@@ -744,11 +769,12 @@ export async function putVaultObject(serverUrl: string, object: EncryptedVaultOb
 }
 
 export async function deleteVaultObject(serverUrl: string, id: string): Promise<void> {
-	await loadNativeSession(serverUrl);
+	const slot = sessionSlot();
+	await loadNativeSession(serverUrl, slot);
 	await fetch(endpoint(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`), {
 		method: "DELETE",
 		credentials: nativeApp ? "omit" : "include",
-		headers: sessionHeaders(serverUrl),
+		headers: sessionHeaders(serverUrl, slot),
 	}).then(async (response) => {
 		if (!response.ok) {
 			const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -780,6 +806,14 @@ export async function testMailAccount(serverUrl: string, id: string): Promise<{ 
 export async function syncMailAccount(serverUrl: string, id: string): Promise<MailSyncResult> {
 	const response = await request<{ result: MailSyncResult }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}/sync`, { method: "POST" });
 	return response.result;
+}
+
+export async function setMailAccountSyncInterval(serverUrl: string, id: string, minutes: number): Promise<ServerMailAccount> {
+	const response = await request<{ account: ServerMailAccount }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}/sync-interval`, {
+		method: "PUT",
+		body: JSON.stringify({ minutes }),
+	});
+	return response.account;
 }
 
 export async function sendMail(serverUrl: string, id: string, message: OutgoingMailMessage): Promise<MailSendResult> {

@@ -29,6 +29,8 @@ const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
 const SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
 
 export const SESSION_MODE_HEADER = "RabbitMail-Session";
+export const SESSION_SLOT_HEADER = "RabbitMail-Slot";
+const SESSION_SLOT_PATTERN = /^[a-z0-9]{8,32}$/;
 export const NATIVE_APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
 export interface AuthServices {
@@ -100,6 +102,11 @@ function twoFactorFailure(context: Context, check: Exclude<TwoFactorCheck, "acce
 		: context.json({ error: "The code is incorrect", twoFactorRequired: true }, 401);
 }
 
+function sessionCookieName(request: Request): string {
+	const slot = request.headers.get(SESSION_SLOT_HEADER)?.trim() ?? "";
+	return SESSION_SLOT_PATTERN.test(slot) ? `${SESSION_COOKIE}_${slot}` : SESSION_COOKIE;
+}
+
 function cookieValue(request: Request): string | null {
 	const header = request.headers.get("cookie");
 
@@ -107,10 +114,12 @@ function cookieValue(request: Request): string | null {
 		return null;
 	}
 
+	const cookieName = sessionCookieName(request);
+
 	for (const part of header.split(";")) {
 		const [name, ...value] = part.trim().split("=");
 
-		if (name === SESSION_COOKIE) {
+		if (name === cookieName) {
 			return value.join("=") || null;
 		}
 	}
@@ -141,8 +150,8 @@ export function issuedSession(context: Context, session: { token: string; expire
 	return wantsSessionToken(context) ? { sessionExpiresAt: session.expiresAt, sessionToken: session.token } : { sessionExpiresAt: session.expiresAt };
 }
 
-export function sessionCookie(token: string, config: AuthRouteConfig): string {
-	const attributes = [`${SESSION_COOKIE}=${token}`, "Path=/", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, `Max-Age=${SESSION_MAX_AGE}`];
+export function sessionCookie(token: string, config: AuthRouteConfig, request: Request): string {
+	const attributes = [`${sessionCookieName(request)}=${token}`, "Path=/", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, `Max-Age=${SESSION_MAX_AGE}`];
 
 	if (config.sessionCookieSecure) {
 		attributes.push("Secure");
@@ -151,8 +160,8 @@ export function sessionCookie(token: string, config: AuthRouteConfig): string {
 	return attributes.join("; ");
 }
 
-function expiredCookie(config: AuthRouteConfig): string {
-	const attributes = [`${SESSION_COOKIE}=`, "Path=/", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, "Max-Age=0"];
+function expiredCookie(config: AuthRouteConfig, request: Request): string {
+	const attributes = [`${sessionCookieName(request)}=`, "Path=/", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, "Max-Age=0"];
 
 	if (config.sessionCookieSecure) {
 		attributes.push("Secure");
@@ -387,7 +396,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 				const session = await services.sessions.create(signedIn.account.id);
 				return context.json({ recoveryCodes, ...issuedSession(context, session) }, 200, {
 					"Cache-Control": "no-store",
-					"Set-Cookie": sessionCookie(session.token, config),
+					"Set-Cookie": sessionCookie(session.token, config, context.req),
 				});
 			} catch (error) {
 				if (error instanceof TwoFactorNotPendingError) {
@@ -566,7 +575,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 
 			return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session) }, 201, {
 				"Cache-Control": "no-store",
-				"Set-Cookie": sessionCookie(session.token, config),
+				"Set-Cookie": sessionCookie(session.token, config, context.req),
 			});
 		} catch (error) {
 			if (error instanceof DomainAccountLimitError || error instanceof DomainAccountExistsError) {
@@ -641,7 +650,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 
 		return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session) }, 200, {
 			"Cache-Control": "no-store",
-			"Set-Cookie": sessionCookie(session.token, config),
+			"Set-Cookie": sessionCookie(session.token, config, context.req),
 		});
 	});
 
@@ -658,7 +667,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 
 		return context.json({ success: true }, 200, {
 			"Cache-Control": "no-store",
-			"Set-Cookie": expiredCookie(config),
+			"Set-Cookie": expiredCookie(config, context.req),
 		});
 	});
 
@@ -761,7 +770,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 		const session = await services.sessions.create(account.id);
 		return context.json({ success: true, ...issuedSession(context, session) }, 200, {
 			"Cache-Control": "no-store",
-			"Set-Cookie": sessionCookie(session.token, config),
+			"Set-Cookie": sessionCookie(session.token, config, context.req),
 		});
 	});
 
@@ -793,7 +802,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 		await services.accountRemoval.remove(account.id);
 		return context.json({ success: true }, 200, {
 			"Cache-Control": "no-store",
-			"Set-Cookie": expiredCookie(config),
+			"Set-Cookie": expiredCookie(config, context.req),
 		});
 	});
 

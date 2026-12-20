@@ -142,7 +142,7 @@ export function registerVaultKeyRoutes(app: Web, config: AuthRouteConfig, servic
 		const session = await services.sessions.create(account.id);
 		return context.json({ account: await publicAccount(updated, services), ...issuedSession(context, session) }, 200, {
 			"Cache-Control": "no-store",
-			"Set-Cookie": sessionCookie(session.token, config),
+			"Set-Cookie": sessionCookie(session.token, config, context.req),
 		});
 	});
 

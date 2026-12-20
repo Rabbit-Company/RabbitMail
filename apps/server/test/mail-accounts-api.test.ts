@@ -264,6 +264,41 @@ describe("mail account API", () => {
 		expect(JSON.stringify(body)).not.toContain("private imap password");
 	});
 
+	test("chooses how often an account syncs and records each run", async () => {
+		const user = await createUser("owner@example.com");
+		const other = await createUser("other@example.com");
+		const created = ((await (await createMailAccount(user.cookie)).json()) as { account: { id: string; sync: unknown } }).account;
+		const setInterval = (cookie: string, body: unknown) =>
+			app.handle(
+				new Request(`http://localhost/api/v1/mail-accounts/${created.id}/sync-interval`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json", Cookie: cookie, Origin: allowedOrigin },
+					body: JSON.stringify(body),
+				}),
+			);
+
+		expect(created.sync).toEqual({ intervalMinutes: 10, lastSyncedAt: null, lastError: null });
+
+		const changed = await setInterval(user.cookie, { minutes: 30 });
+		expect(changed.status).toBe(200);
+		expect(((await changed.json()) as { account: { sync: { intervalMinutes: number } } }).account.sync.intervalMinutes).toBe(30);
+		expect((await setInterval(user.cookie, { minutes: 7 })).status).toBe(400);
+		expect((await setInterval(user.cookie, { minutes: 5, extra: true })).status).toBe(400);
+		expect((await setInterval(other.cookie, { minutes: 5 })).status).toBe(404);
+
+		await app.handle(
+			new Request(`http://localhost/api/v1/mail-accounts/${created.id}/sync`, {
+				method: "POST",
+				headers: { Cookie: user.cookie, Origin: allowedOrigin },
+			}),
+		);
+		const [listed] = await mailAccounts.list(user.account.id);
+
+		expect(listed?.sync.intervalMinutes).toBe(30);
+		expect(listed?.sync.lastSyncedAt).not.toBeNull();
+		expect(listed?.sync.lastError).toBeNull();
+	});
+
 	test("sends validated plaintext through an owned SMTP account", async () => {
 		const user = await createUser("owner@example.com");
 		const creation = await createMailAccount(user.cookie);

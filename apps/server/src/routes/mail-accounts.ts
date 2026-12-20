@@ -3,11 +3,11 @@ import type { MailAccountRepository } from "../database/mail-account-repository.
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
 import type { MailConnectionVerifier } from "../mail/connection-tester.ts";
 import type { MailSender } from "../mail/smtp-sender.ts";
-import type { MailSyncService } from "../services/mail-synchronizer.ts";
+import { MailSyncRunningError, type MailSyncService } from "../services/mail-synchronizer.ts";
 import type { SentMessageArchive } from "../services/sent-message-archive.ts";
 import { SendQuotaExceededError, type SendQuotaPolicy, type SendQuotaReservation } from "../services/quota-service.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, parseCreateMailAccount, outgoingRecipients } from "../mail/types.ts";
-import { currentAccount, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 import { readOutgoingMessage } from "./native-mail.ts";
 
 export interface MailAccountServices {
@@ -110,10 +110,49 @@ export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, ser
 
 		try {
 			const result = await services.mailSynchronizer.sync(owner.id, owner.vaultRegistration, stored.account, stored.credentials);
+			await services.mailAccounts.recordSync(owner.id, stored.account.id, null);
 			return context.json({ result }, 200, { "Cache-Control": "no-store" });
 		} catch (error) {
 			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail synchronization failed";
+
+			if (!(error instanceof MailSyncRunningError)) {
+				await services.mailAccounts.recordSync(owner.id, stored.account.id, message);
+			}
+
 			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
+		}
+	});
+
+	app.put("/api/v1/mail-accounts/:id/sync-interval", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const minutes = exactRecord(await requestBody(context), ["minutes"])?.minutes;
+
+		if (typeof minutes !== "number") {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		try {
+			const account = await services.mailAccounts.setSyncInterval(owner.id, context.params.id ?? "", minutes);
+			return account ? context.json({ account }, 200, { "Cache-Control": "no-store" }) : context.json({ error: "Mail account not found" }, 404);
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
 		}
 	});
 

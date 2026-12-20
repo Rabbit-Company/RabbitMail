@@ -10,6 +10,12 @@ A standard mailbox has no master password. The client creates the vault and give
 
 Each user can set a display name under Settings, General in the RabbitMail client. It replaces the default RabbitMail mailbox label beside the account address and appears as the sender name on messages sent with the RabbitMail composer. The name is saved on the server and follows the user across devices.
 
+## Several mailboxes in one app
+
+The web client and the apps can stay signed in to several mailboxes at once, on the same RabbitMail server or on different ones. Each mailbox appears in the bar on the left with its count of unread messages in the Inbox, and the plus button below them adds another one. Selecting a mailbox opens it. A zero-access mailbox asks for its master password or passkey each time it is opened, because its vault key is never stored on the device. The unread counts of the other mailboxes come from the server's folder index and refresh every minute, so they also work for zero-access mailboxes that are still locked.
+
+Every mailbox keeps its own session. In a browser each one has its own HttpOnly cookie, and the apps keep one token per mailbox in the system keychain or in Android Keystore. Signing out ends only the session of the open mailbox and opens the next one. A device keeps up to 20 mailboxes.
+
 ## Other mail apps
 
 A standard mailbox can be used from other mail apps such as Thunderbird, Apple Mail, or a phone's mail app. Zero-access mailboxes cannot, because the server is unable to read them.
@@ -56,7 +62,7 @@ Each message is encrypted to the user's public vault key as it arrives, the same
 
 ### Synchronizing connected accounts
 
-Each configured account has a manual INBOX synchronization action. RabbitMail opens the mailbox read-only, downloads a bounded batch, encrypts each raw RFC 822 message and its IMAP metadata to the user's public vault key, then writes only the encrypted object to filesystem, NFS, or S3 storage. UIDVALIDITY and UID cursors make later synchronization incremental. Repeated batches are idempotent.
+The server checks every connected account for new INBOX mail on its own, every 10 minutes by default, even when no app is open. Settings under Import and apps sets how often for each account: every 5, 10 or 30 minutes, every hour, or only when you ask. Each check reads batches until the inbox is caught up, up to 10 batches, and the time and any error of the last check are shown next to the account. A failed check is tried again at the next interval. Accounts of suspended users are skipped. The refresh button next to an account still synchronizes it right away. RabbitMail opens the mailbox read-only, downloads a bounded batch, encrypts each raw RFC 822 message and its IMAP metadata to the user's public vault key, then writes only the encrypted object to filesystem, NFS, or S3 storage. UIDVALIDITY and UID cursors make later synchronization incremental. Repeated batches are idempotent.
 
 ### Reading and searching mail
 

@@ -5,7 +5,7 @@ import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
 import { bodyLimit } from "@rabbit-company/web-middleware/body-limit";
 import { ipExtract } from "@rabbit-company/web-middleware/ip-extract";
 import type { ServerConfig } from "./config.ts";
-import { NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, type AuthServices } from "./routes/auth.ts";
+import { NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, SESSION_SLOT_HEADER, type AuthServices } from "./routes/auth.ts";
 import { registerVaultObjectRoutes, type VaultSyncServices } from "./routes/vault-objects.ts";
 import { registerMailAccountRoutes, type MailAccountServices } from "./routes/mail-accounts.ts";
 import { registerAdminRoutes, type AdminServices } from "./routes/admin.ts";
@@ -97,7 +97,7 @@ export function createServerApp(
 		cors({
 			origin: clientOrigins,
 			credentials: true,
-			allowHeaders: ["Authorization", "Content-Type", SESSION_MODE_HEADER],
+			allowHeaders: ["Authorization", "Content-Type", SESSION_MODE_HEADER, SESSION_SLOT_HEADER],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 		}),
 	);

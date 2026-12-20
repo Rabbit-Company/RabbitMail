@@ -4,9 +4,12 @@ export const nativeApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" 
 export const nativeAndroid = nativeApp && /Android/iu.test(navigator.userAgent);
 
 const SESSION_MODE_HEADER = "RabbitMail-Session";
+const SESSION_SLOT_HEADER = "RabbitMail-Slot";
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/u;
+export const SLOT_PATTERN = /^[a-z0-9]{8,32}$/u;
 
-let session: { server: string; token: string } | null = null;
+let activeSlot = "";
+const sessions = new Map<string, string>();
 
 function origin(serverUrl: string): string | null {
 	try {
@@ -17,55 +20,76 @@ function origin(serverUrl: string): string | null {
 	}
 }
 
-export async function loadNativeSession(serverUrl: string): Promise<void> {
-	const server = origin(serverUrl);
+function validSlot(slot: string): string {
+	return SLOT_PATTERN.test(slot) ? slot : "";
+}
 
-	if (!nativeApp || !server || session?.server === server) {
+function sessionKey(server: string, slot: string): string {
+	return `${server}#${slot}`;
+}
+
+function slotArgument(slot: string): { slot?: string } {
+	return slot ? { slot } : {};
+}
+
+export function setSessionSlot(slot: string): void {
+	activeSlot = validSlot(slot);
+}
+
+export function sessionSlot(): string {
+	return activeSlot;
+}
+
+export async function loadNativeSession(serverUrl: string, slot = activeSlot): Promise<void> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server || sessions.has(sessionKey(server, slot))) {
 		return;
 	}
 
-	session = null;
-	const token = await invoke<string | null>("session_token", { server }).catch(() => null);
+	const token = await invoke<string | null>("session_token", { server, ...slotArgument(slot) }).catch(() => null);
 
 	if (token && TOKEN_PATTERN.test(token)) {
-		session = { server, token };
+		sessions.set(sessionKey(server, slot), token);
 	}
 }
 
-export function sessionHeaders(serverUrl: string): Record<string, string> {
+export function sessionHeaders(serverUrl: string, slot = activeSlot): Record<string, string> {
+	slot = validSlot(slot);
+	const slotHeader: Record<string, string> = slot ? { [SESSION_SLOT_HEADER]: slot } : {};
+
 	if (!nativeApp) {
-		return {};
+		return slotHeader;
 	}
 
 	const server = origin(serverUrl);
-	return session && server === session.server
-		? { [SESSION_MODE_HEADER]: "token", Authorization: `Bearer ${session.token}` }
-		: { [SESSION_MODE_HEADER]: "token" };
+	const token = server ? sessions.get(sessionKey(server, slot)) : undefined;
+	return token ? { ...slotHeader, [SESSION_MODE_HEADER]: "token", Authorization: `Bearer ${token}` } : { ...slotHeader, [SESSION_MODE_HEADER]: "token" };
 }
 
-export async function rememberSessionToken(serverUrl: string, token: unknown): Promise<void> {
+export async function rememberSessionToken(serverUrl: string, token: unknown, slot = activeSlot): Promise<void> {
 	const server = origin(serverUrl);
+	slot = validSlot(slot);
 
 	if (!nativeApp || !server || typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
 		return;
 	}
 
-	session = { server, token };
-	await invoke("set_session_token", { server, token }).catch(() => undefined);
+	sessions.set(sessionKey(server, slot), token);
+	await invoke("set_session_token", { server, ...slotArgument(slot), token }).catch(() => undefined);
 }
 
-export async function forgetSessionToken(serverUrl: string): Promise<void> {
+export async function forgetSessionToken(serverUrl: string, slot = activeSlot): Promise<void> {
 	const server = origin(serverUrl);
+	slot = validSlot(slot);
 
 	if (!nativeApp || !server) {
 		return;
 	}
 
-	if (session?.server === server) {
-		session = null;
-	}
-
-	await invoke("clear_session_token", { server }).catch(() => undefined);
+	sessions.delete(sessionKey(server, slot));
+	await invoke("clear_session_token", { server, ...slotArgument(slot) }).catch(() => undefined);
 }
 
 export function openExternal(url: string): void {

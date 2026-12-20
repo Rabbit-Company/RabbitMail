@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/edge-link",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Link between a RabbitMail server and its edge servers",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

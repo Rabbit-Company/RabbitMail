@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/vault",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "RabbitMail vault encryption with X448 and ML-KEM-1024",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
