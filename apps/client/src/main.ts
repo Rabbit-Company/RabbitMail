@@ -1906,7 +1906,7 @@ function threadEntry(message: MailMessage): string {
 		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span class="thread-preview">${escape(previewWithoutQuote(message.preview))}</span><time>${escape(message.time)}</time></button>`;
 	}
 
-	return `<section class="thread-message" data-thread-message="${message.id}"><div class="thread-message-top">${elsewhere}<button type="button" class="icon-button thread-fold" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse this message" title="Collapse">${icon("chevronUp", 16)}</button></div>${messageBlock(message)}</section>`;
+	return `<section class="thread-message" data-thread-message="${message.id}"><button type="button" class="thread-message-top" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse message from ${escape(message.sender)}" title="Collapse message">${elsewhere}<span class="thread-fold" aria-hidden="true">${icon("chevronUp", 16)}</span></button>${messageBlock(message)}</section>`;
 }
 
 function reader(): string {

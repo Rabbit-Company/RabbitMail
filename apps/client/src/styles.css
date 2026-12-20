@@ -6977,7 +6977,8 @@ button {
 }
 
 .thread-message {
-	padding: 18px clamp(14px, 2vw, 24px) 22px;
+	--thread-gutter: clamp(14px, 2vw, 24px);
+	padding: 18px var(--thread-gutter) 22px;
 	border: 1px solid var(--ink-eaedf2);
 	border-radius: 16px;
 	background: var(--paint-ffffff);
@@ -6987,11 +6988,34 @@ button {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	margin-bottom: 14px;
+	width: calc(100% + var(--thread-gutter) + var(--thread-gutter));
+	min-height: 50px;
+	margin: -18px calc(0px - var(--thread-gutter)) 14px;
+	padding: 18px var(--thread-gutter) 0;
+	border-radius: 15px 15px 0 0;
+	color: inherit;
+	background: transparent;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.thread-message-top:hover {
+	background: var(--paint-f0f3f8);
+}
+
+.thread-message-top:focus-visible {
+	outline: 2px solid var(--ink-2f6fec);
+	outline-offset: -2px;
 }
 
 .thread-fold {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
 	margin-left: auto;
+	color: var(--ink-6d7480);
 }
 
 .thread-message .reply-row {
