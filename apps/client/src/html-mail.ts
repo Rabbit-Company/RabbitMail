@@ -38,6 +38,11 @@ const INLINE_IMAGE_TYPES = new Set([
 	"image/vnd.microsoft.icon",
 ]);
 
+export function mailHtmlContent(parsed: Document): string {
+	const headStyles = [...parsed.head.querySelectorAll("style")].map((style) => style.outerHTML).join("");
+	return headStyles + parsed.body.innerHTML;
+}
+
 function cidKey(value: string): string | null {
 	const source = value.trim().replace(/^cid:/iu, "");
 	let decoded: string;
@@ -92,7 +97,7 @@ export function resolveInlineMailImages(html: string, attachments: Attachment[])
 		}
 		image.setAttribute("src", dataUrl);
 	}
-	return parsed.body.innerHTML;
+	return mailHtmlContent(parsed);
 }
 
 export function sanitizeMailHtml(html: string): string {
@@ -129,7 +134,11 @@ export function sanitizeMailHtml(html: string): string {
 		anchor.setAttribute("rel", "noopener noreferrer nofollow");
 	}
 
-	return parsed.body.innerHTML;
+	for (const style of parsed.querySelectorAll("style")) {
+		style.textContent = (style.textContent ?? "").replace(/@import[^;]*;?/giu, "");
+	}
+
+	return mailHtmlContent(parsed);
 }
 
 function pixels(value: string | null): number | null {
@@ -199,7 +208,7 @@ function withoutRemoteContent(html: string): string {
 		style.textContent = (style.textContent ?? "").replace(/@import[^;]*;?/giu, "").replace(REMOTE_URL, "none");
 	}
 
-	const result = parsed.body.innerHTML;
+	const result = mailHtmlContent(parsed);
 
 	if (blockedCache.size >= 30) {
 		blockedCache.clear();

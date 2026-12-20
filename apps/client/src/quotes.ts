@@ -1,3 +1,5 @@
+import { mailHtmlContent } from "./html-mail.ts";
+
 const ATTRIBUTION_VERBS = [
 	"wrote",
 	"schrieb",
@@ -170,7 +172,7 @@ export function splitQuotedHtml(html: string): string | null {
 		return null;
 	}
 
-	return parsed.body.innerHTML;
+	return mailHtmlContent(parsed);
 }
 
 const PREVIEW_QUOTE = new RegExp(
