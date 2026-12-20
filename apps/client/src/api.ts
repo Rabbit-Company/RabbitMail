@@ -145,6 +145,14 @@ export interface MailboxOverview {
 	unindexed: VaultObjectRecord[];
 }
 
+export interface MailboxStorageUsage {
+	scope: "mailbox" | "shared";
+	usedBytes: number;
+	limitBytes: number;
+	remainingBytes: number;
+	mailboxUsedBytes: number;
+}
+
 export interface MailboxPage {
 	messages: MailboxEntry[];
 	records: VaultObjectRecord[];
@@ -153,6 +161,14 @@ export interface MailboxPage {
 
 export function getMailboxOverview(serverUrl: string, range: DateRange = {}): Promise<MailboxOverview> {
 	return request<MailboxOverview>(serverUrl, `/api/v1/mailbox/overview?${rangeQuery(range).slice(1)}`);
+}
+
+export function getMailboxStorageUsage(serverUrl: string): Promise<MailboxStorageUsage> {
+	return request<MailboxStorageUsage>(serverUrl, "/api/v1/mailbox/storage");
+}
+
+export function emptyMailboxTrash(serverUrl: string): Promise<{ deleted: number }> {
+	return request<{ deleted: number }>(serverUrl, "/api/v1/mailbox/empty-trash", { method: "POST", body: "{}" });
 }
 
 export function getMailboxPage(serverUrl: string, folder: string, range: DateRange = {}, before: string | null = null, limit = 200): Promise<MailboxPage> {

@@ -6,6 +6,7 @@ import type { SignatureRepository } from "../database/signature-repository.ts";
 import { composeRawMail } from "../mail/smtp-sender.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage } from "../mail/types.ts";
 import { StorageQuotaExceededError } from "../services/quota-service.ts";
+import type { StorageUsage } from "../services/quota-service.ts";
 import type { MailSearch } from "../services/mail-search.ts";
 import {
 	BODY_TOO_LARGE,
@@ -21,6 +22,7 @@ import {
 
 export interface MailboxServices {
 	mailboxStore: ImapMailboxStore;
+	mailboxStorageUsage?: (accountId: string) => Promise<StorageUsage>;
 	vaultKeys?: VaultKeyRepository;
 	signatures?: SignatureRepository;
 	maxMessageBytes?: () => number;
@@ -46,6 +48,24 @@ function strings(value: unknown): string[] | null {
 }
 
 export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & MailboxServices): void {
+	if (services.mailboxStorageUsage) {
+		app.get("/api/v1/mailbox/storage", async (context) => {
+			const account = await currentAccount(context, services);
+
+			if (!account) return context.json({ error: "Authentication required" }, 401);
+			return context.json(await services.mailboxStorageUsage!(account.id), 200, { "Cache-Control": "no-store" });
+		});
+	}
+
+	app.post("/api/v1/mailbox/empty-trash", async (context) => {
+		if (!originAllowed(context, config)) return context.json({ error: "Origin is not allowed" }, 403);
+		const account = await currentAccount(context, services);
+
+		if (!account) return context.json({ error: "Authentication required" }, 401);
+		const deleted = await services.mailboxStore.emptyTrash(account.id);
+		return context.json({ deleted }, 200, { "Cache-Control": "no-store" });
+	});
+
 	app.post("/api/v1/mailbox/search", async (context) => {
 		if (!originAllowed(context, config)) {
 			return context.json({ error: "Origin is not allowed" }, 403);

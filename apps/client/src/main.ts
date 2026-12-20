@@ -111,13 +111,16 @@ import {
 	updateVaultRegistration,
 	changeMailboxFlags,
 	deleteMailboxMessages,
+	emptyMailboxTrash,
 	getMailboxOverview,
+	getMailboxStorageUsage,
 	getMailboxPage,
 	indexMailboxMessages,
 	moveMailboxMessages,
 	type DateRange,
 	type MailboxEntry,
 	type MailboxOverview,
+	type MailboxStorageUsage,
 	listAppPasswords,
 	createAppPassword,
 	deleteAppPassword,
@@ -289,6 +292,7 @@ interface SyncState {
 	status: "idle" | "syncing" | "ready" | "error";
 	objectCount: number;
 	error: string;
+	storage: MailboxStorageUsage | null;
 }
 
 interface MailAccountsState {
@@ -455,6 +459,7 @@ const state = {
 	range: { from: defaultRangeStart(), to: "" },
 	readerMenuOpen: false,
 	securityMessageId: "",
+	storageDetailsOpen: false,
 	remoteImagesFor: "",
 	messages: structuredClone(initialMessages),
 	profileId: "all",
@@ -483,6 +488,7 @@ const state = {
 		status: "idle",
 		objectCount: 0,
 		error: "",
+		storage: null,
 	} as SyncState,
 	mailAccounts: {
 		items: [],
@@ -883,19 +889,12 @@ function navigation(): string {
 			: `${nativeAccountHtml}${serverAccountHtml}` ||
 				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
 	const syncTitle =
-		state.auth.stage === "demo"
-			? "Demo mailbox"
-			: state.sync.status === "syncing"
-				? "Checking encrypted mail"
-				: state.sync.status === "error"
-					? "Sync needs attention"
-					: "Encrypted vault is synced";
-	const syncDetail =
-		state.auth.stage === "demo"
-			? "Local example data"
-			: state.sync.status === "error"
-				? state.sync.error
-				: `${state.sync.objectCount} encrypted objects loaded`;
+		state.auth.stage === "demo" ? "Demo" : state.sync.status === "syncing" ? "Syncing" : state.sync.status === "error" ? "Sync issue" : "Synced";
+	const storage = state.auth.stage === "ready" ? state.sync.storage : null;
+	const storagePercent = storage ? Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100))) : 0;
+	const storageHtml = storage
+		? `<span class="sync-status-meter" aria-hidden="true"><span style="width:${storagePercent}%"></span></span><span class="sync-status-percent">${storagePercent}%</span>`
+		: "";
 
 	return `
     <aside class="mail-navigation">
@@ -908,7 +907,7 @@ function navigation(): string {
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
       <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
-      <div class="sync-status"><span>${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><small>${escape(syncDetail)}</small></div></div>
+			<div class="sync-status"><button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
     </aside>`;
 }
 
@@ -1264,6 +1263,8 @@ function messageCard(conversation: Conversation<MailMessage>): string {
     </article>`;
 }
 
+let emptyTrashBusy = false;
+
 function messageColumn(): string {
 	const messages = listConversations();
 	const label = deepSearchActive() ? "Search results" : (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
@@ -1283,6 +1284,7 @@ function messageColumn(): string {
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
 	const shown = messages.reduce((count, conversation) => count + conversation.inFolder.length, 0);
 	const total = deepSearchActive() || state.query.trim() ? shown : Math.max(shown, folderCount(profile.accountIds, state.folder, false));
+	const canEmptyTrash = state.auth.stage === "ready" && state.folder === "trash" && !state.query.trim();
 	const content =
 		messages.length > 0
 			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
@@ -1297,7 +1299,8 @@ function messageColumn(): string {
         <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>
       </header>
       ${state.auth.stage === "demo" ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
-      <div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}</span></div><button class="icon-button" data-action="refresh-mail" aria-label="Synchronize all accounts">${icon("refresh", 17)}</button></div>
+		<div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button" data-action="refresh-mail" aria-label="Synchronize all accounts">${icon("refresh", 17)}</button></div></div>
+		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
     </section>`;
@@ -2105,6 +2108,37 @@ function bytesToMiB(bytes: number): string {
 	return String(Math.floor(bytes / (1024 * 1024)));
 }
 
+function storageUsageContent(): string {
+	const storage = state.sync.storage;
+	if (!storage) return '<p class="storage-usage-unavailable">Storage usage is not available yet.</p>';
+	const percent = Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100)));
+	return `<div class="storage-usage-summary"><div><strong>${percent}% used</strong><span>${storage.scope === "shared" ? "Shared domain storage" : "Mailbox storage"}</span></div><div class="storage-usage-track" role="progressbar" aria-label="Storage used" aria-valuemin="0" aria-valuemax="${storage.limitBytes}" aria-valuenow="${Math.min(storage.usedBytes, storage.limitBytes)}" aria-valuetext="${formatStorage(storage.usedBytes)} used of ${formatStorage(storage.limitBytes)}"><span style="width:${percent}%"></span></div><dl class="storage-usage-facts"><div><dt>Used</dt><dd>${formatStorage(storage.usedBytes)}</dd></div><div><dt>Limit</dt><dd>${formatStorage(storage.limitBytes)}</dd></div><div><dt>Available</dt><dd>${formatStorage(storage.remainingBytes)}</dd></div>${storage.scope === "shared" ? `<div><dt>Your mailbox</dt><dd>${formatStorage(storage.mailboxUsedBytes)}</dd></div>` : ""}</dl></div>`;
+}
+
+function storageSettingsSection(): string {
+	if (state.auth.stage !== "ready") return "";
+	return `<section class="domain-section storage-settings-section"><div class="domain-section-heading"><h3>Storage</h3></div>${storageUsageContent()}</section>`;
+}
+
+function storageDetailsDialog(): string {
+	if (!state.storageDetailsOpen) return "";
+	const syncTitle =
+		state.auth.stage === "demo"
+			? "Demo mailbox"
+			: state.sync.status === "syncing"
+				? "Checking encrypted mail"
+				: state.sync.status === "error"
+					? "Sync needs attention"
+					: "Encrypted vault is synced";
+	const syncDetail =
+		state.auth.stage === "demo"
+			? "Local example data"
+			: state.sync.status === "error"
+				? state.sync.error
+				: `${state.sync.objectCount} encrypted objects loaded`;
+	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">Vault and storage</span><h2 id="storage-details-title">Status</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="Close vault and storage details">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">Done</button></div></section></div>`;
+}
+
 function mailboxLimitText(invitation: DomainMailboxInvitation): string {
 	const storage = invitation.storageLimitBytes === null ? "Shared storage" : formatStorage(invitation.storageLimitBytes);
 	const sends = invitation.monthlySendLimit === null ? "Shared sends" : `${invitation.monthlySendLimit.toLocaleString()} sends`;
@@ -2219,7 +2253,7 @@ function domainManagementDialog(): string {
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
 		general: () =>
-			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+			`${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -2259,7 +2293,7 @@ const settingsView: { tab: SettingsTab } = { tab: "general" };
 
 function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
-		{ id: "general", label: "General", icon: "sliders", detail: "Theme, date and time, message display, privacy and sender pictures." },
+		{ id: "general", label: "General", icon: "sliders", detail: "Storage, theme, date and time, message display, privacy and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
@@ -2868,7 +2902,7 @@ function filterSection(): string {
       <p class="domain-help">Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created.</p>
       ${list ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
       ${filters.draft && filters.index === -1 ? filterEditor(filters.draft) : ""}
-      
+
     </section>`;
 }
 
@@ -4141,6 +4175,7 @@ function render(): void {
       ${domainManagementDialog()}
       ${detailsDialog()}
       ${securityDialog()}
+			${storageDetailsDialog()}
     </main>`;
 	const list = root.querySelector(".message-list");
 	const article = root.querySelector(".message-reader");
@@ -4194,6 +4229,7 @@ function render(): void {
 
 		frame.addEventListener("load", () => {
 			routeExternalLinks(frame.contentDocument);
+			frame.contentDocument?.addEventListener("keydown", deleteOpenMessageOnKey);
 			measureFrame(frame);
 		});
 	}
@@ -4892,7 +4928,13 @@ function applyEntries(): void {
 async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<number> {
 	const range = selectedRange();
 	const changes = localChanges;
-	const [overview, others] = await Promise.all([getMailboxOverview(state.auth.serverUrl, range), listVaultObjects(state.auth.serverUrl, range, true)]);
+	const accountId = state.auth.account?.id;
+	const [overview, others, storage] = await Promise.all([
+		getMailboxOverview(state.auth.serverUrl, range),
+		listVaultObjects(state.auth.serverUrl, range, true),
+		getMailboxStorageUsage(state.auth.serverUrl).catch(() => null),
+	]);
+	if (state.auth.account?.id === accountId) state.sync.storage = storage;
 
 	if (full) {
 		forgetPages();
@@ -5406,10 +5448,33 @@ async function deleteMessage(id: string): Promise<void> {
 		fullMessages.delete(id);
 		void summaryCache?.delete([id]);
 		state.sync.objectCount = Math.max(0, state.sync.objectCount - 1);
+		state.sync.storage = await getMailboxStorageUsage(state.auth.serverUrl).catch(() => state.sync.storage);
 		render();
 	} catch (error) {
 		state.messages = [...state.messages, message];
 		reportActionError(error);
+	}
+}
+
+async function emptyTrash(): Promise<void> {
+	if (emptyTrashBusy || state.auth.stage !== "ready" || !state.auth.account) return;
+	if (!window.confirm("Permanently delete every message in this RabbitMail mailbox's Trash? This cannot be undone.")) return;
+	const accountId = state.auth.account.id;
+	const serverUrl = state.auth.serverUrl;
+
+	emptyTrashBusy = true;
+	render();
+
+	try {
+		const result = await emptyMailboxTrash(serverUrl);
+		if (state.auth.account?.id !== accountId) return;
+		await refreshMailbox(true);
+		toast(result.deleted === 1 ? "1 message permanently deleted from Trash." : `${result.deleted} messages permanently deleted from Trash.`);
+	} catch (error) {
+		reportActionError(error);
+	} finally {
+		emptyTrashBusy = false;
+		render();
 	}
 }
 
@@ -6785,6 +6850,7 @@ async function submitLogin(): Promise<void> {
 		unlockedVault = await unlockVault(account.vaultRegistration, state.auth.masterPassword);
 		state.auth.masterPassword = "";
 		state.messages = [];
+		state.sync.storage = null;
 		state.selectedId = "";
 		state.auth.stage = "ready";
 		void synchronizeVaultIndex();
@@ -6802,6 +6868,8 @@ async function submitLogin(): Promise<void> {
 async function openStandardVault(account: ServerAccount): Promise<void> {
 	unlockedVault = await unlockVaultWithKey(account.vaultRegistration, await fetchVaultKey(state.auth.serverUrl));
 	state.messages = [];
+	state.sync.storage = null;
+	emptyTrashBusy = false;
 	state.selectedId = "";
 	state.auth.stage = "ready";
 	void synchronizeVaultIndex();
@@ -7259,6 +7327,8 @@ async function signOut(): Promise<void> {
 	state.mailAccounts.message = "";
 	state.mailAccounts.error = "";
 	state.messages = [];
+	state.sync.storage = null;
+	emptyTrashBusy = false;
 	state.selectedId = "";
 	state.customFolders = [];
 	state.range = { from: defaultRangeStart(), to: "" };
@@ -7713,6 +7783,16 @@ root.addEventListener("click", (event) => {
 		render();
 		root.querySelector<HTMLElement>(`[data-action="open-security"][data-message="${CSS.escape(previous)}"]`)?.focus();
 		return;
+	} else if (action === "open-storage-details") {
+		state.storageDetailsOpen = true;
+		render();
+		root.querySelector<HTMLElement>('[data-action="close-storage-details"]')?.focus();
+		return;
+	} else if (action === "close-storage-details") {
+		state.storageDetailsOpen = false;
+		render();
+		root.querySelector<HTMLElement>('[data-action="open-storage-details"]')?.focus();
+		return;
 	} else if (action === "copy-pgp-fingerprint" && actionable.dataset.fingerprint) {
 		void navigator.clipboard.writeText(actionable.dataset.fingerprint).then(() => toast("Key fingerprint copied."), reportActionError);
 		return;
@@ -7833,6 +7913,9 @@ root.addEventListener("click", (event) => {
 		return;
 	} else if (action === "refresh-mail") {
 		void syncAllMailAccounts();
+		return;
+	} else if (action === "empty-trash") {
+		void emptyTrash();
 		return;
 	} else if (action === "show-register") {
 		state.auth.stage = "register";
@@ -8204,10 +8287,43 @@ root.addEventListener("submit", (event) => {
 	}
 });
 
+function deleteOpenMessageOnKey(event: KeyboardEvent): boolean {
+	if (
+		(event.key !== "Delete" && event.key !== "Del") ||
+		event.repeat ||
+		event.isComposing ||
+		event.altKey ||
+		event.ctrlKey ||
+		event.metaKey ||
+		event.shiftKey ||
+		state.view !== "mail" ||
+		(window.innerWidth <= 960 && state.mobileView !== "reader") ||
+		!state.selectedId ||
+		state.compose.open ||
+		state.mailAccountDraft.open ||
+		state.domainManagement.open ||
+		state.securityMessageId ||
+		details.open
+	)
+		return false;
+
+	const target = event.target as Element | null;
+	if (target?.closest?.("input, textarea, select, button, a, [contenteditable='true'], [role='textbox']")) return false;
+	const conversation = conversationOf(state.selectedId);
+	const message = conversation?.inFolder.at(-1) ?? conversation?.latest;
+	if (!message || message.folder === "trash" || !canMove(message)) return false;
+
+	event.preventDefault();
+	void moveMessages(conversation?.inFolder.map((member) => member.id) ?? [message.id], "trash");
+	return true;
+}
+
 document.addEventListener("keydown", (event) => {
 	if (typeof event.key !== "string") {
 		return;
 	}
+
+	if (deleteOpenMessageOnKey(event)) return;
 
 	if (event.key === "Enter" && (event.target as HTMLElement | null)?.id === "mail-search" && !event.isComposing) {
 		event.preventDefault();
@@ -8253,6 +8369,13 @@ document.addEventListener("keydown", (event) => {
 		state.securityMessageId = "";
 		render();
 		root.querySelector<HTMLElement>(`[data-action="open-security"][data-message="${CSS.escape(previous)}"]`)?.focus();
+		return;
+	}
+
+	if (event.key === "Escape" && state.storageDetailsOpen) {
+		state.storageDetailsOpen = false;
+		render();
+		root.querySelector<HTMLElement>('[data-action="open-storage-details"]')?.focus();
 		return;
 	}
 

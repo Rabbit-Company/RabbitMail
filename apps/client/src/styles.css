@@ -743,37 +743,190 @@ button {
 }
 
 .sync-status {
-	display: flex;
-	align-items: center;
-	gap: 9px;
 	margin-top: auto;
-	padding: 14px 7px 0;
+	padding-top: 10px;
 	border-top: 1px solid var(--ink-d9dde4);
 }
 
-.sync-status > span {
+.sync-status-button {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 38px;
+	padding: 7px 9px;
+	border: 1px solid var(--ink-d9dde4);
+	border-radius: 10px;
+	color: var(--ink-1c2536);
+	background: var(--paint-f2f5fa);
+	text-align: left;
+	cursor: pointer;
+}
+
+.sync-status-button:hover,
+.sync-status-button:focus-visible {
+	border-color: var(--paint-508d70);
+	background: var(--paint-ffffff);
+}
+
+.sync-status-button:focus-visible {
+	outline: 2px solid var(--paint-508d70);
+	outline-offset: 2px;
+}
+
+.sync-status-icon {
 	display: grid;
 	place-items: center;
-	width: 22px;
-	height: 22px;
+	flex: none;
+	width: 19px;
+	height: 19px;
 	border-radius: 50%;
 	color: var(--ink-ffffff);
 	background: var(--paint-508d70);
 }
 
-.sync-status strong,
-.sync-status small {
+.sync-status-error .sync-status-icon {
+	background: var(--ink-a44239);
+}
+
+.sync-status-button strong {
+	min-width: 0;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.sync-status-meter,
+.storage-usage-track {
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--ink-d9dde4);
+}
+
+.sync-status-meter {
+	flex: 1;
+	min-width: 16px;
+	height: 4px;
+	margin-left: 4px;
+}
+
+.sync-status-meter span,
+.storage-usage-track span {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--paint-508d70);
+}
+
+.sync-status-percent {
+	flex: none;
+	color: var(--ink-505762);
+	font-size: 11px;
+	font-weight: 650;
+}
+
+.storage-details-card {
+	width: min(440px, 100%);
+	max-height: min(640px, calc(100dvh - 56px));
+	display: flex;
+	flex-direction: column;
+}
+
+.storage-details-content {
+	min-height: 0;
+	overflow-y: auto;
+	padding: 22px;
+}
+
+.storage-sync-summary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.storage-sync-summary .sync-status-icon {
+	width: 28px;
+	height: 28px;
+}
+
+.storage-sync-summary strong,
+.storage-sync-summary span:not(.sync-status-icon) {
 	display: block;
 }
 
-.sync-status strong {
-	margin-bottom: 2px;
+.storage-sync-summary > div {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.storage-sync-summary strong {
+	font-size: 14px;
+}
+
+.storage-sync-summary div > span {
+	margin-top: 2px;
+	color: var(--ink-838a96);
 	font-size: 12px;
 }
 
-.sync-status small {
-	color: var(--ink-8c939f);
+.storage-usage-summary {
+	margin-top: 22px;
+}
+
+.storage-usage-summary > div:first-child {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.storage-usage-summary > div:first-child strong {
+	font-size: 18px;
+}
+
+.storage-usage-summary > div:first-child span,
+.storage-usage-unavailable {
+	color: var(--ink-838a96);
+	font-size: 12px;
+}
+
+.storage-usage-track {
+	height: 7px;
+	margin: 12px 0 18px;
+}
+
+.storage-usage-facts {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+	margin: 0;
+}
+
+.storage-usage-facts > div {
+	min-width: 0;
+	padding: 12px;
+	border-radius: 10px;
+	background: var(--paint-f2f5fa);
+}
+
+.storage-usage-facts dt {
+	color: var(--ink-838a96);
 	font-size: 11px;
+}
+
+.storage-usage-facts dd {
+	margin: 4px 0 0;
+	font-size: 13px;
+	font-weight: 700;
+}
+
+.storage-settings-section .storage-usage-summary {
+	max-width: 520px;
+	margin-top: 16px;
+}
+
+.storage-usage-unavailable {
+	margin: 14px 0 0;
 }
 
 .message-column {
@@ -842,6 +995,37 @@ button {
 }
 
 .list-heading span {
+	color: var(--ink-9198a4);
+	font-size: 12px;
+}
+
+.list-heading-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.empty-trash-button {
+	padding: 7px 10px;
+	border: 1px solid var(--ink-d9dde4);
+	border-radius: 8px;
+	background: transparent;
+	color: var(--ink-293344);
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.empty-trash-button:hover:not(:disabled) {
+	background: var(--paint-eff2f7);
+}
+
+.empty-trash-button:disabled {
+	opacity: 0.6;
+}
+
+.trash-retention {
+	margin: -4px 21px 12px;
 	color: var(--ink-9198a4);
 	font-size: 12px;
 }
@@ -3095,6 +3279,28 @@ button {
 }
 
 @media (max-width: 680px) {
+	.list-heading {
+		padding: 0 12px;
+	}
+
+	.list-heading > div:first-child {
+		min-width: 0;
+	}
+
+	.list-heading h2,
+	.list-heading > div:first-child span {
+		display: block;
+	}
+
+	.list-heading-actions {
+		flex: none;
+	}
+
+	.trash-retention {
+		margin-right: 12px;
+		margin-left: 12px;
+	}
+
 	.mail-app {
 		display: block;
 	}

@@ -377,6 +377,7 @@ const app = createServerApp(config, {
 	vaultObjects,
 	encryptedMessages,
 	storageQuota: quota,
+	mailboxStorageUsage: (accountId: string) => quota.storageUsage(accountId),
 	mailAccounts: new MailAccountRepository(database, new CredentialCipher(credentialKey)),
 	mailConnections: new MailConnectionTester(config.allowPrivateMailServers),
 	mailSender: new SmtpMailSender(config.allowPrivateMailServers),

@@ -134,6 +134,7 @@ describe("quota reservations", () => {
         account_id, storage_limit_bytes, monthly_send_limit, hourly_send_limit, updated_at
       ) VALUES (${second.id}, 300, 1, ${null}, ${now})
     `;
+		expect(await quota.storageUsage(second.id)).toMatchObject({ scope: "mailbox", usedBytes: 0, limitBytes: 300, remainingBytes: 300 });
 
 		await expect(quota.reserveStorage(second.id, 301)).rejects.toBeInstanceOf(StorageQuotaExceededError);
 		const storage = await quota.reserveStorage(second.id, 300);

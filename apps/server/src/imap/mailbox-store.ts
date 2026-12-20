@@ -704,4 +704,14 @@ export class ImapMailboxStore {
 			await this.expunge(accountId, mailbox, uids);
 		}
 	}
+
+	async emptyTrash(accountId: string): Promise<number> {
+		const messages = await this.messages(accountId, "Trash");
+		await this.expunge(
+			accountId,
+			"Trash",
+			messages.map((message) => message.uid),
+		);
+		return messages.length;
+	}
 }

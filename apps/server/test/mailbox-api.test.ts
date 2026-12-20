@@ -88,6 +88,7 @@ describe("mailbox state API", () => {
 				vaultObjects: objects,
 				encryptedMessages: messages,
 				mailboxStore: new ImapMailboxStore(database, objects, messages, quota),
+				mailboxStorageUsage: (accountId) => quota.storageUsage(accountId),
 			},
 		);
 	});
@@ -189,6 +190,27 @@ describe("mailbox state API", () => {
 		expect((await call("POST", "/api/v1/mailbox/delete", cookie, { ids: [inbox.id] })).status).toBe(200);
 		expect((await state(cookie)).messages.map((message) => message.id)).toEqual([junk.id]);
 		expect((await objects.list(standard.id)).map((record) => record.id)).toEqual([junk.id]);
+	});
+
+	test("empties only the signed-in mailbox Trash and updates shared storage usage", async () => {
+		await receive("info@example.com", "Delete me");
+		await receive("info@example.com", "Keep me");
+		await receive("private@example.com", "Other mailbox");
+		const cookie = await cookieFor(standard);
+		const initial = await state(cookie);
+		const removedId = initial.messages[0]!.id;
+		const keptId = initial.messages[1]!.id;
+		const before = (await (await call("GET", "/api/v1/mailbox/storage", cookie)).json()) as { usedBytes: number; remainingBytes: number; scope: string };
+
+		expect((await call("POST", "/api/v1/mailbox/move", cookie, { ids: [removedId], folder: "Trash" })).status).toBe(200);
+		expect(await (await call("POST", "/api/v1/mailbox/empty-trash", cookie)).json()).toEqual({ deleted: 1 });
+		expect((await state(cookie)).messages.map((message) => message.id)).toEqual([keptId]);
+		expect((await objects.list(standard.id)).map((record) => record.id)).toEqual([keptId]);
+		expect(await objects.list(zeroAccess.id)).toHaveLength(1);
+		const after = (await (await call("GET", "/api/v1/mailbox/storage", cookie)).json()) as { usedBytes: number; remainingBytes: number; scope: string };
+		expect(after.scope).toBe("shared");
+		expect(after.usedBytes).toBeLessThan(before.usedBytes);
+		expect(after.remainingBytes).toBeGreaterThan(before.remainingBytes);
 	});
 
 	test("lets a zero-access client report what the server cannot read", async () => {

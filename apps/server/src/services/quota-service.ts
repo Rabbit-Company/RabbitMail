@@ -78,6 +78,14 @@ export interface StorageQuotaPolicy {
 	reserveStorage(accountId: string, additionalBytes: number): Promise<StorageQuotaReservation>;
 }
 
+export interface StorageUsage {
+	scope: "mailbox" | "shared";
+	usedBytes: number;
+	limitBytes: number;
+	remainingBytes: number;
+	mailboxUsedBytes: number;
+}
+
 export interface SendQuotaPolicy {
 	reserveSend(accountId: string, recipients: number): Promise<SendQuotaReservation>;
 }
@@ -114,6 +122,54 @@ export class QuotaService implements StorageQuotaPolicy, SendQuotaPolicy {
 		this.#settings = settings;
 		this.#defaults = defaults;
 		this.#hourlySendLimit = options.hourlySendLimit ?? 0;
+	}
+
+	async storageUsage(accountId: string, now = new Date()): Promise<StorageUsage> {
+		const scope = await this.#scope(accountId, now);
+		const mailboxRows = await this.#database<AmountRow[]>`
+      SELECT SUM(plaintext_size) AS amount
+      FROM rabbitmail_vault_objects
+      WHERE owner_id = ${accountId}
+    `;
+		const mailboxUsedBytes = safeAmount(mailboxRows[0]?.amount);
+		const sharedLimitBytes = scope.storageLimitBytes + scope.storageBonusBytes;
+
+		if (scope.domainId) {
+			const sharedRows = await this.#database<AmountRow[]>`
+        SELECT SUM(object.plaintext_size) AS amount
+        FROM rabbitmail_vault_objects object
+        JOIN rabbitmail_domain_accounts member ON member.account_id = object.owner_id
+        WHERE member.domain_id = ${scope.domainId}
+      `;
+			const sharedUsedBytes = safeAmount(sharedRows[0]?.amount);
+			const mailboxLimit = scope.mailboxStorageLimitBytes;
+
+			if (mailboxLimit === null || sharedLimitBytes - sharedUsedBytes <= mailboxLimit - mailboxUsedBytes) {
+				return {
+					scope: "shared",
+					usedBytes: sharedUsedBytes,
+					limitBytes: sharedLimitBytes,
+					remainingBytes: Math.max(0, sharedLimitBytes - sharedUsedBytes),
+					mailboxUsedBytes,
+				};
+			}
+
+			return {
+				scope: "mailbox",
+				usedBytes: mailboxUsedBytes,
+				limitBytes: mailboxLimit,
+				remainingBytes: Math.max(0, mailboxLimit - mailboxUsedBytes),
+				mailboxUsedBytes,
+			};
+		}
+
+		return {
+			scope: "mailbox",
+			usedBytes: mailboxUsedBytes,
+			limitBytes: sharedLimitBytes,
+			remainingBytes: Math.max(0, sharedLimitBytes - mailboxUsedBytes),
+			mailboxUsedBytes,
+		};
 	}
 
 	async #scope(accountId: string, now: Date): Promise<QuotaScope> {
