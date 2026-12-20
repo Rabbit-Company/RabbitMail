@@ -25,6 +25,7 @@ import { MailSyncStateRepository } from "./database/mail-sync-state-repository.t
 import { ImapMailSource } from "./mail/imap-source.ts";
 import { MailSynchronizer } from "./services/mail-synchronizer.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
+import { MAX_OUTGOING_RECIPIENTS } from "./mail/types.ts";
 import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
 import { ScheduledMessageRepository } from "./database/scheduled-message-repository.ts";
 import { CloudflareTurnstile } from "./services/turnstile.ts";
@@ -511,7 +512,7 @@ if (config.smtpSubmissionEnabled && outboundMail) {
 			get maxMessageBytes() {
 				return live.maxMessageBytes;
 			},
-			maxRecipients: config.smtpMaxRecipients,
+			maxRecipients: MAX_OUTGOING_RECIPIENTS,
 			maxConnections: config.smtpMaxConnections,
 			maxConnectionsPerIp: config.smtpMaxConnectionsPerIp,
 			memory: receiveMemory,

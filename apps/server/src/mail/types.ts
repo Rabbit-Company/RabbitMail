@@ -53,6 +53,7 @@ export interface OutgoingMailMessage {
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 export const MAX_OUTGOING_ATTACHMENTS = 50;
+export const MAX_OUTGOING_RECIPIENTS = 500;
 
 export class MessageTooLargeError extends TypeError {
 	constructor(readonly maxMessageBytes: number) {
@@ -307,8 +308,8 @@ function attachmentList(value: unknown, path: string): OutgoingAttachment[] {
 }
 
 function addressList(value: unknown, path: string): string[] {
-	if (!Array.isArray(value) || value.length > 50) {
-		throw new TypeError(`${path} must contain at most 50 recipients`);
+	if (!Array.isArray(value) || value.length > MAX_OUTGOING_RECIPIENTS) {
+		throw new TypeError(`${path} must contain at most ${MAX_OUTGOING_RECIPIENTS} recipients`);
 	}
 
 	return [...new Set(value.map((recipient, index) => email(recipient, `${path}[${index}]`)))];
@@ -346,8 +347,12 @@ export function parseOutgoingMailMessage(
 	const bcc = source.bcc === undefined ? [] : addressList(source.bcc, "message.bcc");
 	const total = new Set([...to, ...cc, ...bcc]).size;
 
-	if ((!options.draft && to.length < 1) || total > 50) {
-		throw new TypeError("message.to must contain from 1 to 50 recipients");
+	if (!options.draft && to.length < 1) {
+		throw new TypeError("message.to must contain at least one recipient");
+	}
+
+	if (total > MAX_OUTGOING_RECIPIENTS) {
+		throw new TypeError(`A message can contain at most ${MAX_OUTGOING_RECIPIENTS} recipients across To, Cc and Bcc`);
 	}
 
 	if (source.references !== undefined && (!Array.isArray(source.references) || source.references.length > 50)) {

@@ -98,6 +98,8 @@ Resetting the password of a zero-access mailbox does not give access to its mail
 
 ## Abuse limits
 
+Outgoing messages can address up to 500 recipients in total across To, Cc and Bcc. This applies to the web client, scheduled messages and mail apps. The separate hourly and monthly send allowances still apply, so an administrator must raise those allowances or add send credits before a mailbox can send to a large list.
+
 Each account can send to a limited number of recipients per hour, 100 by default, on top of its monthly allowance. The server-wide limit is set in the console under Settings, and a mailbox's own hourly limit replaces it for that mailbox. This applies to the web client and to mail apps alike, and limits the damage a stolen password can do to the server's reputation. A mail app that hits the limit is told to try again later. Set it to 0 to disable the limit.
 
 Mail to `postmaster@` and `abuse@` on a verified hosted domain is delivered to the domain's first manager when no mailbox with that address exists. A domain without a manager does not accept them.

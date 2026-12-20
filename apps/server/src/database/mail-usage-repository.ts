@@ -1,4 +1,5 @@
 import type { SQL } from "bun";
+import { MAX_OUTGOING_RECIPIENTS } from "../mail/types.ts";
 
 export const MAIL_EVENT_RETENTION_DAYS = 400;
 
@@ -18,7 +19,7 @@ export class MailUsageRepository implements MailUsageRecorder, MailReceiptRecord
 	}
 
 	async recordAccepted(accountId: string, recipients: number, now = new Date()): Promise<void> {
-		if (!Number.isSafeInteger(recipients) || recipients < 1 || recipients > 50) {
+		if (!Number.isSafeInteger(recipients) || recipients < 1 || recipients > MAX_OUTGOING_RECIPIENTS) {
 			throw new TypeError("Accepted recipient count is invalid");
 		}
 

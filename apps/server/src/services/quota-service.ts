@@ -1,5 +1,6 @@
 import type { SQL } from "bun";
 import type { RuntimeServerSettings, ServerSettingsRepository } from "../database/server-settings-repository.ts";
+import { MAX_OUTGOING_RECIPIENTS } from "../mail/types.ts";
 
 interface AmountRow {
 	amount: number | bigint | string | null;
@@ -47,15 +48,18 @@ export class StorageQuotaExceededError extends Error {
 
 export class SendQuotaExceededError extends Error {
 	constructor() {
-		super("Monthly send limit has been reached");
+		super("Monthly send limit would be exceeded by this message");
 		this.name = "SendQuotaExceededError";
 	}
 }
 
 export class SendRateExceededError extends SendQuotaExceededError {
-	constructor() {
+	constructor(recipients?: number, hourlyLimit?: number) {
 		super();
-		this.message = "Hourly send limit has been reached. Try again later";
+		this.message =
+			recipients && hourlyLimit && recipients > hourlyLimit
+				? `This message has ${recipients} recipients, above the hourly send limit of ${hourlyLimit}. Ask your administrator to raise the limit`
+				: "Hourly send limit has been reached. Try again later";
 		this.name = "SendRateExceededError";
 	}
 }
@@ -367,7 +371,7 @@ export class QuotaService implements StorageQuotaPolicy, SendQuotaPolicy {
 	}
 
 	async reserveSend(accountId: string, recipients: number, now = new Date()): Promise<SendQuotaReservation> {
-		if (!Number.isSafeInteger(recipients) || recipients < 1 || recipients > 50) {
+		if (!Number.isSafeInteger(recipients) || recipients < 1 || recipients > MAX_OUTGOING_RECIPIENTS) {
 			throw new TypeError("Send reservation recipient count is invalid");
 		}
 
@@ -422,7 +426,7 @@ export class QuotaService implements StorageQuotaPolicy, SendQuotaPolicy {
 				const recent = safeAmount(recentRows[0]?.amount) + safeAmount(pendingRows[0]?.amount);
 
 				if (recent + recipients > hourlySendLimit) {
-					throw new SendRateExceededError();
+					throw new SendRateExceededError(recipients, hourlySendLimit);
 				}
 			}
 

@@ -73,7 +73,7 @@ describe("SMTP message composition", () => {
 
 	test("rejects malformed copies and threading headers", () => {
 		const base = { to: ["first@example.com"], subject: "Subject", text: "Text" };
-		const many = Array.from({ length: 30 }, (_value, index) => `user${index}@example.com`);
+		const many = Array.from({ length: 250 }, (_value, index) => `user${index}@example.com`);
 
 		expect(() => parseOutgoingMailMessage({ ...base, cc: "second@example.com" })).toThrow();
 		expect(() => parseOutgoingMailMessage({ ...base, cc: ["not an address"] })).toThrow();

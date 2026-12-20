@@ -21,6 +21,7 @@ import { VaultKeyRepository } from "../src/database/vault-key-repository.ts";
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
 import type { OutboundRecipientResult, OutboundTransport } from "@rabbitmail/smtp";
 import { startSmtpListener } from "@rabbitmail/smtp";
+import { MAX_OUTGOING_RECIPIENTS } from "../src/mail/types.ts";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
 import { EncryptedInboundMailDelivery } from "../src/services/inbound-mail-delivery.ts";
 import { MailSubmissionService } from "../src/services/mail-submission.ts";
@@ -123,7 +124,7 @@ describe("mail app submission", () => {
 			port: 0,
 			serverName: "mail.example.com",
 			maxMessageBytes: 1024 * 1024,
-			maxRecipients: 10,
+			maxRecipients: MAX_OUTGOING_RECIPIENTS,
 			tls: () => tls,
 			submission: new MailSubmissionService(appPasswords, outbound, "mail.example.com", quota),
 		});
@@ -189,6 +190,24 @@ describe("mail app submission", () => {
 			expect(transport.calls[0]!.raw).not.toContain("hidden@remote.example");
 			expect(transport.calls[0]!.raw).toContain("Sent through port 587");
 			expect((await appPasswords.list(standard.id))[0]?.lastUsedAt).not.toBeNull();
+		} finally {
+			mailer.close();
+		}
+	});
+
+	test("accepts 500 recipients over authenticated SMTP when the allowance permits it", async () => {
+		await database`UPDATE rabbitmail_domain_policies SET monthly_send_limit = 500`;
+		const recipients = Array.from({ length: MAX_OUTGOING_RECIPIENTS }, (_value, index) => `person${index}@remote.example`);
+		const mailer = client("info@example.com", secret);
+
+		try {
+			const result = await mailer.sendMail({
+				from: "info@example.com",
+				to: recipients,
+				subject: "Large recipient list",
+				text: "Hello",
+			});
+			expect(result.accepted).toHaveLength(MAX_OUTGOING_RECIPIENTS);
 		} finally {
 			mailer.close();
 		}

@@ -252,4 +252,24 @@ describe("quota reservations", () => {
 		await expect(limited.reserveSend(accountId, 1, new Date(start.valueOf() + 59 * 60 * 1000))).rejects.toBeInstanceOf(SendQuotaExceededError);
 		await (await limited.reserveSend(accountId, 5, new Date(start.valueOf() + 61 * 60 * 1000))).settle(5);
 	});
+
+	test("reserves and records a 500 recipient send when allowances permit it", async () => {
+		const settings = new ServerSettingsRepository(database);
+		await settings.update({
+			defaultStorageLimitBytes: 1024 * 1024,
+			freeMonthlySendLimit: 500,
+			registrationRequiresInvite: false,
+			hourlySendLimit: 500,
+		});
+		const largeSendQuota = new QuotaService(database, settings, {
+			defaultStorageLimitBytes: 1024 * 1024,
+			freeMonthlySendLimit: 500,
+			registrationRequiresInvite: false,
+		});
+		await (await largeSendQuota.reserveSend(accountId, 500)).settle(500);
+		const rows = await database<{ accepted_recipients: number }[]>`
+			SELECT accepted_recipients FROM rabbitmail_mail_send_events WHERE account_id = ${accountId}
+		`;
+		expect(Number(rows[0]?.accepted_recipients)).toBe(500);
+	});
 });

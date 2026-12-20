@@ -26,6 +26,7 @@ import {
 	type InboundMailDelivery,
 } from "../src/services/inbound-mail-delivery.ts";
 import { NativeSenderUnavailableError, OutboundMailService } from "../src/services/outbound-mail.ts";
+import { MAX_OUTGOING_RECIPIENTS } from "../src/mail/types.ts";
 import { QuotaService } from "../src/services/quota-service.ts";
 import { SenderRewriter } from "../src/mail/srs.ts";
 
@@ -258,6 +259,21 @@ describe("native outbound mail", () => {
 		expect(await queue.messageIds()).toEqual([]);
 		expect(await blobs.exists(`outbound/m-${queuedId}.bin`)).toBe(false);
 		expect(await outbound.runOnce()).toBe(0);
+	});
+
+	test("drains a 500 recipient message in bounded delivery batches", async () => {
+		const outbound = service();
+		const recipients = Array.from({ length: MAX_OUTGOING_RECIPIENTS }, (_value, index) => `person${index}@remote.example`);
+		await outbound.submit(sender.id, { to: recipients, subject: "Large list", text: "Hello" });
+
+		for (let batch = 0; batch < 5; batch += 1) {
+			expect(await outbound.runOnce()).toBe(100);
+		}
+
+		expect(transport.calls).toHaveLength(5);
+		expect(transport.calls.every((call) => call.recipients.length === 100)).toBe(true);
+		expect(await queue.pendingRecipients()).toBe(0);
+		expect(await queue.messageIds()).toEqual([]);
 	});
 
 	test("retries temporary failures with backoff and bounces when the message expires", async () => {

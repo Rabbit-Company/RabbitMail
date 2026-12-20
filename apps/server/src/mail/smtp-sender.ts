@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createTransport } from "nodemailer";
 import MimeNode from "nodemailer/lib/mime-node";
 import { resolveAllowedMailHost } from "@rabbitmail/smtp";
-import { outgoingRecipients, type MailAccount, type MailAccountCredentials, type OutgoingMailMessage } from "./types.ts";
+import { MAX_OUTGOING_RECIPIENTS, outgoingRecipients, type MailAccount, type MailAccountCredentials, type OutgoingMailMessage } from "./types.ts";
 
 export interface MailSendResult {
 	messageId: string;
@@ -232,7 +232,7 @@ export class SmtpMailSender implements MailSender {
 			greetingTimeout: 10_000,
 			socketTimeout: 30_000,
 			dnsTimeout: 10_000,
-			maxRecipients: 50,
+			maxRecipients: MAX_OUTGOING_RECIPIENTS,
 			maxResponseSize: 1024 * 1024,
 			disableFileAccess: true,
 			disableUrlAccess: true,
