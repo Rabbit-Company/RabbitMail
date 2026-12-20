@@ -6,7 +6,7 @@ import { Duplex } from "node:stream";
 import { connect as tlsConnect } from "node:tls";
 import { startImapListener, type ImapListener } from "../src/imap/listener.ts";
 import type { ImapMailboxStore } from "../src/imap/mailbox-store.ts";
-import { setMailLogSink } from "@rabbitmail/smtp";
+import { InboundRateLimiter, setMailLogSink } from "@rabbitmail/smtp";
 import { startSmtpListener } from "@rabbitmail/smtp";
 import type { InboundDeliveryResult, InboundEnvelope, InboundMailDelivery } from "../src/services/inbound-mail-delivery.ts";
 
@@ -64,7 +64,7 @@ describe("PROXY protocol on mail listeners", () => {
 		stops.splice(0).forEach((stop) => stop());
 	});
 
-	function smtp(mailbox: Mailbox, trusted: boolean, maxConnectionsPerIp = 20) {
+	function smtp(mailbox: Mailbox, trusted: boolean, maxConnectionsPerIp = 20, rateLimit?: InboundRateLimiter) {
 		const listener = startSmtpListener(new LocalInbound(mailbox), {
 			hostname: "127.0.0.1",
 			port: 0,
@@ -72,6 +72,7 @@ describe("PROXY protocol on mail listeners", () => {
 			maxMessageBytes: 1024 * 1024,
 			maxRecipients: 10,
 			maxConnectionsPerIp,
+			...(rateLimit && { rateLimit }),
 			trustedProxy: () => trusted,
 		});
 		stops.push(() => listener.stop(true));
@@ -130,6 +131,19 @@ describe("PROXY protocol on mail listeners", () => {
 		for (const held of [first, second, third]) {
 			held.socket.destroy();
 		}
+	});
+
+	test("SMTP rate limits use the address reported by a trusted proxy", async () => {
+		const mailbox = new Mailbox();
+		const rateLimit = new InboundRateLimiter({ messagesPerIpPerMinute: 1, messagesPerRecipientPerMinute: 10 });
+		const port = smtp(mailbox, true, 20, rateLimit);
+		const from = (address: string) => exchange(port, [`PROXY TCP4 ${address} 10.0.0.1 51234 25\r\n`, MESSAGE]);
+
+		expect(await from("203.0.113.9")).toContain("250 2.0.0 Queued as delivery-id");
+		expect(await from("203.0.113.9")).toContain("451 4.7.1 Receiving rate limit reached, retry later");
+		expect(await from("203.0.113.10")).toContain("250 2.0.0 Queued as delivery-id");
+		expect(mailbox.envelopes).toHaveLength(2);
+		expect(rateLimit.rejections.ip).toBeGreaterThan(0);
 	});
 
 	test("SMTP with implicit TLS reads a header sent together with the TLS handshake", async () => {

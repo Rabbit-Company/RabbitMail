@@ -2,6 +2,7 @@ import type { Socket } from "bun";
 import { Duplex } from "node:stream";
 import { createSecureContext, TLSSocket, type SecureContext } from "node:tls";
 import type { MemoryBudget } from "./memory-budget.ts";
+import type { InboundRateLimiter } from "./inbound-rate-limit.ts";
 import { SmtpSession } from "./smtp-session.ts";
 import { parseProxyHeader } from "./proxy-protocol.ts";
 import type { InboundHandler, MailSubmission } from "./types.ts";
@@ -38,6 +39,7 @@ export interface SmtpListenerOptions {
 	trustedProxy?: (address: string) => boolean;
 	onConnection?: (remoteAddress: string) => void;
 	memory?: MemoryBudget;
+	rateLimit?: InboundRateLimiter;
 }
 
 export function startSmtpListener(inbound: InboundHandler, options: SmtpListenerOptions) {
@@ -114,6 +116,7 @@ export function startSmtpListener(inbound: InboundHandler, options: SmtpListener
 				implicitTls: true,
 				...(options.submission && { submission: options.submission }),
 				...(options.memory && { memory: options.memory }),
+				...(options.rateLimit && { rateLimit: options.rateLimit }),
 			},
 		);
 		socket.data.session = session;
@@ -237,6 +240,7 @@ export function startSmtpListener(inbound: InboundHandler, options: SmtpListener
 				tlsAvailable: secureContext() !== undefined,
 				...(options.submission && { submission: options.submission }),
 				...(options.memory && { memory: options.memory }),
+				...(options.rateLimit && { rateLimit: options.rateLimit }),
 			},
 		);
 		socket.data.session = session;

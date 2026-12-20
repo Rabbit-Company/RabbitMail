@@ -74,7 +74,7 @@ export function createServerApp(
 				FilterRuleServices &
 				CalendarServices &
 				Omit<OpenPgpServices, "domains" | "aliases">
-		>,
+		> & { inboundRateLimited?: () => Readonly<{ ip: number; recipient: number }> },
 ): Web {
 	const app = new Web();
 	const submissionTlsPublicPort =
@@ -181,6 +181,7 @@ export function createServerApp(
 		context.json({
 			status: "ok",
 			service: "rabbitmail-server",
+			...(services?.inboundRateLimited && { inboundRateLimited: services.inboundRateLimited() }),
 		}),
 	);
 

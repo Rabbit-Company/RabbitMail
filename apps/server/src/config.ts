@@ -29,6 +29,8 @@ export interface ServerConfig {
 	smtpMaxConnections: number;
 	receiveMemoryBytes: number;
 	smtpMaxConnectionsPerIp: number;
+	smtpMessagesPerIpPerMinute: number;
+	smtpMessagesPerRecipientPerMinute: number;
 	smtpTls: { certPath: string; keyPath: string } | undefined;
 	turnstile: { siteKey: string; secretKey: string } | undefined;
 	smtpOutboundEnabled: boolean;
@@ -212,6 +214,8 @@ function baseConfig() {
 		smtpMaxConnections: integerSetting("RABBITMAIL_SMTP_MAX_CONNECTIONS", 1000, 1, 100000),
 		receiveMemoryBytes: integerSetting("RABBITMAIL_RECEIVE_MEMORY_MB", 512, 16, 1_048_576) * 1024 * 1024,
 		smtpMaxConnectionsPerIp: integerSetting("RABBITMAIL_SMTP_MAX_CONNECTIONS_PER_IP", 20, 1, 1000),
+		smtpMessagesPerIpPerMinute: integerSetting("RABBITMAIL_SMTP_MESSAGES_PER_IP_PER_MINUTE", 300, 0, 100_000),
+		smtpMessagesPerRecipientPerMinute: integerSetting("RABBITMAIL_SMTP_MESSAGES_PER_RECIPIENT_PER_MINUTE", 300, 0, 100_000),
 		smtpTls: smtpTlsCertPath && smtpTlsKeyPath ? { certPath: smtpTlsCertPath, keyPath: smtpTlsKeyPath } : undefined,
 		turnstile: turnstileSiteKey && turnstileSecretKey ? { siteKey: turnstileSiteKey, secretKey: turnstileSecretKey } : undefined,
 		smtpOutboundEnabled: booleanSetting("RABBITMAIL_SMTP_OUTBOUND_ENABLED", false),

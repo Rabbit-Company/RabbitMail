@@ -14,6 +14,8 @@ export interface EdgeConfig {
 	maxConnections: number;
 	maxConnectionsPerIp: number;
 	maxRecipients: number;
+	messagesPerIpPerMinute: number;
+	messagesPerRecipientPerMinute: number;
 	receiveMemoryBytes: number;
 	proxyProtocolTrusted: string[];
 	sendMail: boolean;
@@ -88,6 +90,8 @@ export function loadEdgeConfig(): EdgeConfig {
 		maxConnections: number("RABBITMAIL_EDGE_MAX_CONNECTIONS", 1000, 1, 100_000),
 		maxConnectionsPerIp: number("RABBITMAIL_EDGE_MAX_CONNECTIONS_PER_IP", 20, 1, 10_000),
 		maxRecipients: number("RABBITMAIL_EDGE_MAX_RECIPIENTS", 100, 1, 1000),
+		messagesPerIpPerMinute: number("RABBITMAIL_EDGE_MESSAGES_PER_IP_PER_MINUTE", 300, 0, 100_000),
+		messagesPerRecipientPerMinute: number("RABBITMAIL_EDGE_MESSAGES_PER_RECIPIENT_PER_MINUTE", 300, 0, 100_000),
 		receiveMemoryBytes: number("RABBITMAIL_EDGE_RECEIVE_MEMORY_MB", 256, 16, 1_048_576) * 1024 * 1024,
 		proxyProtocolTrusted: (value("RABBITMAIL_EDGE_PROXY_PROTOCOL_TRUSTED") ?? "")
 			.split(",")

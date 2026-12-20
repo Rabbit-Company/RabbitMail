@@ -5,6 +5,7 @@ import {
 	DaneResolver,
 	DnsClient,
 	MemoryBudget,
+	InboundRateLimiter,
 	MtaStsResolver,
 	SmtpOutboundTransport,
 	addressMatcher,
@@ -20,6 +21,10 @@ import { FileMtaStsPolicyStore } from "./mta-sts-store.ts";
 import { PairingStore, printPairingCode } from "./pairing.ts";
 
 const config = loadEdgeConfig();
+const inboundRateLimit = new InboundRateLimiter({
+	messagesPerIpPerMinute: config.messagesPerIpPerMinute,
+	messagesPerRecipientPerMinute: config.messagesPerRecipientPerMinute,
+});
 if (config.daneDns && !config.dnssecResolver) throw new Error("RABBITMAIL_EDGE_DNSSEC_RESOLVER is required for automatic DANE DNS updates");
 if (config.daneDns && config.certificates !== "acme") throw new Error("Automatic DANE DNS updates require the edge's automatic certificate");
 const daneRotation =
@@ -122,6 +127,7 @@ const http = Bun.serve({
 				linked: link.linked,
 				tls: tls !== undefined,
 				certificateExpires: certificates?.notAfter?.toISOString() ?? null,
+				inboundRateLimited: inboundRateLimit.rejections,
 			});
 		}
 
@@ -140,6 +146,7 @@ const smtp = startSmtpListener(link, {
 	maxRecipients: config.maxRecipients,
 	maxConnections: config.maxConnections,
 	maxConnectionsPerIp: config.maxConnectionsPerIp,
+	rateLimit: inboundRateLimit,
 	memory: new MemoryBudget(() => Math.max(config.receiveMemoryBytes, link.maxMessageBytes)),
 	tls: () => tls?.material,
 	onConnection: () => link.countConnection(),

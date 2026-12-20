@@ -58,7 +58,16 @@ import { ImapMailboxStore } from "./imap/mailbox-store.ts";
 import { AccountRemoval } from "./services/account-removal.ts";
 import { DkimKeyRepository } from "./database/dkim-key-repository.ts";
 import { OutboundQueueRepository } from "./database/outbound-queue-repository.ts";
-import { DaneResolver, DnsClient, MemoryBudget, MtaStsResolver, SmtpOutboundTransport, createDaneRotation, smtpTlsaDigest } from "@rabbitmail/smtp";
+import {
+	DaneResolver,
+	DnsClient,
+	InboundRateLimiter,
+	MemoryBudget,
+	MtaStsResolver,
+	SmtpOutboundTransport,
+	createDaneRotation,
+	smtpTlsaDigest,
+} from "@rabbitmail/smtp";
 import { OutboundMailService } from "./services/outbound-mail.ts";
 import { SignatureRepository } from "./database/signature-repository.ts";
 import { SenderIconService } from "./mail/sender-icons.ts";
@@ -329,7 +338,12 @@ const daneSetup = new DaneSetup(
 	(hostname, edge) => (edge ? edgeManager.danePhase(hostname) : (directDaneRotation?.phase ?? "idle")),
 	(hostname, edge) => (edge ? edgeManager.daneManaged(hostname) : directDaneRotation !== null),
 );
+const inboundRateLimit = new InboundRateLimiter({
+	messagesPerIpPerMinute: config.smtpMessagesPerIpPerMinute,
+	messagesPerRecipientPerMinute: config.smtpMessagesPerRecipientPerMinute,
+});
 const app = createServerApp(config, {
+	inboundRateLimited: () => inboundRateLimit.rejections,
 	calendars,
 	maxMessageBytes: () => live.maxMessageBytes,
 	signatures: new SignatureRepository(database),
@@ -470,6 +484,7 @@ if (config.smtpEnabled) {
 			maxRecipients: config.smtpMaxRecipients,
 			maxConnections: config.smtpMaxConnections,
 			maxConnectionsPerIp: config.smtpMaxConnectionsPerIp,
+			rateLimit: inboundRateLimit,
 			memory: receiveMemory,
 			tls: currentTls,
 			...(trustedProxy && { trustedProxy }),

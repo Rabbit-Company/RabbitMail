@@ -3,6 +3,7 @@ export * from "./mail-log.ts";
 export * from "./proxy-protocol.ts";
 export * from "./smtp-session.ts";
 export * from "./smtp-listener.ts";
+export * from "./inbound-rate-limit.ts";
 export * from "./https-get.ts";
 export * from "./mail-host.ts";
 export * from "./outbound-transport.ts";

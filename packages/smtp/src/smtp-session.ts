@@ -1,5 +1,6 @@
 import { mailLog } from "./mail-log.ts";
 import type { MemoryBudget } from "./memory-budget.ts";
+import type { InboundRateLimiter } from "./inbound-rate-limit.ts";
 import type { InboundEnvelope, InboundHandler, MailSubmission, SubmissionIdentity } from "./types.ts";
 
 export interface SmtpSessionTransport {
@@ -17,6 +18,7 @@ export interface SmtpSessionOptions {
 	implicitTls?: boolean;
 	submission?: MailSubmission;
 	memory?: MemoryBudget;
+	rateLimit?: InboundRateLimiter;
 }
 
 type AuthStep = { mechanism: "PLAIN" } | { mechanism: "LOGIN"; username?: string };
@@ -188,6 +190,24 @@ export class SmtpSession {
 		return !this.#secure && this.#options.tlsAvailable === true && this.#transport.startTls !== undefined;
 	}
 
+	#deferForRateLimit(recipients: string[]): boolean {
+		if (this.#options.submission || !this.#options.rateLimit) return false;
+		const reason = this.#options.rateLimit.check(this.#options.remoteAddress, recipients);
+		if (!reason) return false;
+
+		const rejected = this.#options.rateLimit.rejections[reason];
+		if (rejected === 1 || rejected % 100 === 0) {
+			this.#log("smtp.rate_limit", "deferred", {
+				reason,
+				limitPerMinute: this.#options.rateLimit.limitFor(reason),
+				rejected,
+				to: recipients,
+			});
+		}
+		this.#reply("451 4.7.1 Receiving rate limit reached, retry later");
+		return true;
+	}
+
 	end(): void {
 		this.#closed = true;
 		this.#resetTransaction();
@@ -287,6 +307,8 @@ export class SmtpSession {
 				return;
 			}
 
+			if (this.#deferForRateLimit([])) return;
+
 			if (this.#identity && path.address !== this.#identity.email) {
 				this.#reply(`553 5.7.1 Sender address must be ${this.#identity.email}`);
 				return;
@@ -322,6 +344,8 @@ export class SmtpSession {
 				this.#reply("250 2.1.5 Recipient already accepted");
 				return;
 			}
+
+			if (this.#deferForRateLimit([path.address])) return;
 
 			if (this.#recipients.length >= this.#options.maxRecipients) {
 				this.#reply("452 4.5.3 Too many recipients");
@@ -359,6 +383,8 @@ export class SmtpSession {
 				this.#reply("452 4.3.1 Insufficient system resources, try again later");
 				return;
 			}
+
+			if (this.#deferForRateLimit(this.#recipients)) return;
 
 			this.#dataMode = true;
 			this.#dataChunks = [];
@@ -566,6 +592,10 @@ export class SmtpSession {
 	}
 
 	async #finishData(): Promise<void> {
+		if (!this.#options.submission) {
+			this.#options.rateLimit?.record(this.#options.remoteAddress, this.#recipients);
+		}
+
 		if (this.#dataTooLarge) {
 			this.#resetTransaction();
 			this.#reply("552 5.3.4 Message size exceeds fixed limit");

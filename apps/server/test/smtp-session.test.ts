@@ -1,6 +1,6 @@
 import { LocalInbound } from "../src/mail/local-inbound.ts";
 import { describe, expect, test } from "bun:test";
-import { SmtpSession } from "@rabbitmail/smtp";
+import { InboundRateLimiter, SmtpSession } from "@rabbitmail/smtp";
 import type { InboundDeliveryResult, InboundEnvelope, InboundMailDelivery } from "../src/services/inbound-mail-delivery.ts";
 
 class TestDelivery implements InboundMailDelivery {
@@ -80,6 +80,39 @@ describe("inbound SMTP session", () => {
 			secure: false,
 		});
 		expect(new TextDecoder().decode(value.delivery.raw)).toContain("\r\n.leading dot\r\n");
+	});
+
+	test("defers a repeated message before DATA without closing the connection", async () => {
+		const delivery = new TestDelivery();
+		const replies: string[] = [];
+		let deliveries = 0;
+		const originalDeliver = delivery.deliver.bind(delivery);
+		delivery.deliver = async (envelope, raw) => {
+			deliveries += 1;
+			return originalDeliver(envelope, raw);
+		};
+		const session = new SmtpSession(
+			new LocalInbound(delivery),
+			{ write: (value) => replies.push(value), close: () => undefined },
+			{
+				hostname: "mail.example.com",
+				maxMessageBytes: 1024,
+				maxRecipients: 3,
+				remoteAddress: "203.0.113.30",
+				rateLimit: new InboundRateLimiter({ messagesPerIpPerMinute: 1, messagesPerRecipientPerMinute: 1 }),
+			},
+		);
+		session.start();
+		await session.receive(
+			new TextEncoder().encode(
+				"EHLO mx.sender.example\r\nMAIL FROM:<sender@outside.example>\r\nRCPT TO:<info@example.com>\r\nDATA\r\nSubject: First\r\n\r\nbody\r\n.\r\n",
+			),
+		);
+		expect(replies.at(-1)).toBe("250 2.0.0 Queued as delivery-id\r\n");
+		await session.receive(new TextEncoder().encode("MAIL FROM:<sender@outside.example>\r\nRCPT TO:<info@example.com>\r\nDATA\r\nNOOP\r\n"));
+		expect(replies).toContain("451 4.7.1 Receiving rate limit reached, retry later\r\n");
+		expect(replies.at(-1)).toBe("250 2.0.0 OK\r\n");
+		expect(deliveries).toBe(1);
 	});
 
 	test("rejects relaying and invalid command order", async () => {
