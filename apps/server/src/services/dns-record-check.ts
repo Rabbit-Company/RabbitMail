@@ -45,6 +45,25 @@ function compare(values: string[], expected: string, same: (left: string, right:
 	return result(values.length ? "mismatch" : "missing", values.length ? "Published value differs from the suggested value" : "No record found", values);
 }
 
+function policyRecord(value: string, prefix: string): boolean {
+	if (!value.toLowerCase().startsWith(prefix.toLowerCase())) return false;
+	return value.length === prefix.length || /^[\s;]/u.test(value.slice(prefix.length));
+}
+
+function spfDetail(expected: string, published: string): string | null {
+	const suggested = expected.trim().split(/\s+/u);
+	const actual = published.trim().split(/\s+/u);
+	if (suggested.at(-1)?.toLowerCase() !== actual.at(-1)?.toLowerCase()) return null;
+	const suggestedMechanisms = suggested.slice(1, -1).map((token) => token.toLowerCase());
+	const actualMechanisms = actual.slice(1, -1);
+	if (!suggestedMechanisms.every((token) => actualMechanisms.some((item) => item.toLowerCase() === token))) return null;
+	const extra = actualMechanisms.filter((item) => !suggestedMechanisms.includes(item.toLowerCase()));
+	if (extra.length === 1 && /^a:[^\s]+$/iu.test(extra[0]!)) {
+		return `SPF also allows ${extra[0]!.slice(2)} to send mail. Keep it only if that server sends for this domain`;
+	}
+	return extra.length ? `Published SPF has extra sending rules (${extra.join(", ")}). Keep them only if those sources send mail for this domain` : null;
+}
+
 export async function checkDnsRecord(record: DomainDnsRecord, resolver: DnsRecordResolver = DEFAULT_RESOLVER): Promise<DnsRecordCheck> {
 	try {
 		switch (record.type) {
@@ -59,10 +78,25 @@ export async function checkDnsRecord(record: DomainDnsRecord, resolver: DnsRecor
 			case "TXT": {
 				const values = (await resolver.resolveTxt(record.host)).map((parts) => parts.join(""));
 				const prefix = /^(v=(?:spf1|DMARC1|DKIM1|STSv1|TLSRPTv1))\b/iu.exec(record.value)?.[1];
-				if (prefix && values.filter((value) => value.toLowerCase().startsWith(prefix.toLowerCase())).length > 1) {
+				const relevant = prefix ? values.filter((value) => policyRecord(value, prefix)) : values;
+				if (prefix && relevant.length === 0) return result("missing", `No ${prefix} record found`, values);
+				if (prefix && relevant.length > 1) {
 					return result("mismatch", "More than one policy record is published at this name", values);
 				}
-				return compare(values, record.value);
+				const checked = compare(relevant, record.value);
+				if (checked.status !== "mismatch") return checked;
+				if (prefix?.toLowerCase() === "v=spf1") {
+					const detail = spfDetail(record.value, relevant[0]!);
+					if (detail) return result("mismatch", detail, relevant);
+				}
+				if (prefix?.toLowerCase() === "v=stsv1") {
+					return result(
+						"mismatch",
+						"The MTA-STS ID in DNS differs from the policy RabbitMail serves now. Update this TXT value so senders discover the current policy",
+						relevant,
+					);
+				}
+				return checked;
 			}
 			case "CNAME": {
 				try {

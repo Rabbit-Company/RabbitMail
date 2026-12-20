@@ -79,4 +79,24 @@ describe("domain DNS record checks", () => {
 		expect(checked.status).toBe("mismatch");
 		expect(checked.detail).toContain("More than one");
 	});
+
+	test("explains an extra SPF sender and a stale MTA-STS policy ID", async () => {
+		const publishedSpf = "v=spf1 mx a:mail2.rabbit-company.com -all";
+		const publishedMtaSts = "v=STSv1; id=bc098362fbfa78ebec13";
+		const dns = resolver({
+			resolveTxt: async (host) => (host === "burrowgate.org" ? [[publishedSpf]] : [[publishedMtaSts]]),
+		});
+		const spf = await checkDnsRecord(record("TXT", "burrowgate.org", "v=spf1 mx -all"), dns);
+		const mtaSts = await checkDnsRecord(record("TXT", "_mta-sts.burrowgate.org", "v=STSv1; id=5d7976e543e58d44e72a"), dns);
+		expect(spf.status).toBe("mismatch");
+		expect(spf.detail).toContain("mail2.rabbit-company.com");
+		expect(mtaSts.status).toBe("mismatch");
+		expect(mtaSts.detail).toContain("Update this TXT value");
+	});
+
+	test("treats a missing policy as missing even when unrelated TXT records exist", async () => {
+		const dns = resolver({ resolveTxt: async () => [["google-site-verification=example"]] });
+		const checked = await checkDnsRecord(record("TXT", "burrowgate.org", "v=spf1 mx -all"), dns);
+		expect(checked.status).toBe("missing");
+	});
 });

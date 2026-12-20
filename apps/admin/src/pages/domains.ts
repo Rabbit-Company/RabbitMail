@@ -145,6 +145,14 @@ function recordTable(records: DomainDnsRecord[], scope?: string, domainId?: stri
 						const value = record.priority === undefined ? record.value : `${record.priority} ${record.value}`;
 						const checked = checkable ? dnsChecks.get(dnsCheckKey(domainId, scope, index, record.value)) : undefined;
 						const status = checked?.check.status;
+						const statusLabel =
+							status === "mismatch" && /^v=STSv1;\s*id=/iu.test(record.value)
+								? "Update ID"
+								: status === "mismatch" && /^v=spf1\s/iu.test(record.value)
+									? "Review SPF"
+									: status
+										? DNS_CHECK_LABELS[status]
+										: "";
 						return `
             <tr>
               <td><span class="record-type">${record.type}</span></td>
@@ -152,7 +160,7 @@ function recordTable(records: DomainDnsRecord[], scope?: string, domainId?: stri
               <td><code class="record-value">${escapeHtml(value)}</code></td>
 			  ${
 					checkable
-						? `<td class="dns-check-cell">${status ? `<span class="status ${status === "match" ? "status-good" : status === "proxy" ? "status-paused" : "status-warning"}">${DNS_CHECK_LABELS[status]}</span><small>${escapeHtml(checked.check.detail)}</small>${status === "mismatch" && checked.check.observed.length ? `<small class="dns-observed">Found: ${escapeHtml(checked.check.observed[0]!.slice(0, 140))}${checked.check.observed[0]!.length > 140 ? "..." : ""}</small>` : ""}` : `<span class="muted">Not checked</span>`}</td>`
+						? `<td class="dns-check-cell">${status ? `<span class="status ${status === "match" ? "status-good" : status === "proxy" ? "status-paused" : "status-warning"}">${statusLabel}</span><small>${escapeHtml(checked.check.detail)}</small>${status === "mismatch" && checked.check.observed.length ? `<small class="dns-observed">Found: ${escapeHtml(checked.check.observed[0]!.slice(0, 140))}${checked.check.observed[0]!.length > 140 ? "..." : ""}</small>` : ""}` : `<span class="muted">Not checked</span>`}</td>`
 						: ""
 				}
               <td class="row-actions"><div class="dns-row-actions"><button class="secondary-button" type="button" data-copy="${escapeHtml(value)}">Copy</button>${checkable ? `<button class="secondary-button" type="button" data-check-dns-scope="${escapeHtml(scope)}" data-check-dns-index="${index}">Check</button>` : ""}</div></td>
