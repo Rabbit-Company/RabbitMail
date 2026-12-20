@@ -71,16 +71,32 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Choose desktop build options
+        id: desktop-options
+        shell: bash
+        env:
+          UPDATER_KEY_PRESENT: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          BUNDLE_ARGS: ${{ matrix.args }}
+        run: |
+          args="$BUNDLE_ARGS"
+          if [[ "$UPDATER_KEY_PRESENT" == "true" ]]; then
+            args="$args --features updater --config src-tauri/tauri.updater.conf.json"
+          fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       - name: Build and upload
         uses: tauri-apps/tauri-action@action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPIMAGE_EXTRACT_AND_RUN: 1
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ github.event.release.id }}
+          tagName: ${{ github.event.release.tag_name }}
           projectPath: apps/native
           tauriScript: bunx tauri
-          args: ${{ matrix.args }}
+          args: ${{ steps.desktop-options.outputs.args }}
 
   web:
     needs: test

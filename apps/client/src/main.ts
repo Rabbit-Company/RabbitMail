@@ -12,6 +12,7 @@ import {
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
 import { nativeApp, routeExternalLinks } from "./native.ts";
+import { checkDesktopUpdates, desktopUpdateSettings, startDesktopUpdates } from "./updater.ts";
 import { LOGO_SVG } from "./logo.ts";
 import { distrustSender, trustedMessage, trustedSenders, trustSender, verifiedSender } from "./remote-content.ts";
 import {
@@ -2270,7 +2271,7 @@ function domainManagementDialog(): string {
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
 		general: () =>
-			`${accountProfileSection()}${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+			`${accountProfileSection()}${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${desktopUpdateSettings()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -7446,6 +7447,7 @@ function updateMailAccountDraft(name: string, value: string): void {
 }
 
 routeExternalLinks(document);
+void startDesktopUpdates(render);
 
 root.addEventListener("click", (event) => {
 	const target = event.target as HTMLElement;
@@ -7461,6 +7463,10 @@ root.addEventListener("click", (event) => {
 	}
 
 	const action = actionable.dataset.action;
+	if (action === "check-desktop-updates") {
+		void checkDesktopUpdates(true);
+		return;
+	}
 	const messageId = actionable.dataset.message ?? "";
 	const menuWasOpen = state.readerMenuOpen;
 	state.readerMenuOpen = false;

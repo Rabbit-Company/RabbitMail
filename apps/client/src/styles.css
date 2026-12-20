@@ -1558,6 +1558,59 @@ button {
 	animation: none;
 }
 
+.desktop-update-overlay {
+	z-index: 40;
+}
+
+.desktop-update-card {
+	width: min(460px, 100%);
+	padding: 26px;
+}
+
+.desktop-update-card h2 {
+	margin: 0 0 10px;
+	color: var(--ink-1c2536);
+	font-size: 20px;
+}
+
+.desktop-update-card > p {
+	margin: 0 0 16px;
+	color: var(--ink-505762);
+	line-height: 1.5;
+}
+
+.desktop-update-card .desktop-update-notes {
+	max-height: 180px;
+	overflow: auto;
+	padding: 12px;
+	border-radius: 10px;
+	background: var(--paint-f0f3f8);
+	white-space: pre-line;
+	font-size: 13px;
+}
+
+.desktop-update-card .desktop-update-status {
+	min-height: 1.5em;
+	font-size: 13px;
+}
+
+.desktop-update-actions {
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+
+@media (max-width: 480px) {
+	.desktop-update-overlay {
+		padding: 16px;
+	}
+
+	.desktop-update-card {
+		padding: 20px;
+	}
+}
+
 .security-modal-card {
 	display: flex;
 	flex-direction: column;

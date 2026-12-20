@@ -49,6 +49,14 @@ The desktop app needs Rust and the system libraries Tauri lists for each platfor
 
 The app asks for the server address on the sign-in screen. It signs in with a bearer token instead of a cookie and keeps the token in the system keychain, which is the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux. Each token is stored under the address of its server and is sent only to that server. Signing out deletes it. The server accepts requests from the app origins `tauri://localhost` and `http://tauri.localhost` without adding them to `RABBITMAIL_ALLOWED_ORIGINS`. Links in messages open in the default browser or mail app, and the app window can only show its own pages. Android and iOS builds are not set up yet.
 
+#### Desktop updates
+
+Release builds can check `latest.json` on the latest GitHub release for signed updates. The app checks at startup and every 12 hours, then asks before downloading, installing and restarting. The General settings tab has a manual check. Linux AppImage builds can replace themselves. Debian and RPM installs show the new release and let the user install it using their normal package method. Development builds do not check for updates.
+
+The signing public key is in `apps/native/src-tauri/tauri.updater.conf.json`. The matching private key is in the Git-ignored `apps/native/src-tauri/rabbitmail-updater.key` on the machine where the key was generated. Store a secure backup before relying on updates. Set the GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` to the complete contents of that private key. This key has no password, so `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` can remain unset. Keep the private key out of Git and do not replace it after publishing updater-enabled builds, since installed copies trust only the current public key.
+
+When that secret is present, `.github/workflows/release.yml` builds the updater feature with `tauri.updater.conf.json`. Tauri signs the update bundles and Tauri Action publishes `latest.json` alongside the release assets. Without the secret, the workflow still publishes normal desktop installers without in-app updates. For a local signed build, set `TAURI_SIGNING_PRIVATE_KEY` to the private key file path and run `bun run --cwd apps/native build --features updater --config src-tauri/tauri.updater.conf.json`.
+
 The administration console runs at `http://localhost:3002` during development and builds to `apps/admin/dist`. Add its deployed origin to `RABBITMAIL_ALLOWED_ORIGINS`. Cross-site deployments need HTTPS, `RABBITMAIL_COOKIE_SECURE=true`, and `RABBITMAIL_COOKIE_SAME_SITE=None`.
 
 ## Local addresses

@@ -5,6 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 mod session;
+mod updater;
 
 #[derive(Default)]
 struct TurnstileNavigation(Arc<Mutex<Option<Url>>>);
@@ -131,7 +132,12 @@ fn open_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
 	let turnstile = TurnstileNavigation::default();
-	tauri::Builder::default()
+	let builder = tauri::Builder::default();
+	#[cfg(all(feature = "updater", desktop))]
+	let builder = builder
+		.plugin(tauri_plugin_updater::Builder::new().build())
+		.manage(updater::Pending::default());
+	builder
 		.manage(TurnstileNavigation(turnstile.0.clone()))
 		.plugin(tauri_plugin_opener::init())
 		.plugin(navigation_guard(turnstile.0))
@@ -141,7 +147,10 @@ pub fn run() {
 			end_turnstile_navigation,
 			session::session_token,
 			session::set_session_token,
-			session::clear_session_token
+			session::clear_session_token,
+			updater::update_supported,
+			updater::update_check,
+			updater::update_install
 		])
 		.run(tauri::generate_context!())
 		.expect("RabbitMail could not start");
