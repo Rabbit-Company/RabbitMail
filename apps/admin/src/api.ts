@@ -142,7 +142,7 @@ export interface ActivityDay {
 export type ActivityScope = { kind: "server" } | { kind: "domain"; id: string } | { kind: "mailbox"; id: string };
 
 export interface DomainDnsRecord {
-	type: "A" | "AAAA" | "MX" | "TXT" | "CNAME" | "SRV";
+	type: "A" | "AAAA" | "MX" | "TXT" | "CNAME" | "SRV" | "TLSA";
 	host: string;
 	value: string;
 	priority?: number;
@@ -150,11 +150,31 @@ export interface DomainDnsRecord {
 	phase: "verification" | "native-mail" | "extras";
 }
 
+export interface DomainDnsCheck {
+	scope: string;
+	index: number;
+	expected: string;
+	check: {
+		status: "match" | "missing" | "mismatch" | "proxy" | "error";
+		detail: string;
+		observed: string[];
+	};
+}
+
 export interface AdminDomain {
 	id: string;
 	name: string;
 	verifiedAt: string | null;
 	createdAt: string;
+	dane: Array<{
+		hostname: string;
+		enabled: boolean;
+		automated: boolean;
+		dnsConfigured: boolean;
+		phase: "idle" | "publishing" | "waiting" | "cleaning" | "error";
+		record: { type: "TLSA"; host: string; value: string } | null;
+		status: "off" | "no-certificate" | "resolver-required" | "mx-insecure" | "mx-mismatch" | "tlsa-missing" | "tlsa-mismatch" | "ready" | "dns-error";
+	}>;
 	maxAccounts: number;
 	storageLimitBytes: number;
 	monthlySendLimit: number;
@@ -579,6 +599,18 @@ export async function setMtaStsMode(serverUrl: string, id: string, mode: MtaStsM
 	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/mta-sts`, { method: "PUT", body: JSON.stringify({ mode }) });
 }
 
+export async function setDaneHost(serverUrl: string, id: string, hostname: string, enabled: boolean): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/dane/${encodeURIComponent(hostname)}`, {
+		method: "PUT",
+		body: JSON.stringify({ enabled }),
+	});
+}
+
+export async function daneHosts(serverUrl: string, id: string): Promise<AdminDomain["dane"]> {
+	const response = await request<{ dane: AdminDomain["dane"] }>(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/dane`);
+	return response.dane;
+}
+
 export async function setCatchAll(serverUrl: string, id: string, accountId: string | null): Promise<void> {
 	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/catch-all`, { method: "PUT", body: JSON.stringify({ accountId }) });
 }
@@ -612,6 +644,12 @@ export async function updateDomain(
 export async function verifyDomain(serverUrl: string, id: string): Promise<AdminDomain> {
 	const response = await request<{ domain: AdminDomain }>(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/verify`, { method: "POST" });
 	return response.domain;
+}
+
+export async function checkDomainDns(serverUrl: string, id: string, scope?: string, index?: number): Promise<DomainDnsCheck[]> {
+	const query = scope === undefined ? "" : `?scope=${encodeURIComponent(scope)}&index=${index}`;
+	const response = await request<{ checks: DomainDnsCheck[] }>(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/dns-check${query}`);
+	return response.checks;
 }
 
 export async function invitations(serverUrl: string): Promise<AccountInvitation[]> {

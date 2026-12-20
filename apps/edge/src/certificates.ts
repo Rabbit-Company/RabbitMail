@@ -1,4 +1,4 @@
-import { mkdir, open, rename } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { CertificateMaterial, CertificateStore, StoredAcmeAccount } from "@rabbitmail/acme";
 
@@ -29,14 +29,28 @@ export class FileCertificateStore implements CertificateStore {
 	}
 
 	async loadCertificate(): Promise<CertificateMaterial | null> {
+		const material = Bun.file(join(this.#directory, "material.json"));
+		if (await material.exists()) return (await material.json()) as CertificateMaterial;
 		const cert = Bun.file(join(this.#directory, "cert.pem"));
 		const key = Bun.file(join(this.#directory, "key.pem"));
 		return (await cert.exists()) && (await key.exists()) ? { cert: await cert.text(), key: await key.text() } : null;
 	}
 
 	async saveCertificate(material: CertificateMaterial): Promise<void> {
-		await this.#write("key.pem", material.key);
-		await this.#write("cert.pem", material.cert);
+		await this.#write("material.json", JSON.stringify(material));
+	}
+
+	async loadPendingCertificate(): Promise<CertificateMaterial | null> {
+		const file = Bun.file(join(this.#directory, "pending.json"));
+		return (await file.exists()) ? ((await file.json()) as CertificateMaterial) : null;
+	}
+
+	async savePendingCertificate(material: CertificateMaterial): Promise<void> {
+		await this.#write("pending.json", JSON.stringify(material));
+	}
+
+	async clearPendingCertificate(): Promise<void> {
+		await rm(join(this.#directory, "pending.json"), { force: true });
 	}
 
 	async loadAccount(): Promise<StoredAcmeAccount | null> {

@@ -31,7 +31,9 @@ import type { AccountRepository } from "../database/account-repository.ts";
 import type { SessionRepository } from "../database/session-repository.ts";
 import type { AccountRemover } from "../services/account-removal.ts";
 import { DomainAlreadyExistsError, DomainNotEmptyError, type DomainRepository, type HostedDomain } from "../database/domain-repository.ts";
-import { alternativeDomainRecords, buildDomainDnsGuide, type DomainDnsVerifier } from "../services/domain-dns.ts";
+import { alternativeDomainRecords, buildDomainDnsGuide, domainMailHost, type DomainDnsRecord, type DomainDnsVerifier } from "../services/domain-dns.ts";
+import { checkDnsRecord } from "../services/dns-record-check.ts";
+import type { DaneSetup } from "../services/dane-setup.ts";
 import { AlternativeDomainLimitError, type AlternativeDomainRepository } from "../database/alternative-domain-repository.ts";
 import { exactRecord, jsonRequest, originAllowed, requestBody, turnstileRejection, withoutTurnstileToken, type AuthRouteConfig } from "./auth.ts";
 import type { TurnstileVerifier } from "../services/turnstile.ts";
@@ -79,6 +81,7 @@ export interface AdminServices {
 	vaultKeys?: VaultKeyRepository;
 	edges?: EdgeRepository;
 	edgeManager?: EdgeManager;
+	daneSetup?: DaneSetup;
 	spamSettings?: SpamSettingsRepository;
 	accountTwoFactor?: AccountTwoFactorRepository;
 	spamFilterConnected?: boolean;
@@ -156,38 +159,47 @@ function twoFactorFailure(context: Context, check: Exclude<TwoFactorCheck, "acce
 		: context.json({ error: "The code is incorrect", twoFactorRequired: true }, 401);
 }
 
-async function domainView(domain: HostedDomain, config: AdminRouteConfig, services: AdminServices, usage: DomainUsage = EMPTY_DOMAIN_USAGE) {
+async function dnsDetails(domain: HostedDomain, config: AdminRouteConfig, services: AdminServices) {
 	const edgeHosts = services.edgeManager?.hostnames() ?? [];
+	const dns = await buildDomainDnsGuide(
+		domain,
+		{
+			...config,
+			...(config.mailAppHost && { mailAppHostname: config.mailAppHost() }),
+			edgeHosts,
+			sendThroughEdges: services.edgeManager?.sendThroughEdges ?? false,
+			nativeMailAvailable: Boolean(config.nativeMailAvailable || (edgeHosts.length > 0 && config.outboundMailAvailable)),
+		},
+		services.dkimKeys,
+		services.mtaStsSettings,
+	);
+	const alternatives = services.alternativeDomains
+		? (await services.alternativeDomains.list(domain.id)).map((alternative) => ({
+				name: alternative.name,
+				verifiedAt: alternative.verifiedAt,
+				records: alternativeDomainRecords(domain, alternative, { ...(config.mailHostname && { mailHostname: config.mailHostname }), edgeHosts }),
+			}))
+		: [];
+	return { dns, alternatives, edgeHosts };
+}
+
+async function domainView(domain: HostedDomain, config: AdminRouteConfig, services: AdminServices, usage: DomainUsage = EMPTY_DOMAIN_USAGE) {
+	const { dns, alternatives, edgeHosts } = await dnsDetails(domain, config, services);
+	const mxHosts = edgeHosts.length > 0 ? edgeHosts : [domainMailHost(domain, config.mailHostname)];
 	return {
 		usage,
 		id: domain.id,
 		name: domain.name,
 		verifiedAt: domain.verifiedAt,
 		createdAt: domain.createdAt,
+		dane: services.daneSetup ? await services.daneSetup.view(domain.name, mxHosts, edgeHosts.length > 0) : [],
 		maxAccounts: domain.maxAccounts,
 		storageLimitBytes: domain.storageLimitBytes,
 		monthlySendLimit: domain.monthlySendLimit,
-		dns: await buildDomainDnsGuide(
-			domain,
-			{
-				...config,
-				...(config.mailAppHost && { mailAppHostname: config.mailAppHost() }),
-				edgeHosts,
-				sendThroughEdges: services.edgeManager?.sendThroughEdges ?? false,
-				nativeMailAvailable: Boolean(config.nativeMailAvailable || (edgeHosts.length > 0 && config.outboundMailAvailable)),
-			},
-			services.dkimKeys,
-			services.mtaStsSettings,
-		),
+		dns,
 		tlsReports: services.tlsReports ? await services.tlsReports.summary(domain.id, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)) : null,
 		catchAll: services.catchAll ? ((await services.catchAll.get(domain.id))?.accountId ?? null) : null,
-		alternatives: services.alternativeDomains
-			? (await services.alternativeDomains.list(domain.id)).map((alternative) => ({
-					name: alternative.name,
-					verifiedAt: alternative.verifiedAt,
-					records: alternativeDomainRecords(domain, alternative, { ...(config.mailHostname && { mailHostname: config.mailHostname }), edgeHosts }),
-				}))
-			: [],
+		alternatives,
 	};
 }
 
@@ -801,6 +813,65 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			200,
 			{ "Cache-Control": "no-store" },
 		);
+	});
+
+	app.get("/api/v1/admin/domains/:id/dns-check", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+		if (authorization.response) return authorization.response;
+		const domain = await services.domains.findById(context.params.id ?? "");
+		if (!domain) return context.json({ error: "Domain not found" }, 404);
+		const view = await dnsDetails(domain, config, services);
+		const groups: Array<[string, DomainDnsRecord[]]> = [
+			...["verification", "native-mail", "extras"].map((phase): [string, DomainDnsRecord[]] => [
+				phase,
+				view.dns.records.filter((record) => record.phase === phase),
+			]),
+			...view.alternatives.map((alternative): [string, DomainDnsRecord[]] => [`alternative:${alternative.name}`, alternative.records]),
+		];
+		const parameters = new URL(context.req.url).searchParams;
+		const scope = parameters.get("scope");
+		const index = parameters.get("index");
+		if ((scope === null) !== (index === null)) return context.json({ error: "DNS record selection is invalid" }, 400);
+		const entries = groups.flatMap(([group, records]) => records.map((record, position) => ({ scope: group, index: position, record })));
+		const selected =
+			scope === null ? entries : /^\d{1,3}$/u.test(index ?? "") ? entries.filter((entry) => entry.scope === scope && entry.index === Number(index)) : [];
+		if (selected.length === 0 || selected.length > 100) return context.json({ error: "DNS record selection is invalid" }, 400);
+		const checks = await Promise.all(
+			selected.map(async ({ scope: group, index: position, record }) => ({
+				scope: group,
+				index: position,
+				expected: record.value,
+				check: await checkDnsRecord(record),
+			})),
+		);
+		return context.json({ checks }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.put("/api/v1/admin/domains/:id/dane/:hostname", async (context) => {
+		if (!originAllowed(context, config)) return context.json({ error: "Origin is not allowed" }, 403);
+		if (!jsonRequest(context)) return context.json({ error: "Content-Type must be application/json" }, 415);
+		const authorization = await authorizeAdmin(context, config, services);
+		if (authorization.response) return authorization.response;
+		const domain = await services.domains.findById(context.params.id ?? "");
+		if (!domain || !services.daneSetup) return context.json({ error: "Domain not found" }, 404);
+		const edgeHosts = services.edgeManager?.hostnames() ?? [];
+		const hostname = (context.params.hostname ?? "").toLowerCase();
+		const allowed = edgeHosts.length > 0 ? edgeHosts : [domainMailHost(domain, config.mailHostname)];
+		if (!allowed.includes(hostname)) return context.json({ error: "MX host is not configured" }, 400);
+		const body = exactRecord(await requestBody(context), ["enabled"]);
+		if (!body || typeof body.enabled !== "boolean") return context.json({ error: "Request body is invalid" }, 400);
+		await services.daneSetup.hosts.set(hostname, body.enabled);
+		return context.json({ domain: await domainView(domain, config, services) }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.get("/api/v1/admin/domains/:id/dane", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+		if (authorization.response) return authorization.response;
+		const domain = await services.domains.findById(context.params.id ?? "");
+		if (!domain || !services.daneSetup) return context.json({ error: "Domain not found" }, 404);
+		const edgeHosts = services.edgeManager?.hostnames() ?? [];
+		const mxHosts = edgeHosts.length > 0 ? edgeHosts : [domainMailHost(domain, config.mailHostname)];
+		return context.json({ dane: await services.daneSetup.view(domain.name, mxHosts, edgeHosts.length > 0) }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.get("/api/v1/admin/invitations", async (context) => {

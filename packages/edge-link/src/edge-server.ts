@@ -10,6 +10,7 @@ import type {
 	SmtpReply,
 	SmtpTlsMaterial,
 } from "@rabbitmail/smtp";
+import { smtpTlsaDigest } from "@rabbitmail/smtp";
 import {
 	CHUNK_BYTES,
 	EDGE_LINK_PATH,
@@ -46,6 +47,8 @@ export interface EdgeLinkServerOptions {
 	queue?: EdgeQueue;
 	drainRetryMs?: number;
 	mailApps?: boolean;
+	daneManaged?: boolean;
+	danePhase?: () => "idle" | "publishing" | "waiting" | "cleaning" | "error";
 	log?: (event: string, fields?: Record<string, MailLogValue>) => void;
 }
 
@@ -193,6 +196,10 @@ export class EdgeLinkServer implements InboundHandler {
 		}
 	}
 
+	updateDanePhase(phase: "idle" | "publishing" | "waiting" | "cleaning" | "error"): void {
+		this.#send({ t: "dane-phase", phase });
+	}
+
 	#serve(): void {
 		this.#server = Bun.serve<LinkData>({
 			hostname: this.#options.hostname,
@@ -306,6 +313,9 @@ export class EdgeLinkServer implements InboundHandler {
 					startedAt: this.#startedAt,
 					outbound: this.sendsMail,
 					mailApps: this.#options.mailApps ?? false,
+					smtpTlsa: this.#options.tls ? smtpTlsaDigest(this.#options.tls.cert) : null,
+					daneManaged: this.#options.daneManaged ?? false,
+					danePhase: this.#options.danePhase?.() ?? "idle",
 				});
 				this.#inFlight = null;
 				this.#directory = null;

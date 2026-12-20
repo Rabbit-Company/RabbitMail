@@ -2,6 +2,7 @@ import { CertificateManager, type CertificateMaterial, type CertificateStatus, t
 import type { MailAppService } from "@rabbitmail/edge-link";
 import type { RuntimeServerSettings } from "../database/server-settings-repository.ts";
 import type { EdgeManager } from "./edge-manager.ts";
+import type { DaneRotation } from "@rabbitmail/smtp";
 
 export interface MailAppsOptions {
 	defaultHost: string;
@@ -10,6 +11,7 @@ export interface MailAppsOptions {
 	edges: Pick<EdgeManager, "setMailAppPorts" | "publishChallenge">;
 	ca?: string;
 	log?: (message: string) => void;
+	daneRotation?: DaneRotation;
 }
 
 export interface MailAppsView {
@@ -91,6 +93,11 @@ export class MailApps {
 			...(email && { email }),
 			...(this.#options.ca && { ca: this.#options.ca }),
 			...(this.#options.log && { log: this.#options.log }),
+			...(this.#options.daneRotation && {
+				beforeActivate: (current: CertificateMaterial | null, next: CertificateMaterial) => this.#options.daneRotation!.beforeActivate(current, next),
+				afterActivate: (current: CertificateMaterial | null, next: CertificateMaterial) => this.#options.daneRotation!.afterActivate(current, next),
+				reconcile: (current: CertificateMaterial) => this.#options.daneRotation!.ensureCurrent(current),
+			}),
 			publishChallenge: (token, answer) => this.#options.edges.publishChallenge(token, answer),
 			onCertificate: (material) => {
 				if (this.#manager === manager) {

@@ -243,6 +243,7 @@ describe("native outbound mail", () => {
 
 		const remote = transport.calls.find((call) => call.domain === "remote.example")!;
 		const published = await dkimKeys.ensure(domainId);
+		expect(published.selector).toBe("default");
 		expect(transport.calls).toHaveLength(2);
 		expect(remote.from).toBe("info@example.com");
 		expect(remote.recipients.sort()).toEqual(["friend@remote.example", "other@remote.example"]);

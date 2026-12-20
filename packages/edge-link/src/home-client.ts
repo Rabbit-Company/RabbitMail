@@ -26,6 +26,9 @@ export interface EdgeStatus {
 	state: "connecting" | "online" | "offline";
 	hostname: string | null;
 	version: string | null;
+	smtpTlsa: string | null;
+	daneManaged: boolean;
+	danePhase: "idle" | "publishing" | "waiting" | "cleaning" | "error";
 	sendsMail: boolean;
 	relaysMailApps: boolean;
 	mailAppConnections: number;
@@ -115,6 +118,9 @@ export class EdgeLinkClient {
 		state: "offline",
 		hostname: null,
 		version: null,
+		smtpTlsa: null,
+		daneManaged: false,
+		danePhase: "idle",
 		sendsMail: false,
 		relaysMailApps: false,
 		mailAppConnections: 0,
@@ -281,7 +287,7 @@ export class EdgeLinkClient {
 		}
 
 		this.#teardown();
-		this.#setStatus({ state: "offline", connectedAt: null });
+		this.#setStatus({ state: "offline", connectedAt: null, smtpTlsa: null, daneManaged: false, danePhase: "idle" });
 	}
 
 	#setStatus(change: Partial<EdgeStatus>): void {
@@ -332,6 +338,9 @@ export class EdgeLinkClient {
 			this.#setStatus({
 				state: "offline",
 				connectedAt: null,
+				smtpTlsa: null,
+				daneManaged: false,
+				danePhase: "idle",
 				error: event.code === 1000 ? null : event.reason || (opened ? "The link to the edge server dropped" : "Could not reach the edge server"),
 			});
 			this.#scheduleRetry();
@@ -423,6 +432,9 @@ export class EdgeLinkClient {
 					state: "online",
 					hostname: frame.hostname,
 					version: frame.version,
+					smtpTlsa: frame.smtpTlsa ?? null,
+					daneManaged: frame.daneManaged ?? false,
+					danePhase: frame.danePhase ?? "idle",
 					sendsMail: frame.outbound,
 					relaysMailApps: frame.mailApps,
 					connectedAt: new Date().toISOString(),
@@ -435,6 +447,9 @@ export class EdgeLinkClient {
 				this.refreshRelay();
 				return;
 			}
+			case "dane-phase":
+				this.#setStatus({ danePhase: frame.phase });
+				return;
 			case "stream-open":
 				this.#openStream(frame.id, frame.service, frame.address);
 				return;

@@ -8,6 +8,14 @@ export interface TlsaRecord {
 	data: Uint8Array;
 }
 
+/** RFC 7672 DANE-EE SPKI SHA-256 association for the leaf SMTP certificate. */
+export function smtpTlsaDigest(pem: string): string {
+	const certificate = new X509Certificate(pem);
+	return createHash("sha256")
+		.update(certificate.publicKey.export({ type: "spki", format: "der" }))
+		.digest("hex");
+}
+
 export type DaneState = { kind: "none" } | { kind: "required"; records: TlsaRecord[] } | { kind: "tls-only" } | { kind: "unavailable"; reason: string };
 
 export interface SecureExchanges {

@@ -1,4 +1,4 @@
-import { parseDnsServer, type DnsServer } from "@rabbitmail/smtp";
+import { parseDaneDnsConfig, parseDnsServer, type DaneDnsConfig, type DnsServer } from "@rabbitmail/smtp";
 import { LETS_ENCRYPT_DIRECTORY } from "@rabbitmail/acme";
 import { loopbackHost } from "@rabbitmail/edge-link";
 
@@ -24,6 +24,7 @@ export interface EdgeConfig {
 	mailAppConnectionsPerIp: number;
 	outboundPort: number;
 	dnssecResolver: DnsServer | null;
+	daneDns: DaneDnsConfig | null;
 	holdMaxBytes: number;
 	certificates: "files" | "acme" | "none";
 	acmeDirectory: string;
@@ -100,6 +101,7 @@ export function loadEdgeConfig(): EdgeConfig {
 		mailAppConnectionsPerIp: number("RABBITMAIL_EDGE_MAIL_APP_CONNECTIONS_PER_IP", 50, 1, 10_000),
 		outboundPort: number("RABBITMAIL_EDGE_OUTBOUND_PORT", 25, 1, 65_535),
 		dnssecResolver: value("RABBITMAIL_EDGE_DNSSEC_RESOLVER") ? parseDnsServer(value("RABBITMAIL_EDGE_DNSSEC_RESOLVER")!) : null,
+		daneDns: parseDaneDnsConfig("RABBITMAIL_EDGE_", value),
 		holdMaxBytes: number("RABBITMAIL_EDGE_HOLD_MAX_MB", 1024, 0, 1_048_576) * 1024 * 1024,
 		certificates: "none",
 		acmeDirectory: value("RABBITMAIL_EDGE_ACME_DIRECTORY") ?? LETS_ENCRYPT_DIRECTORY,

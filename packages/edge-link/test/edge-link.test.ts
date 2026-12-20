@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { generateSealingKeyPair } from "@rabbitmail/vault";
 import {
 	setMailLogSink,
+	smtpTlsaDigest,
 	startSmtpListener,
 	type InboundEnvelope,
 	type InboundHandler,
@@ -138,6 +139,7 @@ describe("edge link", () => {
 	async function setup(
 		options: {
 			tls?: boolean;
+			daneManaged?: boolean;
 			statsIntervalMs?: number;
 			outbound?: OutboundTransport;
 			queue?: EdgeQueue;
@@ -164,6 +166,7 @@ describe("edge link", () => {
 			...(options.outbound && { outbound: options.outbound }),
 			...(options.queue && { queue: options.queue, drainRetryMs: 100 }),
 			...(tls && { tls }),
+			...(options.daneManaged && { daneManaged: true }),
 		}).start();
 		cleanup.push(() => edge.stop());
 		const listener = startSmtpListener(
@@ -307,12 +310,16 @@ describe("edge link", () => {
 	});
 
 	test("verifies the edge certificate over TLS", async () => {
-		const { edge, listener, home, connect, address, code, tls } = await setup({ tls: true });
+		const { edge, listener, home, connect, address, code, tls } = await setup({ tls: true, daneManaged: true });
 		expect(await probeEdge(address, code, { tls: { ca: tls!.cert } })).toMatchObject({ hostname: "mx1.example.net" });
 		await expect(probeEdge(address, code)).rejects.toThrow("Could not reach");
 
-		connect();
-		await until(() => edge.linked);
+		const client = connect();
+		await until(() => edge.linked && client.status.state === "online");
+		expect(client.status.smtpTlsa).toBe(smtpTlsaDigest(tls!.cert));
+		expect(client.status.daneManaged).toBe(true);
+		edge.updateDanePhase("waiting");
+		await until(() => client.status.danePhase === "waiting");
 		const replies = await smtp(listener.port, ["EHLO sender.example.org", "MAIL FROM:<alice@example.org>", "RCPT TO:<bob@example.com>", "DATA", `${MESSAGE}.`]);
 		expect(replies.at(-1)).toBe("250 2.0.0 Queued as home-1");
 		expect(home.received).toHaveLength(1);
@@ -491,6 +498,9 @@ describe("edge link", () => {
 
 	test("rejects malformed frames from an edge", () => {
 		const id = "0".repeat(32);
+		const ready = { t: "ready", protocol: 1, hostname: "mx.example.org", version: "test", startedAt: new Date().toISOString(), outbound: true, mailApps: true };
+		expect(parseEdgeFrame(JSON.stringify({ ...ready, smtpTlsa: "a".repeat(64) }), 10)).not.toBeNull();
+		expect(parseEdgeFrame(JSON.stringify({ ...ready, smtpTlsa: "bad" }), 10)).toBeNull();
 		const envelope = { sender: "a@b.c", recipients: ["d@e.f"], remoteAddress: "192.0.2.1", helo: "x", secure: true };
 
 		expect(parseEdgeFrame(JSON.stringify({ t: "message", id, envelope, size: 10 }), 10)).not.toBeNull();

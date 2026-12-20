@@ -18,6 +18,7 @@ RUN bun run --cwd apps/edge build
 
 FROM oven/bun:1.5.0-slim
 WORKDIR /edge
+RUN apt-get update && apt-get install -y --no-install-recommends bind9-dnsutils
 COPY --from=build /app/apps/edge/dist/ /edge/
 RUN mkdir -p /data && chown 1000:1000 /data
 ENV NODE_ENV=production \

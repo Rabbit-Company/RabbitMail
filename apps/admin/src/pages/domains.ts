@@ -1,19 +1,23 @@
 import {
 	addAlternativeDomain,
 	addDomain,
+	checkDomainDns,
 	removeAlternativeDomain,
 	verifyAlternativeDomain,
 	deleteDomain,
 	setCatchAll,
 	setMtaStsMode,
+	setDaneHost,
+	daneHosts,
 	updateDomain,
 	verifyDomain,
 	type AdminDomain,
 	type DomainDnsRecord,
+	type DomainDnsCheck,
 	type MtaStsMode,
 } from "../api.ts";
 import { bytesToGib, escapeHtml, formatBytes, formatCount, formatDate, gibToBytes, usageBar } from "../format.ts";
-import { run, state } from "../state.ts";
+import { errorMessage, notify, rerender, run, state } from "../state.ts";
 import { bindActivity, bindCommon, breadcrumb, chartCard, emptyState, onSubmit, pageHeader, periodFilter, statTile } from "../ui.ts";
 import { bindMailboxDialog, mailboxDialog, mailboxTable } from "./mailboxes.ts";
 
@@ -116,20 +120,42 @@ export function bindDomainsPage(root: HTMLElement): void {
 	});
 }
 
-function recordTable(records: DomainDnsRecord[]): string {
+const dnsChecks = new Map<string, DomainDnsCheck>();
+
+function dnsCheckKey(domainId: string, scope: string, index: number, expected: string): string {
+	return JSON.stringify([state.serverUrl, domainId, scope, index, expected]);
+}
+
+const DNS_CHECK_LABELS: Record<DomainDnsCheck["check"]["status"], string> = {
+	match: "Matches",
+	missing: "Missing",
+	mismatch: "Different",
+	proxy: "Proxy hides CNAME",
+	error: "Could not check",
+};
+
+function recordTable(records: DomainDnsRecord[], scope?: string, domainId?: string): string {
+	const checkable = scope !== undefined && domainId !== undefined;
 	return `
     <div class="table-wrap">
       <table class="records-table">
-        <thead><tr><th>Type</th><th>Name</th><th>Value</th><th></th></tr></thead>
+        <thead><tr><th>Type</th><th>Name</th><th>Value</th>${checkable ? "<th>Status</th>" : ""}<th></th></tr></thead>
         <tbody>${records
-					.map((record) => {
+					.map((record, index) => {
 						const value = record.priority === undefined ? record.value : `${record.priority} ${record.value}`;
+						const checked = checkable ? dnsChecks.get(dnsCheckKey(domainId, scope, index, record.value)) : undefined;
+						const status = checked?.check.status;
 						return `
             <tr>
               <td><span class="record-type">${record.type}</span></td>
               <td><code>${escapeHtml(record.host)}</code><small>${escapeHtml(record.purpose)}</small></td>
               <td><code class="record-value">${escapeHtml(value)}</code></td>
-              <td class="row-actions"><button class="secondary-button" type="button" data-copy="${escapeHtml(value)}">Copy</button></td>
+			  ${
+					checkable
+						? `<td class="dns-check-cell">${status ? `<span class="status ${status === "match" ? "status-good" : status === "proxy" ? "status-paused" : "status-warning"}">${DNS_CHECK_LABELS[status]}</span><small>${escapeHtml(checked.check.detail)}</small>${status === "mismatch" && checked.check.observed.length ? `<small class="dns-observed">Found: ${escapeHtml(checked.check.observed[0]!.slice(0, 140))}${checked.check.observed[0]!.length > 140 ? "..." : ""}</small>` : ""}` : `<span class="muted">Not checked</span>`}</td>`
+						: ""
+				}
+              <td class="row-actions"><div class="dns-row-actions"><button class="secondary-button" type="button" data-copy="${escapeHtml(value)}">Copy</button>${checkable ? `<button class="secondary-button" type="button" data-check-dns-scope="${escapeHtml(scope)}" data-check-dns-index="${index}">Check</button>` : ""}</div></td>
             </tr>`;
 					})
 					.join("")}</tbody>
@@ -145,7 +171,8 @@ function setupSteps(domain: AdminDomain): string {
 
 	return `
     <section class="card">
-      <h2>DNS setup</h2>
+      <div class="card-heading dane-heading"><h2>DNS setup</h2><button class="secondary-button" type="button" data-check-all-dns>Check all records</button></div>
+	  <p class="muted">Checks compare published DNS with the suggested values below. A custom setup can work even when its value is different.</p>
       <ol class="setup-steps">
         <li class="${domain.verifiedAt ? "done" : "current"}">
           <div class="step-heading">
@@ -161,7 +188,7 @@ function setupSteps(domain: AdminDomain): string {
 							? ""
 							: `
             <p>Publish this TXT record at your DNS provider, wait a few minutes, then choose Check DNS now.</p>
-            ${recordTable(ownership)}`
+			${recordTable(ownership, "verification", domain.id)}`
 					}
         </li>
         <li class="${domain.verifiedAt ? "current" : "later"}">
@@ -171,15 +198,15 @@ function setupSteps(domain: AdminDomain): string {
 							? `<p>Publish these records to receive and send mail for ${escapeHtml(domain.name)}. Before changing MX, make sure port 25 is reachable and reverse DNS of the server matches the mail hostname.</p>`
 							: `<div class="warning-card"><strong>Wait before publishing these</strong><p>Incoming and outgoing SMTP are not both turned on for this server yet. Changing MX now would stop mail from arriving.</p></div>`
 					}
-          ${recordTable(mail)}
+		  ${recordTable(mail, "native-mail", domain.id)}
         </li>
         ${
 					extras.length > 0
 						? `
         <li class="${domain.verifiedAt ? "current" : "later"}">
           <div class="step-heading"><strong>Protect delivery and set up mail apps</strong></div>
-          <p>These records make other servers deliver to ${escapeHtml(domain.name)} only over verified TLS, send reports about TLS problems, and let Thunderbird, Outlook and other mail apps find their settings from the email address alone. The two CNAME names must reach this server through your HTTPS proxy with a valid certificate.</p>
-          ${recordTable(extras)}
+          <p>These records make other servers deliver to ${escapeHtml(domain.name)} only over verified TLS, send reports about TLS problems, and let Thunderbird, Outlook and other mail apps find their settings from the email address alone. The CNAME names must reach this server through your HTTPS proxy with a valid certificate.</p>
+		  ${recordTable(extras, "extras", domain.id)}
         </li>`
 						: ""
 				}
@@ -247,6 +274,56 @@ function transportSecurity(domain: AdminDomain): string {
   `;
 }
 
+const DANE_STATUS: Record<AdminDomain["dane"][number]["status"], string> = {
+	off: "Checks off",
+	"no-certificate": "SMTP certificate unavailable",
+	"resolver-required": "Set RABBITMAIL_DNSSEC_RESOLVER to check DNSSEC",
+	"mx-insecure": "MX record is not DNSSEC authenticated",
+	"mx-mismatch": "Published MX does not point to this host",
+	"tlsa-missing": "TLSA is missing or not DNSSEC authenticated",
+	"tlsa-mismatch": "Published TLSA does not match the SMTP certificate",
+	ready: "DNSSEC and TLSA match",
+	"dns-error": "DNS check failed",
+};
+
+const DANE_PHASE: Record<AdminDomain["dane"][number]["phase"], string> = {
+	idle: "RabbitMail updates DNS automatically when it renews the SMTP certificate. No action is needed after a routine renewal.",
+	publishing: "RabbitMail is publishing the next key in DNS. The current certificate stays active.",
+	waiting: "RabbitMail is waiting for DNS caches before it switches certificates. Incoming mail keeps using the current key.",
+	cleaning: "The new certificate is active. RabbitMail is removing the old DNS record.",
+	error: "RabbitMail could not update or verify DNS. The current certificate stays active. Check the certificate page or edge logs.",
+};
+
+function daneCard(domain: AdminDomain): string {
+	if (domain.dane.length === 0) return "";
+	return `<section class="card">
+		<div class="card-heading dane-heading"><h2>DANE for incoming mail</h2><div class="button-row"><button class="secondary-button" type="button" data-open-dialog="dane-help-dialog">How it works</button><button class="secondary-button" type="button" data-check-dane>Check DNS now</button></div></div>
+		<p class="muted">DANE protects incoming mail with a DNS record that matches the SMTP certificate. DNSSEC must be enabled for this domain and each MX host. RabbitMail uses the certificate served on SMTP port 25.</p>
+		${domain.dane
+			.map(
+				(host) => `<div class="alternative">
+			<div class="card-heading dane-heading"><h3>${escapeHtml(host.hostname)}</h3><span class="status ${host.automated && host.phase === "error" ? "status-warning" : host.status === "ready" ? "status-good" : host.status === "off" ? "status-paused" : "status-warning"}">${escapeHtml(host.automated && host.phase === "error" ? "Renewal needs attention" : DANE_STATUS[host.status])}</span></div>
+			<label class="dane-toggle"><input type="checkbox" data-dane-host="${escapeHtml(host.hostname)}" ${host.enabled ? "checked" : ""} /> Check this MX host's DANE records</label>
+			<p class="muted">${host.automated ? escapeHtml(DANE_PHASE[host.phase]) : host.dnsConfigured ? "DNS access is configured, but RabbitMail's automatic certificate is off. Turn it on under Mail apps to automate TLSA updates." : "DNS updates are manual for this host. Copy the TLSA record below to your DNS provider and update it before the SMTP key changes. To automate this, configure Cloudflare or RFC 2136 DNS updates on the server that handles this MX host."}</p>
+			${host.record ? recordTable([{ type: "TLSA", host: host.record.host, value: host.record.value, purpose: "DANE-EE: SMTP leaf public key, SHA-256", phase: "extras" }]) : `<p class="muted">Connect the edge or configure a TLS certificate for SMTP to generate this record.</p>`}
+		</div>`,
+			)
+			.join("")}
+		<p class="muted">The DNS record controls DANE delivery. Turning checks off here does not remove it. A stale TLSA record can delay incoming mail from DANE senders.</p>
+	</section>
+	<dialog id="dane-help-dialog" class="dialog">
+		<h2>Automatic DANE updates</h2>
+		<p>RabbitMail can update the DNS record when it renews its own SMTP certificate. Choose one DNS method for the server that receives mail at each MX host.</p>
+		<ol>
+			<li>Enable DNSSEC for your mail domain and MX host. Add the DS record at your registrar.</li>
+			<li>For Cloudflare, create a token with DNS read and edit access for that zone. For RFC 2136, use a TSIG key that can update this host's TLSA record.</li>
+			<li>Set the DNS method and credentials in the server or edge deployment settings. Use RabbitMail's automatic certificate.</li>
+		</ol>
+		<p>On renewal, RabbitMail publishes the new key, waits for DNS caches, then switches certificates and removes the old record. If DNS fails, it keeps the current certificate and retries. Certificates supplied through files need their own DNS update process.</p>
+		<div class="dialog-actions"><button class="primary-button" type="button" data-close-dialog>Close</button></div>
+	</dialog>`;
+}
+
 function alternativesCard(domain: AdminDomain): string {
 	const items = domain.alternatives
 		.map(
@@ -261,7 +338,7 @@ function alternativesCard(domain: AdminDomain): string {
 							? `<p class="muted">Publish these records if you have not yet. Mail to any address at ${escapeHtml(alternative.name)} then arrives as if it were sent to ${escapeHtml(domain.name)}.</p>`
 							: `<p class="muted">Publish the TXT record, wait a few minutes, then choose Check DNS now. Publish the other records after that.</p>`
 					}
-          ${recordTable(alternative.records)}
+		  ${recordTable(alternative.records, `alternative:${alternative.name}`, domain.id)}
           <div class="button-row">
             ${alternative.verifiedAt ? "" : `<button class="primary-button" type="button" data-verify-alternative="${escapeHtml(alternative.name)}">Check DNS now</button>`}
             <button class="secondary-button" type="button" data-remove-alternative="${escapeHtml(alternative.name)}">Remove</button>
@@ -303,6 +380,7 @@ export function domainPage(id: string): string {
       ${statTile("Sent this month", formatCount(domain.usage.sentThisMonth), `of ${formatCount(domain.monthlySendLimit)} allowed`)}
     </div>
     ${setupSteps(domain)}
+		${daneCard(domain)}
     ${domain.tlsReports ? transportSecurity(domain) : ""}
     ${members.length > 0 ? `${periodFilter()}${chartCard("Activity")}` : ""}
     <section class="card flush">
@@ -359,6 +437,59 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 	}
 
 	bindActivity(root, { kind: "domain", id });
+	const checkDns = async (button: HTMLButtonElement, scope?: string, index?: number): Promise<void> => {
+		button.disabled = true;
+		button.textContent = "Checking...";
+		try {
+			const checks = await checkDomainDns(state.serverUrl, id, scope, index);
+			for (const check of checks) dnsChecks.set(dnsCheckKey(id, check.scope, check.index, check.expected), check);
+			const matches = checks.filter((check) => check.check.status === "match").length;
+			if (root.isConnected) rerender();
+			if (scope === undefined)
+				notify(matches === checks.length ? "success" : "error", `${matches} of ${checks.length} DNS records match. Review the results in each row.`);
+		} catch (error) {
+			if (root.isConnected) {
+				button.disabled = false;
+				button.textContent = scope === undefined ? "Check all records" : "Check";
+			}
+			notify("error", errorMessage(error));
+		}
+	};
+	root.querySelector<HTMLButtonElement>("[data-check-all-dns]")?.addEventListener("click", (event) => {
+		void checkDns(event.currentTarget as HTMLButtonElement);
+	});
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-check-dns-scope]")) {
+		button.addEventListener("click", () => {
+			void checkDns(button, button.dataset.checkDnsScope ?? "", Number(button.dataset.checkDnsIndex));
+		});
+	}
+	if (domain.dane.some((host) => host.automated)) {
+		const timer = setInterval(async () => {
+			if (!root.isConnected) {
+				clearInterval(timer);
+				return;
+			}
+			if (document.hidden) return;
+			try {
+				const next = await daneHosts(state.serverUrl, id);
+				if (JSON.stringify(next) !== JSON.stringify(domain.dane) && root.isConnected) {
+					domain.dane = next;
+					rerender();
+				}
+			} catch {
+				return;
+			}
+		}, 30_000);
+	}
+	root.querySelector("[data-check-dane]")?.addEventListener("click", () => run(async () => "DANE records checked"));
+	for (const input of root.querySelectorAll<HTMLInputElement>("[data-dane-host]")) {
+		input.addEventListener("change", () =>
+			run(async () => {
+				await setDaneHost(state.serverUrl, id, input.dataset.daneHost ?? "", input.checked);
+				return input.checked ? "DANE checks enabled" : "DANE checks disabled";
+			}),
+		);
+	}
 	root.querySelector("[data-verify-domain]")?.addEventListener("click", () =>
 		run(async () => {
 			await verifyDomain(state.serverUrl, id);

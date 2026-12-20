@@ -37,6 +37,8 @@ import { SystemDomainDnsVerifier } from "./services/domain-dns.ts";
 import { InvitationRepository } from "./database/invitation-repository.ts";
 import { AdministratorRepository, AdministratorSessionRepository } from "./database/administrator-repository.ts";
 import { ServerSettingsRepository } from "./database/server-settings-repository.ts";
+import { DaneHostRepository } from "./database/dane-host-repository.ts";
+import { DaneSetup } from "./services/dane-setup.ts";
 import { DomainAccessRepository } from "./database/domain-access-repository.ts";
 import { LicenseRepository } from "./database/license-repository.ts";
 import { DomainSetupRepository } from "./database/domain-setup-repository.ts";
@@ -56,7 +58,7 @@ import { ImapMailboxStore } from "./imap/mailbox-store.ts";
 import { AccountRemoval } from "./services/account-removal.ts";
 import { DkimKeyRepository } from "./database/dkim-key-repository.ts";
 import { OutboundQueueRepository } from "./database/outbound-queue-repository.ts";
-import { DaneResolver, DnsClient, MemoryBudget, MtaStsResolver, SmtpOutboundTransport } from "@rabbitmail/smtp";
+import { DaneResolver, DnsClient, MemoryBudget, MtaStsResolver, SmtpOutboundTransport, createDaneRotation, smtpTlsaDigest } from "@rabbitmail/smtp";
 import { OutboundMailService } from "./services/outbound-mail.ts";
 import { SignatureRepository } from "./database/signature-repository.ts";
 import { SenderIconService } from "./mail/sender-icons.ts";
@@ -215,10 +217,13 @@ const edgeManager = new EdgeManager(edges, inbound, {
 	addresses: () => hostedMailboxes.deliverableAddresses(),
 });
 await edgeManager.start();
+if (config.daneDns && !config.dnssecResolver) throw new Error("RABBITMAIL_DNSSEC_RESOLVER is required for automatic DANE DNS updates");
+const directDaneRotation = config.daneDns && config.dnssecResolver ? createDaneRotation(config.smtpHostname, config.dnssecResolver, config.daneDns) : null;
 mailApps = new MailApps({
 	defaultHost: config.smtpHostname,
 	directoryUrl: config.acmeDirectory,
 	store: new CertificateRepository(database, new SecretCipher(credentialKey)),
+	...(directDaneRotation && { daneRotation: directDaneRotation }),
 	edges: edgeManager,
 	...(config.acmeCaPath && { ca: await Bun.file(config.acmeCaPath).text() }),
 	log: (message) => console.log(message),
@@ -311,12 +316,26 @@ async function scheduledLimit(): Promise<number> {
 }
 
 let smtpTls: SmtpTlsMaterial | undefined;
+const currentTls = () => mailApps.tls() ?? smtpTls;
+const daneSetup = new DaneSetup(
+	new DaneHostRepository(database),
+	(hostname, edge) => {
+		if (edge) return edgeManager.smtpTlsa(hostname);
+		const tls = config.smtpEnabled ? currentTls() : null;
+		return tls ? smtpTlsaDigest(tls.cert) : null;
+	},
+	config.dnssecResolver ? new DaneResolver(new DnsClient(config.dnssecResolver)) : null,
+	(hostname, edge) => (edge ? edgeManager.daneManaged(hostname) : Boolean(directDaneRotation && mailApps.automatic)),
+	(hostname, edge) => (edge ? edgeManager.danePhase(hostname) : (directDaneRotation?.phase ?? "idle")),
+	(hostname, edge) => (edge ? edgeManager.daneManaged(hostname) : directDaneRotation !== null),
+);
 const app = createServerApp(config, {
 	calendars,
 	maxMessageBytes: () => live.maxMessageBytes,
 	signatures: new SignatureRepository(database),
 	edges,
 	edgeManager,
+	daneSetup,
 	spamSettings,
 	spamFilterConnected: Boolean(config.rspamd),
 	accounts,
@@ -406,7 +425,6 @@ if (outboundMail) {
 	);
 }
 
-const currentTls = () => mailApps.tls() ?? smtpTls;
 const listeners: Array<{ stop(closeActiveConnections?: boolean): void }> = [];
 const trustedProxy = config.proxyProtocolTrusted.length > 0 ? addressMatcher(config.proxyProtocolTrusted) : undefined;
 

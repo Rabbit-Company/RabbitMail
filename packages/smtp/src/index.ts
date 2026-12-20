@@ -9,4 +9,6 @@ export * from "./outbound-transport.ts";
 export * from "./mta-sts.ts";
 export * from "./dns-client.ts";
 export * from "./dane.ts";
+export * from "./tlsa-publisher.ts";
+export * from "./dane-rotation.ts";
 export * from "./memory-budget.ts";

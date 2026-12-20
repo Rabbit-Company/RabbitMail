@@ -1,7 +1,7 @@
 import { resolveTxt } from "node:dns/promises";
 import type { HostedDomain } from "../database/domain-repository.ts";
 import type { MtaStsMode } from "@rabbitmail/smtp";
-import type { DkimKeyProvider, DkimPublicKey } from "../database/dkim-key-repository.ts";
+import { DEFAULT_DKIM_SELECTOR, type DkimKeyProvider, type DkimPublicKey } from "../database/dkim-key-repository.ts";
 import type { MtaStsSettingsRepository } from "../database/transport-security-repository.ts";
 import { mailExchangeHosts, mtaStsPolicyId, mtaStsPolicyText, tlsReportUri } from "./transport-security.ts";
 
@@ -178,13 +178,24 @@ export function domainDnsGuide(domain: HostedDomain, options: DomainDnsGuideOpti
 	);
 
 	if (options.dkim) {
+		const value = `v=DKIM1; k=rsa; p=${options.dkim.publicKey}`;
 		records.push({
 			type: "TXT",
 			host: `${options.dkim.selector}._domainkey.${domain.name}`,
-			value: `v=DKIM1; k=rsa; p=${options.dkim.publicKey}`,
+			value,
 			purpose: "Publishes the key that signs outgoing mail",
 			phase: "native-mail",
 		});
+
+		if (options.dkim.legacySelector && options.dkim.legacySelector !== DEFAULT_DKIM_SELECTOR) {
+			records.push({
+				type: "TXT",
+				host: `${options.dkim.legacySelector}._domainkey.${domain.name}`,
+				value,
+				purpose: "Keep this record for mail signed before the selector changed to default",
+				phase: "native-mail",
+			});
+		}
 	}
 
 	if (options.mtaSts) {

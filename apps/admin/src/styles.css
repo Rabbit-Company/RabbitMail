@@ -696,6 +696,29 @@ td small {
 	white-space: nowrap;
 }
 
+.dns-row-actions {
+	display: inline-flex;
+	gap: 8px;
+}
+
+.dns-check-cell {
+	min-width: 180px;
+	max-width: 240px;
+}
+
+.dns-check-cell small {
+	display: block;
+	margin-top: 5px;
+	color: var(--ink-muted);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.dns-check-cell .dns-observed {
+	font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+	font-size: 11px;
+}
+
 .row-link {
 	font-weight: 650;
 	text-decoration: none;
@@ -1775,6 +1798,35 @@ td small {
 .alternative h3 {
 	margin: 0;
 	font-size: 15px;
+}
+
+.dane-heading {
+	flex-wrap: wrap;
+}
+
+.dane-heading h3 {
+	overflow-wrap: anywhere;
+}
+
+.dane-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-self: start;
+	gap: 9px;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.dane-toggle input {
+	flex: 0 0 16px;
+	width: 16px;
+	height: 16px;
+	min-height: 16px;
+	margin: 0;
+	padding: 0;
+	border-radius: 4px;
+	accent-color: var(--brand);
 }
 
 .alternative + form,

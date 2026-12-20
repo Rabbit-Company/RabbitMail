@@ -42,7 +42,19 @@ export type HomeFrame =
 	| { t: "directory"; version: string; salt: string; part: number; parts: number; digests: string[] };
 
 export type EdgeFrame =
-	| { t: "ready"; protocol: number; hostname: string; version: string; startedAt: string; outbound: boolean; mailApps: boolean }
+	| {
+			t: "ready";
+			protocol: number;
+			hostname: string;
+			version: string;
+			startedAt: string;
+			outbound: boolean;
+			mailApps: boolean;
+			smtpTlsa?: string | null;
+			daneManaged?: boolean;
+			danePhase?: "idle" | "publishing" | "waiting" | "cleaning" | "error";
+	  }
+	| { t: "dane-phase"; phase: "idle" | "publishing" | "waiting" | "cleaning" | "error" }
 	| RelayFrame
 	| { t: "stream-open"; id: string; service: MailAppService; address: string }
 	| { t: "challenge-set"; token: string }
@@ -269,13 +281,23 @@ export function parseEdgeFrame(raw: string, maxRecipients: number): EdgeFrame | 
 
 	switch (frame.t) {
 		case "ready":
-			return exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps"]) &&
+			return (exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps"]) ||
+				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa"]) ||
+				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa", "daneManaged"]) ||
+				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa", "daneManaged", "danePhase"])) &&
 				count(frame.protocol) &&
 				text(frame.hostname, 253) &&
 				text(frame.version, 64) &&
 				text(frame.startedAt, 32) &&
 				typeof frame.outbound === "boolean" &&
-				typeof frame.mailApps === "boolean"
+				typeof frame.mailApps === "boolean" &&
+				(frame.smtpTlsa === undefined || frame.smtpTlsa === null || (typeof frame.smtpTlsa === "string" && /^[a-f0-9]{64}$/u.test(frame.smtpTlsa))) &&
+				(frame.daneManaged === undefined || typeof frame.daneManaged === "boolean") &&
+				(frame.danePhase === undefined || ["idle", "publishing", "waiting", "cleaning", "error"].includes(frame.danePhase as string))
+				? (frame as EdgeFrame)
+				: null;
+		case "dane-phase":
+			return exactKeys(frame, ["t", "phase"]) && ["idle", "publishing", "waiting", "cleaning", "error"].includes(frame.phase as string)
 				? (frame as EdgeFrame)
 				: null;
 		case "stream-credit":

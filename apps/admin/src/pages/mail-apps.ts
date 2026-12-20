@@ -22,6 +22,9 @@ function certificateStatus(view: MailAppsView): string {
 		case "ready":
 			return `<span class="status status-good">Ready</span>`;
 		case "failed":
+			if (/DANE|TLSA|Cloudflare|RFC 2136/u.test(certificate.error ?? "") && certificate.notAfter && Date.parse(certificate.notAfter) > Date.now()) {
+				return `<span class="status status-warning">DNS needs attention</span>`;
+			}
 			return `<span class="status status-critical">Failed</span>`;
 		default:
 			return `<span class="status status-warning">Requesting</span>`;
@@ -42,6 +45,9 @@ function certificateText(view: MailAppsView): string {
 	}
 
 	if (certificate.state === "failed") {
+		if (/DANE|TLSA|Cloudflare|RFC 2136/u.test(certificate.error ?? "")) {
+			return `RabbitMail could not update or verify the DANE DNS record for <code>${escapeHtml(certificate.hostname)}</code>. ${certificate.notAfter ? `The current certificate expires on ${escapeHtml(formatDate(certificate.notAfter))}.` : "No certificate is active yet."} RabbitMail will retry. ${certificate.nextAttemptAt ? `The next attempt is at ${escapeHtml(new Date(certificate.nextAttemptAt).toLocaleTimeString([], { timeStyle: "short" }))}.` : ""}`;
+		}
 		return `The last request for <code>${escapeHtml(certificate.hostname)}</code> failed. Check the DNS records and that port 80 is reachable. ${certificate.nextAttemptAt ? `The next attempt is at ${escapeHtml(new Date(certificate.nextAttemptAt).toLocaleTimeString([], { timeStyle: "short" }))}.` : ""}`;
 	}
 

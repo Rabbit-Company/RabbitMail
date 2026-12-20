@@ -3,6 +3,7 @@ import type { CertificateMaterial, CertificateStore, StoredAcmeAccount } from "@
 import type { SecretCipher } from "../auth/secret-cipher.ts";
 
 const CERTIFICATE = "mail-apps";
+const PENDING_CERTIFICATE = "mail-apps-pending";
 const ACCOUNT = "acme-account";
 
 export class CertificateRepository implements CertificateStore {
@@ -40,12 +41,28 @@ export class CertificateRepository implements CertificateStore {
 		});
 	}
 
+	async #delete(id: string): Promise<void> {
+		await this.#database`DELETE FROM rabbitmail_certificates WHERE id = ${id}`;
+	}
+
 	loadCertificate(): Promise<CertificateMaterial | null> {
 		return this.#load<CertificateMaterial>(CERTIFICATE);
 	}
 
 	saveCertificate(material: CertificateMaterial): Promise<void> {
 		return this.#save(CERTIFICATE, { cert: material.cert, key: material.key });
+	}
+
+	loadPendingCertificate(): Promise<CertificateMaterial | null> {
+		return this.#load<CertificateMaterial>(PENDING_CERTIFICATE);
+	}
+
+	savePendingCertificate(material: CertificateMaterial): Promise<void> {
+		return this.#save(PENDING_CERTIFICATE, { cert: material.cert, key: material.key });
+	}
+
+	clearPendingCertificate(): Promise<void> {
+		return this.#delete(PENDING_CERTIFICATE);
 	}
 
 	loadAccount(): Promise<StoredAcmeAccount | null> {

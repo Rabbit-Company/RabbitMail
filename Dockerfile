@@ -18,6 +18,7 @@ RUN bun run build:client && bun run build:admin
 
 FROM oven/bun:1.5.0-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends bind9-dnsutils
 COPY --from=build /app /app
 RUN mkdir -p /data && chown 1000:1000 /data
 ENV NODE_ENV=production \

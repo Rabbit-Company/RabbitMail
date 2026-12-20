@@ -955,6 +955,19 @@ async function addScheduledMessages(database: SQL): Promise<void> {
   `;
 }
 
+async function addDkimLegacySelector(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_domain_dkim_keys ADD COLUMN legacy_selector VARCHAR(63)`;
+}
+
+async function addDaneHosts(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_dane_hosts (
+      hostname VARCHAR(253) PRIMARY KEY,
+      enabled_at VARCHAR(32) NOT NULL
+    )
+  `;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -977,6 +990,8 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 15, name: "alternative domains", apply: addAlternativeDomains },
 	{ version: 16, name: "openpgp keys", apply: addOpenPgpKeys },
 	{ version: 17, name: "scheduled messages", apply: addScheduledMessages },
+	{ version: 18, name: "DKIM selector transition", apply: addDkimLegacySelector },
+	{ version: 19, name: "optional inbound DANE hosts", apply: addDaneHosts },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

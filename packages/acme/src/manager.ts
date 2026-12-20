@@ -14,6 +14,9 @@ export interface StoredAcmeAccount extends AcmeAccount {
 export interface CertificateStore {
 	loadCertificate(): Promise<CertificateMaterial | null>;
 	saveCertificate(material: CertificateMaterial): Promise<void>;
+	loadPendingCertificate?(): Promise<CertificateMaterial | null>;
+	savePendingCertificate?(material: CertificateMaterial): Promise<void>;
+	clearPendingCertificate?(): Promise<void>;
 	loadAccount(): Promise<StoredAcmeAccount | null>;
 	saveAccount(account: StoredAcmeAccount): Promise<void>;
 }
@@ -28,6 +31,10 @@ export interface CertificateManagerOptions {
 	retryDelaysMs?: number[];
 	publishChallenge?: (token: string, answer: string | null) => Promise<void>;
 	onCertificate: (material: CertificateMaterial) => void;
+	beforeActivate?: (current: CertificateMaterial | null, next: CertificateMaterial) => Promise<void>;
+	afterActivate?: (current: CertificateMaterial | null, next: CertificateMaterial) => Promise<void>;
+	reconcile?: (current: CertificateMaterial) => Promise<void>;
+	issue?: () => Promise<CertificateMaterial>;
 	log?: (message: string) => void;
 }
 
@@ -143,16 +150,14 @@ export class CertificateManager {
 
 	async #check(): Promise<void> {
 		const interval = this.#options.checkIntervalMs ?? 12 * 60 * 60_000;
-
-		if (await this.#loadExisting()) {
-			this.#failures = 0;
-			this.#error = null;
-			this.#schedule(interval);
-			return;
-		}
+		const fresh = await this.#loadExisting();
 
 		try {
-			await this.#issue();
+			const resumed = await this.#resumePending();
+			if (!resumed && fresh) {
+				const current = await this.#options.store.loadCertificate();
+				if (current) await this.#options.reconcile?.(current);
+			} else if (!resumed) await this.#issue();
 			this.#failures = 0;
 			this.#error = null;
 			this.#schedule(interval);
@@ -163,6 +168,51 @@ export class CertificateManager {
 			this.#error = error instanceof Error ? error.message : "Unknown error";
 			this.#options.log?.(`Could not get a certificate for ${this.#options.hostname}: ${this.#error}. Trying again in ${Math.round(delay / 60_000)} minutes`);
 			this.#schedule(delay);
+		}
+	}
+
+	async #resumePending(): Promise<boolean> {
+		if (!this.#options.beforeActivate) return false;
+		const pending = await this.#options.store.loadPendingCertificate?.();
+		if (!pending) return false;
+		if ((await this.#options.store.loadCertificate())?.cert === pending.cert) {
+			await this.#options.store.clearPendingCertificate?.();
+			return false;
+		}
+		const info = certificateInfo(pending.cert);
+		if (
+			!info.domains.includes(this.#options.hostname) ||
+			info.notAfter.valueOf() <= Date.now() ||
+			!new X509Certificate(pending.cert).checkPrivateKey(createPrivateKey(pending.key))
+		) {
+			await this.#options.store.clearPendingCertificate?.();
+			return false;
+		}
+		await this.#activate(pending);
+		return true;
+	}
+
+	async #activate(next: CertificateMaterial): Promise<void> {
+		const { store, beforeActivate, afterActivate } = this.#options;
+		const current = await store.loadCertificate();
+		if (beforeActivate) {
+			if (!store.savePendingCertificate || !store.clearPendingCertificate || !store.loadPendingCertificate) {
+				throw new Error("DANE rotation requires persistent pending certificate storage");
+			}
+			await store.savePendingCertificate(next);
+			await beforeActivate(current, next);
+		}
+		if (this.#stopped) return;
+		await store.saveCertificate(next);
+		this.#notAfter = certificateInfo(next.cert).notAfter;
+		this.#apply(next);
+		await store.clearPendingCertificate?.();
+		if (afterActivate) {
+			try {
+				await afterActivate(current, next);
+			} catch (error) {
+				this.#options.log?.(`Could not clean up the old DANE record: ${error instanceof Error ? error.message : String(error)}`);
+			}
 		}
 	}
 
@@ -186,28 +236,29 @@ export class CertificateManager {
 			directoryUrl,
 			...(ca && { fetch: (input: string, init: RequestInit) => fetch(input, { ...init, tls: { ca } } as RequestInit) }),
 		});
-		await this.#account(client);
-		const issued = await client.issueCertificate({
-			domains: [hostname],
-			setChallenge: async (challenge) => {
-				this.#challenges.set(challenge.token, challenge.keyAuthorization);
-				await this.#options.publishChallenge?.(challenge.token, challenge.keyAuthorization);
-			},
-			clearChallenge: async (challenge) => {
-				this.#challenges.delete(challenge.token);
-				await this.#options.publishChallenge?.(challenge.token, null);
-			},
-		});
+		if (!this.#options.issue) await this.#account(client);
+		const issued = this.#options.issue
+			? await this.#options.issue().then(({ cert, key }) => ({ certificate: cert, privateKey: key }))
+			: await client.issueCertificate({
+					domains: [hostname],
+					setChallenge: async (challenge) => {
+						this.#challenges.set(challenge.token, challenge.keyAuthorization);
+						await this.#options.publishChallenge?.(challenge.token, challenge.keyAuthorization);
+					},
+					clearChallenge: async (challenge) => {
+						this.#challenges.delete(challenge.token);
+						await this.#options.publishChallenge?.(challenge.token, null);
+					},
+				});
 
 		if (this.#stopped) {
 			return;
 		}
 
 		const material = { cert: issued.certificate, key: issued.privateKey };
-		await store.saveCertificate(material);
-		this.#notAfter = certificateInfo(material.cert).notAfter;
-		this.#options.log?.(`Got a certificate for ${hostname}, valid until ${this.#notAfter.toISOString().slice(0, 10)}`);
-		this.#apply(material);
+		await this.#activate(material);
+		if (this.#stopped) return;
+		this.#options.log?.(`Got a certificate for ${hostname}, valid until ${certificateInfo(material.cert).notAfter.toISOString().slice(0, 10)}`);
 	}
 
 	#apply(material: CertificateMaterial): void {

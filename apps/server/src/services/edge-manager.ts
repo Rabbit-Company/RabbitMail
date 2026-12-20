@@ -17,6 +17,9 @@ const OFFLINE: EdgeStatus = {
 	state: "offline",
 	hostname: null,
 	version: null,
+	smtpTlsa: null,
+	daneManaged: false,
+	danePhase: "idle",
 	sendsMail: false,
 	relaysMailApps: false,
 	mailAppConnections: 0,
@@ -230,6 +233,23 @@ export class EdgeManager implements OutboundTransport {
 
 	hostnames(): string[] {
 		return [...new Set(this.#hostnames.values())].sort();
+	}
+
+	smtpTlsa(hostname: string): string | null {
+		const matches = [...this.#clients.values()].map((client) => client.status).filter((status) => status.state === "online" && status.hostname === hostname);
+		return matches.length === 1 ? matches[0]!.smtpTlsa : null;
+	}
+
+	daneManaged(hostname: string): boolean {
+		return [...this.#clients.values()].some((client) => {
+			const status = client.status;
+			return status.state === "online" && status.hostname === hostname && status.daneManaged;
+		});
+	}
+
+	danePhase(hostname: string): "idle" | "publishing" | "waiting" | "cleaning" | "error" {
+		const status = [...this.#clients.values()].map((client) => client.status).find((item) => item.state === "online" && item.hostname === hostname);
+		return status?.danePhase ?? "idle";
 	}
 
 	#record(edgeId: string, event: EdgeEvent): void {

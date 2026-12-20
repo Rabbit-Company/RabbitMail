@@ -8,6 +8,7 @@ import {
 	MtaStsResolver,
 	SmtpOutboundTransport,
 	addressMatcher,
+	createDaneRotation,
 	mailLog,
 	startSmtpListener,
 	type SmtpTlsMaterial,
@@ -19,6 +20,12 @@ import { FileMtaStsPolicyStore } from "./mta-sts-store.ts";
 import { PairingStore, printPairingCode } from "./pairing.ts";
 
 const config = loadEdgeConfig();
+if (config.daneDns && !config.dnssecResolver) throw new Error("RABBITMAIL_EDGE_DNSSEC_RESOLVER is required for automatic DANE DNS updates");
+if (config.daneDns && config.certificates !== "acme") throw new Error("Automatic DANE DNS updates require the edge's automatic certificate");
+const daneRotation =
+	config.daneDns && config.dnssecResolver
+		? createDaneRotation(config.hostname, config.dnssecResolver, config.daneDns, (phase) => link.updateDanePhase(phase))
+		: null;
 const pairing = new PairingStore(config.dataDirectory);
 
 if (!pairing.exists()) {
@@ -57,6 +64,8 @@ const link = new EdgeLinkServer({
 	}),
 	...(queue && { queue }),
 	mailApps: config.mailApps,
+	daneManaged: daneRotation !== null,
+	danePhase: () => daneRotation?.phase ?? "idle",
 	log: mailLog,
 });
 let linkStarted = false;
@@ -84,6 +93,11 @@ const certificates =
 				...(config.acmeEmail && { email: config.acmeEmail }),
 				...(config.acmeCaPath && { ca: await Bun.file(config.acmeCaPath).text() }),
 				onCertificate: useCertificate,
+				...(daneRotation && {
+					beforeActivate: (current: SmtpTlsMaterial | null, next: SmtpTlsMaterial) => daneRotation.beforeActivate(current, next),
+					afterActivate: (current: SmtpTlsMaterial | null, next: SmtpTlsMaterial) => daneRotation.afterActivate(current, next),
+					reconcile: (current: SmtpTlsMaterial) => daneRotation.ensureCurrent(current),
+				}),
 				log: (message) => console.log(message),
 			})
 		: undefined;

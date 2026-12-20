@@ -1,5 +1,5 @@
 import { LETS_ENCRYPT_DIRECTORY } from "@rabbitmail/acme";
-import { parseDnsServer, type DnsServer } from "@rabbitmail/smtp";
+import { parseDaneDnsConfig, parseDnsServer, type DaneDnsConfig, type DnsServer } from "@rabbitmail/smtp";
 export interface ServerConfig {
 	host: string;
 	port: number;
@@ -11,6 +11,7 @@ export interface ServerConfig {
 	credentialKeyPath: string;
 	allowPrivateMailServers: boolean;
 	dnssecResolver: DnsServer | null;
+	daneDns: DaneDnsConfig | null;
 	senderIconsEnabled: boolean;
 	mailSyncInitialLimit: number;
 	defaultStorageLimitBytes: number;
@@ -193,6 +194,7 @@ function baseConfig() {
 		credentialKeyPath: optional("RABBITMAIL_CREDENTIAL_KEY_PATH") ?? "./data/credential.key",
 		allowPrivateMailServers: booleanSetting("RABBITMAIL_ALLOW_PRIVATE_MAIL_SERVERS", false),
 		dnssecResolver: optional("RABBITMAIL_DNSSEC_RESOLVER") ? parseDnsServer(optional("RABBITMAIL_DNSSEC_RESOLVER")!) : null,
+		daneDns: parseDaneDnsConfig("RABBITMAIL_", optional),
 		senderIconsEnabled: booleanSetting("RABBITMAIL_SENDER_ICONS", true),
 		mailSyncInitialLimit: integerSetting("RABBITMAIL_MAIL_SYNC_INITIAL_LIMIT", 25, 1, 100),
 		defaultStorageLimitBytes: 1024 * 1024 * 1024,
