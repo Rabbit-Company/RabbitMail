@@ -73,6 +73,7 @@ function dnsCard(view: MailAppsView, relay: boolean): string {
 	return `
     <section class="card">
       <h2>DNS and ports</h2>
+	  ${view.host === view.defaultHost ? `<div class="warning-card"><strong>Check this host name before changing DNS</strong><p>If <code>${host}</code> also serves your website or admin console, enter a separate mail app name above before pointing it to an edge. Replacing its current DNS record could move web traffic away from your server.</p></div>` : ""}
       <p class="muted">${records} If you use Cloudflare, set these records to DNS only, because its proxy does not carry mail apps.</p>
       <p class="muted">Open ports 993, 465, 587 and 80 on each edge server. Your own network needs no open ports for this.</p>
     </section>`;
