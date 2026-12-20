@@ -146,6 +146,10 @@ export class EdgeQueue {
 		return next;
 	}
 
+	async flush(): Promise<void> {
+		await this.#saving.catch(() => undefined);
+	}
+
 	async setKey(key: string | null): Promise<void> {
 		if (key === this.#state.key) {
 			return;

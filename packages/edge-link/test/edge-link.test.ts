@@ -408,6 +408,7 @@ describe("edge link", () => {
 		expect(stored).not.toContain("Sent through the edge");
 		expect(stored).not.toContain("alice@example.org");
 
+		await queue.flush();
 		const reloaded = await new EdgeQueue(directory, 10 * 1024 * 1024).load();
 		expect(reloaded.count).toBe(1);
 		expect(reloaded.active).toBe(true);
