@@ -71,7 +71,7 @@ import {
 	type UnlockedVault,
 } from "@rabbitmail/vault";
 import { createUnlockPasskey, evaluatePasskey, passkeysSupported } from "./passkeys.ts";
-import { hasRemoteContent, mailFrameDocument, sanitizeMailHtml } from "./html-mail.ts";
+import { hasRemoteContent, mailFrameDocument, resolveInlineMailImages, sanitizeMailHtml } from "./html-mail.ts";
 import PostalMime, { type Address, type Attachment, type Email, type Mailbox } from "postal-mime";
 import { toSVG } from "@rabbit-company/qrcode";
 import {
@@ -1507,7 +1507,9 @@ function detailsOverview(data: MessageDetails): string {
 						(result) =>
 							`<tr><td>${escape(result.method.toUpperCase())}</td><td>${authChip(result.result)}</td><td class="details-wide"><code>${escape([...result.properties, result.comment ? `(${result.comment})` : ""].filter(Boolean).join(" "))}</code></td><td>${escape(result.server)}</td></tr>`,
 					)
-					.join("")}</tbody></table>`
+					.join(
+						"",
+					)}</tbody></table><p class="details-empty">These results were recorded in the message headers. RabbitMail does not use historical headers as its own sender verification for imported mail.</p>`
 			: `<p class="details-empty">This message has no Authentication-Results header.</p>`;
 	const dkim =
 		data.dkim.length > 0
@@ -1760,7 +1762,8 @@ function readerBody(message: MailMessage, full: MailMessage | undefined): string
 function securityButton(message: MailMessage): string {
 	const pgp = pgpStates.get(message.id);
 	const rating = message.analysis?.rating;
-	const logoUnverified = senderIcon(message)?.kind === "unverified";
+	const logo = senderIcon(message);
+	const logoUnverified = logo?.kind === "unverified";
 	const signature = pgp?.signature.status;
 	let label = pgp?.kind === "signed" ? "OpenPGP signed" : message.encrypted ? "OpenPGP encrypted" : "Vault protected";
 	let tone = "good";
@@ -1781,7 +1784,7 @@ function securityButton(message: MailMessage): string {
 		tone = "bad";
 		symbol = "alert";
 	} else if (logoUnverified) {
-		label = "Logo unverified";
+		label = logo.certified ? "Sender unverified" : "Logo unverified";
 		tone = "warn";
 		symbol = "shieldAlert";
 	}
@@ -3256,7 +3259,7 @@ function senderIconSection(): string {
       ${notice}
       <div class="sender-icon-options">
         ${senderIconToggle("bimi", "Brand logos (BIMI)", "Logos that sender domains publish in DNS. A check mark means a trusted authority certified the logo and the message passed DMARC.")}
-        ${senderIconToggle("unverified", "Show unverified brand logos", "Also show logos without a valid mark certificate, marked with a warning because anyone can publish them.", !choice.bimi)}
+        ${senderIconToggle("unverified", "Show logos without full verification", "Show uncertified logos and certified logos on messages whose sender could not be verified. Both carry a warning.", !choice.bimi)}
         ${senderIconToggle("gravatar", "Gravatar pictures", "When there is no brand logo, show the picture the sender registered at Gravatar.")}
       </div>
     </section>`;
@@ -4507,7 +4510,7 @@ async function encryptSummary(descriptor: VaultObjectRecord["descriptor"], summa
 
 function fullMessageFrom(id: string, accountId: string, email: Email, metadata: StoredMailMessageMetadata): MailMessage {
 	const summary = summarizeMail(email, metadata);
-	const html = email.html && email.html.length <= 2 * 1024 * 1024 ? sanitizeMailHtml(email.html) : "";
+	const html = email.html && email.html.length <= 2 * 1024 * 1024 ? sanitizeMailHtml(resolveInlineMailImages(email.html, email.attachments)) : "";
 	const calendarInvite = calendarInvitation(email);
 	return {
 		...messageFromSummary(id, accountId, summary),

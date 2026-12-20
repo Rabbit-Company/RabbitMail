@@ -10,6 +10,7 @@ export interface SenderIconPreferences {
 export interface SenderIconView {
 	image: string;
 	kind: "verified" | "unverified" | "gravatar";
+	certified?: boolean;
 	heading: string;
 	details: string[];
 }
@@ -178,7 +179,7 @@ function messageCheck(message: MailMessage): string {
 	const analysis = message.analysis;
 
 	if (!analysis) {
-		return "This message has no DMARC result, so the From address could not be checked.";
+		return "RabbitMail did not authenticate this message when it arrived. An earlier server may report DMARC in the message headers, but RabbitMail does not use those headers to verify the sender.";
 	}
 
 	if (analysis.rating === "suspicious") {
@@ -218,7 +219,13 @@ export function senderIcon(message: MailMessage): SenderIconView | null {
 		}
 
 		if (choice.unverified) {
-			return { image: bimi.image, kind: "unverified", heading: "Unverified logo, the sender may be fake", details: [certificate, policy, check] };
+			return {
+				image: bimi.image,
+				kind: "unverified",
+				certified: bimi.certificate === "valid",
+				heading: bimi.certificate === "valid" ? "Certified logo, sender not verified" : "Unverified brand logo",
+				details: [certificate, policy, check],
+			};
 		}
 	}
 

@@ -48,6 +48,8 @@ Settings has an Import mail section that copies a whole mailbox from any IMAP se
 
 The import runs on the server, so the browser can be closed. It remembers the last UID of every folder and a SHA-256 digest of every copied message, so running it again copies only new mail, never copies a message twice even when it sits in two folders, and does not bring back mail deleted in RabbitMail. Each run also carries over read and flag changes made on the old server since the last run, but never deletes anything on either side. With Keep copying new mail turned on, the server repeats the import every 10 minutes, which lets mail keep arriving at the old server until DNS points to RabbitMail. The old server is only read and never changed.
 
+Imported mail does not receive a new SPF, DKIM or DMARC result from RabbitMail. The client therefore does not offer automatic loading of external images from those messages, but Load once remains available for external images. Images embedded in the message display locally.
+
 Each message is encrypted to the user's public vault key as it arrives, the same way as delivered mail, so this works for zero-access mailboxes as well. The password for the old server is encrypted with AES-256-GCM under the server credential key and bound to the account, and it is deleted when the user forgets the server. The import counts against the storage limit and stops with a message when the mailbox is full.
 
 ### Synchronizing connected accounts
@@ -62,7 +64,7 @@ The client loads only mail inside the date range shown above the message list, w
 
 A zero-access mailbox cannot be searched on the server, so the client loads the summaries of every date instead and searches their sender, subject and preview. Folder counts cover the same range. The list shows 100 messages at a time and adds more while scrolling. The server filters by message date before anything is listed, and the client lists at most 25,000 messages in one range. The 40 most recently opened messages stay in memory and are not downloaded again.
 
-HTML mail is displayed inside a sandboxed frame that cannot run scripts, submit forms, or load anything from the network. Images and other content from the internet stay blocked, because loading them tells the sender when and from where a message was opened. The reader can load it once, or always for a sender whose message passed DMARC. Trusted senders are kept on the device and can be removed in Settings under Privacy. Tracking pixels, hidden images and link pings are removed even when content is loaded, and requests carry no referrer. Attachments are listed and can be downloaded, which decrypts the message again on demand.
+HTML mail is displayed inside a sandboxed frame that cannot run scripts or submit forms. Images embedded in the message with Content-ID display locally without contacting the sender. Images and other content from the internet stay blocked, because loading them tells the sender when and from where a message was opened. The reader can load external images once, or always for a sender whose message passed DMARC. Trusted senders are kept on the device and can be removed in Settings under Privacy. Tracking pixels, hidden images and link pings are removed even when content is loaded, and requests carry no referrer. Attachments are listed and can be downloaded, which decrypts the message again on demand.
 
 ### Message actions and composition
 

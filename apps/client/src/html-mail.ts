@@ -1,3 +1,5 @@
+import type { Attachment } from "postal-mime";
+
 const REMOVED_ELEMENTS = [
 	"script",
 	"iframe",
@@ -23,6 +25,75 @@ const REMOVED_ELEMENTS = [
 	"source",
 	"track",
 ].join(",");
+
+const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
+const INLINE_IMAGE_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/gif",
+	"image/webp",
+	"image/avif",
+	"image/bmp",
+	"image/x-icon",
+	"image/vnd.microsoft.icon",
+]);
+
+function cidKey(value: string): string | null {
+	const source = value.trim().replace(/^cid:/iu, "");
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(source);
+	} catch {
+		decoded = source;
+	}
+	const key = decoded.replace(/^<|>$/gu, "").trim().toLowerCase();
+	return key.length > 0 && key.length <= 320 && !/[\s<>]/u.test(key) ? key : null;
+}
+
+function imageDataUrl(attachment: Attachment, remaining: number): string | null {
+	const mimeType = attachment.mimeType.toLowerCase();
+	if (!INLINE_IMAGE_TYPES.has(mimeType)) return null;
+	const content = attachment.content;
+	if (typeof content === "string") {
+		if (attachment.encoding !== "base64" || content.length > Math.ceil((remaining * 4) / 3) + 4 || !/^[a-z0-9+/]*={0,2}$/iu.test(content)) return null;
+		return `data:${mimeType};base64,${content}`;
+	}
+	const bytes = content instanceof ArrayBuffer ? new Uint8Array(content) : content;
+	if (bytes.byteLength > remaining) return null;
+	let binary = "";
+	for (let offset = 0; offset < bytes.byteLength; offset += 8192) {
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+	}
+	return `data:${mimeType};base64,${btoa(binary)}`;
+}
+
+export function resolveInlineMailImages(html: string, attachments: Attachment[]): string {
+	if (attachments.length === 0 || !/cid:/iu.test(html)) return html;
+	const parsed = new DOMParser().parseFromString(html, "text/html");
+	const byCid = new Map<string, Attachment>();
+	for (const attachment of attachments) {
+		const key = attachment.contentId && cidKey(attachment.contentId);
+		if (key && !byCid.has(key)) byCid.set(key, attachment);
+	}
+	let remaining = MAX_INLINE_IMAGE_BYTES;
+	const resolved = new Map<string, string>();
+	for (const image of parsed.querySelectorAll("img[src]")) {
+		const source = image.getAttribute("src") ?? "";
+		if (!/^cid:/iu.test(source.trim())) continue;
+		const key = cidKey(source);
+		const attachment = key && byCid.get(key);
+		if (!key || !attachment) continue;
+		let dataUrl = resolved.get(key);
+		if (!dataUrl) {
+			dataUrl = imageDataUrl(attachment, remaining) ?? undefined;
+			if (!dataUrl) continue;
+			remaining -= Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 0.75);
+			resolved.set(key, dataUrl);
+		}
+		image.setAttribute("src", dataUrl);
+	}
+	return parsed.body.innerHTML;
+}
 
 export function sanitizeMailHtml(html: string): string {
 	const parsed = new DOMParser().parseFromString(html, "text/html");
