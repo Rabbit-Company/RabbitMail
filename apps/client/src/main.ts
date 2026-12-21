@@ -510,6 +510,7 @@ const state = {
 	remoteImagesFor: "",
 	messages: structuredClone(initialMessages),
 	profileId: "all",
+	accountFilter: "",
 	folder: "inbox" as Folder,
 	selectedId: "m1",
 	listLimit: LIST_PAGE,
@@ -811,6 +812,75 @@ function activeProfiles() {
 	];
 }
 
+const ACCOUNT_FILTER_KEY = "rabbitmail.accountFilter";
+
+function filterableAccounts(): MailAccount[] {
+	return state.auth.stage === "ready" ? activeAccounts() : [];
+}
+
+function filteredAccount(): MailAccount | null {
+	const accounts = filterableAccounts();
+	return accounts.length > 1 ? (accounts.find((account) => account.id === state.accountFilter) ?? null) : null;
+}
+
+function shownAccountIds(accountIds: string[]): string[] {
+	const account = filteredAccount();
+	return account && accountIds.includes(account.id) ? [account.id] : accountIds;
+}
+
+function savedAccountFilters(): Record<string, string> {
+	try {
+		const saved: unknown = JSON.parse(localStorage.getItem(ACCOUNT_FILTER_KEY) ?? "{}");
+		return saved && typeof saved === "object" && !Array.isArray(saved) ? (saved as Record<string, string>) : {};
+	} catch {
+		return {};
+	}
+}
+
+function restoreAccountFilter(owner: string): void {
+	const saved = savedAccountFilters()[owner];
+	state.accountFilter = typeof saved === "string" ? saved : "";
+}
+
+function filterAccount(id: string): void {
+	const owner = state.auth.account?.id;
+	state.accountFilter = state.accountFilter === id ? "" : id;
+
+	if (owner) {
+		const saved = savedAccountFilters();
+
+		if (state.accountFilter) {
+			saved[owner] = state.accountFilter;
+		} else {
+			delete saved[owner];
+		}
+
+		localStorage.setItem(ACCOUNT_FILTER_KEY, JSON.stringify(saved));
+	}
+
+	const ids = shownAccountIds(activeProfiles()[0]?.accountIds ?? []);
+	state.view = "mail";
+	state.listLimit = LIST_PAGE;
+	state.selectedId = state.messages.find((message) => ids.includes(message.accountId) && message.folder === state.folder)?.id ?? "";
+	state.mobileView = "messages";
+}
+
+function emptyFolderHint(account: MailAccount | null): string {
+	if (!account || account.id.startsWith("native:") || state.query.trim()) {
+		return "Try another folder or clear your search.";
+	}
+
+	if (state.folder === "inbox") {
+		return `No mail from ${account.label} in this date range yet. The server checks it on its own, or use the refresh button next to it.`;
+	}
+
+	if (state.folder === "sent") {
+		return `Mail you send through ${account.label} from RabbitMail is kept here. Its Sent folder at the provider is not copied.`;
+	}
+
+	return `Only the inbox of ${account.label} is copied, so ${folderLabel(state.folder)} holds just the ${account.label} mail you move here.`;
+}
+
 function accountColor(id: string): string {
 	const colors = ["#2f6fec", "#e7773d", "#246f62", "#3474c5", "#a44e76", "#af6b26"];
 	const index = [...id].reduce((total, character) => total + character.codePointAt(0)!, 0);
@@ -931,7 +1001,7 @@ function navigation(): string {
 	const profileAccounts = accounts.filter((account) => profile.accountIds.includes(account.id));
 	const folderHtml = folderItems()
 		.map((item) => {
-			const count = folderCount(profile.accountIds, item.id, item.id === "inbox");
+			const count = folderCount(shownAccountIds(profile.accountIds), item.id, item.id === "inbox");
 			return `
       <button class="${state.view === "mail" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${item.id}">
         ${icon(item.icon)}<span>${item.label}</span>${count > 0 ? `<b>${count}</b>` : ""}
@@ -949,35 +1019,49 @@ function navigation(): string {
       </div>`;
 		})
 		.join("");
+	const filterable = filterableAccounts().length > 1;
+	const selected = filteredAccount();
+	const accountRow = (account: MailAccount, unread: number, actions = "") => {
+		const details = `${avatar(account, true)}<span><strong>${escape(account.label)}</strong><small>${escape(account.address)}</small></span>${unread > 0 ? `<b>${unread}</b>` : ""}`;
+		return filterable
+			? `
+      <div class="account-row account-filterable${selected?.id === account.id ? " account-selected" : ""}">
+        <button type="button" class="account-select" data-action="filter-account" data-account="${escape(account.id)}" aria-pressed="${selected?.id === account.id}" title="Show only mail of ${escape(account.label)}">${details}</button>
+        ${actions}
+      </div>`
+			: `
+      <div class="account-row">
+        ${details}
+        ${actions}
+      </div>`;
+	};
 	const serverAccountHtml = state.mailAccounts.items
 		.map((account) => {
 			const testing = state.mailAccounts.testingId === account.id;
 			const syncing = state.mailAccounts.syncingId === account.id;
-			return `
-      <div class="account-row">
-        <span class="avatar avatar-small" style="background-color:${accountColor(account.id)}">${escape(accountInitials(account))}</span>
-        <span><strong>${escape(account.label)}</strong><small>${escape(account.email)}</small></span>
-        <span class="account-actions">
+			return accountRow(
+				serverAccountView(account),
+				unreadForAccount(account.id),
+				`<span class="account-actions">
           <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="Test ${escape(account.label)} connections" title="Test IMAP and SMTP" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
           <button class="account-icon-button${syncing ? " account-working" : ""}" data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX. ${escape(mailAccountSyncStatus(account))}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
           <button class="account-icon-button" data-action="edit-mail-account" data-mail-account="${escape(account.id)}" aria-label="Edit ${escape(account.label)}" title="Edit account" ${testing || syncing ? "disabled" : ""}>${icon("pen", 14)}</button>
-        </span>
-      </div>`;
+        </span>`,
+			);
 		})
 		.join("");
 	const nativeAccount = nativeAccountView();
-	const nativeAccountHtml = nativeAccount
+	const nativeAccountHtml = nativeAccount ? accountRow(nativeAccount, unreadForAccount(nativeAccount.id)) : "";
+	const allAccountsHtml = filterable
 		? `
-    <div class="account-row">
-      ${avatar(nativeAccount, true)}
-      <span><strong>${escape(nativeAccount.label)}</strong><small>${escape(nativeAccount.address)}</small></span>
-      ${unreadForAccount(nativeAccount.id) > 0 ? `<b>${unreadForAccount(nativeAccount.id)}</b>` : ""}
-    </div>`
+      <div class="account-row account-filterable${selected ? "" : " account-selected"}">
+        <button type="button" class="account-select" data-action="filter-account" data-account="" aria-pressed="${!selected}" title="Show mail of every account"><span class="avatar avatar-small account-all-avatar">${icon("inbox", 15)}</span><span><strong>All accounts</strong><small>${filterableAccounts().length} accounts together</small></span></button>
+      </div>`
 		: "";
 	const accountHtml =
 		state.auth.stage === "demo"
 			? demoAccountHtml
-			: `${nativeAccountHtml}${serverAccountHtml}` ||
+			: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
 				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
 	const syncTitle =
 		state.auth.stage === "demo" ? "Demo" : state.sync.status === "syncing" ? "Syncing" : state.sync.status === "error" ? "Sync issue" : "Synced";
@@ -1036,7 +1120,8 @@ function searchText(value: string): string {
 function profileMessages(): MailMessage[] {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
-	return state.messages.filter((message) => profile.accountIds.includes(message.accountId) && !extraIds.has(message.id));
+	const ids = shownAccountIds(profile.accountIds);
+	return state.messages.filter((message) => ids.includes(message.accountId) && !extraIds.has(message.id));
 }
 
 function conversationsActive(): boolean {
@@ -1047,7 +1132,7 @@ let conversationMemo: { key: unknown[]; value: Array<Conversation<MailMessage>> 
 
 function listConversations(): Array<Conversation<MailMessage>> {
 	const active = conversationsActive();
-	const key = [state.messages, state.folder, state.query, state.profileId, extraIds, active, deepSearch.ids, deepSearch.status];
+	const key = [state.messages, state.folder, state.query, state.profileId, state.accountFilter, extraIds, active, deepSearch.ids, deepSearch.status];
 
 	if (conversationMemo && conversationMemo.key.every((value, index) => value === key[index])) {
 		return conversationMemo.value;
@@ -1111,9 +1196,10 @@ function visibleMessages(): MailMessage[] {
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
 	const query = searchText(state.query.trim());
 	const everywhere = deepSearchActive();
+	const ids = shownAccountIds(profile.accountIds);
 
 	return state.messages.filter((message) => {
-		if (!profile.accountIds.includes(message.accountId)) {
+		if (!ids.includes(message.accountId)) {
 			return false;
 		}
 
@@ -1364,7 +1450,11 @@ function messageColumn(): string {
 	const messages = listConversations();
 	const label = deepSearchActive() ? "Search results" : (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
 	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
-	const older = !deepSearchActive() && state.auth.stage === "ready" && folderPages.get(folderNameFor(state.folder))?.next;
+	const availableProfiles = activeProfiles();
+	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	const shownIds = shownAccountIds(profile.accountIds);
+	const older =
+		!deepSearchActive() && state.auth.stage === "ready" && shownIds.includes(nativeAccountId()) && folderPages.get(folderNameFor(state.folder))?.next;
 	const more =
 		messages.length > state.listLimit
 			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
@@ -1375,17 +1465,16 @@ function messageColumn(): string {
 					: loading
 						? `<p class="list-progress">Loading messages, ${state.messages.length} of ${state.sync.objectCount}</p>`
 						: "";
-	const availableProfiles = activeProfiles();
-	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
 	const shown = messages.reduce((count, conversation) => count + conversation.inFolder.length, 0);
-	const total = deepSearchActive() || state.query.trim() ? shown : Math.max(shown, folderCount(profile.accountIds, state.folder, false));
+	const total = deepSearchActive() || state.query.trim() ? shown : Math.max(shown, folderCount(shownIds, state.folder, false));
+	const filtered = filteredAccount();
 	const canEmptyTrash = state.auth.stage === "ready" && state.folder === "trash" && !state.query.trim();
 	const content =
 		messages.length > 0
 			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
 			: loading || pageLoading === state.folder
 				? `<p class="list-progress">Loading messages</p>`
-				: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>Try another folder or clear your search.</p></div>`;
+				: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>${escape(emptyFolderHint(filtered))}</p></div>`;
 
 	return `
     <section class="message-column">
@@ -1394,7 +1483,7 @@ function messageColumn(): string {
         <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>
       </header>
       ${state.auth.stage === "demo" ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
-		<div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button" data-action="refresh-mail" aria-label="Synchronize all accounts">${icon("refresh", 17)}</button></div></div>
+		<div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button" data-action="refresh-mail" aria-label="Synchronize all accounts">${icon("refresh", 17)}</button></div></div>
 		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
@@ -5501,6 +5590,7 @@ function rememberActiveMailbox(account: ServerAccount): void {
 	const slot = sessionSlot();
 	const replaced = rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: account.email, accountId: account.id });
 	selectMailbox(slot);
+	restoreAccountFilter(account.id);
 	loadServerVersion();
 	void refreshPush(state.auth.serverUrl, slot).catch(() => undefined);
 
@@ -8009,10 +8099,11 @@ function chooseProfile(id: string): void {
 function chooseFolder(folder: Folder): void {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
+	const ids = shownAccountIds(profile.accountIds);
 	state.folder = folder;
 	state.view = "mail";
 	state.listLimit = LIST_PAGE;
-	state.selectedId = state.messages.find((message) => profile.accountIds.includes(message.accountId) && message.folder === folder)?.id ?? "";
+	state.selectedId = state.messages.find((message) => ids.includes(message.accountId) && message.folder === folder)?.id ?? "";
 	state.mobileView = "messages";
 	void openFolder(folder);
 }
@@ -8219,7 +8310,13 @@ root.addEventListener("click", (event) => {
 	} else if (action === "show-copies") {
 		state.compose.showCopies = true;
 	} else if (action === "compose") {
+		const fresh = !state.compose.open && !state.compose.draftId && !state.compose.to.trim();
 		openCompose();
+		const preferred = filteredAccount();
+
+		if (fresh && preferred && sendingAccounts().some((account) => account.id === preferred.id)) {
+			state.compose.accountId = preferred.id;
+		}
 	} else if (action === "write-to" && actionable.dataset.address) {
 		openWriteTo(actionable.dataset.address, actionable.dataset.message ?? "");
 		render();
@@ -8366,6 +8463,8 @@ root.addEventListener("click", (event) => {
 		state.mailAccounts.message = "";
 		state.mailAccounts.error = "";
 		state.mailAccountDraft.open = true;
+	} else if (action === "filter-account" && actionable.dataset.account !== undefined) {
+		filterAccount(actionable.dataset.account);
 	} else if (action === "close-mail-account") {
 		resetMailAccountDraft();
 	} else if (action === "edit-mail-account" && actionable.dataset.mailAccount) {

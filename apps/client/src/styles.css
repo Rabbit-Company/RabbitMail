@@ -688,6 +688,57 @@ button {
 	gap: 2px;
 }
 
+.account-filterable {
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 2px;
+	padding: 0 6px 0 0;
+}
+
+.account-select {
+	display: grid;
+	grid-template-columns: 29px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 9px;
+	min-width: 0;
+	min-height: 47px;
+	padding: 5px 8px;
+	border-radius: 11px;
+	color: inherit;
+	background: transparent;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.account-select > span:nth-child(2) {
+	min-width: 0;
+}
+
+.account-filterable:hover {
+	background: var(--paint-e4e7ec);
+}
+
+.account-selected,
+.account-selected:hover {
+	background: var(--paint-d9dde4);
+}
+
+.account-selected strong {
+	font-weight: 750;
+}
+
+.account-select:focus-visible {
+	outline: 2px solid var(--ink-2f6fec);
+	outline-offset: -2px;
+}
+
+.account-all-avatar {
+	display: grid;
+	place-items: center;
+	color: var(--ink-4b5669);
+	background: var(--paint-d6dae1);
+}
+
 .account-icon-button {
 	display: grid;
 	place-items: center;
