@@ -191,6 +191,19 @@ function messageCheck(message: MailMessage): string {
 		: "This message did not pass DMARC, so the From address may be forged.";
 }
 
+export function accountIcon(address: string): string | null {
+	const normalizedAddress = normalized(address);
+	const choice = senderIconPreferences();
+
+	if (!normalizedAddress || !(choice.bimi || choice.gravatar)) {
+		return null;
+	}
+
+	const found = lookup(normalizedAddress);
+	const bimi = choice.bimi && found?.bimi && (found.bimi.certificate === "valid" || choice.unverified) ? found.bimi.image : null;
+	return bimi ?? (choice.gravatar ? (found?.gravatar?.image ?? null) : null);
+}
+
 export function senderIcon(message: MailMessage): SenderIconView | null {
 	const address = normalized(message.senderAddress);
 	const choice = senderIconPreferences();

@@ -4398,6 +4398,10 @@ button {
 	cursor: help;
 }
 
+.avatar-account {
+	cursor: inherit;
+}
+
 .icon-tip {
 	position: fixed;
 	z-index: 1000;

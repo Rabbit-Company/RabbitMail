@@ -56,6 +56,7 @@ import {
 import { LOGO_SVG } from "./logo.ts";
 import { distrustSender, trustedMessage, trustedSenders, trustSender, verifiedSender } from "./remote-content.ts";
 import {
+	accountIcon,
 	connectSenderIcons,
 	disconnectSenderIcons,
 	senderIcon,
@@ -899,6 +900,12 @@ function accountInitials(account: ServerMailAccount): string {
 }
 
 function avatar(account: MailAccount, small = false): string {
+	const picture = state.auth.stage === "ready" ? accountIcon(account.address) : null;
+
+	if (picture) {
+		return `<span class="avatar avatar-picture avatar-account${small ? " avatar-small" : ""}"><img src="${escape(picture)}" alt="" referrerpolicy="no-referrer" draggable="false"></span>`;
+	}
+
 	return `<span class="avatar${small ? " avatar-small" : ""}" style="background-color:${account.color}">${escape(account.initials)}</span>`;
 }
 
