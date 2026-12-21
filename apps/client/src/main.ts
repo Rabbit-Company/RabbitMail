@@ -132,6 +132,8 @@ import {
 	type TwoFactorStatus,
 	createDomainInvitation,
 	createMailAccount,
+	deleteMailAccount,
+	updateMailAccount,
 	currentAccount,
 	updateAccountDisplayName,
 	getDomainUsage,
@@ -354,6 +356,7 @@ interface MailAccountsState {
 
 interface MailAccountDraft {
 	open: boolean;
+	editingId: string;
 	busy: boolean;
 	error: string;
 	label: string;
@@ -957,6 +960,7 @@ function navigation(): string {
         <span class="account-actions">
           <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="Test ${escape(account.label)} connections" title="Test IMAP and SMTP" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
           <button class="account-icon-button${syncing ? " account-working" : ""}" data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX. ${escape(mailAccountSyncStatus(account))}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
+          <button class="account-icon-button" data-action="edit-mail-account" data-mail-account="${escape(account.id)}" aria-label="Edit ${escape(account.label)}" title="Edit account" ${testing || syncing ? "disabled" : ""}>${icon("pen", 14)}</button>
         </span>
       </div>`;
 		})
@@ -2119,11 +2123,18 @@ function composeDialog(): string {
     </div>`;
 }
 
-function mailAccountField(label: string, name: string, value: string, type: "text" | "email" | "password" | "number" = "text", autocomplete = "off"): string {
+function mailAccountField(
+	label: string,
+	name: string,
+	value: string,
+	type: "text" | "email" | "password" | "number" = "text",
+	autocomplete = "off",
+	placeholder = "",
+): string {
 	return `
     <label class="mail-account-field" for="${name}">
       <span>${label}</span>
-      <input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" required>
+      <input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}"${placeholder ? ` placeholder="${escape(placeholder)}"` : " required"}>
     </label>`;
 }
 
@@ -2145,10 +2156,13 @@ function mailAccountDialog(): string {
 		return "";
 	}
 
+	const editing = state.mailAccounts.items.find((item) => item.id === draft.editingId);
+	const keep = editing ? "Leave empty to keep" : "";
+
 	return `
     <div class="compose-overlay">
       <section class="compose-card mail-account-card" role="dialog" aria-modal="true" aria-labelledby="mail-account-title">
-        <div class="compose-header"><div><span class="eyebrow">Mail provider</span><h2 id="mail-account-title">Add a mail account</h2></div><button class="icon-button" data-action="close-mail-account" aria-label="Close account setup">${icon("x", 19)}</button></div>
+        <div class="compose-header"><div><span class="eyebrow">Mail provider</span><h2 id="mail-account-title">${editing ? `Edit ${escape(editing.label)}` : "Add a mail account"}</h2></div><button class="icon-button" data-action="close-mail-account" aria-label="Close account setup">${icon("x", 19)}</button></div>
         <form class="mail-account-form" data-form="mail-account">
           <div class="mail-account-grid identity-grid">
             ${mailAccountField("Account label", "mail-label", draft.label)}
@@ -2162,7 +2176,7 @@ function mailAccountDialog(): string {
               ${mailAccountField("Port", "imap-port", draft.imapPort, "number")}
               ${securityField("Security", "imap-security", draft.imapSecurity)}
               ${mailAccountField("Username", "imap-username", draft.imapUsername, "text", "username")}
-              ${mailAccountField("Password", "imap-password", draft.imapPassword, "password", "current-password")}
+              ${mailAccountField("Password", "imap-password", draft.imapPassword, "password", "current-password", keep)}
             </div>
           </fieldset>
           <fieldset>
@@ -2172,12 +2186,12 @@ function mailAccountDialog(): string {
               ${mailAccountField("Port", "smtp-port", draft.smtpPort, "number")}
               ${securityField("Security", "smtp-security", draft.smtpSecurity)}
               ${mailAccountField("Username", "smtp-username", draft.smtpUsername, "text", "username")}
-              ${mailAccountField("Password", "smtp-password", draft.smtpPassword, "password", "current-password")}
+              ${mailAccountField("Password", "smtp-password", draft.smtpPassword, "password", "current-password", keep)}
             </div>
           </fieldset>
-          <p class="credential-note">Provider passwords are encrypted by RabbitMail Server and only decrypted when it connects to IMAP or SMTP.</p>
+          <p class="credential-note">Gmail, Outlook and other accounts with two-step verification need an app password instead of your normal password. ${editing ? "Leave a password empty to keep the saved one. A new IMAP or SMTP server needs its password again. " : ""}Provider passwords are encrypted by RabbitMail Server and only decrypted when it connects to IMAP or SMTP.</p>
           ${draft.error ? `<p class="auth-error">${escape(draft.error)}</p>` : ""}
-          <div class="mail-account-actions"><button type="button" class="secondary-button" data-action="close-mail-account">Cancel</button><button type="submit" class="primary-button" ${draft.busy ? "disabled" : ""}>${draft.busy ? "Saving account" : "Save account"}</button></div>
+          <div class="mail-account-actions">${editing ? `<button type="button" class="danger-text-button mail-account-remove" data-action="remove-mail-account" data-mail-account="${escape(editing.id)}" ${draft.busy ? "disabled" : ""}>Remove account</button>` : ""}<button type="button" class="secondary-button" data-action="close-mail-account">Cancel</button><button type="submit" class="primary-button" ${draft.busy ? "disabled" : ""}>${draft.busy ? (editing ? "Testing and saving" : "Saving account") : editing ? "Save changes" : "Save account"}</button></div>
         </form>
       </section>
     </div>`;
@@ -4177,6 +4191,7 @@ function connectedAccountsSection(): string {
       <td><strong>${escape(account.label)}</strong><small>${escape(account.email)}</small></td>
       <td><select aria-label="How often to check ${escape(account.label)}" data-change="mail-account-sync-interval" data-id="${escape(account.id)}">${options}</select></td>
       <td${account.sync.lastError ? ' class="sync-error"' : ""}>${escape(mailAccountSyncStatus(account))}</td>
+      <td><div class="mailbox-actions"><button type="button" class="table-action" data-action="edit-mail-account" data-mail-account="${escape(account.id)}">Edit</button><button type="button" class="table-action danger" data-action="remove-mail-account" data-mail-account="${escape(account.id)}">Remove</button></div></td>
     </tr>`;
 		})
 		.join("");
@@ -4185,7 +4200,7 @@ function connectedAccountsSection(): string {
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Connected accounts</span><h3>Checking for new mail</h3></div></div>
       <p class="domain-help">The server checks connected accounts for new mail and encrypts it into your vault, even while this app is closed.</p>
-      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Account</th><th>Check</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Account</th><th>Check</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>`;
 }
 
@@ -5669,6 +5684,7 @@ async function refreshQuietly(): Promise<void> {
 function resetMailAccountDraft(): void {
 	state.mailAccountDraft = {
 		open: false,
+		editingId: "",
 		busy: false,
 		error: "",
 		label: "",
@@ -5716,9 +5732,16 @@ async function submitMailAccount(): Promise<void> {
 	};
 
 	try {
-		const account = await createMailAccount(state.auth.serverUrl, input);
-		state.mailAccounts.items = [...state.mailAccounts.items, account];
-		state.mailAccounts.message = `${account.label} was added`;
+		if (draft.editingId) {
+			const account = await updateMailAccount(state.auth.serverUrl, draft.editingId, input);
+			state.mailAccounts.items = state.mailAccounts.items.map((item) => (item.id === account.id ? account : item));
+			toast(`${account.label} connected and was saved.`, "success");
+		} else {
+			const account = await createMailAccount(state.auth.serverUrl, input);
+			state.mailAccounts.items = [...state.mailAccounts.items, account];
+			state.mailAccounts.message = `${account.label} was added`;
+		}
+
 		state.mailAccounts.error = "";
 		resetMailAccountDraft();
 	} catch (error) {
@@ -5729,6 +5752,59 @@ async function submitMailAccount(): Promise<void> {
 		input.credentials.smtpPassword = "";
 		render();
 	}
+}
+
+function editMailAccount(id: string): void {
+	const account = state.mailAccounts.items.find((item) => item.id === id);
+
+	if (!account) {
+		return;
+	}
+
+	resetMailAccountDraft();
+	Object.assign(state.mailAccountDraft, {
+		open: true,
+		editingId: account.id,
+		label: account.label,
+		email: account.email,
+		displayName: account.displayName,
+		imapHost: account.imap.host,
+		imapPort: String(account.imap.port),
+		imapSecurity: account.imap.security,
+		imapUsername: account.imap.username,
+		smtpHost: account.smtp.host,
+		smtpPort: String(account.smtp.port),
+		smtpSecurity: account.smtp.security,
+		smtpUsername: account.smtp.username,
+	});
+}
+
+async function removeMailAccount(id: string): Promise<void> {
+	const account = state.mailAccounts.items.find((item) => item.id === id);
+
+	if (
+		!account ||
+		!confirm(
+			`Remove ${account.label}? RabbitMail stops checking it and sending through it, and forgets its passwords. Mail already copied into your vault stays.`,
+		)
+	) {
+		return;
+	}
+
+	state.mailAccountDraft.busy = true;
+	render();
+
+	try {
+		await deleteMailAccount(state.auth.serverUrl, id);
+		state.mailAccounts.items = state.mailAccounts.items.filter((item) => item.id !== id);
+		resetMailAccountDraft();
+		toast(`${account.label} was removed.`, "success");
+	} catch (error) {
+		state.mailAccountDraft.busy = false;
+		reportActionError(error);
+	}
+
+	render();
 }
 
 async function testStoredMailAccount(id: string): Promise<void> {
@@ -8292,6 +8368,11 @@ root.addEventListener("click", (event) => {
 		state.mailAccountDraft.open = true;
 	} else if (action === "close-mail-account") {
 		resetMailAccountDraft();
+	} else if (action === "edit-mail-account" && actionable.dataset.mailAccount) {
+		editMailAccount(actionable.dataset.mailAccount);
+	} else if (action === "remove-mail-account" && actionable.dataset.mailAccount) {
+		void removeMailAccount(actionable.dataset.mailAccount);
+		return;
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
 		void loadMailApps();

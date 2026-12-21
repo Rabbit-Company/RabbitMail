@@ -19,10 +19,16 @@ const allowedOrigin = "https://mail.example.com";
 class TestConnectionVerifier implements MailConnectionVerifier {
 	testedAccount: MailAccount | undefined;
 	testedCredentials: MailAccountCredentials | undefined;
+	failure: string | undefined;
 
 	async test(account: MailAccount, credentials: MailAccountCredentials): Promise<MailConnectionTestResult> {
 		this.testedAccount = account;
 		this.testedCredentials = credentials;
+
+		if (this.failure) {
+			throw new Error(this.failure);
+		}
+
 		return { imap: true, smtp: true };
 	}
 }
@@ -467,6 +473,55 @@ describe("mail account API", () => {
 		expect(syncResponse.status).toBe(404);
 		expect(sendResponse.status).toBe(404);
 		expect(deleteResponse.status).toBe(404);
+	});
+
+	test("edits an account, keeps empty passwords and saves only settings that connect", async () => {
+		const user = await createUser("owner@example.com");
+		const other = await createUser("other@example.com");
+		const created = ((await (await createMailAccount(user.cookie)).json()) as { account: MailAccount }).account;
+		const edit = (cookie: string, body: unknown) =>
+			app.handle(
+				new Request(`http://localhost/api/v1/mail-accounts/${created.id}`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json", Cookie: cookie, Origin: allowedOrigin },
+					body: JSON.stringify(body),
+				}),
+			);
+		const changes = {
+			...accountInput(),
+			label: "Work mail",
+			imap: { ...accountInput().imap, port: 143, security: "starttls" },
+			credentials: { imapPassword: "new imap app password", smtpPassword: "" },
+		};
+
+		await mailAccounts.recordSync(user.account.id, created.id, "The IMAP server refused the username or password");
+
+		const edited = await edit(user.cookie, changes);
+		const editedText = await edited.text();
+		expect(edited.status).toBe(200);
+		expect(editedText).not.toContain("app password");
+		expect(JSON.parse(editedText).account).toMatchObject({ label: "Work mail", imap: { port: 143, security: "starttls" }, sync: { lastError: null } });
+		expect(verifier.testedCredentials).toEqual({ imapPassword: "new imap app password", smtpPassword: "private smtp password" });
+		expect((await mailAccounts.withCredentials(user.account.id, created.id))?.credentials).toEqual({
+			imapPassword: "new imap app password",
+			smtpPassword: "private smtp password",
+		});
+
+		const moved = { ...changes, smtp: { ...changes.smtp, host: "smtp.elsewhere.example" } };
+		const movedResponse = await edit(user.cookie, moved);
+		expect(movedResponse.status).toBe(400);
+		expect(await movedResponse.json()).toEqual({ error: "Enter the SMTP password again for the new SMTP server" });
+
+		verifier.failure = "The SMTP server refused the username or password";
+		const refused = await edit(user.cookie, { ...moved, credentials: { imapPassword: "", smtpPassword: "wrong password" } });
+		expect(refused.status).toBe(422);
+		expect(await refused.json()).toEqual({ error: "The SMTP server refused the username or password" });
+		expect((await mailAccounts.find(user.account.id, created.id))?.smtp.host).toBe("smtp.example.com");
+		verifier.failure = undefined;
+
+		expect((await edit(other.cookie, changes)).status).toBe(404);
+		expect((await edit(user.cookie, { ...changes, extra: true })).status).toBe(400);
+		expect((await edit(user.cookie, { ...changes, credentials: { imapPassword: "" } })).status).toBe(400);
 	});
 
 	test("rejects unexpected fields before storing credentials", async () => {

@@ -839,6 +839,18 @@ export async function createMailAccount(serverUrl: string, input: CreateServerMa
 	return response.account;
 }
 
+export async function updateMailAccount(serverUrl: string, id: string, input: CreateServerMailAccount): Promise<ServerMailAccount> {
+	const response = await request<{ account: ServerMailAccount }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}`, {
+		method: "PUT",
+		body: JSON.stringify(input),
+	});
+	return response.account;
+}
+
+export async function deleteMailAccount(serverUrl: string, id: string): Promise<void> {
+	await request<unknown>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function testMailAccount(serverUrl: string, id: string): Promise<{ imap: true; smtp: true }> {
 	const response = await request<{ connections: { imap: true; smtp: true } }>(serverUrl, `/api/v1/mail-accounts/${encodeURIComponent(id)}/test`, {
 		method: "POST",

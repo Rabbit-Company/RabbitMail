@@ -227,6 +227,37 @@ export function parseMailAccountCredentials(value: unknown): MailAccountCredenti
 	};
 }
 
+export interface UpdateMailAccountInput extends MailAccountConfiguration {
+	credentials: Partial<MailAccountCredentials>;
+}
+
+function optionalPassword(value: unknown, path: string): string | undefined {
+	if (typeof value !== "string") {
+		throw new TypeError(`${path} must be a string`);
+	}
+
+	return value.trim() === "" ? undefined : text(value, 1, 4096, path);
+}
+
+export function parseUpdateMailAccount(value: unknown): UpdateMailAccountInput {
+	const source = record(value, ["label", "email", "displayName", "imap", "smtp", "credentials"], "mailAccount");
+	const configuration = parseMailAccountConfiguration({
+		label: source.label,
+		email: source.email,
+		displayName: source.displayName,
+		imap: source.imap,
+		smtp: source.smtp,
+	});
+	const credentials = record(source.credentials, ["imapPassword", "smtpPassword"], "credentials");
+	const imapPassword = optionalPassword(credentials.imapPassword, "credentials.imapPassword");
+	const smtpPassword = optionalPassword(credentials.smtpPassword, "credentials.smtpPassword");
+
+	return {
+		...configuration,
+		credentials: { ...(imapPassword !== undefined && { imapPassword }), ...(smtpPassword !== undefined && { smtpPassword }) },
+	};
+}
+
 export function parseCreateMailAccount(value: unknown): CreateMailAccountInput {
 	const source = record(value, ["label", "email", "displayName", "imap", "smtp", "credentials"], "mailAccount");
 	const configuration = parseMailAccountConfiguration({

@@ -2950,6 +2950,13 @@ button {
 	gap: 9px;
 }
 
+.mail-account-remove {
+	margin-right: auto;
+	padding-left: 0;
+	font-size: 12px;
+	font-weight: 700;
+}
+
 .mail-account-actions .primary-button:disabled {
 	cursor: default;
 	opacity: 0.5;

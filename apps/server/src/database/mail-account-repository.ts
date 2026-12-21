@@ -186,6 +186,23 @@ export class MailAccountRepository {
 		return this.find(ownerId, id);
 	}
 
+	async update(ownerId: string, id: string, input: CreateMailAccountInput, now = new Date()): Promise<ListedMailAccount | null> {
+		if (!(await this.find(ownerId, id))) {
+			return null;
+		}
+
+		const encryptedCredentials = await this.#credentials.encrypt(ownerId, id, input.credentials);
+		await this.#database`
+      UPDATE rabbitmail_mail_accounts
+      SET label = ${input.label}, email = ${input.email}, display_name = ${input.displayName},
+          imap_host = ${input.imap.host}, imap_port = ${input.imap.port}, imap_security = ${input.imap.security}, imap_username = ${input.imap.username},
+          smtp_host = ${input.smtp.host}, smtp_port = ${input.smtp.port}, smtp_security = ${input.smtp.security}, smtp_username = ${input.smtp.username},
+          encrypted_credentials = ${encryptedCredentials}, last_sync_error = ${null}, updated_at = ${now.toISOString()}
+      WHERE owner_id = ${ownerId} AND id = ${id}
+    `;
+		return this.find(ownerId, id);
+	}
+
 	async recordSync(ownerId: string, id: string, error: string | null, now = new Date()): Promise<void> {
 		await this.#database`
       UPDATE rabbitmail_mail_accounts

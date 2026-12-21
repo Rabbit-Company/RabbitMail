@@ -6,7 +6,7 @@ import type { MailSender } from "../mail/smtp-sender.ts";
 import { MailSyncRunningError, type MailSyncService } from "../services/mail-synchronizer.ts";
 import type { SentMessageArchive } from "../services/sent-message-archive.ts";
 import { SendQuotaExceededError, type SendQuotaPolicy, type SendQuotaReservation } from "../services/quota-service.ts";
-import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, parseCreateMailAccount, outgoingRecipients } from "../mail/types.ts";
+import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, parseCreateMailAccount, parseUpdateMailAccount, outgoingRecipients } from "../mail/types.ts";
 import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 import { readOutgoingMessage } from "./native-mail.ts";
 import { mailConnectionMessage } from "../mail/connection-errors.ts";
@@ -122,6 +122,65 @@ export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, ser
 
 			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
 		}
+	});
+
+	app.put("/api/v1/mail-accounts/:id", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		let input;
+
+		try {
+			input = parseUpdateMailAccount(await requestBody(context));
+		} catch (error) {
+			if (error instanceof TypeError) {
+				return context.json({ error: error.message }, 400);
+			}
+
+			throw error;
+		}
+
+		const stored = await services.mailAccounts.withCredentials(owner.id, context.params.id ?? "");
+
+		if (!stored) {
+			return context.json({ error: "Mail account not found" }, 404);
+		}
+
+		const { credentials: passwords, ...configuration } = input;
+
+		if (passwords.imapPassword === undefined && configuration.imap.host !== stored.account.imap.host) {
+			return context.json({ error: "Enter the IMAP password again for the new IMAP server" }, 400);
+		}
+
+		if (passwords.smtpPassword === undefined && configuration.smtp.host !== stored.account.smtp.host) {
+			return context.json({ error: "Enter the SMTP password again for the new SMTP server" }, 400);
+		}
+
+		const credentials = {
+			imapPassword: passwords.imapPassword ?? stored.credentials.imapPassword,
+			smtpPassword: passwords.smtpPassword ?? stored.credentials.smtpPassword,
+		};
+
+		try {
+			await services.mailConnections.test({ ...stored.account, ...configuration }, credentials);
+		} catch (error) {
+			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail connection test failed";
+			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
+		}
+
+		const account = await services.mailAccounts.update(owner.id, stored.account.id, { ...configuration, credentials });
+		return account ? context.json({ account }, 200, { "Cache-Control": "no-store" }) : context.json({ error: "Mail account not found" }, 404);
 	});
 
 	app.put("/api/v1/mail-accounts/:id/sync-interval", async (context) => {
