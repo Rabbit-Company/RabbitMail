@@ -919,14 +919,30 @@ function accountInitials(account: ServerMailAccount): string {
 	return source.slice(0, 2).toUpperCase();
 }
 
-function avatar(account: MailAccount, small = false): string {
-	const picture = state.auth.stage === "ready" ? accountIcon(account.address) : null;
+function accountPicture(address: string): string | null {
+	return state.auth.stage === "ready" ? accountIcon(address) : null;
+}
+
+function avatar(account: Pick<MailAccount, "address" | "color" | "initials">, small = false, fade = false): string {
+	const picture = accountPicture(account.address);
+	const marker = `data-account-avatar="${escape(account.address)}" data-account-color="${escape(account.color)}" data-account-initials="${escape(account.initials)}" data-picture="${escape(picture ?? "")}"`;
 
 	if (picture) {
-		return `<span class="avatar avatar-picture avatar-account${small ? " avatar-small" : ""}"><img src="${escape(picture)}" alt="" referrerpolicy="no-referrer" draggable="false"></span>`;
+		return `<span class="avatar avatar-picture avatar-account${small ? " avatar-small" : ""}${fade ? " avatar-fade" : ""}" ${marker}><img src="${escape(picture)}" alt="" referrerpolicy="no-referrer" draggable="false"></span>`;
 	}
 
-	return `<span class="avatar${small ? " avatar-small" : ""}" style="background-color:${account.color}">${escape(account.initials)}</span>`;
+	return `<span class="avatar${small ? " avatar-small" : ""}" ${marker} style="background-color:${account.color}">${escape(account.initials)}</span>`;
+}
+
+function mailboxBadge(email: string, fade = false): string {
+	const picture = accountPicture(email);
+	const marker = `data-mailbox-avatar="${escape(email)}" data-picture="${escape(picture ?? "")}"`;
+
+	if (picture) {
+		return `<span class="profile-picture${fade ? " avatar-fade" : ""}" ${marker}><img src="${escape(picture)}" alt="" referrerpolicy="no-referrer" draggable="false"></span>`;
+	}
+
+	return `<span ${marker} style="background-color:${accountColor(email)}">${escape(mailboxInitials(email))}</span>`;
 }
 
 function senderAvatar(message: MailMessage, small = false): string {
@@ -986,7 +1002,7 @@ function mailboxRailButtons(): string {
 			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
 			return `
       <button class="profile-button${current ? " profile-active" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
-        <span style="background-color:${accountColor(mailbox.email)}">${escape(mailboxInitials(mailbox.email))}</span>
+        ${mailboxBadge(mailbox.email)}
         ${unreadBadge(unread)}
       </button>`;
 		})
@@ -4549,14 +4565,7 @@ function mailAppsSection(): string {
 		)
 		.join("");
 	const { imap, submission } = mailApps.settings;
-	const reading = imap
-		? `To read mail, use IMAP server ${escape(imap.host)}, port ${imap.port}, SSL/TLS.`
-		: "This server does not offer IMAP, so other apps cannot read mail.";
-	const sending = submission
-		? submission.tlsPort
-			? `To send, use SMTP server ${escape(submission.host)}, port ${submission.tlsPort} with SSL/TLS, or port ${submission.port} with STARTTLS.`
-			: `To send, use SMTP server ${escape(submission.host)}, port ${submission.port}, STARTTLS.`
-		: "This server does not accept outgoing mail from other apps.";
+	const email = state.auth.account?.email ?? "";
 	const caldavUrl = state.auth.account ? new URL(`/caldav/calendars/${encodeURIComponent(state.auth.account.id)}/default/`, state.auth.serverUrl).href : "";
 	const carddavUrl = state.auth.account
 		? new URL(`/carddav/addressbooks/${encodeURIComponent(state.auth.account.id)}/default/`, state.auth.serverUrl).href
@@ -4564,9 +4573,61 @@ function mailAppsSection(): string {
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>App passwords</h3></div></div>
-      <p class="domain-help">An app password lets another mail, calendar or contacts app sign in without your account password. The user name is your email address. ${reading} ${sending}</p>
-      <p class="domain-help">For CalDAV calendars, use <code>${escape(caldavUrl)}</code>, and for CardDAV contacts, use <code>${escape(carddavUrl)}</code>, each with your email address and an app password.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>Connect other apps</h3></div></div>
+      <p class="domain-help">Use Thunderbird, Outlook, Apple Mail or your phone's mail app with this mailbox. Create an app password below, then choose manual setup in the app and enter these settings. Never use your account password in other apps.</p>
+      <div class="connection-grid">
+        ${connectionCard(
+					"Incoming mail",
+					"IMAP",
+					imap
+						? [
+								["Server", imap.host, true],
+								["Port", String(imap.port), true],
+								["Security", "SSL/TLS", false],
+								["User name", email, true],
+								["Password", "An app password", false],
+							]
+						: null,
+					"This server does not offer IMAP, so other apps cannot read mail.",
+				)}
+        ${connectionCard(
+					"Outgoing mail",
+					"SMTP",
+					submission
+						? [
+								["Server", submission.host, true],
+								["Port", String(submission.tlsPort ?? submission.port), true],
+								["Security", submission.tlsPort ? "SSL/TLS" : "STARTTLS", false],
+								["User name", email, true],
+								["Password", "An app password", false],
+							]
+						: null,
+					"This server does not accept outgoing mail from other apps.",
+					submission?.tlsPort ? `If port ${submission.tlsPort} is blocked on your network, use port ${submission.port} with STARTTLS.` : "",
+				)}
+        ${connectionCard(
+					"Calendars",
+					"CalDAV",
+					[
+						["Address", caldavUrl, true],
+						["User name", email, true],
+					],
+					"",
+					"",
+					true,
+				)}
+        ${connectionCard(
+					"Contacts",
+					"CardDAV",
+					[
+						["Address", carddavUrl, true],
+						["User name", email, true],
+					],
+					"",
+					"",
+					true,
+				)}
+      </div>
       <form class="license-redeem-form" data-form="app-password">
         <label for="app-password-label"><span>Name of the app or device</span><input id="app-password-label" name="app-password-label" data-input="app-password-label" value="${escape(mailApps.label)}" placeholder="Phone" maxlength="100" required></label>
         <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>Create</button>
@@ -4574,6 +4635,18 @@ function mailAppsSection(): string {
       ${mailApps.created ? `<div class="invitation-secret"><div><strong>Copy this app password now</strong><span>It is shown only once, for ${escape(mailApps.created.label)}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">Copy</button></div>${imap && submission && !nativeAndroid ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">Profile for iPhone, iPad and Mac</button><p class="domain-help">Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.</p></div>` : ""}` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>App password</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
     </section>`;
+}
+
+function connectionCard(title: string, protocol: string, rows: Array<[string, string, boolean]> | null, unavailable = "", note = "", wide = false): string {
+	const body = rows
+		? `<dl>${rows
+				.map(
+					([label, value, copyable]) =>
+						`<div><dt>${escape(label)}</dt><dd>${copyable ? `<code>${escape(value)}</code><button type="button" class="connection-copy" data-action="copy-connection-value" data-value="${escape(value)}" aria-label="Copy ${escape(label.toLowerCase())}" title="Copy">${icon("copy", 14)}</button>` : `<span>${escape(value)}</span>`}</dd></div>`,
+				)
+				.join("")}</dl>${note ? `<p>${escape(note)}</p>` : ""}`
+		: `<p>${escape(unavailable)}</p>`;
+	return `<div class="connection-card${wide ? " connection-wide" : ""}"><h4>${escape(title)}<span>${escape(protocol)}</span></h4>${body}</div>`;
 }
 
 async function loadMailApps(): Promise<void> {
@@ -4840,7 +4913,26 @@ function patchSenderIcons(): void {
 			const message = state.messages.find((candidate) => candidate.id === element.dataset.avatar);
 
 			if (message) {
-				element.outerHTML = senderAvatar(message, element.classList.contains("avatar-small"));
+				const appeared = !element.classList.contains("avatar-picture");
+				const html = senderAvatar(message, element.classList.contains("avatar-small"));
+				element.outerHTML = appeared ? html.replace('class="avatar avatar-picture', 'class="avatar avatar-fade avatar-picture') : html;
+			}
+		}
+
+		for (const element of root.querySelectorAll<HTMLElement>("[data-mailbox-avatar]")) {
+			const email = element.dataset.mailboxAvatar ?? "";
+
+			if ((accountPicture(email) ?? "") !== element.dataset.picture) {
+				element.outerHTML = mailboxBadge(email, !element.dataset.picture);
+			}
+		}
+
+		for (const element of root.querySelectorAll<HTMLElement>("[data-account-avatar]")) {
+			const address = element.dataset.accountAvatar ?? "";
+
+			if ((accountPicture(address) ?? "") !== element.dataset.picture) {
+				const account = { address, color: element.dataset.accountColor ?? "", initials: element.dataset.accountInitials ?? "" };
+				element.outerHTML = avatar(account, element.classList.contains("avatar-small"), !element.dataset.picture);
 			}
 		}
 
@@ -8895,6 +8987,12 @@ root.addEventListener("click", (event) => {
 		void navigator.clipboard.writeText(twoFactor.recoveryCodes.join("\n"));
 	} else if (action === "delete-app-password" && actionable.dataset.appPassword) {
 		void removeAppPassword(actionable.dataset.appPassword);
+		return;
+	} else if (action === "copy-connection-value" && actionable.dataset.value) {
+		void navigator.clipboard.writeText(actionable.dataset.value).then(
+			() => toast("Copied", "success"),
+			() => toast("Could not copy", "error"),
+		);
 		return;
 	} else if (action === "copy-app-password" && mailApps.created) {
 		void navigator.clipboard.writeText(mailApps.created.secret);

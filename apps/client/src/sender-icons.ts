@@ -16,6 +16,9 @@ export interface SenderIconView {
 }
 
 const PREFERENCES_KEY = "rabbitmail.senderIcons";
+const ACCOUNT_ICONS_KEY = "rabbitmail.accountIcons";
+const ACCOUNT_ICON_TTL = 24 * 60 * 60 * 1000;
+const ACCOUNT_ICON_LIMIT = 16;
 const BATCH = 50;
 const DEFAULTS: SenderIconPreferences = { bimi: true, unverified: true, gravatar: true };
 
@@ -26,6 +29,68 @@ let preferences: SenderIconPreferences | null = null;
 let unavailable = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let source: { serverUrl: string; onUpdate: () => void } | null = null;
+const accountAddresses = new Set<string>();
+const refreshing = new Set<string>();
+
+interface StoredAccountIcons {
+	serverUrl: string;
+	entries: Record<string, { result: SenderIconResult | null; expires: number }>;
+}
+
+function readAccountIcons(serverUrl: string): StoredAccountIcons {
+	try {
+		const stored = JSON.parse(localStorage.getItem(ACCOUNT_ICONS_KEY) ?? "null") as StoredAccountIcons | null;
+
+		if (stored && stored.serverUrl === serverUrl && stored.entries && typeof stored.entries === "object") {
+			return stored;
+		}
+	} catch {
+		return { serverUrl, entries: {} };
+	}
+
+	return { serverUrl, entries: {} };
+}
+
+function storeAccountIcons(serverUrl: string, addresses: string[]): void {
+	const stored = readAccountIcons(serverUrl);
+	const now = Date.now();
+
+	for (const address of addresses) {
+		if (results.has(address)) {
+			stored.entries[address] = { result: results.get(address) ?? null, expires: now + ACCOUNT_ICON_TTL };
+		}
+	}
+
+	const entries = Object.entries(stored.entries)
+		.filter(([, entry]) => entry.expires > now)
+		.sort(([, left], [, right]) => right.expires - left.expires)
+		.slice(0, ACCOUNT_ICON_LIMIT);
+
+	try {
+		localStorage.setItem(ACCOUNT_ICONS_KEY, JSON.stringify({ serverUrl, entries: Object.fromEntries(entries) }));
+	} catch {
+		return;
+	}
+}
+
+function forgetAccountIcons(): void {
+	try {
+		localStorage.removeItem(ACCOUNT_ICONS_KEY);
+	} catch {
+		return;
+	}
+}
+
+function loadAccountIcons(serverUrl: string): void {
+	const now = Date.now();
+
+	for (const [address, entry] of Object.entries(readAccountIcons(serverUrl).entries)) {
+		if (entry.expires > now && normalized(address) === address && !results.has(address)) {
+			results.set(address, entry.result ?? null);
+			refreshing.add(address);
+		}
+	}
+}
 
 function normalized(address: string | undefined): string | null {
 	const value = (address ?? "").trim().toLowerCase();
@@ -63,6 +128,8 @@ export function setSenderIconPreference(name: keyof SenderIconPreferences, value
 
 	if ((name === "bimi" || name === "gravatar") && value && !previous[name]) {
 		results.clear();
+		refreshing.clear();
+		forgetAccountIcons();
 	}
 }
 
@@ -74,7 +141,9 @@ export function connectSenderIcons(serverUrl: string, onUpdate: () => void): voi
 	if (source?.serverUrl !== serverUrl) {
 		results.clear();
 		queued.clear();
+		refreshing.clear();
 		unavailable = false;
+		loadAccountIcons(serverUrl);
 	}
 
 	source = { serverUrl, onUpdate };
@@ -92,6 +161,7 @@ export function disconnectSenderIcons(): void {
 	source = null;
 	results.clear();
 	queued.clear();
+	refreshing.clear();
 
 	if (timer) {
 		clearTimeout(timer);
@@ -140,11 +210,22 @@ async function flush(): Promise<void> {
 			return;
 		}
 
+		let changed = false;
+
 		for (const address of batch) {
-			results.set(address, icons.find((icon) => icon.address === address) ?? null);
+			const next = icons.find((icon) => icon.address === address) ?? null;
+			const before = results.get(address) ?? null;
+			changed ||= JSON.stringify(before) !== JSON.stringify(next) && Boolean(before?.bimi || before?.gravatar || next?.bimi || next?.gravatar);
+			results.set(address, next);
 		}
 
-		if (icons.some((icon) => icon.bimi || icon.gravatar)) {
+		const accounts = batch.filter((address) => accountAddresses.has(address));
+
+		if (accounts.length > 0) {
+			storeAccountIcons(current.serverUrl, accounts);
+		}
+
+		if (changed) {
 			current.onUpdate();
 		}
 	} catch (error) {
@@ -153,7 +234,9 @@ async function flush(): Promise<void> {
 		}
 
 		for (const address of batch) {
-			results.set(address, null);
+			if (!results.has(address)) {
+				results.set(address, null);
+			}
 		}
 	} finally {
 		for (const address of batch) {
@@ -163,6 +246,12 @@ async function flush(): Promise<void> {
 }
 
 function lookup(address: string): SenderIconResult | null {
+	if (refreshing.has(address) && wanted() && !loading.has(address)) {
+		refreshing.delete(address);
+		queued.add(address);
+		schedule();
+	}
+
 	if (results.has(address)) {
 		return results.get(address) ?? null;
 	}
@@ -199,6 +288,7 @@ export function accountIcon(address: string): string | null {
 		return null;
 	}
 
+	accountAddresses.add(normalizedAddress);
 	const found = lookup(normalizedAddress);
 	const bimi = choice.bimi && found?.bimi && (found.bimi.certificate === "valid" || choice.unverified) ? found.bimi.image : null;
 	return bimi ?? (choice.gravatar ? (found?.gravatar?.image ?? null) : null);

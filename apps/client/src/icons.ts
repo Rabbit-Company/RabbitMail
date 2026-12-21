@@ -27,6 +27,7 @@ const paths: Record<string, string> = {
 	download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
 	arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
 	check: '<path d="m20 6-11 11-5-5"/>',
+	copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
 	calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/>',
 	chevronDown: '<path d="m6 9 6 6 6-6"/>',
 	chevronLeft: '<path d="m15 18-6-6 6-6"/>',

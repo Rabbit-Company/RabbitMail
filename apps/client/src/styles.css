@@ -434,6 +434,20 @@ button {
 		border-radius 160ms ease;
 }
 
+.profile-button > .profile-picture {
+	overflow: hidden;
+	background: #ffffff;
+}
+
+.profile-picture img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	pointer-events: none;
+	user-select: none;
+}
+
 .profile-button:hover > span {
 	border-radius: 10px;
 	transform: scale(1.05);
@@ -4248,6 +4262,109 @@ button {
 	}
 }
 
+.connection-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+	margin: 0 0 16px;
+}
+
+.connection-wide {
+	grid-column: 1 / -1;
+}
+
+@media (max-width: 760px) {
+	.connection-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.connection-card {
+	min-width: 0;
+	padding: 12px 14px;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 12px;
+}
+
+.connection-card h4 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 8px;
+	font-size: 13px;
+}
+
+.connection-card h4 span {
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--paint-eef3fd);
+	color: var(--ink-747b87);
+	font-size: 11px;
+	font-weight: 650;
+	letter-spacing: 0.03em;
+}
+
+.connection-card dl {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+}
+
+.connection-card dl > div {
+	display: grid;
+	grid-template-columns: 78px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+}
+
+.connection-card dt {
+	color: var(--ink-747b87);
+	font-size: 12px;
+}
+
+.connection-card dd {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	margin: 0;
+	font-size: 12.5px;
+}
+
+.connection-card dd code {
+	min-width: 0;
+	overflow: hidden;
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.connection-card .connection-copy {
+	display: grid;
+	flex: none;
+	margin-left: auto;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink-747b87);
+}
+
+.connection-card .connection-copy:hover {
+	background: var(--paint-eef3fd);
+	color: inherit;
+}
+
+.connection-card p {
+	margin: 8px 0 0;
+	color: var(--ink-747b87);
+	font-size: 12px;
+	line-height: 1.45;
+}
+
 .apple-profile {
 	margin-top: 12px;
 	display: flex;
@@ -4441,6 +4558,22 @@ button {
 
 .avatar-picture {
 	cursor: help;
+}
+
+.avatar-fade img {
+	animation: avatar-fade-in 160ms ease-out;
+}
+
+@keyframes avatar-fade-in {
+	from {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.avatar-fade img {
+		animation: none;
+	}
 }
 
 .avatar-account {
