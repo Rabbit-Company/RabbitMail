@@ -10,6 +10,10 @@ Bun.serve({
 	},
 	routes: {
 		"/": page,
+		"/sw.js": async () => {
+			const worker = await Bun.build({ entrypoints: [new URL("./src/service-worker.ts", import.meta.url).pathname], target: "browser" });
+			return new Response(worker.outputs[0], { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" } });
+		},
 		"/argon2id_worker.js": new Response(Bun.file(argon2AssetPath("argon2id_worker.js")), {
 			headers: {
 				"Content-Type": "text/javascript; charset=utf-8",

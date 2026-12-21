@@ -681,6 +681,39 @@ export async function logout(serverUrl: string, slot = sessionSlot()): Promise<v
 	}
 }
 
+export async function openEventStream(serverUrl: string, slot: string, signal: AbortSignal): Promise<Response> {
+	await loadNativeSession(serverUrl, slot);
+	return fetch(endpoint(serverUrl, "/api/v1/events"), {
+		credentials: nativeApp ? "omit" : "include",
+		headers: { Accept: "text/event-stream", ...sessionHeaders(serverUrl, slot) },
+		signal,
+	});
+}
+
+export interface PushRegistration {
+	endpoint: string;
+	p256dh: string;
+	auth: string;
+	platform: "web" | "android";
+	preview: boolean;
+}
+
+export async function pushPublicKey(serverUrl: string): Promise<string> {
+	return (await request<{ publicKey: string }>(serverUrl, "/api/v1/push")).publicKey;
+}
+
+export async function savePushSubscription(serverUrl: string, registration: PushRegistration): Promise<void> {
+	await request(serverUrl, "/api/v1/push/subscription", { method: "PUT", body: JSON.stringify(registration) });
+}
+
+export async function removePushSubscription(serverUrl: string, endpoint: string, slot = sessionSlot()): Promise<void> {
+	await requestIn(slot, serverUrl, "/api/v1/push/subscription", { method: "DELETE", body: JSON.stringify({ endpoint }) });
+}
+
+export async function testPushSubscription(serverUrl: string, endpoint: string): Promise<void> {
+	await request(serverUrl, "/api/v1/push/test", { method: "POST", body: JSON.stringify({ endpoint }) });
+}
+
 export async function inboxUnread(serverUrl: string, slot: string): Promise<number | null> {
 	try {
 		const overview = await requestIn<MailboxOverview>(slot, serverUrl, "/api/v1/mailbox/overview");

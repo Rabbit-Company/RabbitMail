@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { NewMailNotice } from "../src/services/push-notifier.ts";
 import type { SQL } from "bun";
 import { decodeStoredMailMessage } from "@rabbitmail/protocol";
 import { MemoryBlobStore } from "@rabbitmail/storage";
@@ -116,6 +117,18 @@ describe("native inbound mail delivery", () => {
 		expect(storedRaw).toContain("by mail.example.com with ESMTP");
 		expect(storedRaw).toContain("Secret inbound text");
 		expect(JSON.stringify(encrypted)).not.toContain("Secret inbound text");
+	});
+
+	test("announces new inbox mail but not junk", async () => {
+		await domains.markVerified(domainId);
+		const notices: NewMailNotice[] = [];
+		delivery.useNotifier({ newMail: async (notice) => void notices.push(notice) });
+		const envelope = { sender: "sender@outside.example", recipients: ["info@example.com"], remoteAddress: "203.0.113.20", helo: "mx.outside.example" };
+
+		await delivery.deliver(envelope, new TextEncoder().encode("From: Ana <ana@outside.example>\r\nSubject: Hello\r\n\r\nHi\r\n"));
+		await delivery.deliver({ ...envelope, junk: true }, new TextEncoder().encode("Subject: Offer\r\n\r\nBuy now\r\n"));
+
+		expect(notices).toEqual([{ accountId: account.id, mailbox: account.email, count: 1, preview: { from: "Ana", subject: "Hello" } }]);
 	});
 
 	test("files filtered mail in Junk with the filter headers below the trace", async () => {

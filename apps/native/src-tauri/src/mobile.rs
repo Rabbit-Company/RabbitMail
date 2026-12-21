@@ -117,3 +117,74 @@ pub fn android_move_to_back<R: Runtime>(app: AppHandle<R>) -> Result<(), String>
 pub fn android_move_to_back<R: Runtime>(_app: AppHandle<R>) -> Result<(), String> {
 	Err("Only available on Android".to_string())
 }
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn android_push_register<R: Runtime>(
+	app: AppHandle<R>,
+	vapid: String,
+) -> Result<(), String> {
+	if vapid.len() != 87
+		|| !vapid
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+	{
+		return Err("The server push key is invalid".to_string());
+	}
+	tauri::async_runtime::spawn_blocking(move || {
+		call(&app, "pushRegister", json!({ "vapid": vapid }))
+	})
+	.await
+	.map_err(|error| error.to_string())?
+	.map(|_| ())
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub async fn android_push_register<R: Runtime>(
+	_app: AppHandle<R>,
+	_vapid: String,
+) -> Result<(), String> {
+	Err("Only available on Android".to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn android_push_status<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
+	call(&app, "pushStatus", json!({}))
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn android_push_status<R: Runtime>(_app: AppHandle<R>) -> Result<serde_json::Value, String> {
+	Err("Only available on Android".to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn android_push_unregister<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+	call(&app, "pushUnregister", json!({})).map(|_| ())
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn android_push_unregister<R: Runtime>(_app: AppHandle<R>) -> Result<(), String> {
+	Err("Only available on Android".to_string())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn android_opened_mailbox<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+	Ok(
+		call(&app, "openedMailbox", json!({}))?
+			.get("mailbox")
+			.and_then(Value::as_str)
+			.map(str::to_string),
+	)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn android_opened_mailbox<R: Runtime>(_app: AppHandle<R>) -> Result<Option<String>, String> {
+	Err("Only available on Android".to_string())
+}

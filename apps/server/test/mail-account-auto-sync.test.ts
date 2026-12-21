@@ -48,7 +48,7 @@ describe("automatic mail account sync", () => {
 		autoSync = new MailAccountAutoSync({
 			accounts: mailAccounts,
 			synchronizer: sync,
-			owner: async () => ({ enabled, vaultRegistration: vault.registration }),
+			owner: async () => ({ enabled, email: "owner@example.com", vaultRegistration: vault.registration }),
 			maxBatches: 3,
 		});
 	});

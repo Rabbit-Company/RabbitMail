@@ -6,6 +6,7 @@ use url::Url;
 
 mod mobile;
 mod session;
+mod tray;
 mod updater;
 
 #[derive(Default)]
@@ -130,10 +131,67 @@ fn open_url<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
 		.map_err(|error| error.to_string())
 }
 
+#[cfg(any(desktop, test))]
+fn notification_text(value: &str, limit: usize) -> String {
+	value
+		.chars()
+		.map(|character| {
+			if character.is_control() {
+				' '
+			} else {
+				character
+			}
+		})
+		.take(limit)
+		.collect::<String>()
+		.trim()
+		.to_string()
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn show_notification<R: Runtime>(
+	app: AppHandle<R>,
+	title: String,
+	body: String,
+) -> Result<(), String> {
+	use tauri_plugin_notification::NotificationExt;
+	app
+		.notification()
+		.builder()
+		.title(notification_text(&title, 120))
+		.body(notification_text(&body, 300))
+		.show()
+		.map_err(|error| error.to_string())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn show_notification<R: Runtime>(
+	_app: AppHandle<R>,
+	_title: String,
+	_body: String,
+) -> Result<(), String> {
+	Err("Only available on desktop".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
 	let turnstile = TurnstileNavigation::default();
 	let builder = tauri::Builder::default();
+	#[cfg(desktop)]
+	let builder = builder
+		.plugin(tauri_plugin_single_instance::init(
+			|app, _arguments, _directory| tray::show_main(app),
+		))
+		.plugin(tauri_plugin_notification::init())
+		.plugin(tauri_plugin_autostart::init(
+			tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+			Some(vec![tray::HIDDEN_ARGUMENT]),
+		))
+		.manage(tray::Background::default())
+		.setup(|app| Ok(tray::setup(app)?))
+		.on_window_event(tray::window_event);
 	let builder = builder.plugin(mobile::plugin());
 	#[cfg(all(feature = "updater", desktop))]
 	let builder = builder
@@ -153,17 +211,37 @@ pub fn run() {
 			mobile::android_save_file,
 			mobile::android_bars,
 			mobile::android_move_to_back,
+			mobile::android_push_register,
+			mobile::android_push_status,
+			mobile::android_push_unregister,
+			mobile::android_opened_mailbox,
+			show_notification,
+			tray::background_settings,
+			tray::set_close_to_tray,
+			tray::set_start_at_login,
 			updater::update_supported,
 			updater::update_check,
 			updater::update_install
 		])
-		.run(tauri::generate_context!())
-		.expect("RabbitMail could not start");
+		.build(tauri::generate_context!())
+		.expect("RabbitMail could not start")
+		.run(|_app, _event| {
+			#[cfg(target_os = "macos")]
+			if let tauri::RunEvent::Reopen { .. } = _event {
+				tray::show_main(_app);
+			}
+		});
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn cleans_notification_text() {
+		assert_eq!(notification_text(" New\nmail ", 120), "New mail");
+		assert_eq!(notification_text("abcdef", 3), "abc");
+	}
 
 	#[test]
 	fn opens_only_web_and_mail_links() {

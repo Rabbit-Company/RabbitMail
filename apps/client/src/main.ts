@@ -11,7 +11,20 @@ import {
 	type StoredMailMessageMetadata,
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
-import { moveAndroidToBack, nativeAndroid, nativeApp, routeExternalLinks, saveAndroidFile, sessionSlot, setSessionSlot } from "./native.ts";
+import {
+	androidOpenedMailbox,
+	backgroundSettings,
+	setCloseToTray,
+	setStartAtLogin,
+	type BackgroundSettings,
+	moveAndroidToBack,
+	nativeAndroid,
+	nativeApp,
+	routeExternalLinks,
+	saveAndroidFile,
+	sessionSlot,
+	setSessionSlot,
+} from "./native.ts";
 import {
 	activeMailboxSlot,
 	addingMailbox,
@@ -25,6 +38,20 @@ import {
 } from "./mailboxes.ts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { checkDesktopUpdates, desktopUpdateSettings, startDesktopUpdates } from "./updater.ts";
+import { connectLiveUpdates, type LiveConnection } from "./live-updates.ts";
+import {
+	desktopNotificationsEnabled,
+	disablePush,
+	enablePush,
+	noticeUnread,
+	pushSetting,
+	pushSupport,
+	refreshPush,
+	registerServiceWorker,
+	setDesktopNotifications,
+	setPushPreview,
+	testPush,
+} from "./notifications.ts";
 import { LOGO_SVG } from "./logo.ts";
 import { distrustSender, trustedMessage, trustedSenders, trustSender, verifiedSender } from "./remote-content.ts";
 import {
@@ -2328,7 +2355,7 @@ function domainManagementDialog(): string {
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
 		general: () =>
-			`${accountProfileSection()}${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${privacySection()}${senderIconSection()}${desktopUpdateSettings()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+			`${accountProfileSection()}${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${notificationsSection()}${backgroundSection()}${privacySection()}${senderIconSection()}${desktopUpdateSettings()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -3337,6 +3364,165 @@ function themeSwitch(): string {
 				`<button type="button" role="radio" aria-checked="${current === value}" data-action="set-theme" data-theme-choice="${value}">${label}</button>`,
 		)
 		.join("")}</div>`;
+}
+
+const pushState = { busy: false, message: "", error: "" };
+
+function notificationCheck(name: string, label: string, help: string, checked: boolean, disabled = false): string {
+	return `<label class="mail-rules-check sender-icon-option" for="${name}"><input id="${name}" name="${name}" data-input="${name}" type="checkbox" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}><span><strong>${escape(label)}</strong><small>${escape(help)}</small></span></label>`;
+}
+
+function notificationsSection(): string {
+	if (state.auth.stage === "demo") {
+		return "";
+	}
+
+	const support = pushSupport();
+	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">Notifications</span><h3>New mail</h3></div></div>`;
+
+	if (support === "desktop") {
+		return `
+    <section class="domain-section">
+      ${heading}
+      <p class="domain-help">The desktop app shows a notification when new mail arrives in any of your mailboxes while the window is in the background or RabbitMail runs in the tray. Notifications stop when you quit the app.</p>
+      <div class="sender-icon-options">${notificationCheck("notifications-desktop", "Notify me about new mail", "The open mailbox updates the moment mail arrives. Other mailboxes are checked every minute.", desktopNotificationsEnabled())}</div>
+    </section>`;
+	}
+
+	if (support === "unsupported") {
+		return `
+    <section class="domain-section">
+      ${heading}
+      <p class="domain-help">This browser cannot receive push notifications. Open RabbitMail over HTTPS in a current browser, or use the desktop or Android app.</p>
+    </section>`;
+	}
+
+	const setting = pushSetting(sessionSlot());
+	const standard = state.auth.account?.mode === "standard";
+	const help =
+		support === "android"
+			? "Notifications arrive through a UnifiedPush app such as ntfy, so they work without Google services. Install and set one up first."
+			: "Your browser's push service delivers a short encrypted notice when new mail arrives, even when RabbitMail is closed. The push service cannot read it.";
+	const previewHelp = standard
+		? "The notice is encrypted until it reaches this device, but the sender and subject then show on the screen."
+		: "Zero-access mailboxes only say that new mail arrived, because the server cannot read your mail.";
+
+	return `
+    <section class="domain-section">
+      ${heading}
+      <p class="domain-help">${escape(help)} This setting is for ${escape(state.auth.account?.email ?? "this mailbox")} on this device.</p>
+      <div class="sender-icon-options">
+        ${notificationCheck("notifications-push", "Notify me about new mail", "Junk and mail that your rules file in other folders do not notify.", setting !== null, pushState.busy)}
+        ${notificationCheck("notifications-preview", "Show sender and subject", previewHelp, Boolean(setting?.preview && standard), pushState.busy || !setting || !standard)}
+      </div>
+      ${setting ? `<button type="button" class="secondary-button" data-action="push-test" ${pushState.busy ? "disabled" : ""}>Send a test notification</button>` : ""}
+      ${pushState.message ? `<p class="domain-message">${escape(pushState.message)}</p>` : ""}
+      ${pushState.error ? `<p class="auth-error domain-error">${escape(pushState.error)}</p>` : ""}
+    </section>`;
+}
+
+const CLOSE_TO_TRAY_KEY = "rabbitmail.closeToTray";
+let desktopBackground: BackgroundSettings | null = null;
+let backgroundError = "";
+
+function closeToTrayPreference(): boolean {
+	try {
+		return localStorage.getItem(CLOSE_TO_TRAY_KEY) !== "off";
+	} catch {
+		return true;
+	}
+}
+
+async function startDesktopBackground(): Promise<void> {
+	if (pushSupport() !== "desktop") {
+		return;
+	}
+
+	await setCloseToTray(closeToTrayPreference());
+	desktopBackground = await backgroundSettings();
+}
+
+function backgroundSection(): string {
+	if (!desktopBackground) {
+		return "";
+	}
+
+	const tray = desktopBackground.tray;
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Desktop app</span><h3>Running in the background</h3></div></div>
+      <p class="domain-help">${tray ? "RabbitMail can keep running in the system tray, so new mail still shows a notification after you close the window. Quit it from the tray menu." : "No system tray was found, so closing the window quits RabbitMail and notifications stop."}</p>
+      <div class="sender-icon-options">
+        ${tray ? notificationCheck("background-tray", "Keep running when the window is closed", "Closing the window hides RabbitMail in the tray.", desktopBackground.closeToTray) : ""}
+        ${notificationCheck("background-login", "Start RabbitMail when you sign in to this computer", tray ? "It starts hidden in the tray." : "The window opens when you sign in.", desktopBackground.startAtLogin)}
+      </div>
+      ${backgroundError ? `<p class="auth-error domain-error">${escape(backgroundError)}</p>` : ""}
+    </section>`;
+}
+
+async function changeBackground(name: "background-tray" | "background-login", enabled: boolean): Promise<void> {
+	backgroundError = "";
+
+	try {
+		if (name === "background-tray") {
+			localStorage.setItem(CLOSE_TO_TRAY_KEY, enabled ? "on" : "off");
+			await setCloseToTray(enabled);
+		} else {
+			await setStartAtLogin(enabled);
+		}
+	} catch (error) {
+		backgroundError = error instanceof Error ? error.message : "The setting could not be changed";
+	}
+
+	desktopBackground = await backgroundSettings();
+	render();
+}
+
+async function pushAction(work: () => Promise<void>, message: string): Promise<void> {
+	if (pushState.busy) {
+		return;
+	}
+
+	Object.assign(pushState, { busy: true, message: "", error: "" });
+	render();
+
+	try {
+		await work();
+		pushState.message = message;
+	} catch (error) {
+		pushState.error = error instanceof Error ? error.message : "Notifications could not be changed";
+	} finally {
+		pushState.busy = false;
+		render();
+	}
+}
+
+function changePushEnabled(enabled: boolean): void {
+	const slot = sessionSlot();
+	void pushAction(
+		() => (enabled ? enablePush(state.auth.serverUrl, slot, false) : disablePush(state.auth.serverUrl, slot)),
+		enabled ? "Notifications are on for this device" : "Notifications are off for this device",
+	);
+}
+
+function openMailboxByEmail(email: string): void {
+	const mailbox = savedMailboxes().find((item) => item.email.toLowerCase() === email.toLowerCase());
+
+	if (mailbox && mailbox.slot !== sessionSlot()) {
+		openMailbox(mailbox.slot);
+	} else if (mailbox && state.auth.stage === "ready") {
+		state.view = "mail";
+		state.mobileView = "messages";
+		render();
+	}
+}
+
+async function openNotifiedMailbox(): Promise<void> {
+	const email = await androidOpenedMailbox();
+
+	if (email) {
+		openMailboxByEmail(email);
+	}
 }
 
 function privacySection(): string {
@@ -5258,6 +5444,7 @@ function rememberActiveMailbox(account: ServerAccount): void {
 	const slot = sessionSlot();
 	const replaced = rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: account.email, accountId: account.id });
 	selectMailbox(slot);
+	void refreshPush(state.auth.serverUrl, slot).catch(() => undefined);
 
 	for (const mailbox of replaced) {
 		otherMailboxUnread.delete(mailbox.slot);
@@ -5284,6 +5471,7 @@ async function refreshOtherMailboxes(): Promise<void> {
 			others.map(async (mailbox) => {
 				try {
 					const unread = await inboxUnread(mailbox.serverUrl, mailbox.slot);
+					noticeUnread(mailbox.slot, mailbox.email, unread);
 
 					if (otherMailboxUnread.get(mailbox.slot) !== unread) {
 						otherMailboxUnread.set(mailbox.slot, unread);
@@ -5384,6 +5572,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 	state.mailAccounts.loading = false;
 	render();
 	void refreshOtherMailboxes();
+	startLiveUpdates();
 
 	if ((state.auth.account?.vaultRegistration.previousKeys?.length ?? 0) > 0) {
 		void reencryptStoredMail();
@@ -7597,7 +7786,12 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 async function signOut(): Promise<void> {
 	const leavingMailbox = state.auth.stage !== "demo" && !addingMailbox();
 
+	stopLiveUpdates();
+
 	if (state.auth.stage !== "demo") {
+		await disablePush(state.auth.serverUrl, sessionSlot());
+		Object.assign(pushState, { busy: false, message: "", error: "" });
+
 		try {
 			await logout(state.auth.serverUrl);
 		} catch {
@@ -8274,6 +8468,9 @@ root.addEventListener("click", (event) => {
 	} else if (action === "add-mailbox") {
 		addMailbox();
 		return;
+	} else if (action === "push-test") {
+		void pushAction(() => testPush(state.auth.serverUrl, sessionSlot()), "A test notification is on its way");
+		return;
 	} else if (action === "cancel-add-mailbox") {
 		cancelAddingMailbox();
 		return;
@@ -8429,6 +8626,19 @@ root.addEventListener("input", (event) => {
 				.then(render, () => undefined);
 		}
 
+		render();
+	} else if (name === "notifications-push") {
+		changePushEnabled((input as HTMLInputElement).checked);
+	} else if (name === "notifications-preview") {
+		const preview = (input as HTMLInputElement).checked;
+		void pushAction(
+			() => setPushPreview(state.auth.serverUrl, sessionSlot(), preview),
+			preview ? "Notifications show the sender and subject" : "Notifications only say that new mail arrived",
+		);
+	} else if (name === "background-tray" || name === "background-login") {
+		void changeBackground(name, (input as HTMLInputElement).checked);
+	} else if (name === "notifications-desktop") {
+		setDesktopNotifications((input as HTMLInputElement).checked);
 		render();
 	} else if (name === "sender-icons-bimi" || name === "sender-icons-unverified" || name === "sender-icons-gravatar") {
 		setSenderIconPreference(name.slice("sender-icons-".length) as keyof SenderIconPreferences, (input as HTMLInputElement).checked);
@@ -8922,9 +9132,53 @@ root.addEventListener(
 	true,
 );
 
+let liveUpdates: LiveConnection | null = null;
+
+function startLiveUpdates(): void {
+	if (liveUpdates || state.auth.stage !== "ready" || !unlockedVault || (nativeAndroid && document.hidden)) {
+		return;
+	}
+
+	liveUpdates = connectLiveUpdates(state.auth.serverUrl, sessionSlot(), () => {
+		void refreshQuietly();
+		void watchActiveMailbox();
+	});
+}
+
+function stopLiveUpdates(): void {
+	liveUpdates?.stop();
+	liveUpdates = null;
+}
+
+function liveUpdatesVisibility(): void {
+	if (nativeAndroid && document.hidden) {
+		stopLiveUpdates();
+	} else if (liveUpdates) {
+		liveUpdates.resume();
+	} else {
+		startLiveUpdates();
+	}
+}
+
+async function watchActiveMailbox(): Promise<void> {
+	const email = state.auth.account?.email;
+
+	if (!desktopNotificationsEnabled() || state.auth.stage !== "ready" || !email) {
+		return;
+	}
+
+	const slot = sessionSlot();
+	noticeUnread(slot, email, await inboxUnread(state.auth.serverUrl, slot).catch(() => null));
+}
+
 function refreshInBackground(): void {
 	void refreshQuietly();
 	void refreshOtherMailboxes();
+	void watchActiveMailbox();
+
+	if (!document.hidden) {
+		void openNotifiedMailbox();
+	}
 
 	if (state.view === "calendar" && !document.hidden) {
 		void refreshCalendarQuietly(state.auth.serverUrl, state.auth.stage === "demo", render);
@@ -8937,6 +9191,7 @@ function refreshInBackground(): void {
 
 setInterval(refreshInBackground, 60_000);
 document.addEventListener("visibilitychange", refreshInBackground);
+document.addEventListener("visibilitychange", liveUpdatesVisibility);
 
 function androidBack(): boolean {
 	if (suggestions.field) {
@@ -8991,4 +9246,34 @@ if (nativeAndroid) {
 
 startTheme();
 render();
-void restoreSession();
+registerServiceWorker();
+
+if (pushSupport() === "web") {
+	navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
+		const data = event.data as { type?: unknown; mailbox?: unknown } | null;
+
+		if (data?.type === "open-mailbox" && typeof data.mailbox === "string") {
+			openMailboxByEmail(data.mailbox);
+		}
+	});
+}
+
+async function start(): Promise<void> {
+	const linked = new URLSearchParams(location.search).get("mailbox");
+
+	if (linked !== null) {
+		history.replaceState(null, "", location.pathname);
+	}
+
+	const notified = linked ?? (await androidOpenedMailbox());
+	const target = notified ? savedMailboxes().find((item) => item.email.toLowerCase() === notified.toLowerCase()) : undefined;
+
+	if (target && target.slot !== activeMailboxSlot()) {
+		selectMailbox(target.slot);
+	}
+
+	await restoreSession();
+}
+
+void start();
+void startDesktopBackground();

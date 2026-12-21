@@ -1,5 +1,6 @@
 import type { VaultRegistration } from "@rabbitmail/protocol";
 import type { DueMailAccount, MailAccountWithCredentials } from "../database/mail-account-repository.ts";
+import type { NewMailNotifier } from "./push-notifier.ts";
 import { MailSyncRunningError, type MailSyncResult, type MailSyncService } from "./mail-synchronizer.ts";
 
 export interface AutoSyncAccounts {
@@ -10,6 +11,7 @@ export interface AutoSyncAccounts {
 
 export interface AutoSyncOwner {
 	enabled: boolean;
+	email: string;
 	vaultRegistration: VaultRegistration;
 }
 
@@ -18,6 +20,7 @@ export interface MailAccountAutoSyncOptions {
 	synchronizer: MailSyncService;
 	owner: (ownerId: string) => Promise<AutoSyncOwner | null>;
 	maxBatches?: number;
+	notifier?: NewMailNotifier;
 	log?: (message: string) => void;
 }
 
@@ -70,13 +73,21 @@ export class MailAccountAutoSync {
 		try {
 			let result: MailSyncResult;
 			let batches = 0;
+			let imported = 0;
 
 			do {
 				result = await synchronizer.sync(due.ownerId, owner.vaultRegistration, stored.account, stored.credentials);
+				imported += result.imported;
 				batches += 1;
 			} while (result.scanned > 0 && batches < (this.#options.maxBatches ?? DEFAULT_MAX_BATCHES));
 
 			await accounts.recordSync(due.ownerId, due.id, null);
+
+			if (imported > 0) {
+				void this.#options.notifier
+					?.newMail({ accountId: due.ownerId, mailbox: owner.email, count: imported, source: stored.account.label })
+					.catch((error: unknown) => this.#options.log?.(`Push notification failed: ${error instanceof Error ? error.message : "unknown error"}`));
+			}
 			return true;
 		} catch (error) {
 			if (error instanceof MailSyncRunningError) {

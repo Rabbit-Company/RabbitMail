@@ -17,7 +17,7 @@ function randomToken(): string {
 	return Buffer.from(crypto.getRandomValues(new Uint8Array(SESSION_BYTES))).toString("base64url");
 }
 
-async function tokenHash(token: string): Promise<string> {
+export async function sessionTokenHash(token: string): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
 	return Buffer.from(digest).toString("hex");
 }
@@ -35,7 +35,7 @@ export class SessionRepository {
 
 	async create(accountId: string, now = new Date()): Promise<CreatedSession> {
 		const token = randomToken();
-		const hash = await tokenHash(token);
+		const hash = await sessionTokenHash(token);
 		const createdAt = now.toISOString();
 		const expiresAt = new Date(now.valueOf() + SESSION_DURATION_MS).toISOString();
 
@@ -52,7 +52,7 @@ export class SessionRepository {
 			return null;
 		}
 
-		const hash = await tokenHash(token);
+		const hash = await sessionTokenHash(token);
 		const rows = await this.#database<SessionRow[]>`
       SELECT account_id, expires_at
       FROM rabbitmail_sessions
@@ -78,7 +78,7 @@ export class SessionRepository {
 			return;
 		}
 
-		const hash = await tokenHash(token);
+		const hash = await sessionTokenHash(token);
 		await this.#database`DELETE FROM rabbitmail_sessions WHERE token_hash = ${hash}`;
 	}
 

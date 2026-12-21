@@ -51,7 +51,7 @@ The app asks for the server address on the sign-in screen. It signs in with a be
 
 #### Android app
 
-The Android app uses the same client UI and signs in to any RabbitMail server over HTTPS. It keeps session tokens encrypted with a key in Android Keystore and uses Android's file picker to save attachments, message sources and key exports. The Android back button closes the current dialog or returns to the message list before leaving the app.
+The Android app uses the same client UI and signs in to any RabbitMail server over HTTPS. It keeps session tokens encrypted with a key in Android Keystore and uses Android's file picker to save attachments, message sources and key exports. The Android back button closes the current dialog or returns to the message list before leaving the app. Push notifications use the UnifiedPush connector library. A UnifiedPush distributor such as ntfy has to be installed on the device to receive them.
 
 Install the Android SDK, NDK 29.0.14206865, Java 21 and the four Android Rust targets. Set `ANDROID_HOME` and `NDK_HOME`, then run `bun run dev:android` for an emulator or connected device, or `bun run build:android` for an APK. The generated Gradle project is kept in `apps/native/src-tauri/gen/android`. The release workflow builds an APK and, when signing is configured, an Android App Bundle.
 

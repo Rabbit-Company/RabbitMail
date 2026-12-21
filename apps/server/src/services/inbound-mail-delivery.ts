@@ -8,6 +8,7 @@ import type { EncryptedMessageStore } from "./encrypted-message-store.ts";
 import type { DeliveredMail } from "./mail-rules.ts";
 import { StorageQuotaExceededError, type StorageQuotaPolicy } from "./quota-service.ts";
 import { encryptedMailSummary } from "../mail/mail-summary.ts";
+import { mailPreview, type NewMailNotifier } from "./push-notifier.ts";
 
 export type { InboundEnvelope };
 
@@ -82,6 +83,11 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 	readonly #receipts: MailReceiptRecorder | undefined;
 	#rules: { afterDelivery(mail: DeliveredMail): Promise<void> } | undefined;
 	#filer: DeliveryFiler | undefined;
+	#notifier: NewMailNotifier | undefined;
+
+	useNotifier(notifier: NewMailNotifier): void {
+		this.#notifier = notifier;
+	}
 
 	useFiler(filer: DeliveryFiler): void {
 		this.#filer = filer;
@@ -203,6 +209,13 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 					await this.#rules
 						?.afterDelivery({ mailbox, envelope, raw: traced, junk, receivedAt })
 						.catch((error: unknown) => console.error("Mail rules could not run", error));
+
+					if (this.#notifier && !junk && (!filing?.folder || filing.folder === "INBOX") && !filing?.flags.includes("\\Seen")) {
+						const preview = mailPreview(traced);
+						void this.#notifier
+							.newMail({ accountId: mailbox.id, mailbox: mailbox.email, count: 1, ...(preview && { preview }) })
+							.catch((error: unknown) => console.error("Push notification failed", error instanceof Error ? error.message : error));
+					}
 				} catch (error) {
 					await this.#messages.delete(mailbox.id, descriptor).catch(() => undefined);
 					throw error;

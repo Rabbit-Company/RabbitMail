@@ -138,7 +138,7 @@ function bearerToken(request: Request): string | null {
 	return match && SESSION_TOKEN_PATTERN.test(match[1]!) ? match[1]! : null;
 }
 
-function sessionToken(request: Request): string | null {
+export function sessionToken(request: Request): string | null {
 	return bearerToken(request) ?? cookieValue(request);
 }
 

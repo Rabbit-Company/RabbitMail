@@ -19,8 +19,20 @@ if (!result.success) {
 	throw new AggregateError(result.logs, "RabbitMail client build failed");
 }
 
+const worker = await Bun.build({
+	entrypoints: [join(projectDirectory, "src", "service-worker.ts")],
+	outdir: outputDirectory,
+	naming: "sw.js",
+	target: "browser",
+	minify: true,
+});
+
+if (!worker.success) {
+	throw new AggregateError(worker.logs, "RabbitMail service worker build failed");
+}
+
 await copyArgon2Assets(outputDirectory);
 
-for (const output of result.outputs) {
+for (const output of [...result.outputs, ...worker.outputs]) {
 	console.log(`${output.path} ${output.size} bytes`);
 }

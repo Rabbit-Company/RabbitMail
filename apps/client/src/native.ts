@@ -115,6 +115,51 @@ export async function saveAndroidFile(name: string, mimeType: string, bytes: Uin
 	return invoke<boolean>("android_save_file", { name, mimeType, base64: btoa(binary) });
 }
 
+export interface AndroidPushStatus {
+	endpoint: string | null;
+	p256dh: string | null;
+	auth: string | null;
+	error: string | null;
+}
+
+export function registerAndroidPush(vapid: string): Promise<void> {
+	return invoke("android_push_register", { vapid });
+}
+
+export function androidPushStatus(): Promise<AndroidPushStatus> {
+	return invoke<AndroidPushStatus>("android_push_status");
+}
+
+export async function unregisterAndroidPush(): Promise<void> {
+	if (nativeAndroid) await invoke("android_push_unregister").catch(() => undefined);
+}
+
+export async function androidOpenedMailbox(): Promise<string | null> {
+	return nativeAndroid ? invoke<string | null>("android_opened_mailbox").catch(() => null) : null;
+}
+
+export interface BackgroundSettings {
+	tray: boolean;
+	closeToTray: boolean;
+	startAtLogin: boolean;
+}
+
+export async function backgroundSettings(): Promise<BackgroundSettings | null> {
+	return nativeApp && !nativeAndroid ? invoke<BackgroundSettings>("background_settings").catch(() => null) : null;
+}
+
+export async function setCloseToTray(enabled: boolean): Promise<void> {
+	if (nativeApp && !nativeAndroid) await invoke("set_close_to_tray", { enabled }).catch(() => undefined);
+}
+
+export async function setStartAtLogin(enabled: boolean): Promise<void> {
+	if (nativeApp && !nativeAndroid) await invoke("set_start_at_login", { enabled });
+}
+
+export function showDesktopNotification(title: string, body: string): void {
+	if (nativeApp && !nativeAndroid) void invoke("show_notification", { title, body }).catch(() => undefined);
+}
+
 export async function beginNativeTurnstileNavigation(page: string): Promise<void> {
 	if (nativeApp) {
 		await invoke("begin_turnstile_navigation", { page });

@@ -25,6 +25,11 @@ import { MailSyncStateRepository } from "./database/mail-sync-state-repository.t
 import { ImapMailSource } from "./mail/imap-source.ts";
 import { MailSynchronizer } from "./services/mail-synchronizer.ts";
 import { MailAccountAutoSync } from "./services/mail-account-auto-sync.ts";
+import { PushKeyRepository, PushSubscriptionRepository } from "./database/push-repository.ts";
+import { PushNotifier } from "./services/push-notifier.ts";
+import { WebPushSender } from "./services/web-push.ts";
+import { LiveEvents, NotifierGroup } from "./services/live-events.ts";
+import { LIVE_EVENTS_PATH } from "./routes/events.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
 import { MAX_OUTGOING_RECIPIENTS } from "./mail/types.ts";
 import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
@@ -276,6 +281,20 @@ if (outboundMail) {
 const mailboxStore = new ImapMailboxStore(database, vaultObjects, encryptedMessages, quota);
 const filterRules = new FilterRuleRepository(database);
 inboundDelivery.useFiler(new FilterRuleFiler(filterRules, mailboxStore));
+const pushKeys = new PushKeyRepository(database, new SecretCipher(credentialKey));
+const pushSubscriptions = new PushSubscriptionRepository(database);
+const pushNotifier = new PushNotifier({
+	subscriptions: pushSubscriptions,
+	sender: new WebPushSender({
+		keys: () => pushKeys.keys(),
+		subject: `mailto:postmaster@${config.smtpHostname}`,
+		allowPrivateHosts: config.allowPrivateMailServers,
+	}),
+	previewAllowed: async (accountId) => (await vaultKeys.mode(accountId)) === "standard",
+});
+const liveEvents = new LiveEvents();
+const newMailNotifier = new NotifierGroup([pushNotifier, liveEvents]);
+inboundDelivery.useNotifier(newMailNotifier);
 
 const sessions = new SessionRepository(database);
 const importCipher = new CredentialCipher(credentialKey);
@@ -423,6 +442,10 @@ const app = createServerApp(config, {
 	vaultKeys,
 	...(outboundMail && { outboundMail }),
 	mailSynchronizer,
+	pushKeys,
+	pushSubscriptions,
+	pushNotifier,
+	liveEvents,
 });
 
 const mailAccountAutoSync = new MailAccountAutoSync({
@@ -430,21 +453,27 @@ const mailAccountAutoSync = new MailAccountAutoSync({
 	synchronizer: mailSynchronizer,
 	owner: async (ownerId) => {
 		const owner = await accounts.findById(ownerId);
-		return owner ? { enabled: await accounts.isEnabled(ownerId), vaultRegistration: owner.vaultRegistration } : null;
+		return owner ? { enabled: await accounts.isEnabled(ownerId), email: owner.email, vaultRegistration: owner.vaultRegistration } : null;
 	},
+	notifier: newMailNotifier,
 	log: (message) => console.log(message),
 });
 setInterval(() => {
 	void mailAccountAutoSync.runDue().catch((error: unknown) => console.error("Automatic mail account sync failed", error));
 }, 60 * 1000).unref();
 
-await app.listen({
+const server = Bun.serve({
 	hostname: config.host,
 	port: config.port,
-	onListen: ({ hostname, port }) => {
-		console.log(`RabbitMail Server listening on http://${hostname}:${port}`);
+	fetch(request, bunServer) {
+		if (new URL(request.url).pathname === LIVE_EVENTS_PATH) {
+			bunServer.timeout(request, 0);
+		}
+
+		return app.handleBun(request, bunServer);
 	},
 });
+console.log(`RabbitMail Server listening on http://${server.hostname}:${server.port}`);
 
 if (outboundMail) {
 	outboundMail.start();

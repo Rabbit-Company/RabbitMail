@@ -22,6 +22,8 @@ import { registerSenderIconRoutes, type SenderIconServices } from "./routes/send
 import { registerImapImportRoutes, type ImapImportServices } from "./routes/imap-import.ts";
 import { registerFilterRuleRoutes, type FilterRuleServices } from "./routes/filter-rules.ts";
 import { registerCalendarRoutes, type CalendarServices } from "./routes/calendars.ts";
+import { registerPushRoutes, type PushServices } from "./routes/push.ts";
+import { registerLiveEventRoutes, type LiveEventServices } from "./routes/events.ts";
 import { handleCalDav } from "./routes/caldav.ts";
 import { staticSiteResponse } from "./static-site.ts";
 import { isTurnstileAction, turnstilePage } from "./services/turnstile.ts";
@@ -73,6 +75,8 @@ export function createServerApp(
 				ImapImportServices &
 				FilterRuleServices &
 				CalendarServices &
+				PushServices &
+				LiveEventServices &
 				Omit<OpenPgpServices, "domains" | "aliases">
 		> & { inboundRateLimited?: () => Readonly<{ ip: number; recipient: number }> },
 ): Web {
@@ -322,6 +326,30 @@ export function createServerApp(
 					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
 				},
 				{ ...services, mailboxStore: services.mailboxStore },
+			);
+		}
+
+		if (services.liveEvents) {
+			registerLiveEventRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, liveEvents: services.liveEvents },
+			);
+		}
+
+		if (services.pushKeys && services.pushSubscriptions && services.pushNotifier) {
+			registerPushRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, pushKeys: services.pushKeys, pushSubscriptions: services.pushSubscriptions, pushNotifier: services.pushNotifier },
 			);
 		}
 

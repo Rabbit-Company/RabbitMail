@@ -1,9 +1,11 @@
 package com.rabbitcompany.rabbitmail
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -13,9 +15,12 @@ import androidx.activity.result.ActivityResult
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
@@ -26,6 +31,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.unifiedpush.android.connector.UnifiedPush
 
 @InvokeArg
 class SessionArgs {
@@ -46,10 +52,16 @@ class BarsArgs {
     var color: String = "#ffffff"
 }
 
-@TauriPlugin
+@InvokeArg
+class PushArgs {
+    var vapid: String = ""
+}
+
+@TauriPlugin(permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")])
 class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
     private val preferences by lazy { activity.getSharedPreferences("rabbitmail-sessions", Context.MODE_PRIVATE) }
     private var pendingFile: ByteArray? = null
+    private var pendingVapid = ""
 
     override fun load(webView: WebView) {
         val content = activity.findViewById<View>(android.R.id.content)
@@ -180,5 +192,61 @@ class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (_: Exception) {
             invoke.reject("The file could not be saved")
         }
+    }
+
+    @Command
+    fun pushRegister(invoke: Invoke) {
+        val args = invoke.parseArgs(PushArgs::class.java)
+        if (!Regex("^[A-Za-z0-9_-]{87}$").matches(args.vapid)) return invoke.reject("The server push key is invalid")
+        pendingVapid = args.vapid
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", invoke, "notificationPermission")
+        } else {
+            registerPush(invoke)
+        }
+    }
+
+    @PermissionCallback
+    fun notificationPermission(invoke: Invoke) {
+        if (getPermissionState("notifications") != PermissionState.GRANTED) {
+            invoke.reject("Notifications are turned off for RabbitMail in Android settings")
+        } else {
+            registerPush(invoke)
+        }
+    }
+
+    private fun registerPush(invoke: Invoke) {
+        val vapid = pendingVapid
+        activity.runOnUiThread {
+            UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { success ->
+                if (!success) {
+                    invoke.reject("Install a UnifiedPush app such as ntfy to get notifications")
+                } else {
+                    PushStore.clear(activity)
+                    UnifiedPush.register(activity, PushStore.INSTANCE, "RabbitMail", vapid)
+                    invoke.resolve()
+                }
+            }
+        }
+    }
+
+    @Command
+    fun pushStatus(invoke: Invoke) {
+        val status = PushStore.status(activity)
+        invoke.resolve(JSObject().apply { status.forEach { (key, value) -> put(key, value) } })
+    }
+
+    @Command
+    fun pushUnregister(invoke: Invoke) {
+        UnifiedPush.unregister(activity, PushStore.INSTANCE)
+        PushStore.clear(activity)
+        invoke.resolve()
+    }
+
+    @Command
+    fun openedMailbox(invoke: Invoke) {
+        val mailbox = PushStore.openedMailbox
+        PushStore.openedMailbox = null
+        invoke.resolve(JSObject().apply { put("mailbox", mailbox) })
     }
 }

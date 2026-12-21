@@ -978,6 +978,37 @@ async function addMailAccountAutoSync(database: SQL): Promise<void> {
 	await database`ALTER TABLE rabbitmail_mail_accounts ADD COLUMN last_sync_error VARCHAR(300)`;
 }
 
+async function addPushNotifications(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_push_keys (
+      id VARCHAR(16) PRIMARY KEY,
+      public_key VARCHAR(100) NOT NULL,
+      encrypted_private_key TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL
+    )
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_push_subscriptions (
+      id VARCHAR(36) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      session_hash VARCHAR(64) NOT NULL,
+      endpoint_hash VARCHAR(64) NOT NULL,
+      endpoint TEXT NOT NULL,
+      p256dh VARCHAR(100) NOT NULL,
+      auth VARCHAR(32) NOT NULL,
+      platform VARCHAR(16) NOT NULL,
+      preview INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE UNIQUE INDEX IF NOT EXISTS rabbitmail_push_subscriptions_endpoint
+    ON rabbitmail_push_subscriptions (account_id, endpoint_hash)
+  `;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -1004,6 +1035,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 19, name: "optional inbound DANE hosts", apply: addDaneHosts },
 	{ version: 20, name: "account display names", apply: addAccountDisplayName },
 	{ version: 21, name: "mail account auto sync", apply: addMailAccountAutoSync },
+	{ version: 22, name: "push notifications", apply: addPushNotifications },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {
