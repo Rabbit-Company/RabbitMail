@@ -334,7 +334,9 @@ describe("IMAP import API", () => {
 			throw Object.assign(new Error("Authentication failed"), { authenticationFailed: true });
 		};
 
-		expect(await (await call("POST", "", start)).json()).toEqual({ error: "The IMAP server refused the username or password" });
+		expect(await (await call("POST", "", start)).json()).toEqual({
+			error: "The IMAP server refused the username or password. Gmail, Outlook and other accounts with two-step verification need an app password.",
+		});
 		expect((await call("POST", "", { ...start, password: "" })).status).toBe(400);
 		expect((await call("POST", "", { ...start, server: { ...start.server, security: "none" } })).status).toBe(400);
 		expect((await call("POST", "/run")).status).toBe(404);

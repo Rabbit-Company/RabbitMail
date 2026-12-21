@@ -1,5 +1,6 @@
 import type { Context, Web } from "@rabbit-company/web";
 import type { ImapImportRepository } from "../database/imap-import-repository.ts";
+import { describeMailConnectionError } from "../mail/connection-errors.ts";
 import { parseMailServerSettings, type MailServerSettings } from "../mail/types.ts";
 import type { ImapImporter } from "../services/imap-importer.ts";
 import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
@@ -13,23 +14,13 @@ export interface ImapImportServices {
 const noStore = { "Cache-Control": "no-store" };
 
 export function importConnectionError(error: unknown): string {
-	const failure = error as { authenticationFailed?: boolean; code?: string; message?: string; responseText?: string };
+	const described = describeMailConnectionError(error, "IMAP");
 
-	if (failure?.authenticationFailed) {
-		return "The IMAP server refused the username or password";
+	if (described) {
+		return described;
 	}
 
-	if (failure?.code === "ENOTFOUND" || failure?.code === "EAI_AGAIN") {
-		return "The IMAP server name could not be found";
-	}
-
-	if (failure?.code === "ECONNREFUSED" || failure?.code === "ETIMEDOUT" || failure?.code === "CONNECT_TIMEOUT" || failure?.code === "GREETING_TIMEOUT") {
-		return "The IMAP server could not be reached on that port";
-	}
-
-	if (/certificate|self.signed|altnames|CERT_/iu.test(`${failure?.code ?? ""} ${failure?.message ?? ""}`)) {
-		return "The IMAP server's TLS certificate is not valid for that name";
-	}
+	const failure = error as { message?: string } | null;
 
 	if (/private|loopback|not a public/iu.test(failure?.message ?? "")) {
 		return "The IMAP server must be on a public address";

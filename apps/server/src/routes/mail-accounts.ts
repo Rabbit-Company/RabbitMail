@@ -9,6 +9,7 @@ import { SendQuotaExceededError, type SendQuotaPolicy, type SendQuotaReservation
 import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, parseCreateMailAccount, outgoingRecipients } from "../mail/types.ts";
 import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 import { readOutgoingMessage } from "./native-mail.ts";
+import { mailConnectionMessage } from "../mail/connection-errors.ts";
 
 export interface MailAccountServices {
 	mailAccounts: MailAccountRepository;
@@ -113,7 +114,7 @@ export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, ser
 			await services.mailAccounts.recordSync(owner.id, stored.account.id, null);
 			return context.json({ result }, 200, { "Cache-Control": "no-store" });
 		} catch (error) {
-			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail synchronization failed";
+			const message = mailConnectionMessage(error, "IMAP", "Mail synchronization failed");
 
 			if (!(error instanceof MailSyncRunningError)) {
 				await services.mailAccounts.recordSync(owner.id, stored.account.id, message);
@@ -210,7 +211,7 @@ export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, ser
 			delivery = await services.mailSender.send(stored.account, stored.credentials, outgoing);
 		} catch (error) {
 			await quotaReservation?.cancel().catch(() => undefined);
-			const message = error instanceof Error ? error.message.slice(0, 300) : "Mail delivery failed";
+			const message = mailConnectionMessage(error, "SMTP", "Mail delivery failed");
 			return context.json({ error: message }, 422, { "Cache-Control": "no-store" });
 		} finally {
 			eraseOutgoingAttachments(outgoing);

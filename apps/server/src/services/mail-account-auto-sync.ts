@@ -1,6 +1,7 @@
 import type { VaultRegistration } from "@rabbitmail/protocol";
 import type { DueMailAccount, MailAccountWithCredentials } from "../database/mail-account-repository.ts";
 import type { NewMailNotifier } from "./push-notifier.ts";
+import { mailConnectionMessage } from "../mail/connection-errors.ts";
 import { MailSyncRunningError, type MailSyncResult, type MailSyncService } from "./mail-synchronizer.ts";
 
 export interface AutoSyncAccounts {
@@ -94,7 +95,7 @@ export class MailAccountAutoSync {
 				return false;
 			}
 
-			const message = error instanceof Error ? error.message : "Mail synchronization failed";
+			const message = mailConnectionMessage(error, "IMAP", "Mail synchronization failed");
 			await accounts.recordSync(due.ownerId, due.id, message);
 			this.#options.log?.(`Automatic sync of mail account ${due.id} failed: ${message}`);
 			return false;

@@ -1,6 +1,7 @@
 import { ImapFlow } from "imapflow";
 import { createTransport } from "nodemailer";
 import { resolveAllowedMailHost } from "@rabbitmail/smtp";
+import { mailConnectionMessage } from "./connection-errors.ts";
 import type { MailAccount, MailAccountCredentials } from "./types.ts";
 
 export interface MailConnectionTestResult {
@@ -50,6 +51,8 @@ export class MailConnectionTester implements MailConnectionVerifier {
 
 		try {
 			await imap.connect();
+		} catch (error) {
+			throw new Error(mailConnectionMessage(error, "IMAP", "The IMAP server could not be used"), { cause: error });
 		} finally {
 			if (!imap.isClosed) {
 				await imap.logout().catch(() => undefined);
@@ -80,6 +83,8 @@ export class MailConnectionTester implements MailConnectionVerifier {
 
 		try {
 			await smtp.verify();
+		} catch (error) {
+			throw new Error(mailConnectionMessage(error, "SMTP", "The SMTP server could not be used"), { cause: error });
 		} finally {
 			smtp.close();
 		}
