@@ -689,9 +689,19 @@ button {
 }
 
 .account-filterable {
-	grid-template-columns: minmax(0, 1fr) auto;
-	gap: 2px;
-	padding: 0 6px 0 0;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0;
+	padding: 0;
+}
+
+.account-filterable .account-actions {
+	margin: -7px 0 0;
+	padding: 0 8px 6px 46px;
+}
+
+.account-filterable .account-icon-button {
+	width: 26px;
+	height: 24px;
 }
 
 .account-select {
@@ -725,6 +735,10 @@ button {
 
 .account-selected strong {
 	font-weight: 750;
+}
+
+.account-selected b {
+	background: var(--paint-ffffff);
 }
 
 .account-select:focus-visible {
