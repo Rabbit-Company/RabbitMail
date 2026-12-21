@@ -3377,7 +3377,7 @@ function themeSwitch(): string {
 		.join("")}</div>`;
 }
 
-const pushState = { busy: false, message: "", error: "" };
+const pushState = { busy: false };
 
 function notificationCheck(name: string, label: string, help: string, checked: boolean, disabled = false): string {
 	return `<label class="mail-rules-check sender-icon-option" for="${name}"><input id="${name}" name="${name}" data-input="${name}" type="checkbox" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}><span><strong>${escape(label)}</strong><small>${escape(help)}</small></span></label>`;
@@ -3426,9 +3426,7 @@ function notificationsSection(): string {
         ${notificationCheck("notifications-push", "Notify me about new mail", "Junk and mail that your rules file in other folders do not notify.", setting !== null, pushState.busy)}
         ${notificationCheck("notifications-preview", "Show sender and subject", previewHelp, Boolean(setting?.preview && standard), pushState.busy || !setting || !standard)}
       </div>
-      ${setting ? `<button type="button" class="secondary-button" data-action="push-test" ${pushState.busy ? "disabled" : ""}>Send a test notification</button>` : ""}
-      ${pushState.message ? `<p class="domain-message">${escape(pushState.message)}</p>` : ""}
-      ${pushState.error ? `<p class="auth-error domain-error">${escape(pushState.error)}</p>` : ""}
+      ${setting ? `<button type="button" class="secondary-button notification-test" data-action="push-test" ${pushState.busy ? "disabled" : ""}>Send a test notification</button>` : ""}
     </section>`;
 }
 
@@ -3471,7 +3469,6 @@ function aboutSection(): string {
 
 const CLOSE_TO_TRAY_KEY = "rabbitmail.closeToTray";
 let desktopBackground: BackgroundSettings | null = null;
-let backgroundError = "";
 
 function closeToTrayPreference(): boolean {
 	try {
@@ -3504,13 +3501,10 @@ function backgroundSection(): string {
         ${tray ? notificationCheck("background-tray", "Keep running when the window is closed", "Closing the window hides RabbitMail in the tray.", desktopBackground.closeToTray) : ""}
         ${notificationCheck("background-login", "Start RabbitMail when you sign in to this computer", tray ? "It starts hidden in the tray." : "The window opens when you sign in.", desktopBackground.startAtLogin)}
       </div>
-      ${backgroundError ? `<p class="auth-error domain-error">${escape(backgroundError)}</p>` : ""}
     </section>`;
 }
 
 async function changeBackground(name: "background-tray" | "background-login", enabled: boolean): Promise<void> {
-	backgroundError = "";
-
 	try {
 		if (name === "background-tray") {
 			localStorage.setItem(CLOSE_TO_TRAY_KEY, enabled ? "on" : "off");
@@ -3519,7 +3513,7 @@ async function changeBackground(name: "background-tray" | "background-login", en
 			await setStartAtLogin(enabled);
 		}
 	} catch (error) {
-		backgroundError = error instanceof Error ? error.message : "The setting could not be changed";
+		toast(error instanceof Error ? error.message : "The setting could not be changed.", "error");
 	}
 
 	desktopBackground = await backgroundSettings();
@@ -3531,14 +3525,14 @@ async function pushAction(work: () => Promise<void>, message: string): Promise<v
 		return;
 	}
 
-	Object.assign(pushState, { busy: true, message: "", error: "" });
+	pushState.busy = true;
 	render();
 
 	try {
 		await work();
-		pushState.message = message;
+		toast(message, "success");
 	} catch (error) {
-		pushState.error = error instanceof Error ? error.message : "Notifications could not be changed";
+		toast(error instanceof Error ? error.message : "Notifications could not be changed.", "error");
 	} finally {
 		pushState.busy = false;
 		render();
@@ -3549,7 +3543,7 @@ function changePushEnabled(enabled: boolean): void {
 	const slot = sessionSlot();
 	void pushAction(
 		() => (enabled ? enablePush(state.auth.serverUrl, slot, false) : disablePush(state.auth.serverUrl, slot)),
-		enabled ? "Notifications are on for this device" : "Notifications are off for this device",
+		enabled ? "Notifications are on for this device." : "Notifications are off for this device.",
 	);
 }
 
@@ -7839,7 +7833,7 @@ async function signOut(): Promise<void> {
 
 	if (state.auth.stage !== "demo") {
 		await disablePush(state.auth.serverUrl, sessionSlot());
-		Object.assign(pushState, { busy: false, message: "", error: "" });
+		pushState.busy = false;
 
 		try {
 			await logout(state.auth.serverUrl);
@@ -8519,7 +8513,7 @@ root.addEventListener("click", (event) => {
 		addMailbox();
 		return;
 	} else if (action === "push-test") {
-		void pushAction(() => testPush(state.auth.serverUrl, sessionSlot()), "A test notification is on its way");
+		void pushAction(() => testPush(state.auth.serverUrl, sessionSlot()), "A test notification is on its way.");
 		return;
 	} else if (action === "cancel-add-mailbox") {
 		cancelAddingMailbox();
@@ -8683,7 +8677,7 @@ root.addEventListener("input", (event) => {
 		const preview = (input as HTMLInputElement).checked;
 		void pushAction(
 			() => setPushPreview(state.auth.serverUrl, sessionSlot(), preview),
-			preview ? "Notifications show the sender and subject" : "Notifications only say that new mail arrived",
+			preview ? "Notifications show the sender and subject." : "Notifications only say that new mail arrived.",
 		);
 	} else if (name === "background-tray" || name === "background-login") {
 		void changeBackground(name, (input as HTMLInputElement).checked);

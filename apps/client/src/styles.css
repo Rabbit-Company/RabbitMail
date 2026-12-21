@@ -4367,6 +4367,10 @@ button {
 	gap: 12px;
 }
 
+.notification-test {
+	margin-top: 16px;
+}
+
 .sender-icon-option {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
@@ -6411,7 +6415,12 @@ button {
 	.calendar-time-header,
 	.calendar-all-day,
 	.calendar-scroll {
-		grid-template-columns: 54px repeat(var(--days), minmax(0, 1fr));
+		grid-template-columns: 60px repeat(var(--days), minmax(0, 1fr));
+	}
+
+	.calendar-hours span {
+		right: 6px;
+		font-size: 11px;
 	}
 
 	.calendar-layout.day .calendar-sidebar {
@@ -6445,6 +6454,54 @@ button {
 
 	.calendar-invite {
 		flex-wrap: wrap;
+	}
+}
+
+@media (max-width: 560px) {
+	.calendar-pane .calendar-toolbar {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-areas:
+			"menu heading new"
+			"views views steps";
+		gap: 10px 8px;
+		padding: 10px 12px 12px;
+	}
+
+	.calendar-pane .mobile-menu {
+		grid-area: menu;
+	}
+
+	.calendar-pane .calendar-heading {
+		grid-area: heading;
+		margin: 0;
+	}
+
+	.calendar-pane .calendar-new {
+		grid-area: new;
+		justify-self: end;
+		justify-content: center;
+		width: 38px;
+		height: 38px;
+		padding: 0;
+	}
+
+	.calendar-pane .calendar-views {
+		grid-area: views;
+	}
+
+	.calendar-pane .calendar-steps {
+		grid-area: steps;
+	}
+
+	.calendar-steps .icon-button {
+		width: 34px;
+		height: 36px;
+	}
+
+	.calendar-steps .secondary-button {
+		height: 36px;
+		padding: 0 12px;
 	}
 }
 
@@ -7069,8 +7126,8 @@ button {
 	align-items: center;
 	gap: 8px;
 	width: calc(100% + var(--thread-gutter) + var(--thread-gutter));
-	min-height: 68px;
-	margin: -18px calc(0px - var(--thread-gutter)) 14px;
+	min-height: 40px;
+	margin: -18px calc(0px - var(--thread-gutter)) 8px;
 	padding: 0 var(--thread-gutter);
 	border-radius: 15px 15px 0 0;
 	color: inherit;
@@ -7092,8 +7149,8 @@ button {
 .thread-fold {
 	display: grid;
 	place-items: center;
-	width: 32px;
-	height: 32px;
+	width: 28px;
+	height: 28px;
 	margin-left: auto;
 	color: var(--ink-6d7480);
 }
