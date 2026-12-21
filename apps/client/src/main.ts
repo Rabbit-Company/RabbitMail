@@ -155,9 +155,15 @@ import {
 	changePassword,
 	updateVaultRegistration,
 	changeMailboxFlags,
+	changeConnectedFlags,
+	getConnectedMessages,
+	moveConnectedMessages,
+	unsubscribeOneClick,
+	type ConnectedMessageState,
 	deleteMailboxMessages,
 	emptyMailboxTrash,
 	getMailboxOverview,
+	getMailboxState,
 	getMailboxStorageUsage,
 	getMailboxPage,
 	indexMailboxMessages,
@@ -231,6 +237,18 @@ import {
 	submitCalendarForm,
 } from "./calendar.ts";
 import { calendarInvitation } from "./calendar-invitation.ts";
+import { exportMailbox, safeName, type ExportFormat, type ExportItem, type ExportProgress, type ExportSink } from "./mailbox-export.ts";
+import {
+	addressBookScreen,
+	closeContactDialog,
+	handleAddressBookAction,
+	loadAddressBook,
+	openContactDraft,
+	rememberContactField,
+	resetAddressBook,
+	savedContacts,
+	submitContactForm,
+} from "./address-book.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
 import type { KeyUse } from "@rabbitmail/openpgp";
@@ -466,6 +484,8 @@ const vaultMetadata = new Map<string, MailboxEntry>();
 const mailboxEntries = new Map<string, MailboxEntry>();
 const pagedRecords = new Map<string, VaultObjectRecord>();
 let otherAccountRecords: VaultObjectRecord[] = [];
+const connectedEntries = new Map<string, ConnectedMessageState>();
+const CONNECTED_FOLDERS = new Set(["inbox", "archive", "junk", "trash"]);
 const folderPages = new Map<string, { next: string | null; pages: number }>();
 const folderTotals = new Map<string, { total: number; unread: number }>();
 let pageLoading = "";
@@ -502,7 +522,7 @@ let summaryCache: SummaryCache | undefined;
 const frameHeights = new Map<string, number>();
 
 const state = {
-	view: "mail" as "mail" | "calendar" | "scheduled",
+	view: "mail" as "mail" | "calendar" | "scheduled" | "contacts",
 	customFolders: [] as string[],
 	range: { from: defaultRangeStart(), to: "" },
 	readerMenuOpen: false,
@@ -1089,6 +1109,7 @@ function navigation(): string {
       </div>
       <button class="compose-button" data-action="compose">${icon("pen")}Compose</button>
       <button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
+      <button class="calendar-nav-button contacts-nav-button${state.view === "contacts" ? " active" : ""}" data-action="open-contacts">${icon("contacts")}Contacts</button>
       ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>Scheduled</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
       <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
@@ -1498,7 +1519,11 @@ function messageColumn(): string {
 }
 
 function canMove(message: MailMessage): boolean {
-	return state.auth.stage === "demo" || message.indexed === true;
+	return state.auth.stage === "demo" || message.indexed === true || message.connected === true;
+}
+
+function canMoveTo(message: MailMessage, folder: string): boolean {
+	return canMove(message) && (message.connected !== true || CONNECTED_FOLDERS.has(folder));
 }
 
 const pendingFrames = new Map<string, () => string>();
@@ -1621,7 +1646,7 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 			items.push(item("move-junk", "Mark as junk", "shield"));
 		}
 
-		for (const name of state.customFolders) {
+		for (const name of message.connected ? [] : state.customFolders) {
 			if (message.folder !== `custom:${name}`) {
 				items.push(
 					`<button data-action="move-folder" data-message="${message.id}"${scope} data-folder="custom:${escape(name)}">${icon("folder", 15)}Move to ${escape(name)}</button>`,
@@ -1635,6 +1660,11 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 		items.push(
 			item(blocked ? "unblock-sender" : "block-sender", `${blocked ? "Unblock" : "Block"} ${escape(sender)}`, "shield", ` data-address="${escape(sender)}"`),
 		);
+	}
+
+	if (state.auth.stage === "ready" && message.folder !== "sent" && message.folder !== "drafts" && /^[^\s<>@"']+@[^\s<>@"']+$/u.test(sender)) {
+		const saved = savedContacts().some((contact) => contact.emails.includes(sender));
+		items.push(item("add-contact", saved ? "Edit contact" : "Add to contacts", "contacts", ""));
 	}
 
 	items.push(item("show-details", "View details and headers", "info", ""), item("download-original", "Download original (.eml)", "download", ""));
@@ -2073,7 +2103,7 @@ function messageBlock(message: MailMessage): string {
 				}</div>`
 			: "";
 	return `
-        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}</p><span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
+        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}${unsubscribeButton(message, full)}</p><span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
         ${securityButton(message)}
         ${inviteNotice}
         ${readerBody(message, full)}
@@ -2474,7 +2504,7 @@ function domainManagementDialog(): string {
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
-		apps: () => `${importSection()}${connectedAccountsSection()}${mailAppsSection()}`,
+		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}`,
 		domains: () => domainContent,
 		about: () => `${aboutSection()}${desktopUpdateSettings()}`,
 	};
@@ -3237,6 +3267,189 @@ function importRunning(): boolean {
 
 function importTime(value: string | null): string {
 	return value ? displayDateTime(new Date(value)) : "never";
+}
+
+const mailExport = {
+	format: "zip" as ExportFormat,
+	connected: true,
+	running: false,
+	progress: null as ExportProgress | null,
+	controller: null as AbortController | null,
+	result: "",
+};
+
+function exportSection(): string {
+	const progress = mailExport.progress;
+	const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+	const live =
+		mailExport.running && progress
+			? `<div class="import-progress"><div class="import-bar"><span style="width:${percent}%"></span></div><p class="domain-help">${progress.total === 0 ? "Listing messages" : `${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} messages written`}</p></div>`
+			: mailExport.result
+				? `<p class="domain-help export-result">${escape(mailExport.result)}</p>`
+				: "";
+	const hasConnected = state.mailAccounts.items.length > 0;
+	return `
+    <section class="domain-section export-section" id="export-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Moving out</span><h3>Export mailbox</h3></div></div>
+      <p class="domain-help">Saves every message in this mailbox as a file you can open in Thunderbird, Apple Mail and most other mail apps. Messages are decrypted on this device and never leave it unencrypted. Messages encrypted with OpenPGP stay encrypted in the file.</p>
+      <form class="license-redeem-form security-form export-form" data-form="mailbox-export">
+        <label for="export-format"><span>Format</span><select id="export-format" name="export-format" data-input="export-format" ${mailExport.running ? "disabled" : ""}><option value="zip" ${mailExport.format === "zip" ? "selected" : ""}>ZIP with one mbox file for each folder</option><option value="mbox" ${mailExport.format === "mbox" ? "selected" : ""}>One mbox file with all folders</option></select></label>
+        ${hasConnected ? `<label class="mail-rules-check" for="export-connected"><input id="export-connected" name="export-connected" data-input="export-connected" type="checkbox" ${mailExport.connected ? "checked" : ""} ${mailExport.running ? "disabled" : ""}><span>Include mail from connected accounts</span></label>` : ""}
+        ${mailExport.running ? `<button class="secondary-button" type="button" data-action="export-stop">Stop</button>` : `<button class="primary-button" type="submit">Export</button>`}
+      </form>
+      ${live}
+    </section>`;
+}
+
+async function exportSink(name: string, type: string): Promise<ExportSink | null> {
+	const picker = (
+		window as unknown as {
+			showSaveFilePicker?: (
+				options: object,
+			) => Promise<{ createWritable(): Promise<{ write(data: Uint8Array): Promise<void>; close(): Promise<void>; abort?(): Promise<void> }> }>;
+		}
+	).showSaveFilePicker;
+
+	if (picker && !nativeAndroid) {
+		try {
+			const handle = await picker({
+				suggestedName: name,
+				types: [{ description: name.endsWith(".zip") ? "ZIP archive" : "Mailbox file", accept: { [type]: [name.slice(name.lastIndexOf("."))] } }],
+			});
+			const writable = await handle.createWritable();
+			return { write: (bytes) => writable.write(bytes), close: () => writable.close(), abort: async () => writable.abort?.() };
+		} catch (error) {
+			if (error instanceof DOMException && error.name === "AbortError") return null;
+		}
+	}
+
+	const parts: Blob[] = [];
+	return {
+		write: async (bytes) => {
+			parts.push(new Blob([bytes.slice()]));
+		},
+		abort: async () => {
+			parts.length = 0;
+		},
+		close: async () => {
+			const blob = new Blob(parts, { type });
+			parts.length = 0;
+
+			if (nativeAndroid) {
+				await saveAndroidFile(name, type, new Uint8Array(await blob.arrayBuffer()));
+				return;
+			}
+
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = name;
+			document.body.append(link);
+			link.click();
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 120_000);
+		},
+	};
+}
+
+async function exportItems(): Promise<ExportItem[]> {
+	const serverUrl = state.auth.serverUrl;
+	const own = safeName(state.auth.account?.email ?? "RabbitMail");
+	const [mailbox, others, connected] = await Promise.all([
+		getMailboxState(serverUrl, {}),
+		mailExport.connected ? listVaultObjects(serverUrl, {}, true, Number.POSITIVE_INFINITY) : Promise.resolve([]),
+		mailExport.connected ? getConnectedMessages(serverUrl).catch(() => []) : Promise.resolve([]),
+	]);
+	const folders = new Map(connected.map((entry) => [entry.id, entry.folder]));
+	const accounts = new Map(state.mailAccounts.items.map((account) => [account.id, account]));
+	const items: ExportItem[] = mailbox.messages.map((message) => ({
+		id: message.id,
+		path: `${own}/${safeName(folderLabel(folderIdFor(message.folder)))}`,
+		date: message.internalDate,
+	}));
+
+	for (const record of others) {
+		if (record.descriptor.purpose !== "message") continue;
+		const account = accounts.get(record.descriptor.accountId);
+		const folder = folders.get(record.id) ?? (record.descriptor.objectId.startsWith("smtp:") ? "Sent" : "INBOX");
+		items.push({
+			id: record.id,
+			path: `${safeName(account ? `${account.label} ${account.email}` : "Removed accounts")}/${safeName(folderLabel(folderIdFor(folder)))}`,
+			date: record.createdAt,
+		});
+	}
+
+	return items;
+}
+
+async function exportRaw(id: string): Promise<Uint8Array> {
+	if (!unlockedVault) {
+		throw new Error("Vault is locked");
+	}
+
+	const stored = await getVaultObject(state.auth.serverUrl, id);
+	const plaintext = await decryptVaultObject(unlockedVault, stored.object);
+
+	try {
+		return decodeStoredMailMessage(plaintext).raw.slice();
+	} finally {
+		plaintext.fill(0);
+	}
+}
+
+async function runExport(): Promise<void> {
+	if (mailExport.running || state.auth.stage !== "ready" || !state.auth.account) {
+		return;
+	}
+
+	const format = mailExport.format;
+	const day = localDay(new Date());
+	const name = `RabbitMail ${safeName(state.auth.account.email)} ${day}.${format === "zip" ? "zip" : "mbox"}`;
+	const sink = await exportSink(name, format === "zip" ? "application/zip" : "application/mbox");
+
+	if (!sink) {
+		return;
+	}
+
+	const controller = new AbortController();
+	Object.assign(mailExport, { running: true, controller, result: "", progress: { done: 0, total: 0, failed: 0 } });
+	render();
+	let painted = 0;
+
+	try {
+		const items = await exportItems();
+		mailExport.progress = { done: 0, total: items.length, failed: 0 };
+		render();
+		const result = await exportMailbox(
+			items,
+			format,
+			sink,
+			exportRaw,
+			(progress) => {
+				mailExport.progress = progress;
+
+				if (Date.now() - painted > 250 || progress.done === progress.total) {
+					painted = Date.now();
+					render();
+				}
+			},
+			controller.signal,
+		);
+		const written = result.done - result.failed;
+		mailExport.result = `${written.toLocaleString()} ${written === 1 ? "message was" : "messages were"} exported to ${name}.${result.failed > 0 ? ` ${result.failed.toLocaleString()} could not be opened and were left out.` : ""}`;
+		toast(mailExport.result, result.failed > 0 ? "error" : "success");
+	} catch (error) {
+		await sink.abort().catch(() => undefined);
+		mailExport.result = error instanceof DOMException && error.name === "AbortError" ? "The export was stopped and no file was saved." : "";
+
+		if (!mailExport.result) {
+			reportActionError(error);
+		}
+	} finally {
+		mailExport.running = false;
+		mailExport.controller = null;
+		render();
+	}
 }
 
 function importSection(): string {
@@ -4321,7 +4534,7 @@ function mailAppsSection(): string {
 		return `
       <section class="domain-section">
         <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>Not available for zero-access mailboxes</h3></div></div>
-        <p class="domain-help">Only you hold the key to this mailbox, so the server cannot serve it to other mail apps. CalDAV access from other apps also requires a standard mailbox.</p>
+        <p class="domain-help">Only you hold the key to this mailbox, so the server cannot serve it to other mail apps. CalDAV and CardDAV access from other apps also requires a standard mailbox.</p>
       </section>`;
 	}
 
@@ -4345,12 +4558,15 @@ function mailAppsSection(): string {
 			: `To send, use SMTP server ${escape(submission.host)}, port ${submission.port}, STARTTLS.`
 		: "This server does not accept outgoing mail from other apps.";
 	const caldavUrl = state.auth.account ? new URL(`/caldav/calendars/${encodeURIComponent(state.auth.account.id)}/default/`, state.auth.serverUrl).href : "";
+	const carddavUrl = state.auth.account
+		? new URL(`/carddav/addressbooks/${encodeURIComponent(state.auth.account.id)}/default/`, state.auth.serverUrl).href
+		: "";
 
 	return `
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>App passwords</h3></div></div>
-      <p class="domain-help">An app password lets another mail or calendar app sign in without your account password. The user name is your email address. ${reading} ${sending}</p>
-      <p class="domain-help">For CalDAV, use <code>${escape(caldavUrl)}</code> with your email address and an app password.</p>
+      <p class="domain-help">An app password lets another mail, calendar or contacts app sign in without your account password. The user name is your email address. ${reading} ${sending}</p>
+      <p class="domain-help">For CalDAV calendars, use <code>${escape(caldavUrl)}</code>, and for CardDAV contacts, use <code>${escape(carddavUrl)}</code>, each with your email address and an app password.</p>
       <form class="license-redeem-form" data-form="app-password">
         <label for="app-password-label"><span>Name of the app or device</span><input id="app-password-label" name="app-password-label" data-input="app-password-label" value="${escape(mailApps.label)}" placeholder="Phone" maxlength="100" required></label>
         <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>Create</button>
@@ -4695,7 +4911,7 @@ function render(): void {
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}">
       ${profileRail()}
       ${navigation()}
-      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : state.view === "scheduled" ? scheduledScreen() : `${messageColumn()}${reader()}<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>`}
+      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen(state.auth.stage === "demo") : `${messageColumn()}${reader()}<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>`}
       ${composeDialog()}
       ${mailAccountDialog()}
       ${domainManagementDialog()}
@@ -4998,7 +5214,8 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 	const date = messageDate(summary.date ?? summary.internalDate);
 	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || "Attachment", size: humanSize(attachment.size) }));
 	const entry = mailboxEntries.get(id);
-	const flags = entry?.flags ?? summary.flags;
+	const connected = connectedEntries.get(id);
+	const flags = entry?.flags ?? connected?.flags ?? summary.flags;
 
 	return {
 		id,
@@ -5021,8 +5238,9 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 		starred: flags.includes("\\Flagged"),
 		encrypted: summary.encrypted,
 		...(attachments[0] && { attachment: attachments[0], attachments }),
-		folder: entry ? folderIdFor(entry.folder) : messageFolder(summary),
+		folder: entry ? folderIdFor(entry.folder) : connected ? folderIdFor(connected.folder) : messageFolder(summary),
 		...(entry && { indexed: true }),
+		...(connected && { connected: true }),
 		...(summary.analysis && { analysis: summary.analysis }),
 	};
 }
@@ -5070,8 +5288,20 @@ async function encryptSummary(descriptor: VaultObjectRecord["descriptor"], summa
 	}
 }
 
+function unsubscribeOptions(email: Email): MailMessage["unsubscribe"] {
+	const header = (name: string) => email.headers.find((item) => item.key === name)?.value ?? "";
+	const links = [...header("list-unsubscribe").matchAll(/<([^<>\s]{1,2048})>/gu)].map((match) => match[1]!);
+	const https = links.find((link) => /^https:\/\//iu.test(link));
+	const web = https ?? links.find((link) => /^http:\/\//iu.test(link));
+	const mailto = links.find((link) => /^mailto:[^\s@]+@[^\s@]+/iu.test(link));
+	const oneClick = https && /(?:^|[\s;])List-Unsubscribe=One-Click(?:$|[\s;])/iu.test(header("list-unsubscribe-post")) ? https : undefined;
+
+	return oneClick || web || mailto ? { ...(oneClick && { oneClick }), ...(web && { web }), ...(mailto && { mailto }) } : undefined;
+}
+
 function fullMessageFrom(id: string, accountId: string, email: Email, metadata: StoredMailMessageMetadata): MailMessage {
 	const summary = summarizeMail(email, metadata);
+	const unsubscribe = unsubscribeOptions(email);
 	const html = email.html && email.html.length <= 2 * 1024 * 1024 ? sanitizeMailHtml(resolveInlineMailImages(email.html, email.attachments)) : "";
 	const calendarInvite = calendarInvitation(email);
 	return {
@@ -5079,6 +5309,7 @@ function fullMessageFrom(id: string, accountId: string, email: Email, metadata: 
 		body: readableBody(email),
 		...(html && { html }),
 		...(calendarInvite && { calendarInvite }),
+		...(unsubscribe && { unsubscribe }),
 	};
 }
 
@@ -5310,6 +5541,7 @@ function forgetPages(): void {
 	mailboxEntries.clear();
 	pagedRecords.clear();
 	otherAccountRecords = [];
+	connectedEntries.clear();
 	folderPages.clear();
 	folderTotals.clear();
 }
@@ -5433,7 +5665,7 @@ async function fileUnindexed(overview: MailboxOverview, range: DateRange): Promi
 
 function applyEntries(): void {
 	state.messages = state.messages.map((message) => {
-		const entry = mailboxEntries.get(message.id);
+		const entry = mailboxEntries.get(message.id) ?? connectedEntries.get(message.id);
 
 		if (!entry) {
 			return message;
@@ -5444,7 +5676,7 @@ function applyEntries(): void {
 			folder: folderIdFor(entry.folder),
 			unread: !entry.flags.includes("\\Seen"),
 			starred: entry.flags.includes("\\Flagged"),
-			indexed: true,
+			...(mailboxEntries.has(message.id) ? { indexed: true } : { connected: true }),
 		};
 		messageCache.set(message.id, updated);
 		return updated;
@@ -5455,10 +5687,11 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 	const range = selectedRange();
 	const changes = localChanges;
 	const accountId = state.auth.account?.id;
-	const [overview, others, storage] = await Promise.all([
+	const [overview, others, storage, connected] = await Promise.all([
 		getMailboxOverview(state.auth.serverUrl, range),
 		listVaultObjects(state.auth.serverUrl, range, true),
 		getMailboxStorageUsage(state.auth.serverUrl).catch(() => null),
+		getConnectedMessages(state.auth.serverUrl).catch(() => null),
 	]);
 	if (state.auth.account?.id === accountId) state.sync.storage = storage;
 
@@ -5467,6 +5700,12 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 	}
 
 	otherAccountRecords = others;
+
+	if (connected) {
+		connectedEntries.clear();
+		connected.forEach((entry) => connectedEntries.set(entry.id, entry));
+	}
+
 	await Promise.all([loadFolderPage(state.folder), conversationViewEnabled() && state.folder !== "sent" ? loadFolderPage("sent").catch(() => false) : false]);
 	const filed = await fileUnindexed(overview, range);
 	const records = loadedRecords();
@@ -5692,6 +5931,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 	state.sync.error = "";
 	void loadSignature();
 	if (!filters.loaded) void loadFilters();
+	void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
 	state.mailAccounts.loading = true;
 	state.mailAccounts.error = "";
 	render();
@@ -6015,6 +6255,19 @@ function changeMessages(ids: string[], change: (message: MailMessage) => MailMes
 	});
 }
 
+function connectedIds(ids: string[]): string[] {
+	const wanted = new Set(ids);
+	return state.messages.filter((message) => wanted.has(message.id) && message.connected).map((message) => message.id);
+}
+
+function rememberConnected(id: string, change: (entry: ConnectedMessageState) => ConnectedMessageState): void {
+	const entry = connectedEntries.get(id);
+
+	if (entry) {
+		connectedEntries.set(id, change(entry));
+	}
+}
+
 function indexedIds(ids: string[]): string[] {
 	const wanted = new Set(ids);
 	return state.messages.filter((message) => wanted.has(message.id) && message.indexed).map((message) => message.id);
@@ -6024,13 +6277,16 @@ async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: b
 	changeMessages(ids, (message) => (flag === "\\Seen" ? { ...message, unread: !on } : { ...message, starred: on }));
 	render();
 	const stored = state.auth.stage === "demo" ? [] : indexedIds(ids);
-
-	if (stored.length === 0) {
-		return;
-	}
+	const connected = state.auth.stage === "demo" ? [] : connectedIds(ids);
+	const add = on ? [flag] : [];
+	const remove = on ? [] : [flag];
+	connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, flags: [...entry.flags.filter((item) => item !== flag), ...add] })));
 
 	try {
-		await changeMailboxFlags(state.auth.serverUrl, stored, on ? [flag] : [], on ? [] : [flag]);
+		await Promise.all([
+			stored.length > 0 && changeMailboxFlags(state.auth.serverUrl, stored, add, remove),
+			connected.length > 0 && changeConnectedFlags(state.auth.serverUrl, connected, add, remove),
+		]);
 	} catch (error) {
 		reportActionError(error);
 	}
@@ -6070,7 +6326,7 @@ async function moveMessage(id: string, folder: string): Promise<void> {
 
 async function moveMessages(ids: string[], folder: string): Promise<void> {
 	const wanted = new Set(ids);
-	const moving = state.messages.filter((item) => wanted.has(item.id) && canMove(item) && item.folder !== folder);
+	const moving = state.messages.filter((item) => wanted.has(item.id) && canMoveTo(item, folder) && item.folder !== folder);
 
 	if (moving.length === 0) {
 		return;
@@ -6086,9 +6342,17 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 		return;
 	}
 
+	const connected = moving.filter((item) => item.connected).map((item) => item.id);
+	const native = movingIds.filter((id) => !connected.includes(id));
+	connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, folder: folderNameFor(folder) })));
+
 	try {
-		await moveMailboxMessages(state.auth.serverUrl, movingIds, folderNameFor(folder));
+		await Promise.all([
+			native.length > 0 && moveMailboxMessages(state.auth.serverUrl, native, folderNameFor(folder)),
+			connected.length > 0 && moveConnectedMessages(state.auth.serverUrl, connected, folderNameFor(folder)),
+		]);
 	} catch (error) {
+		connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, folder: folderNameFor(previous.get(id) ?? "inbox") })));
 		changeMessages(movingIds, (item) => ({ ...item, folder: previous.get(item.id) ?? item.folder }));
 		reportActionError(error);
 	}
@@ -6139,6 +6403,7 @@ async function deleteMessage(id: string): Promise<void> {
 			await deleteVaultObject(state.auth.serverUrl, id);
 		}
 
+		connectedEntries.delete(id);
 		messageCache.delete(id);
 		vaultMetadata.delete(id);
 		fullMessages.delete(id);
@@ -6294,6 +6559,93 @@ function prefixedSubject(prefix: string, subject: string): string {
 	return new RegExp(`^${prefix}:`, "iu").test(subject.trim()) ? subject : `${prefix}: ${subject}`;
 }
 
+const UNSUBSCRIBED_KEY = "rabbitmail.unsubscribed";
+const unsubscribing = new Set<string>();
+
+function unsubscribedLists(): string[] {
+	try {
+		const stored: unknown = JSON.parse(localStorage.getItem(UNSUBSCRIBED_KEY) ?? "[]");
+		return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+function unsubscribeButton(message: MailMessage, full: MailMessage | undefined): string {
+	const options = full?.unsubscribe;
+
+	if (!options || state.auth.stage !== "ready" || message.folder === "sent" || message.folder === "drafts" || ownMessage(message)) {
+		return "";
+	}
+
+	if (options.oneClick && unsubscribedLists().includes(options.oneClick)) {
+		return `<span class="unsubscribe-button unsubscribe-done">${icon("check", 13)}Unsubscribed</span>`;
+	}
+
+	const busy = unsubscribing.has(message.id);
+	return `<button type="button" class="unsubscribe-button" data-action="unsubscribe" data-message="${escape(message.id)}" ${busy ? "disabled" : ""} title="Stop getting mail like this from ${escape(message.senderAddress)}">${busy ? "Unsubscribing" : "Unsubscribe"}</button>`;
+}
+
+async function unsubscribe(id: string): Promise<void> {
+	const listed = state.messages.find((item) => item.id === id);
+	const message = listed && fullMessage(listed);
+	const options = message?.unsubscribe;
+
+	if (!message || !options || unsubscribing.has(id)) {
+		return;
+	}
+
+	const sender = message.senderAddress;
+
+	if (options.oneClick) {
+		if (!window.confirm(`Unsubscribe from mail sent by ${sender}? RabbitMail's server asks the sender to remove you, so your device's address is not shared.`))
+			return;
+		unsubscribing.add(id);
+		render();
+
+		try {
+			await unsubscribeOneClick(state.auth.serverUrl, options.oneClick);
+			localStorage.setItem(UNSUBSCRIBED_KEY, JSON.stringify([...unsubscribedLists(), options.oneClick].slice(-500)));
+			toast(`You are unsubscribed from ${sender}. Mail already on its way can still arrive.`, "success");
+		} catch (error) {
+			toast(
+				`${error instanceof Error ? error.message : "The sender could not be reached."}${options.web ? " Try the sender's unsubscribe page instead." : ""}`,
+				"error",
+			);
+		} finally {
+			unsubscribing.delete(id);
+			render();
+		}
+
+		return;
+	}
+
+	if (options.mailto) {
+		const link = new URL(options.mailto);
+		const address = decodeURIComponent(link.pathname).split(",")[0]!.trim();
+		const body = link.searchParams.get("body") ?? "";
+		openWriteTo(address, id);
+		state.compose.subject = (link.searchParams.get("subject") ?? "").slice(0, 200) || "Unsubscribe";
+
+		if (body) {
+			state.compose.html = `<p>${escapeHtml(body.slice(0, 2000))}</p>${state.compose.html}`;
+		}
+
+		render();
+		toast(`Send this message to ${address} to unsubscribe.`);
+		return;
+	}
+
+	if (
+		options.web &&
+		window.confirm(
+			`Open ${new URL(options.web).hostname} to unsubscribe from mail sent by ${sender}? The page opens in your browser and can see your IP address.`,
+		)
+	) {
+		window.open(options.web, "_blank", "noopener,noreferrer");
+	}
+}
+
 function senderAddressButton(message: MailMessage): string {
 	const address = message.senderAddress;
 
@@ -6307,7 +6659,7 @@ function senderAddressButton(message: MailMessage): string {
 type AddressField = "compose-to" | "compose-cc" | "compose-bcc";
 const ADDRESS_FIELDS: Record<AddressField, "to" | "cc" | "bcc"> = { "compose-to": "to", "compose-cc": "cc", "compose-bcc": "bcc" };
 const suggestions: { field: AddressField | ""; items: Contact[]; index: number } = { field: "", items: [], index: 0 };
-let contactIndex: { source: MailMessage[]; own: string; contacts: Map<string, Contact> } | null = null;
+let contactIndex: { source: MailMessage[]; own: string; saved: readonly unknown[]; contacts: Map<string, Contact> } | null = null;
 
 function knownContacts(): Map<string, Contact> {
 	const ownList = [...sendingAccounts().map((account) => account.address), state.auth.account?.email ?? ""]
@@ -6315,8 +6667,20 @@ function knownContacts(): Map<string, Contact> {
 		.filter(Boolean);
 	const own = ownList.join(",");
 
-	if (!contactIndex || contactIndex.source !== state.messages || contactIndex.own !== own) {
-		contactIndex = { source: state.messages, own, contacts: buildContacts(state.messages, new Set(ownList)) };
+	const saved = savedContacts();
+
+	if (!contactIndex || contactIndex.source !== state.messages || contactIndex.own !== own || contactIndex.saved !== saved) {
+		const contacts = buildContacts(state.messages, new Set(ownList));
+		const now = Date.now();
+
+		for (const card of saved) {
+			for (const address of card.emails) {
+				const known = contacts.get(address) ?? { address, name: "", sent: 0, received: 0, last: 0 };
+				contacts.set(address, { ...known, name: card.name || known.name, sent: known.sent + 3, last: Math.max(known.last, now) });
+			}
+		}
+
+		contactIndex = { source: state.messages, own, saved, contacts };
 	}
 
 	return contactIndex.contacts;
@@ -8052,6 +8416,7 @@ async function signOut(): Promise<void> {
 	fullMessages.clear();
 	calendarInviteStatus.clear();
 	resetCalendar();
+	resetAddressBook();
 	state.view = "mail";
 	messageErrors.clear();
 	frameHeights.clear();
@@ -8157,6 +8522,26 @@ root.addEventListener("click", (event) => {
 	const messageId = actionable.dataset.message ?? "";
 	const menuWasOpen = state.readerMenuOpen;
 	state.readerMenuOpen = false;
+	if (action === "export-stop") {
+		mailExport.controller?.abort();
+		return;
+	}
+	if (action === "open-contacts") {
+		state.view = "contacts";
+		state.mobileView = "messages";
+		void loadAddressBook(state.auth.serverUrl, state.auth.stage === "demo", render);
+		render();
+		return;
+	}
+	if (action === "add-contact") {
+		const listed = state.messages.find((item) => item.id === messageId);
+		state.view = "contacts";
+		state.mobileView = "messages";
+		openContactDraft(listed && listed.sender !== listed.senderAddress ? listed.sender : "", listed?.senderAddress ?? "");
+		void loadAddressBook(state.auth.serverUrl, state.auth.stage === "demo", render);
+		render();
+		return;
+	}
 	if (action === "open-calendar") {
 		state.view = "calendar";
 		state.mobileView = "messages";
@@ -8184,6 +8569,7 @@ root.addEventListener("click", (event) => {
 		return;
 	}
 	if (action && handleCalendarAction(action, actionable, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
+	if (action && handleAddressBookAction(action, actionable, state.auth.serverUrl, render)) return;
 
 	if (action === "profile" && actionable.dataset.profile) {
 		chooseProfile(actionable.dataset.profile);
@@ -8324,6 +8710,9 @@ root.addEventListener("click", (event) => {
 		if (fresh && preferred && sendingAccounts().some((account) => account.id === preferred.id)) {
 			state.compose.accountId = preferred.id;
 		}
+	} else if (action === "unsubscribe" && actionable.dataset.message) {
+		void unsubscribe(actionable.dataset.message);
+		return;
 	} else if (action === "write-to" && actionable.dataset.address) {
 		openWriteTo(actionable.dataset.address, actionable.dataset.message ?? "");
 		render();
@@ -8745,6 +9134,7 @@ root.addEventListener("click", (event) => {
 root.addEventListener("input", (event) => {
 	const input = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 	if (rememberCalendarFields(root, event.target)) render();
+	rememberContactField(root, event.target);
 	const name = input.dataset.input;
 	const editor = (event.target as HTMLElement).closest?.<HTMLElement>("[data-editor]");
 
@@ -8934,6 +9324,10 @@ root.addEventListener("input", (event) => {
 		mailImport.username = input.value;
 	} else if (name === "import-password") {
 		mailImport.password = input.value;
+	} else if (name === "export-format") {
+		mailExport.format = input.value === "mbox" ? "mbox" : "zip";
+	} else if (name === "export-connected") {
+		mailExport.connected = (input as HTMLInputElement).checked;
 	} else if (name === "import-keep") {
 		mailImport.keepSyncing = (input as HTMLInputElement).checked;
 	} else if (name === "import-junk") {
@@ -9000,6 +9394,10 @@ root.addEventListener("submit", (event) => {
 		return;
 	}
 
+	if (submitContactForm(form.dataset.form ?? "", state.auth.serverUrl, render)) {
+		return;
+	}
+
 	if (form.dataset.form === "login") {
 		void submitLogin();
 	} else if (form.dataset.form === "register") {
@@ -9030,6 +9428,8 @@ root.addEventListener("submit", (event) => {
 		void setSenderBlocked(String(new FormData(form).get("address") ?? ""), true);
 	} else if (form.dataset.form === "imap-import") {
 		submitImport();
+	} else if (form.dataset.form === "mailbox-export") {
+		void runExport();
 	} else if (form.dataset.form === "auto-reply") {
 		const reply = rules.autoReply;
 		void changeMailRules(
@@ -9132,6 +9532,10 @@ document.addEventListener("keydown", (event) => {
 		}
 	}
 
+	if (event.key === "Escape" && state.view === "contacts" && closeContactDialog()) {
+		render();
+		return;
+	}
 	if (event.key === "Escape" && state.view === "calendar" && closeCalendarDialog()) {
 		render();
 		return;

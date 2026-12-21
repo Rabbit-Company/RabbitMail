@@ -8,6 +8,7 @@ import type { ServerConfig } from "./config.ts";
 import { NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, SESSION_SLOT_HEADER, type AuthServices } from "./routes/auth.ts";
 import { registerVaultObjectRoutes, type VaultSyncServices } from "./routes/vault-objects.ts";
 import { registerMailAccountRoutes, type MailAccountServices } from "./routes/mail-accounts.ts";
+import { registerUnsubscribeRoutes, type UnsubscribeServices } from "./routes/unsubscribe.ts";
 import { registerAdminRoutes, type AdminServices } from "./routes/admin.ts";
 import { registerDomainPortalRoutes, type DomainPortalServices } from "./routes/domains.ts";
 import { registerNativeMailRoutes, type NativeMailServices } from "./routes/native-mail.ts";
@@ -26,6 +27,8 @@ import { registerPushRoutes, type PushServices } from "./routes/push.ts";
 import packageJson from "../package.json";
 import { registerLiveEventRoutes, type LiveEventServices } from "./routes/events.ts";
 import { handleCalDav } from "./routes/caldav.ts";
+import { handleCardDav } from "./routes/carddav.ts";
+import { registerContactRoutes, type ContactServices } from "./routes/contacts.ts";
 import { staticSiteResponse } from "./static-site.ts";
 import { isTurnstileAction, turnstilePage } from "./services/turnstile.ts";
 
@@ -65,6 +68,8 @@ export function createServerApp(
 		Partial<
 			VaultSyncServices &
 				MailAccountServices &
+				UnsubscribeServices &
+				ContactServices &
 				AdminServices &
 				DomainPortalServices &
 				NativeMailServices &
@@ -241,6 +246,7 @@ export function createServerApp(
 			passwordAuthentication: "Argon2id",
 			mailProtocols: ["IMAP", "SMTP"],
 			calendarProtocols: ["CalDAV"],
+			contactProtocols: ["CardDAV"],
 			mailSynchronization: "manual-inbox-v1",
 			mailSending: "smtp-text-v1",
 			nativeInboundSmtp: config.smtpEnabled ?? false,
@@ -306,6 +312,30 @@ export function createServerApp(
 					mailAccounts: services.mailAccounts,
 					mailConnections: services.mailConnections,
 				},
+			);
+		}
+
+		if (services.contacts) {
+			registerContactRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, contacts: services.contacts },
+			);
+		}
+
+		if (services.unsubscriber) {
+			registerUnsubscribeRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, unsubscriber: services.unsubscriber },
 			);
 		}
 
@@ -558,6 +588,10 @@ export function createServerApp(
 		if (services?.calendars && services.appPasswords) {
 			const caldav = await handleCalDav(context.req, services.calendars, services.appPasswords, config.sessionCookieSecure ?? false);
 			if (caldav) return caldav;
+		}
+		if (services?.contacts && services.appPasswords) {
+			const carddav = await handleCardDav(context.req, services.contacts, services.appPasswords, config.sessionCookieSecure ?? false);
+			if (carddav) return carddav;
 		}
 		const page = await staticSiteResponse(
 			{

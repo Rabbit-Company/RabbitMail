@@ -5,7 +5,7 @@ import type { CalendarRepository, StoredCalendarEvent } from "../database/calend
 const XML = "application/xml; charset=utf-8";
 const DAV = "1, 3, calendar-access";
 
-function xml(value: string): string {
+export function xml(value: string): string {
 	return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;").replace(/'/gu, "&apos;");
 }
 
@@ -35,7 +35,7 @@ function eventProps(event: StoredCalendarEvent, includeData: boolean): string {
 	return `<d:getetag>${xml(event.etag)}</d:getetag><d:getcontenttype>text/calendar; charset=utf-8</d:getcontenttype>${includeData ? `<c:calendar-data>${xml(event.ical)}</c:calendar-data>` : ""}`;
 }
 
-function basicCredentials(request: Request): { username: string; password: string } | null {
+export function basicCredentials(request: Request): { username: string; password: string } | null {
 	const match = /^Basic\s+([A-Za-z0-9+/=]+)$/iu.exec(request.headers.get("authorization") ?? "");
 	if (!match) return null;
 	try {
@@ -47,7 +47,7 @@ function basicCredentials(request: Request): { username: string; password: strin
 	}
 }
 
-async function readLimited(request: Request, limit: number): Promise<string | null> {
+export async function readLimited(request: Request, limit: number): Promise<string | null> {
 	if (Number(request.headers.get("content-length")) > limit) return null;
 	const reader = request.body?.getReader();
 	if (!reader) return "";

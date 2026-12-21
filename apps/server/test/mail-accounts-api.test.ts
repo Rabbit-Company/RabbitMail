@@ -5,6 +5,7 @@ import { createServerApp } from "../src/app.ts";
 import { CredentialCipher } from "../src/auth/credential-cipher.ts";
 import { AccountRepository } from "../src/database/account-repository.ts";
 import { createDatabase, initializeDatabase } from "../src/database/database.ts";
+import { MailAccountMessageRepository } from "../src/database/mail-account-message-repository.ts";
 import { MailAccountRepository } from "../src/database/mail-account-repository.ts";
 import { SessionRepository } from "../src/database/session-repository.ts";
 import { MailConnectionTester, type MailConnectionTestResult, type MailConnectionVerifier } from "../src/mail/connection-tester.ts";
@@ -103,6 +104,8 @@ describe("mail account API", () => {
 	let mailSender: TestMailSender;
 	let sentMessages: TestSentMessageArchive;
 	let app: ReturnType<typeof createServerApp>;
+	let mailAccountMessages: MailAccountMessageRepository;
+	let scheduled: string[];
 
 	beforeEach(async () => {
 		database = await createDatabase(":memory:");
@@ -114,6 +117,8 @@ describe("mail account API", () => {
 		mailSync = new TestMailSyncService();
 		mailSender = new TestMailSender();
 		sentMessages = new TestSentMessageArchive();
+		mailAccountMessages = new MailAccountMessageRepository(database);
+		scheduled = [];
 		app = createServerApp(
 			{ allowedOrigins: [allowedOrigin] },
 			{
@@ -124,6 +129,8 @@ describe("mail account API", () => {
 				mailSynchronizer: mailSync,
 				mailSender,
 				sentMessages,
+				mailAccountMessages,
+				remoteChanges: { schedule: (ownerId: string, accountId: string) => scheduled.push(`${ownerId}:${accountId}`) },
 			},
 		);
 	});
@@ -557,6 +564,47 @@ describe("mail account API", () => {
 
 		expect(response.status).toBe(400);
 		expect(headerInjection.status).toBe(400);
+	});
+
+	test("changes read marks, stars and folders of connected mail and schedules a write back", async () => {
+		const user = await createUser("owner@example.com");
+		const other = await createUser("other@example.com");
+		const created = (await (await createMailAccount(user.cookie)).json()) as { account: MailAccount };
+		const at = { mailbox: "INBOX", uidValidity: "9001", uid: 7 };
+		await mailAccountMessages.track(user.account.id, created.account.id, "record-one", at, ["\\Seen"]);
+		await mailAccountMessages.track(user.account.id, created.account.id, "record-two", { ...at, uid: 8 }, []);
+		const change = (cookie: string, path: string, body: unknown) =>
+			app.handle(
+				new Request(`http://localhost/api/v1/mail-accounts/messages/${path}`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json", Cookie: cookie, Origin: allowedOrigin },
+					body: JSON.stringify(body),
+				}),
+			);
+		const states = async (cookie: string) =>
+			(
+				(await (await app.handle(new Request("http://localhost/api/v1/mail-accounts/messages", { headers: { Cookie: cookie } }))).json()) as {
+					messages: unknown[];
+				}
+			).messages;
+
+		expect((await change(user.cookie, "flags", { ids: ["record-one", "record-two"], add: ["\\Flagged"], remove: ["\\Seen"] })).status).toBe(204);
+		expect((await change(user.cookie, "move", { ids: ["record-two"], folder: "Trash" })).status).toBe(204);
+		expect(scheduled).toEqual([`${user.account.id}:${created.account.id}`, `${user.account.id}:${created.account.id}`]);
+		expect(await states(user.cookie)).toEqual([
+			{ id: "record-one", accountId: created.account.id, folder: "INBOX", flags: ["\\Flagged"] },
+			{ id: "record-two", accountId: created.account.id, folder: "Trash", flags: ["\\Flagged"] },
+		]);
+
+		expect((await change(user.cookie, "move", { ids: ["record-one"], folder: "Sent" })).status).toBe(400);
+		expect((await change(user.cookie, "flags", { ids: ["record-one"], add: ["\\Deleted"], remove: [] })).status).toBe(400);
+		expect((await change(user.cookie, "flags", { ids: ["record-one"], add: [], remove: [], extra: true })).status).toBe(400);
+		expect((await change(user.cookie, "rename", { ids: ["record-one"] })).status).toBe(404);
+
+		expect((await change(other.cookie, "move", { ids: ["record-one"], folder: "Trash" })).status).toBe(204);
+		expect(await states(other.cookie)).toEqual([]);
+		expect(scheduled).toHaveLength(2);
+		expect(((await states(user.cookie))[0] as { folder: string }).folder).toBe("INBOX");
 	});
 });
 

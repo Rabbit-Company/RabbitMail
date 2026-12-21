@@ -6,22 +6,36 @@ import { createVault, decryptVaultObject, unlockVault } from "@rabbitmail/vault"
 import { CredentialCipher } from "../src/auth/credential-cipher.ts";
 import { AccountRepository, type Account } from "../src/database/account-repository.ts";
 import { createDatabase, initializeDatabase } from "../src/database/database.ts";
+import { MailAccountMessageRepository } from "../src/database/mail-account-message-repository.ts";
 import { MailAccountRepository } from "../src/database/mail-account-repository.ts";
 import { MailSyncStateRepository } from "../src/database/mail-sync-state-repository.ts";
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
-import type { InboundMailMessage, MailSource, MailSourceOptions, MailSourceResult, MailSyncCursor } from "../src/mail/imap-source.ts";
+import type {
+	InboundMailMessage,
+	MailSource,
+	MailSourceOptions,
+	MailSourceResult,
+	MailSyncCursor,
+	RemoteChange,
+	RemoteChangeResult,
+} from "../src/mail/imap-source.ts";
 import type { MailAccount, MailAccountCredentials } from "../src/mail/types.ts";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
 import { MailSynchronizer } from "../src/services/mail-synchronizer.ts";
 
 class TestMailSource implements MailSource {
 	cursors: Array<MailSyncCursor | null> = [];
+	remoteFlags = new Map<number, string[]>([
+		[41, ["\\Seen"]],
+		[42, []],
+	]);
+	changes: RemoteChange[][] = [];
 
 	async readInbox(
 		_account: MailAccount,
 		_credentials: MailAccountCredentials,
 		cursor: MailSyncCursor | null,
-		_options: MailSourceOptions,
+		options: MailSourceOptions,
 		receive: (message: InboundMailMessage) => Promise<void>,
 	): Promise<MailSourceResult> {
 		this.cursors.push(cursor);
@@ -31,7 +45,7 @@ class TestMailSource implements MailSource {
 				mailbox: "INBOX",
 				uidValidity: "9001",
 				uid,
-				flags: uid === 41 ? ["\\Seen"] : [],
+				flags: this.remoteFlags.get(uid) ?? [],
 				internalDate: "2026-10-05T12:00:00.000Z",
 				raw: new TextEncoder().encode(`From: sender@example.com\r\nSubject: Message ${uid}\r\n\r\nSecret ${uid}`),
 			});
@@ -42,7 +56,25 @@ class TestMailSource implements MailSource {
 			uidValidity: "9001",
 			lastUid: 42,
 			scanned: 2,
+			flagsThrough: cursor && options.flagsFrom ? 42 : 0,
+			flags: new Map(cursor && options.flagsFrom ? [...this.remoteFlags].filter(([uid]) => uid >= options.flagsFrom!) : []),
 		};
+	}
+
+	async applyChanges(_account: MailAccount, _credentials: MailAccountCredentials, changes: RemoteChange[]): Promise<RemoteChangeResult[]> {
+		this.changes.push(changes);
+
+		for (const change of changes) {
+			const flags = new Set(this.remoteFlags.get(change.at.uid) ?? []);
+			change.flags.filter((flag) => !change.remoteFlags.includes(flag)).forEach((flag) => flags.add(flag));
+			change.remoteFlags.filter((flag) => !change.flags.includes(flag)).forEach((flag) => flags.delete(flag));
+			this.remoteFlags.set(change.at.uid, [...flags].sort());
+		}
+
+		return changes.map((change) => ({
+			recordId: change.recordId,
+			at: change.expunge ? null : change.folder === change.remoteFolder ? change.at : { mailbox: change.folder, uidValidity: "77", uid: change.at.uid },
+		}));
 	}
 }
 
@@ -55,6 +87,8 @@ describe("mail synchronization", () => {
 	let objects: VaultObjectRepository;
 	let messages: EncryptedMessageStore;
 	let synchronizer: MailSynchronizer;
+	let tracked: MailAccountMessageRepository;
+	const credentials = { imapPassword: "imap password", smtpPassword: "smtp password" };
 
 	beforeEach(async () => {
 		database = await createDatabase(":memory:");
@@ -90,7 +124,16 @@ describe("mail synchronization", () => {
 		source = new TestMailSource();
 		objects = new VaultObjectRepository(database);
 		messages = new EncryptedMessageStore(new MemoryBlobStore());
-		synchronizer = new MailSynchronizer(source, new MailSyncStateRepository(database), objects, messages, { maxMessages: 25, maxMessageBytes: 1024 * 1024 });
+		tracked = new MailAccountMessageRepository(database);
+		synchronizer = new MailSynchronizer(
+			source,
+			new MailSyncStateRepository(database),
+			objects,
+			messages,
+			{ maxMessages: 25, maxMessageBytes: 1024 * 1024 },
+			undefined,
+			tracked,
+		);
 	});
 
 	afterEach(async () => {
@@ -116,5 +159,69 @@ describe("mail synchronization", () => {
 		expect(source.cursors).toEqual([null, { uidValidity: "9001", lastUid: 42 }]);
 		expect(new TextDecoder().decode(decoded.raw)).toContain("Secret");
 		expect(JSON.stringify(stored)).not.toContain("Secret");
+	});
+
+	async function byUid() {
+		const rows = await tracked.forAccount(owner.id, mailAccount.id);
+		return new Map(rows.map((row) => [row.remote?.uid ?? 0, row]));
+	}
+
+	test("tracks read marks and writes local changes back to the provider", async () => {
+		await synchronizer.sync(owner.id, owner.vaultRegistration, mailAccount, credentials);
+		const first = await byUid();
+		const read = first.get(41)!;
+		const unread = first.get(42)!;
+
+		expect(read).toMatchObject({ folder: "INBOX", flags: ["\\Seen"], remote: { mailbox: "INBOX", uidValidity: "9001", uid: 41 } });
+		expect(unread.flags).toEqual([]);
+		expect((await tracked.states(owner.id)).map((state) => state.accountId)).toEqual([mailAccount.id, mailAccount.id]);
+
+		expect(await tracked.changeFlags(owner.id, [unread.id], ["\\Flagged"], [])).toEqual([mailAccount.id]);
+		expect(await tracked.move(owner.id, [read.id], "Archive")).toEqual([mailAccount.id]);
+		expect(await synchronizer.pushChanges(owner.id, mailAccount, credentials)).toBe(true);
+
+		expect(source.changes).toHaveLength(1);
+		expect(source.changes[0]!.map((change) => [change.recordId, change.folder, change.flags, change.expunge])).toEqual(
+			expect.arrayContaining([
+				[read.id, "Archive", ["\\Seen"], false],
+				[unread.id, "INBOX", ["\\Flagged"], false],
+			]),
+		);
+		expect((await tracked.find(owner.id, read.id))?.remote).toEqual({ mailbox: "Archive", uidValidity: "77", uid: 41 });
+
+		await synchronizer.pushChanges(owner.id, mailAccount, credentials);
+		expect(source.changes).toHaveLength(1);
+
+		expect(await tracked.markDeleted(owner.id, unread.id)).toBe(mailAccount.id);
+		expect(await tracked.states(owner.id)).toHaveLength(1);
+		await synchronizer.pushChanges(owner.id, mailAccount, credentials);
+
+		expect(source.changes[1]!.map((change) => [change.recordId, change.expunge])).toEqual([[unread.id, true]]);
+		expect(await tracked.find(owner.id, unread.id)).toBeNull();
+	});
+
+	test("picks up read marks, stars and removals made at the provider", async () => {
+		await synchronizer.sync(owner.id, owner.vaultRegistration, mailAccount, credentials);
+		const { 41: removedId, 42: starredId } = Object.fromEntries([...(await byUid())].map(([uid, row]) => [uid, row.id]));
+		source.remoteFlags = new Map([[42, ["\\Flagged", "\\Seen"]]]);
+		await synchronizer.sync(owner.id, owner.vaultRegistration, mailAccount, credentials);
+
+		expect(await tracked.find(owner.id, starredId!)).toMatchObject({ folder: "INBOX", flags: ["\\Flagged", "\\Seen"] });
+		expect(await tracked.find(owner.id, removedId!)).toMatchObject({ folder: "Archive", remote: null });
+		expect(source.changes).toEqual([]);
+	});
+
+	test("writes a local change back before merging the provider state", async () => {
+		await synchronizer.sync(owner.id, owner.vaultRegistration, mailAccount, credentials);
+		const message = (await byUid()).get(42)!;
+		await tracked.changeFlags(owner.id, [message.id], ["\\Seen"], []);
+		source.remoteFlags = new Map([
+			[41, ["\\Seen"]],
+			[42, ["\\Flagged"]],
+		]);
+		await synchronizer.sync(owner.id, owner.vaultRegistration, mailAccount, credentials);
+
+		expect(source.changes[0]!.map((change) => [change.recordId, change.flags])).toEqual([[message.id, ["\\Seen"]]]);
+		expect(await tracked.find(owner.id, message.id)).toMatchObject({ flags: ["\\Flagged", "\\Seen"], remoteFlags: ["\\Flagged", "\\Seen"] });
 	});
 });

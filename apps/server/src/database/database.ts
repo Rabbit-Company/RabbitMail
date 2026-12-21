@@ -1009,6 +1009,49 @@ async function addPushNotifications(database: SQL): Promise<void> {
   `;
 }
 
+async function addMailAccountMessages(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_account_messages (
+      owner_id VARCHAR(64) NOT NULL,
+      record_id VARCHAR(64) NOT NULL,
+      mail_account_id VARCHAR(64) NOT NULL,
+      folder VARCHAR(32) NOT NULL,
+      flags VARCHAR(64) NOT NULL,
+      remote_folder VARCHAR(32) NOT NULL,
+      remote_flags VARCHAR(64) NOT NULL,
+      remote_mailbox VARCHAR(1024),
+      remote_uid_validity VARCHAR(32),
+      remote_uid BIGINT,
+      deleted INTEGER NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (owner_id, record_id),
+      FOREIGN KEY (owner_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (mail_account_id) REFERENCES rabbitmail_mail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_mail_account_messages_account
+    ON rabbitmail_mail_account_messages (owner_id, mail_account_id)
+  `;
+}
+
+async function addContacts(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_contacts (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      resource_name VARCHAR(255) NOT NULL,
+      uid VARCHAR(255) NOT NULL,
+      vcard TEXT NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      etag VARCHAR(80) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      UNIQUE (account_id, resource_name),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+}
+
 interface MigrationRow {
 	version: number | bigint | string;
 }
@@ -1036,6 +1079,8 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 20, name: "account display names", apply: addAccountDisplayName },
 	{ version: 21, name: "mail account auto sync", apply: addMailAccountAutoSync },
 	{ version: 22, name: "push notifications", apply: addPushNotifications },
+	{ version: 23, name: "connected account message state", apply: addMailAccountMessages },
+	{ version: 24, name: "contacts", apply: addContacts },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

@@ -1,5 +1,6 @@
 import type { Web } from "@rabbit-company/web";
 import type { MailAccountRepository } from "../database/mail-account-repository.ts";
+import { isConnectedFolder, type MailAccountMessageRepository } from "../database/mail-account-message-repository.ts";
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
 import type { MailConnectionVerifier } from "../mail/connection-tester.ts";
 import type { MailSender } from "../mail/smtp-sender.ts";
@@ -20,6 +21,23 @@ export interface MailAccountServices {
 	mailUsage?: MailUsageRecorder;
 	mailQuota?: SendQuotaPolicy;
 	maxMessageBytes?: () => number;
+	mailAccountMessages?: MailAccountMessageRepository;
+	remoteChanges?: { schedule(ownerId: string, accountId: string): void };
+}
+
+const MAX_CHANGED_MESSAGES = 1000;
+
+function messageIds(value: unknown): string[] | null {
+	return Array.isArray(value) &&
+		value.length > 0 &&
+		value.length <= MAX_CHANGED_MESSAGES &&
+		value.every((id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/u.test(id))
+		? [...new Set(value as string[])]
+		: null;
+}
+
+function flagList(value: unknown): string[] | null {
+	return Array.isArray(value) && value.length <= 2 && value.every((flag) => flag === "\\Seen" || flag === "\\Flagged") ? (value as string[]) : null;
 }
 
 export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & MailAccountServices): void {
@@ -32,6 +50,71 @@ export function registerMailAccountRoutes(app: Web, config: AuthRouteConfig, ser
 
 		const accounts = await services.mailAccounts.list(owner.id);
 		return context.json({ accounts }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.get("/api/v1/mail-accounts/messages", async (context) => {
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const messages = services.mailAccountMessages ? await services.mailAccountMessages.states(owner.id) : [];
+		return context.json({ messages }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/mail-accounts/messages/:change", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415);
+		}
+
+		const owner = await currentAccount(context, services);
+
+		if (!owner) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const store = services.mailAccountMessages;
+		const change = context.params.change;
+
+		if (!store || (change !== "flags" && change !== "move")) {
+			return context.json({ error: "Not found" }, 404);
+		}
+
+		const body = exactRecord(await requestBody(context), change === "flags" ? ["ids", "add", "remove"] : ["ids", "folder"]);
+		const ids = messageIds(body?.ids);
+		let accounts: string[];
+
+		if (!body || !ids) {
+			return context.json({ error: "Request body is invalid" }, 400);
+		}
+
+		if (change === "flags") {
+			const add = flagList(body.add);
+			const remove = flagList(body.remove);
+
+			if (!add || !remove) {
+				return context.json({ error: "Only the read and starred marks can be changed" }, 400);
+			}
+
+			accounts = await store.changeFlags(owner.id, ids, add, remove);
+		} else {
+			if (!isConnectedFolder(body.folder)) {
+				return context.json({ error: "Mail from a connected account can only be moved to Inbox, Archive, Junk or Trash" }, 400);
+			}
+
+			accounts = await store.move(owner.id, ids, body.folder);
+		}
+
+		for (const accountId of accounts) {
+			services.remoteChanges?.schedule(owner.id, accountId);
+		}
+
+		return new Response(null, { status: 204 });
 	});
 
 	app.post("/api/v1/mail-accounts", async (context) => {

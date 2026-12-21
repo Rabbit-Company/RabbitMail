@@ -172,6 +172,14 @@ Drafts are composed by the server from what the client sends and stored like any
 
 Calendar events are stored in readable form in the database, for zero-access mailboxes as well, because CalDAV apps and the sync with connected calendars need them. Anyone with access to the database or a decrypted backup can read titles, times, places, notes and participants. An event reaches the calendar of a zero-access mailbox only when its owner creates it, adds it from an invitation or connects an external calendar. Passwords for connected calendars are encrypted with the server credential key. CalDAV access needs HTTPS, an app password and a standard mailbox.
 
+## Contacts
+
+Contacts are stored in readable form in the database, for zero-access mailboxes as well, because CardDAV apps need them. Anyone with access to the database or a decrypted backup can read names, addresses, phone numbers and notes. CardDAV access needs HTTPS, an app password and a standard mailbox.
+
+## Unsubscribe requests
+
+One-click unsubscribe requests are sent by the server, so the sender sees the server's IP address and not the user's. The client sends the server only the https address from the message's List-Unsubscribe header. The server refuses addresses that resolve to private or local networks, connects to the exact address it checked, uses only the standard https port, does not follow redirects, and limits each user to 60 requests an hour.
+
 ## Plaintext exposure
 
 When RabbitMail Server retrieves an ordinary unencrypted message from SMTP or IMAP, plaintext exists transiently in the ingestion process. The current storage service encrypts it before calling the blob storage adapter.

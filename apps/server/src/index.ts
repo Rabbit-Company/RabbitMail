@@ -21,6 +21,10 @@ import { createBlobStore } from "./storage/create-store.ts";
 import { CredentialCipher, loadOrCreateCredentialKey } from "./auth/credential-cipher.ts";
 import { MailAccountRepository } from "./database/mail-account-repository.ts";
 import { MailConnectionTester } from "./mail/connection-tester.ts";
+import { OneClickUnsubscriber } from "./mail/unsubscribe.ts";
+import { ContactRepository } from "./database/contact-repository.ts";
+import { MailAccountMessageRepository } from "./database/mail-account-message-repository.ts";
+import { RemoteChangeScheduler } from "./services/remote-change-scheduler.ts";
 import { MailSyncStateRepository } from "./database/mail-sync-state-repository.ts";
 import { ImapMailSource } from "./mail/imap-source.ts";
 import { MailSynchronizer } from "./services/mail-synchronizer.ts";
@@ -332,6 +336,7 @@ setInterval(
 ).unref();
 const sentMessages = new EncryptedSentMessageArchive(vaultObjects, encryptedMessages, quota);
 const mailAccounts = new MailAccountRepository(database, new CredentialCipher(credentialKey));
+const mailAccountMessages = new MailAccountMessageRepository(database);
 const mailSynchronizer = new MailSynchronizer(
 	new ImapMailSource(config.allowPrivateMailServers),
 	new MailSyncStateRepository(database),
@@ -344,7 +349,13 @@ const mailSynchronizer = new MailSynchronizer(
 		},
 	},
 	quota,
+	mailAccountMessages,
 );
+const remoteChanges = new RemoteChangeScheduler({
+	accounts: mailAccounts,
+	pusher: mailSynchronizer,
+	log: (message) => console.log(message),
+});
 const scheduledMail = new ScheduledMailService({
 	repository: new ScheduledMessageRepository(database),
 	blobs,
@@ -442,6 +453,10 @@ const app = createServerApp(config, {
 	vaultKeys,
 	...(outboundMail && { outboundMail }),
 	mailSynchronizer,
+	mailAccountMessages,
+	remoteChanges,
+	unsubscriber: new OneClickUnsubscriber({ allowPrivateHosts: config.allowPrivateMailServers }),
+	contacts: new ContactRepository(database),
 	pushKeys,
 	pushSubscriptions,
 	pushNotifier,
@@ -630,6 +645,7 @@ async function shutdown(signal: string): Promise<void> {
 	}
 
 	mailApps?.stop();
+	remoteChanges.stop();
 	await edgeManager.stop().catch(() => undefined);
 	await database.close({ timeout: 5 }).catch(() => undefined);
 	process.exit(0);

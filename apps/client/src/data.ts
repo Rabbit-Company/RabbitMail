@@ -30,6 +30,8 @@ export interface MailMessage {
 	attachments?: Array<{ name: string; size: string }>;
 	calendarInvite?: { event: CalendarEvent; ical: string };
 	indexed?: boolean;
+	connected?: boolean;
+	unsubscribe?: { oneClick?: string; web?: string; mailto?: string };
 	sortTime?: number;
 	subject: string;
 	preview: string;

@@ -11,6 +11,8 @@ export interface VaultSyncServices {
 	vaultObjects: VaultObjectRepository;
 	encryptedMessages: EncryptedMessageStore;
 	storageQuota?: StorageQuotaPolicy;
+	mailAccountMessages?: { markDeleted(ownerId: string, recordId: string): Promise<string | null> };
+	remoteChanges?: { schedule(ownerId: string, accountId: string): void };
 }
 
 export function registerVaultObjectRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & VaultSyncServices): void {
@@ -224,8 +226,14 @@ export function registerVaultObjectRoutes(app: Web, config: AuthRouteConfig, ser
 			return context.json({ error: "Vault object not found" }, 404);
 		}
 
+		const remoteAccount = await services.mailAccountMessages?.markDeleted(account.id, record.id);
 		await services.encryptedMessages.delete(account.id, record.descriptor);
 		await services.vaultObjects.delete(account.id, record.id);
+
+		if (remoteAccount) {
+			services.remoteChanges?.schedule(account.id, remoteAccount);
+		}
+
 		return new Response(null, { status: 204 });
 	});
 }

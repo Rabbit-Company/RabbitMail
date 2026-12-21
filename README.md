@@ -1,6 +1,6 @@
 # RabbitMail
 
-RabbitMail is a self-hosted mail service with a web client, desktop and Android apps, and a separate administration console. It can host mailboxes, connect to existing mail providers, and serve calendars through CalDAV.
+RabbitMail is a self-hosted mail service with a web client, desktop and Android apps, and a separate administration console. It can host mailboxes, connect to existing mail providers, and serve calendars and contacts through CalDAV and CardDAV.
 
 ## What you can do
 
@@ -10,6 +10,7 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - Choose a zero-access mailbox when only your devices should hold the mail vault key.
 - Manage domains, mailboxes, limits, and spam settings in the administration console.
 - Use RabbitMail calendars in the clients or connect them to other apps through CalDAV. Existing CalDAV calendars can also be connected to RabbitMail.
+- Keep an address book in the clients and use it on phones and in other apps through CardDAV.
 - Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
 
 Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types](docs/mailboxes.md#mailbox-types) and the [security model](docs/security.md) before choosing one.
@@ -48,6 +49,7 @@ The database, stored mail, and `credential.key` live in the `rabbitmail-data` Do
 | [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding               |
 | [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP and SMTP clients, imports, and client behavior      |
 | [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations             |
+| [Contacts and CardDAV](docs/contacts.md)     | The address book and contacts apps                                      |
 | [Security model](docs/security.md)           | Encryption, keys, trust boundaries, and current limitations             |
 | [Development](docs/development.md)           | Repository layout, local commands, and desktop app setup                |
 | [Builds and releases](docs/releases.md)      | CI, packages, and versioning                                            |

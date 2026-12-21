@@ -209,6 +209,63 @@ export function deleteMailboxMessages(serverUrl: string, ids: string[]): Promise
 	return changeMailbox(serverUrl, "delete", { ids });
 }
 
+export interface ConnectedMessageState {
+	id: string;
+	accountId: string;
+	folder: string;
+	flags: string[];
+}
+
+export async function getConnectedMessages(serverUrl: string): Promise<ConnectedMessageState[]> {
+	return (await request<{ messages: ConnectedMessageState[] }>(serverUrl, "/api/v1/mail-accounts/messages")).messages;
+}
+
+async function changeConnected(serverUrl: string, action: string, body: object): Promise<void> {
+	for (let start = 0; start < (body as { ids: string[] }).ids.length; start += 1000) {
+		await request(serverUrl, `/api/v1/mail-accounts/messages/${action}`, {
+			method: "POST",
+			body: JSON.stringify({ ...body, ids: (body as { ids: string[] }).ids.slice(start, start + 1000) }),
+		});
+	}
+}
+
+export function changeConnectedFlags(serverUrl: string, ids: string[], add: string[], remove: string[]): Promise<void> {
+	return changeConnected(serverUrl, "flags", { ids, add, remove });
+}
+
+export function moveConnectedMessages(serverUrl: string, ids: string[], folder: string): Promise<void> {
+	return changeConnected(serverUrl, "move", { ids, folder });
+}
+
+export interface ServerContact {
+	id: string;
+	name: string;
+	emails: string[];
+	phones: string[];
+	organization: string;
+	note: string;
+	updatedAt: string;
+}
+
+export type ContactInput = Omit<ServerContact, "id" | "updatedAt">;
+
+export async function listContacts(serverUrl: string): Promise<ServerContact[]> {
+	return (await request<{ contacts: ServerContact[] }>(serverUrl, "/api/v1/contacts")).contacts;
+}
+
+export async function saveContact(serverUrl: string, id: string, input: ContactInput): Promise<ServerContact> {
+	const path = id ? `/api/v1/contacts/${encodeURIComponent(id)}` : "/api/v1/contacts";
+	return (await request<{ contact: ServerContact }>(serverUrl, path, { method: id ? "PUT" : "POST", body: JSON.stringify(input) })).contact;
+}
+
+export async function deleteContact(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/contacts/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function unsubscribeOneClick(serverUrl: string, url: string): Promise<void> {
+	await request(serverUrl, "/api/v1/unsubscribe", { method: "POST", body: JSON.stringify({ url }) });
+}
+
 export function indexMailboxMessages(serverUrl: string, messages: MailboxEntry[]): Promise<void> {
 	return changeMailbox(serverUrl, "index", { messages });
 }
@@ -741,10 +798,15 @@ export async function inboxUnread(serverUrl: string, slot: string): Promise<numb
 const VAULT_PAGE_SIZE = 500;
 const VAULT_MAX_RECORDS = 25_000;
 
-export async function listVaultObjects(serverUrl: string, range: DateRange = {}, otherAccountsOnly = false): Promise<VaultObjectRecord[]> {
+export async function listVaultObjects(
+	serverUrl: string,
+	range: DateRange = {},
+	otherAccountsOnly = false,
+	maxRecords = VAULT_MAX_RECORDS,
+): Promise<VaultObjectRecord[]> {
 	const records: VaultObjectRecord[] = [];
 
-	while (records.length < VAULT_MAX_RECORDS) {
+	while (records.length < maxRecords) {
 		const response = await request<{ records: VaultObjectRecord[] }>(
 			serverUrl,
 			`/api/v1/vault/objects?limit=${VAULT_PAGE_SIZE}&offset=${records.length}${rangeQuery(range)}${otherAccountsOnly ? "&scope=other-accounts" : ""}`,

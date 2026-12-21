@@ -1422,7 +1422,7 @@ button {
 .sender-detail .sender-line {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: baseline;
+	align-items: center;
 	gap: 2px 8px;
 	margin: 0 0 3px;
 }
@@ -1459,6 +1459,44 @@ button {
 .sender-detail button.sender-address:focus-visible {
 	outline: 2px solid var(--ink-2f6fec);
 	outline-offset: 2px;
+}
+
+.sender-detail .unsubscribe-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	box-sizing: border-box;
+	height: 22px;
+	margin: 0;
+	padding: 0 9px;
+	border: 1px solid var(--ink-d6dae2);
+	border-radius: 999px;
+	color: var(--ink-5b626d);
+	background: transparent;
+	font: inherit;
+	font-size: 12.5px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.sender-detail button.unsubscribe-button:hover:not(:disabled) {
+	border-color: var(--ink-2f6fec);
+	color: var(--ink-2f6fec);
+}
+
+.sender-detail button.unsubscribe-button:focus-visible {
+	outline: 2px solid var(--ink-2f6fec);
+	outline-offset: 2px;
+}
+
+.sender-detail .unsubscribe-button:disabled {
+	cursor: progress;
+	opacity: 0.7;
+}
+
+.sender-detail .unsubscribe-done {
+	color: var(--ink-39745e);
+	cursor: default;
 }
 
 .sender-detail span,
@@ -3177,7 +3215,13 @@ button {
 }
 
 .mode-choice-active {
-	border-color: var(--ink-0e1626);
+	border-color: var(--ink-6d9af2);
+	box-shadow: 0 0 0 3px rgba(47, 111, 236, 0.09);
+}
+
+.mode-choice:has(input:focus-visible) {
+	outline: 2px solid var(--ink-2f6fec);
+	outline-offset: 2px;
 }
 
 .mode-choice input {
@@ -3891,7 +3935,8 @@ button {
 }
 
 .range-bar input:focus {
-	border-color: var(--ink-0e1626);
+	border-color: var(--ink-6d9af2);
+	box-shadow: 0 0 0 3px rgba(47, 111, 236, 0.09);
 }
 
 .range-bar button {
@@ -4907,7 +4952,8 @@ button {
 	flex: 0 1 110px;
 }
 
-.import-form select {
+.import-form select,
+.export-form select {
 	width: 100%;
 	height: 38px;
 	padding: 0 8px;
@@ -4919,6 +4965,21 @@ button {
 	font-size: 12px;
 }
 
+.export-form {
+	flex-wrap: wrap;
+	align-items: flex-end;
+}
+
+.export-form label[for="export-format"] {
+	flex: 1 1 260px;
+}
+
+.export-form .mail-rules-check {
+	flex: 1 1 100%;
+	order: 1;
+}
+
+.export-form select:focus,
 .import-form select:focus {
 	border-color: var(--ink-2f6fec);
 	box-shadow: 0 0 0 3px rgba(47, 111, 236, 0.1);
@@ -6769,7 +6830,8 @@ button {
 	}
 }
 
-.scheduled-nav-button {
+.scheduled-nav-button,
+.contacts-nav-button {
 	margin-top: -6px;
 }
 
@@ -7328,4 +7390,109 @@ button {
 .message-wrap-toggle[aria-pressed="true"] {
 	color: var(--ink-151e2e);
 	background: var(--paint-edf0f5);
+}
+
+.contacts-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: calc(100% - 48px);
+	max-width: 1052px;
+	margin: 0 24px 14px;
+	padding: 0 12px;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 10px;
+	color: var(--ink-747b87);
+	background: var(--paint-ffffff);
+	box-sizing: border-box;
+}
+
+.contacts-search:focus-within {
+	border-color: var(--ink-2f6fec);
+}
+
+.contacts-search input {
+	flex: 1;
+	min-width: 0;
+	padding: 10px 0;
+	border: 0;
+	outline: 0;
+	color: var(--ink-202a3a);
+	background: transparent;
+	font: inherit;
+	font-size: 14px;
+}
+
+.contact-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 14px;
+	padding: 12px 14px;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 14px;
+	background: var(--paint-ffffff);
+}
+
+.contact-avatar {
+	display: grid;
+	place-items: center;
+	width: 38px;
+	height: 38px;
+	border-radius: 50%;
+	color: var(--ink-2f6fec);
+	background: var(--paint-f4f6fb);
+	font-size: 14px;
+	font-weight: 650;
+}
+
+.contact-text {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+.contact-text strong,
+.contact-text span,
+.contact-text small {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.contact-text strong {
+	color: var(--ink-202a3a);
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.contact-text span {
+	color: var(--ink-505762);
+	font-size: 13.5px;
+}
+
+.contact-text small {
+	color: var(--ink-747b87);
+	font-size: 12.5px;
+}
+
+.contact-actions {
+	display: flex;
+	gap: 2px;
+}
+
+@media (max-width: 680px) {
+	.contacts-pane .calendar-toolbar .primary-button span {
+		display: none;
+	}
+
+	.contacts-search {
+		width: calc(100% - 24px);
+		margin: 0 12px 12px;
+	}
+
+	.contact-row {
+		gap: 10px;
+		padding: 10px 12px;
+	}
 }

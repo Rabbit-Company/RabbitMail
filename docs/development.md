@@ -43,7 +43,7 @@ The client production output is written to `apps/client/dist`. For Cloudflare Pa
 
 ### Desktop app
 
-Calendar use and CalDAV setup are described in [calendar.md](calendar.md).
+Calendar use and CalDAV setup are described in [calendar.md](calendar.md), and contacts and CardDAV in [contacts.md](contacts.md).
 
 The desktop app needs Rust and the system libraries Tauri lists for each platform. On Linux these are the WebKitGTK 4.1 and libsoup 3 development packages. `bun run dev:native` starts the client development server and opens it in the app window, and `bun run build:native` builds the client and the installers for the current platform into `apps/native/src-tauri/target/release/bundle`. The icons are generated from `apps/native/icon.svg` with `bun run --cwd apps/native icons`.
 
