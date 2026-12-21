@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/acme",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Small ACME client on WebCrypto for Let's Encrypt certificates",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
