@@ -1,6 +1,6 @@
 [package]
 name = "rabbitmail"
-version = "0.3.0"
+version = "0.4.0"
 description = "RabbitMail desktop app for private mail with post-quantum encryption"
 authors = ["Rabbit Company <info@rabbit-company.com>"]
 license = "EUPL-1.2"
