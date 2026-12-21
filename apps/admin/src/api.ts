@@ -322,6 +322,16 @@ export interface CreatedLicenseKey extends LicenseKey {
 	key: string;
 }
 
+export async function serverVersion(serverUrl: string): Promise<string | null> {
+	try {
+		const response = await fetch(endpoint(serverUrl, "/api/v1/capabilities"), { credentials: "omit" });
+		const body = (await response.json()) as { serverVersion?: unknown };
+		return typeof body.serverVersion === "string" ? body.serverVersion.slice(0, 40) : null;
+	} catch {
+		return null;
+	}
+}
+
 function endpoint(serverUrl: string, path: string): string {
 	return `${serverUrl.replace(/\/+$/u, "")}${path}`;
 }

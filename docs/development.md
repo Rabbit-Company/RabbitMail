@@ -59,7 +59,7 @@ To publish installable Android releases, create a release keystore and keep a se
 
 #### Desktop updates
 
-Release builds can check `latest.json` on the latest GitHub release for signed updates. The app checks at startup and every 12 hours, then asks before downloading, installing and restarting. The General settings tab has a manual check. Linux AppImage builds can replace themselves. Debian and RPM installs show the new release and let the user install it using their normal package method. Development builds do not check for updates.
+Release builds can check `latest.json` on the latest GitHub release for signed updates. The app checks at startup and every 12 hours, then asks before downloading, installing and restarting. The About settings tab has a manual check. Linux AppImage builds can replace themselves. Debian and RPM installs show the new release and let the user install it using their normal package method. Development builds do not check for updates.
 
 The signing public key is in `apps/native/src-tauri/tauri.updater.conf.json`. The matching private key is in the Git-ignored `apps/native/src-tauri/rabbitmail-updater.key` on the machine where the key was generated. Store a secure backup before relying on updates. Set the GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` to the complete contents of that private key. This key has no password, so `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` can remain unset. Keep the private key out of Git and do not replace it after publishing updater-enabled builds, since installed copies trust only the current public key.
 

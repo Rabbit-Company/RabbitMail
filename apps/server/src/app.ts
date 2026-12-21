@@ -23,6 +23,7 @@ import { registerImapImportRoutes, type ImapImportServices } from "./routes/imap
 import { registerFilterRuleRoutes, type FilterRuleServices } from "./routes/filter-rules.ts";
 import { registerCalendarRoutes, type CalendarServices } from "./routes/calendars.ts";
 import { registerPushRoutes, type PushServices } from "./routes/push.ts";
+import packageJson from "../package.json";
 import { registerLiveEventRoutes, type LiveEventServices } from "./routes/events.ts";
 import { handleCalDav } from "./routes/caldav.ts";
 import { staticSiteResponse } from "./static-site.ts";
@@ -232,6 +233,7 @@ export function createServerApp(
 
 	app.get("/api/v1/capabilities", (context) =>
 		context.json({
+			serverVersion: packageJson.version,
 			protocolVersion: 1,
 			turnstile: Boolean(services?.turnstile),
 			vaultFormatVersion: 1,

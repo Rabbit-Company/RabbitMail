@@ -9,6 +9,7 @@ import {
 	overview,
 	serverSettings,
 	spamSettings,
+	serverVersion,
 	twoFactorStatus,
 	type AccountInvitation,
 	type AdminDomain,
@@ -54,6 +55,7 @@ export const state = {
 	mailApps: null as MailAppsView | null,
 	spam: null as SpamView | null,
 	spamTest: null as SpamTestResult | { error: string } | null,
+	serverVersion: null as string | null,
 };
 
 let renderer: () => void = () => undefined;
@@ -104,17 +106,20 @@ export function notify(kind: "error" | "success", message: string): void {
 
 export async function reload(): Promise<void> {
 	const url = state.serverUrl;
-	const [nextOverview, nextDomains, nextMailboxes, nextInvitations, nextSettings, nextTwoFactor, nextEdges, nextSpam, nextMailApps] = await Promise.all([
-		overview(url),
-		domains(url),
-		mailboxes(url),
-		invitations(url),
-		serverSettings(url),
-		twoFactorStatus(url),
-		edges(url),
-		spamSettings(url),
-		mailApps(url),
-	]);
+	const [nextOverview, nextDomains, nextMailboxes, nextInvitations, nextSettings, nextTwoFactor, nextEdges, nextSpam, nextMailApps, nextVersion] =
+		await Promise.all([
+			overview(url),
+			domains(url),
+			mailboxes(url),
+			invitations(url),
+			serverSettings(url),
+			twoFactorStatus(url),
+			edges(url),
+			spamSettings(url),
+			mailApps(url),
+			serverVersion(url),
+		]);
+	state.serverVersion = nextVersion;
 	state.overview = nextOverview;
 	state.domains = nextDomains;
 	state.mailboxes = nextMailboxes;

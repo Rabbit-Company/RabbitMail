@@ -11,6 +11,7 @@ import {
 	type StoredMailMessageMetadata,
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
+import clientPackage from "../package.json";
 import {
 	androidOpenedMailbox,
 	backgroundSettings,
@@ -180,6 +181,7 @@ import {
 	type ScheduledMessage,
 	login,
 	logout,
+	serverVersion,
 	redeemLicense,
 	redeemDomainManagerInvitation,
 	register,
@@ -2351,16 +2353,20 @@ function domainManagementDialog(): string {
             ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}`;
 	const demo = state.auth.stage === "demo";
 	const tabs = settingsTabs(demo);
-	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : "general";
+	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : tabs[0]!.id;
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
-		general: () =>
-			`${accountProfileSection()}${storageSettingsSection()}${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${notificationsSection()}${backgroundSection()}${privacySection()}${senderIconSection()}${desktopUpdateSettings()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage security, mail and domains.</p></section>` : ""}`,
+		account: () => `${accountProfileSection()}${storageSettingsSection()}`,
+		appearance: () =>
+			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage your account, notifications, security, mail and domains.</p></section>` : ""}`,
+		notifications: () => `${notificationsSection()}${backgroundSection()}`,
+		privacy: () => `${privacySection()}${senderIconSection()}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		apps: () => `${importSection()}${connectedAccountsSection()}${mailAppsSection()}`,
 		domains: () => domainContent,
+		about: () => `${aboutSection()}${desktopUpdateSettings()}`,
 	};
 
 	return `
@@ -2389,20 +2395,25 @@ function domainManagementDialog(): string {
     </div>`;
 }
 
-type SettingsTab = "general" | "security" | "openpgp" | "mail" | "apps" | "domains";
+type SettingsTab = "account" | "appearance" | "notifications" | "privacy" | "security" | "openpgp" | "mail" | "apps" | "domains" | "about";
 
-const settingsView: { tab: SettingsTab } = { tab: "general" };
+const settingsView: { tab: SettingsTab } = { tab: "account" };
 
 function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
-		{ id: "general", label: "General", icon: "sliders", detail: "Account name, storage, theme, date and time, message display, privacy and sender pictures." },
+		{ id: "account", label: "Account", icon: "user", detail: "Your name on sent mail and how much storage you use." },
+		{ id: "appearance", label: "Appearance", icon: "palette", detail: "Theme, date and time format and how messages are shown." },
+		{ id: "notifications", label: "Notifications", icon: "bell", detail: "Notifications about new mail and running in the background." },
+		{ id: "privacy", label: "Privacy", icon: "eye", detail: "Remote content in messages and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
 		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server, check connected accounts and connect other mail apps." },
 		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
+		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
 	];
-	return demo ? all.slice(0, 1) : all;
+	const demoTabs: SettingsTab[] = ["appearance", "privacy", "about"];
+	return demo ? all.filter((item) => demoTabs.includes(item.id)) : all;
 }
 
 function passwordField(label: string, name: string, value: string, autocomplete: string): string {
@@ -3418,6 +3429,43 @@ function notificationsSection(): string {
       ${setting ? `<button type="button" class="secondary-button" data-action="push-test" ${pushState.busy ? "disabled" : ""}>Send a test notification</button>` : ""}
       ${pushState.message ? `<p class="domain-message">${escape(pushState.message)}</p>` : ""}
       ${pushState.error ? `<p class="auth-error domain-error">${escape(pushState.error)}</p>` : ""}
+    </section>`;
+}
+
+let connectedServerVersion: { serverUrl: string; version: string | null } | null = null;
+
+function loadServerVersion(): void {
+	const serverUrl = state.auth.serverUrl;
+
+	if (state.auth.stage === "demo" || connectedServerVersion?.serverUrl === serverUrl) {
+		return;
+	}
+
+	connectedServerVersion = { serverUrl, version: null };
+	void serverVersion(serverUrl).then((version) => {
+		if (connectedServerVersion?.serverUrl === serverUrl) {
+			connectedServerVersion.version = version;
+			render();
+		}
+	});
+}
+
+function aboutSection(): string {
+	const platform = nativeAndroid ? "Android app" : nativeApp ? "Desktop app" : "Web app";
+	const server = connectedServerVersion?.serverUrl === state.auth.serverUrl ? connectedServerVersion.version : null;
+	const rows = [
+		`<tr><td><strong>${platform}</strong></td><td>${escape(clientPackage.version)}</td></tr>`,
+		state.auth.stage === "demo"
+			? ""
+			: `<tr><td><strong>Server</strong><small>${escape(state.auth.serverUrl)}</small></td><td>${server ? escape(server) : "Unknown"}</td></tr>`,
+	].join("");
+	const differs = server !== null && server !== clientPackage.version;
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">About</span><h3>RabbitMail ${escape(clientPackage.version)}</h3></div></div>
+      <div class="domain-table-wrap"><table class="domain-table"><tbody>${rows}</tbody></table></div>
+      ${differs ? `<p class="domain-help">The app and the server run different versions. Update the older one to get every feature and fix.</p>` : ""}
     </section>`;
 }
 
@@ -5444,6 +5492,7 @@ function rememberActiveMailbox(account: ServerAccount): void {
 	const slot = sessionSlot();
 	const replaced = rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: account.email, accountId: account.id });
 	selectMailbox(slot);
+	loadServerVersion();
 	void refreshPush(state.auth.serverUrl, slot).catch(() => undefined);
 
 	for (const mailbox of replaced) {
@@ -8233,6 +8282,7 @@ root.addEventListener("click", (event) => {
 		settingsView.tab = actionable.dataset.tab as SettingsTab;
 		render();
 		root.querySelector("[data-settings-panel]")?.scrollTo({ top: 0 });
+		root.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 		return;
 	} else if (action === "toggle-encryption") {
 		state.compose.encrypt = !state.compose.encrypt;

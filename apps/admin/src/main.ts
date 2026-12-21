@@ -180,6 +180,7 @@ function render(): void {
             <button id="logout-button" class="sidebar-action" type="button">${icon("signOut")}<span>Sign out</span></button>
           </nav>
           <span class="sidebar-account" title="${escapeHtml(state.session.email)}">${escapeHtml(state.session.email)}</span>
+          ${state.serverVersion ? `<span class="sidebar-account sidebar-version">RabbitMail ${escapeHtml(state.serverVersion)}</span>` : ""}
         </div>
       </aside>
       <main class="content">

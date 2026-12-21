@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createServerApp } from "../src/app.ts";
+import packageJson from "../package.json";
 
 describe("server application", () => {
 	test("reports health without exposing implementation details", async () => {
@@ -21,6 +22,7 @@ describe("server application", () => {
 		expect(response.status).toBe(200);
 		expect(body.storageEncryption).toBe("X448-MLKEM1024");
 		expect(body.passwordAuthentication).toBe("Argon2id");
+		expect(body.serverVersion).toBe(packageJson.version);
 	});
 
 	test("allows credentialed requests from a configured client origin", async () => {

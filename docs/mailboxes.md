@@ -8,7 +8,7 @@ A zero-access mailbox works as described in the [encryption model](#encryption-m
 
 A standard mailbox has no master password. The client creates the vault and gives its key to the server, which stores it encrypted with the server credential key. Stored mail is still encrypted, but the server can decrypt it. This is what allows server-side access for other mail apps. It protects against disclosure of storage or backups alone, not against a compromised server or its operator.
 
-Each user can set a display name under Settings, General in the RabbitMail client. It replaces the default RabbitMail mailbox label beside the account address and appears as the sender name on messages sent with the RabbitMail composer. The name is saved on the server and follows the user across devices.
+Each user can set a display name under Settings, Account in the RabbitMail client. It replaces the default RabbitMail mailbox label beside the account address and appears as the sender name on messages sent with the RabbitMail composer. The name is saved on the server and follows the user across devices.
 
 ## Several mailboxes in one app
 
@@ -18,7 +18,7 @@ Every mailbox keeps its own session. In a browser each one has its own HttpOnly 
 
 ## Notifications
 
-Settings under General turns on notifications about new mail for the open mailbox on this device. The server sends a notice when mail arrives in the inbox, either over SMTP or from a connected account during its automatic check. Mail that filter rules file in another folder or mark as read, and mail that lands in Junk, does not notify.
+Settings under Notifications turns on notifications about new mail for the open mailbox on this device. The server sends a notice when mail arrives in the inbox, either over SMTP or from a connected account during its automatic check. Mail that filter rules file in another folder or mark as read, and mail that lands in Junk, does not notify.
 
 In a browser the notice goes through the browser's push service (Web Push). Each notice is encrypted to the device as RFC 8291 describes and signed with the server's VAPID key, so the push service learns only that a message was sent and how large it was. The VAPID key pair is created on first use and kept in the database, encrypted with the credential key. A push subscription is tied to the session that created it. Signing out, or ending the session in any other way, stops its notifications, and subscriptions that the push service no longer knows are deleted.
 
@@ -26,7 +26,7 @@ The Android app receives the same notices through UnifiedPush, so it works witho
 
 By default a notice only says that new mail arrived for which address. For a standard mailbox, Show sender and subject adds those to the notice on that device. A zero-access mailbox never includes them, because the server cannot read its mail. One device gets notifications from one RabbitMail server, because a browser and the Android app can only hold one server key at a time. Several mailboxes on the same server share one subscription.
 
-The desktop apps cannot receive Web Push. While a desktop app runs, it shows a system notification when new inbox mail arrives and the window is not in focus, right away for the open mailbox and within a minute for the others. This can be turned off under General. Closing the window keeps RabbitMail running in the system tray, so notifications continue until you choose Quit RabbitMail in the tray menu. Settings can turn this off and can start RabbitMail hidden in the tray when you sign in to the computer. Opening RabbitMail again while it runs in the tray brings back its window. On Linux the tray needs the AppIndicator library, and without it closing the window quits the app as before.
+The desktop apps cannot receive Web Push. While a desktop app runs, it shows a system notification when new inbox mail arrives and the window is not in focus, right away for the open mailbox and within a minute for the others. This can be turned off under Notifications. Closing the window keeps RabbitMail running in the system tray, so notifications continue until you choose Quit RabbitMail in the tray menu. Settings can turn this off and can start RabbitMail hidden in the tray when you sign in to the computer. Opening RabbitMail again while it runs in the tray brings back its window. On Linux the tray needs the AppIndicator library, and without it closing the window quits the app as before.
 
 ## Other mail apps
 
