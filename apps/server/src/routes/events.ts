@@ -12,7 +12,7 @@ export interface LiveEventOptions {
 }
 
 export const LIVE_EVENTS_PATH = "/api/v1/events";
-const DEFAULT_KEEPALIVE_MS = 30_000;
+const DEFAULT_KEEPALIVE_MS = 15_000;
 const DEFAULT_MAX_CONNECTIONS = 10;
 
 export function registerLiveEventRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & LiveEventServices, options: LiveEventOptions = {}): void {
