@@ -477,6 +477,7 @@ function selectedRange(): DateRange {
 	};
 }
 
+let refreshingMail = false;
 let localChanges = 0;
 let refreshing = false;
 const messageCache = new Map<string, MailMessage>();
@@ -1087,7 +1088,7 @@ function navigation(): string {
 				unreadForAccount(account.id),
 				`<span class="account-actions">
           <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="Test ${escape(account.label)} connections" title="Test IMAP and SMTP" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
-          <button class="account-icon-button${syncing ? " account-working" : ""}" data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX. ${escape(mailAccountSyncStatus(account))}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
+          <button class="account-icon-button${syncing ? " account-working" : ""}" ${syncing ? spinOffset() : ""} data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX. ${escape(mailAccountSyncStatus(account))}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
           <button class="account-icon-button" data-action="edit-mail-account" data-mail-account="${escape(account.id)}" aria-label="Edit ${escape(account.label)}" title="Edit account" ${testing || syncing ? "disabled" : ""}>${icon("pen", 14)}</button>
         </span>`,
 			);
@@ -1527,7 +1528,7 @@ function messageColumn(): string {
         <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>
       </header>
       ${state.auth.stage === "demo" ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
-		<div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button" data-action="refresh-mail" aria-label="Synchronize all accounts">${icon("refresh", 17)}</button></div></div>
+		<div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
 		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
@@ -6286,11 +6287,29 @@ async function syncStoredMailAccount(id: string): Promise<void> {
 	}
 }
 
+function spinOffset(): string {
+	return `style="--spin-offset:-${Date.now() % 1200}ms"`;
+}
+
 async function syncAllMailAccounts(): Promise<void> {
-	if (state.auth.stage === "demo" || state.mailAccounts.syncingId) {
+	if (state.auth.stage === "demo" || state.mailAccounts.syncingId || refreshingMail) {
 		return;
 	}
 
+	refreshingMail = true;
+	render();
+	const shown = new Promise((resolve) => setTimeout(resolve, 600));
+
+	try {
+		await refreshMailAccounts();
+	} finally {
+		await shown;
+		refreshingMail = false;
+		render();
+	}
+}
+
+async function refreshMailAccounts(): Promise<void> {
 	if (state.mailAccounts.items.length === 0) {
 		state.mailAccounts.error = "";
 		await synchronizeVaultIndex();

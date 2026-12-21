@@ -201,7 +201,7 @@
 	--ink-a44239: #ff9688;
 	--ink-a9c2f5: #a9c2f5;
 	--ink-b42a2b: #ff958c;
-	--ink-b9cdf6: #b9cdf6;
+	--ink-b9cdf6: #2f4466;
 	--ink-c4cbd7: #3d4047;
 	--ink-c9d8f7: #32353c;
 	--ink-d29b24: #d29b24;
@@ -223,7 +223,7 @@
 	--ink-f1dca8: #5d4b19;
 	--ink-f2c4c4: #674142;
 	--ink-ffffff: #ffffff;
-	--paint-1f2839: #dcdfe4;
+	--paint-1f2839: #2f6fec;
 	--paint-2560d8: #2560d8;
 	--paint-2f6fec: #2f6fec;
 	--paint-3d8b6a: #3d8b6a;
@@ -470,6 +470,10 @@ button {
 
 .profile-active > span {
 	border-color: #fff;
+}
+
+:root[data-theme="dark"] .profile-active > span {
+	border-color: var(--ink-6d9af2);
 }
 
 .profile-button b {
@@ -784,8 +788,31 @@ button {
 	background: var(--paint-dadee5);
 }
 
-.account-working svg {
-	animation: auth-spin 800ms linear infinite;
+.account-working svg,
+.icon-button.refreshing svg {
+	animation: refresh-spin 1200ms infinite;
+	animation-delay: var(--spin-offset, 0ms);
+}
+
+@keyframes refresh-spin {
+	0% {
+		transform: rotate(0deg);
+		animation-timing-function: cubic-bezier(0.15, 0.85, 0.35, 1);
+	}
+
+	50% {
+		transform: rotate(-180deg);
+		animation-timing-function: cubic-bezier(0.65, 0, 0.85, 0.15);
+	}
+
+	100% {
+		transform: rotate(-360deg);
+	}
+}
+
+.icon-button.refreshing:disabled {
+	opacity: 1;
+	cursor: progress;
 }
 
 .account-empty {
