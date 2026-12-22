@@ -19,9 +19,10 @@ Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types
 
 For direct mail delivery, the server needs a mail hostname, DNS records, a public address for mail ports, and an HTTPS reverse proxy. An edge server can receive mail when the main server has no public mail port. RabbitMail can get its own certificate for SMTP and IMAP. The [deployment guide](docs/deployment.md) explains the network setup, including a home server behind edge servers and Cloudflare.
 
-Download `rabbitmail-server-deploy.zip` from the GitHub release. It contains `docker-compose.yml` and `.env.example`. Extract it into an empty folder, then create your settings file:
+Download `rabbitmail-server-deploy.zip` from the latest GitHub release. It contains `docker-compose.yml` and `.env.example`. Extract it into a new folder, then create your settings file:
 
 ```sh
+curl -fLO https://github.com/Rabbit-Company/RabbitMail/releases/latest/download/rabbitmail-server-deploy.zip
 unzip rabbitmail-server-deploy.zip -d rabbitmail
 cd rabbitmail
 mv .env.example .env

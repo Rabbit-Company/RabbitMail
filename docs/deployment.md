@@ -6,13 +6,16 @@ This guide covers a Docker Compose installation, network setup, backups, edge se
 
 The release asset `rabbitmail-server-deploy.zip` contains `docker-compose.yml` and `.env.example`. The Compose file pulls RabbitMail Server with its web client and administration console, rspamd and Redis for spam filtering, and Unbound for DNS. All service configuration is included in the published images.
 
-HTTPS is left to your own reverse proxy. RabbitMail serves plain HTTP on the address in `HTTP_BIND`, which defaults to `127.0.0.1:3000`, and the proxy forwards `https://MAIL_HOSTNAME/` to it. The proxy must pass the original `Host` header and set `X-Forwarded-For`. No path rewriting is needed. The web client is served at `/`, the administration console at `/admin/`, and the API under `/api/`. Apps keep a long lived connection to `/api/v1/events` for instant updates. The server sends a keepalive every 30 seconds and the header `X-Accel-Buffering: no`, so the proxy must not buffer responses and its read timeout must be longer than 30 seconds. The defaults of nginx and Caddy work.
+HTTPS is left to your own reverse proxy. RabbitMail serves plain HTTP on the address in `HTTP_BIND`, which defaults to `127.0.0.1:3000`, and the proxy forwards `https://MAIL_HOSTNAME/` to it. The proxy must pass the original `Host` header and set `X-Forwarded-For`. No path rewriting is needed. The web client is served at `/`, the administration console at `/admin/`, and the API under `/api/`. Apps keep a long lived connection to `/api/v1/events` for instant updates. The server sends a keepalive every 15 seconds and the header `X-Accel-Buffering: no`, so the proxy must not buffer responses and its read timeout must be longer than 15 seconds. The defaults of nginx and Caddy work.
 
 SMTP and IMAP do not go through the proxy. RabbitMail handles TLS for them itself and gets the certificate from Let's Encrypt once you turn that on under Mail apps in the console. See [Certificate for mail apps](#certificate-for-mail-apps). Until then the server runs, but IMAP and STARTTLS stay closed.
 
 For direct mail delivery, the server needs a public IPv4 address with ports 25, 465, 587, and 993 open in addition to the proxy's own ports, a DNS A record for the mail hostname, and reverse DNS for the address pointing back to the same hostname. Many hosting providers block outgoing port 25 until asked. Unbound also needs outgoing port 53 over UDP and TCP to ask the root and domain name servers directly. No further incoming ports are needed. An [edge server](#edge-servers) can receive mail when the main server cannot expose port 25.
 
+Download the archive from the latest release and extract it into a new folder. This needs `curl` and `unzip`.
+
 ```sh
+curl -fLO https://github.com/Rabbit-Company/RabbitMail/releases/latest/download/rabbitmail-server-deploy.zip
 unzip rabbitmail-server-deploy.zip -d rabbitmail
 cd rabbitmail
 mv .env.example .env
@@ -228,9 +231,10 @@ An edge server lets RabbitMail run where port 25 is blocked or the address chang
 
 The edge asks RabbitMail whether each recipient exists before it accepts it, so unknown addresses are refused during the SMTP session and the edge never sends bounces. RabbitMail scans, encrypts and stores each message before the edge confirms it to the sender. While RabbitMail is unreachable the edge answers with a temporary failure and senders retry for several days. An edge stores no mail.
 
-To set one up, give the VPS a host name such as `mx1.example.com` with A and AAAA records and matching reverse DNS. Download `rabbitmail-edge-deploy.zip` from the release and extract it on the VPS:
+To set one up, give the VPS a host name such as `mx1.example.com` with A and AAAA records and matching reverse DNS. Download `rabbitmail-edge-deploy.zip` from the latest release and extract it on the VPS:
 
 ```sh
+curl -fLO https://github.com/Rabbit-Company/RabbitMail/releases/latest/download/rabbitmail-edge-deploy.zip
 unzip rabbitmail-edge-deploy.zip -d rabbitmail-edge
 cd rabbitmail-edge
 mv .env.example .env

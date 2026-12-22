@@ -333,8 +333,8 @@
 						<p class="eyebrow">Self-host</p>
 						<h2>Running in minutes with Docker Compose</h2>
 						<p>
-							Download <code>rabbitmail-server-deploy.zip</code> from the latest release, set your mail hostname, and start the published images. The first
-							start prints an administrator password. Open <code>/admin/</code> on your mail hostname to add your first domain.
+							Download <code>rabbitmail-server-deploy.zip</code> from the latest release with the commands below, set your mail hostname, and start the
+							published images. The first start prints an administrator password. Open <code>/admin/</code> on your mail hostname to add your first domain.
 						</p>
 						<ul class="checks">
 							<li>Images for amd64 and arm64, from a small home server to a rack</li>
@@ -352,7 +352,9 @@
 							<span>Terminal</span>
 							<button class="copy" type="button" data-copy="terminal-commands">Copy</button>
 						</div>
-						<pre id="terminal-commands"><code>unzip rabbitmail-server-deploy.zip -d rabbitmail
+						<pre id="terminal-commands"><code>curl -fLO \
+  https://github.com/Rabbit-Company/RabbitMail/releases/latest/download/rabbitmail-server-deploy.zip
+unzip rabbitmail-server-deploy.zip -d rabbitmail
 cd rabbitmail
 mv .env.example .env
 nano .env
