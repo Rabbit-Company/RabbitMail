@@ -61,6 +61,33 @@ export interface EdgeSettings {
 	holdMail: boolean;
 }
 
+export type RelaySecurity = "tls" | "starttls";
+
+export interface RelaySettings {
+	enabled: boolean;
+	host: string;
+	port: number;
+	security: RelaySecurity;
+	username: string;
+	hasPassword: boolean;
+	relayForwarded: boolean;
+}
+
+export interface RelayView {
+	relay: RelaySettings;
+	outboundAvailable: boolean;
+}
+
+export interface RelayInput {
+	enabled: boolean;
+	host: string;
+	port: number;
+	security: RelaySecurity;
+	username: string;
+	password: string;
+	relayForwarded: boolean;
+}
+
 export interface EdgeList {
 	edges: EdgeServer[];
 	settings: EdgeSettings;
@@ -689,6 +716,19 @@ export async function updateEdgeSettings(serverUrl: string, settings: { sendThro
 		body: JSON.stringify(settings),
 	});
 	return response.settings;
+}
+
+export async function relaySettings(serverUrl: string): Promise<RelayView> {
+	return await request<RelayView>(serverUrl, "/api/v1/admin/relay");
+}
+
+export async function updateRelaySettings(serverUrl: string, input: RelayInput): Promise<RelayView> {
+	return await request<RelayView>(serverUrl, "/api/v1/admin/relay", { method: "PUT", body: JSON.stringify(input) });
+}
+
+export async function testRelay(serverUrl: string, input: RelayInput): Promise<string> {
+	const response = await request<{ detail: string }>(serverUrl, "/api/v1/admin/relay/test", { method: "POST", body: JSON.stringify(input) });
+	return response.detail;
 }
 
 export async function addEdge(serverUrl: string, name: string, address: string, pairingCode: string): Promise<EdgeServer> {

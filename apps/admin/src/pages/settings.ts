@@ -1,5 +1,15 @@
 import { toSVG } from "@rabbit-company/qrcode";
-import { beginTwoFactor, confirmTwoFactor, disableTwoFactor, regenerateRecoveryCodes, updateCredentials, updateServerSettings } from "../api.ts";
+import {
+	beginTwoFactor,
+	confirmTwoFactor,
+	disableTwoFactor,
+	regenerateRecoveryCodes,
+	testRelay,
+	updateCredentials,
+	updateRelaySettings,
+	updateServerSettings,
+	type RelayInput,
+} from "../api.ts";
 import { bytesToGib, escapeHtml, formatCount, gibToBytes } from "../format.ts";
 import { errorMessage, notify, reload, rerender, run, state } from "../state.ts";
 import { bindCommon, onSubmit, pageHeader } from "../ui.ts";
@@ -65,10 +75,74 @@ export function settingsPage(): string {
         </form>
       </section>
     </div>
+    ${relayCard()}
     ${privacyCard()}
     ${twoFactorInProgress() ? "" : twoFactorCard()}
     ${appearanceCard()}
   `;
+}
+
+function relayCard(): string {
+	const view = state.relay;
+
+	if (!view) {
+		return "";
+	}
+
+	const relay = view.relay;
+	const security = (value: string, label: string) => `<option value="${value}" ${relay.security === value ? "selected" : ""}>${label}</option>`;
+	return `
+    <section class="card">
+      <h2>Outgoing mail relay <span class="status ${relay.enabled ? "status-good" : "status-warning"}">${relay.enabled ? "On" : "Off"}</span></h2>
+      <p class="muted">Send mail through an SMTP relay, such as a sending service or a smarthost, instead of delivering it from this server. Useful when your provider blocks port 25 or mail from this address lands in spam.</p>
+      <form id="relay-form" class="form-stack">
+        <label class="checkbox-field">
+          <input name="enabled" type="checkbox" ${relay.enabled ? "checked" : ""} ${view.outboundAvailable ? "" : "disabled"} />
+          <span>Send outgoing mail through this relay</span>
+        </label>
+        <label>Host
+          <input name="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="smtp.example.com" value="${escapeHtml(relay.host)}" />
+        </label>
+        <label>Port
+          <input name="port" type="number" min="1" max="65535" step="1" required value="${relay.port}" />
+        </label>
+        <label>Encryption
+          <select name="security">${security("tls", "TLS from the start, usually port 465")}${security("starttls", "STARTTLS, usually port 587")}</select>
+        </label>
+        <label>User name
+          <input name="username" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" value="${escapeHtml(relay.username)}" />
+        </label>
+        <label>Password or API key
+          <input name="password" type="password" autocomplete="new-password" spellcheck="false" ${relay.hasPassword ? `placeholder="Saved, leave empty to keep it"` : ""} />
+        </label>
+        <label class="checkbox-field">
+          <input name="relayForwarded" type="checkbox" ${relay.relayForwarded ? "checked" : ""} />
+          <span>Also send forwarded mail and returned bounces through the relay</span>
+        </label>
+        <p class="hint">Leave this off for services that only send from domains you verified with them. Forwarded mail keeps its original sender, so they refuse it. It then goes out directly or through the edge servers.</p>
+        <p class="hint">${
+					view.outboundAvailable
+						? "Add every domain you send from to the provider first and publish the DNS records it shows, or it refuses the mail. The provider can read every message it sends for you. Mail between mailboxes on this server never goes through it."
+						: "Outgoing mail is turned off on this server."
+				}</p>
+        <div class="button-row">
+          <button class="secondary-button" type="button" data-test-relay>Test connection</button>
+          <button class="primary-button" type="submit">Save relay</button>
+        </div>
+      </form>
+    </section>`;
+}
+
+function relayInput(data: FormData): RelayInput {
+	return {
+		enabled: data.get("enabled") === "on",
+		host: String(data.get("host") ?? ""),
+		port: Number(data.get("port")),
+		security: data.get("security") === "starttls" ? "starttls" : "tls",
+		username: String(data.get("username") ?? ""),
+		password: String(data.get("password") ?? ""),
+		relayForwarded: data.get("relayForwarded") === "on",
+	};
 }
 
 function checkItem(done: boolean, title: string, text: string): string {
@@ -85,7 +159,7 @@ function privacyCard(): string {
       <p class="muted">Useful when RabbitMail runs at home behind edge servers and Cloudflare. Nothing here is required when the server has a public address.</p>
       <ul class="check-list">
         ${checkItem(hasEdges, "Receive mail through edge servers", `Other mail servers then only see the edge servers. <a href="#/edges">Edge servers</a>`)}
-        ${checkItem(hasEdges && state.edgeSettings.sendThroughEdges, "Send mail through edge servers", `Otherwise this server connects to the recipients itself. <a href="#/edges">Edge settings</a>`)}
+        ${checkItem((hasEdges && state.edgeSettings.sendThroughEdges) || (state.relay?.relay.enabled ?? false), "Send mail through edge servers or a relay", `Otherwise this server connects to the recipients itself. <a href="#/edges">Edge settings</a> or the outgoing mail relay above.`)}
         ${checkItem(settings?.mailAppsThroughEdges ?? false, "Let mail apps connect through edge servers", `Needed only when people use mail apps outside your network. <a href="#/mail-apps">Mail apps</a>`)}
         ${checkItem(!icons, "Do not load sender logos", "Logos come from the website of each sender, who then sees the address of this server. Turn them off below.")}
       </ul>
@@ -301,6 +375,35 @@ export function bindSettingsPage(root: HTMLElement): void {
 				registrationRequiresInvite: data.get("registrationRequiresInvite") === "on",
 			});
 			return "Defaults saved";
+		}),
+	);
+
+	const relayForm = root.querySelector<HTMLFormElement>("#relay-form");
+
+	root.querySelector<HTMLButtonElement>("[data-test-relay]")?.addEventListener("click", async (event) => {
+		const button = event.currentTarget as HTMLButtonElement;
+
+		if (!relayForm?.reportValidity()) {
+			return;
+		}
+
+		button.disabled = true;
+
+		try {
+			notify("success", await testRelay(state.serverUrl, relayInput(new FormData(relayForm))));
+		} catch (error) {
+			notify("error", errorMessage(error));
+		} finally {
+			button.disabled = false;
+		}
+	});
+
+	onSubmit(root, "#relay-form", (data) =>
+		run(async () => {
+			const saved = await updateRelaySettings(state.serverUrl, relayInput(data));
+			return saved.relay.enabled
+				? `Relay saved. Mail from mailboxes now goes out through ${saved.relay.host}.`
+				: "Relay saved. Outgoing mail goes out directly or through the edge servers.";
 		}),
 	);
 

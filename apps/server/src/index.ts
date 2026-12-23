@@ -7,6 +7,8 @@ import { DatabaseMtaStsPolicyStore, MtaStsSettingsRepository, TlsReportRepositor
 import { EdgeRepository } from "./database/edge-repository.ts";
 import { EdgeManager } from "./services/edge-manager.ts";
 import { EdgeRoutedTransport } from "./mail/edge-routed-transport.ts";
+import { RelayRepository } from "./database/relay-repository.ts";
+import { OutboundRelay } from "./services/outbound-relay.ts";
 import { LocalInbound } from "./mail/local-inbound.ts";
 import { MailAnalyzer } from "./mail/mail-analyzer.ts";
 import { SpamSettingsRepository } from "./database/spam-settings-repository.ts";
@@ -65,6 +67,7 @@ import { RspamdMailFilter } from "./mail/mail-filter.ts";
 import { addressMatcher } from "@rabbitmail/smtp";
 import { VaultKeyRepository } from "./database/vault-key-repository.ts";
 import { AppPasswordRepository } from "./database/app-password-repository.ts";
+import { ApiKeyRepository } from "./database/api-key-repository.ts";
 import { MailSubmissionService } from "./services/mail-submission.ts";
 import { StandardMailboxAccess, startImapListener } from "./imap/listener.ts";
 import { ImapMailboxStore } from "./imap/mailbox-store.ts";
@@ -187,6 +190,7 @@ setInterval(() => {
 }, 60 * 1000).unref();
 const senderRewriter = new SenderRewriter(credentialKey);
 const appPasswords = new AppPasswordRepository(database);
+const apiKeys = new ApiKeyRepository(database);
 const mailUsage = new MailUsageRepository(database);
 const dkimKeys = new DkimKeyRepository(database, new SecretCipher(credentialKey));
 const inboundDelivery = new EncryptedInboundMailDelivery(
@@ -202,6 +206,9 @@ setInterval(
 	() => {
 		void mailUsage.prune().catch((error: unknown) => {
 			console.error("Old mail statistics could not be removed", error);
+		});
+		void apiKeys.pruneIdempotency().catch((error: unknown) => {
+			console.error("Expired idempotency keys could not be removed", error);
 		});
 	},
 	60 * 60 * 1000,
@@ -251,6 +258,21 @@ mailApps = new MailApps({
 	log: (message) => console.log(message),
 });
 await refreshLiveSettings();
+const outboundRelay = new OutboundRelay(
+	new RelayRepository(database, new SecretCipher(credentialKey)),
+	new EdgeRoutedTransport(
+		new SmtpOutboundTransport({
+			heloName: config.smtpHostname,
+			port: config.smtpOutboundPort,
+			allowPrivateHosts: config.allowPrivateMailServers,
+			mtaSts: new MtaStsResolver({ store: new DatabaseMtaStsPolicyStore(database), allowPrivateHosts: config.allowPrivateMailServers }),
+			...(config.dnssecResolver && { dane: new DaneResolver(new DnsClient(config.dnssecResolver)) }),
+		}),
+		edgeManager,
+	),
+	{ heloName: config.smtpHostname, allowPrivateHosts: config.allowPrivateMailServers },
+);
+await outboundRelay.start();
 const outboundMail = config.smtpOutboundEnabled
 	? new OutboundMailService(
 			new OutboundQueueRepository(database),
@@ -258,16 +280,7 @@ const outboundMail = config.smtpOutboundEnabled
 			new SecretCipher(credentialKey),
 			new HostedMailboxRepository(database),
 			dkimKeys,
-			new EdgeRoutedTransport(
-				new SmtpOutboundTransport({
-					heloName: config.smtpHostname,
-					port: config.smtpOutboundPort,
-					allowPrivateHosts: config.allowPrivateMailServers,
-					mtaSts: new MtaStsResolver({ store: new DatabaseMtaStsPolicyStore(database), allowPrivateHosts: config.allowPrivateMailServers }),
-					...(config.dnssecResolver && { dane: new DaneResolver(new DnsClient(config.dnssecResolver)) }),
-				}),
-				edgeManager,
-			),
+			outboundRelay,
 			inboundDelivery,
 			{ serverName: config.smtpHostname, srs: senderRewriter },
 		)
@@ -417,6 +430,7 @@ const app = createServerApp(config, {
 	signatures: new SignatureRepository(database),
 	edges,
 	edgeManager,
+	outboundRelay,
 	daneSetup,
 	spamSettings,
 	spamFilterConnected: Boolean(config.rspamd),
@@ -473,6 +487,7 @@ const app = createServerApp(config, {
 	...(protectedMessages && { protectedMessages }),
 	mailUsage,
 	appPasswords,
+	apiKeys,
 	admin: new AdminRepository(database),
 	mailboxes: new MailboxRepository(database),
 	domains: new DomainRepository(database),

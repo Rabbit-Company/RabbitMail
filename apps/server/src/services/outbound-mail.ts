@@ -171,7 +171,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 			throw new Error("Domain signing key is unavailable");
 		}
 
-		const composed = await composeRawMail({ email: sender.email, displayName: sender.displayName }, message, now, {
+		const composed = await composeRawMail({ email: sender.email, displayName: message.fromName ?? sender.displayName }, message, now, {
 			domainName: sender.domainName,
 			selector: key.selector,
 			privateKey: key.privateKey,

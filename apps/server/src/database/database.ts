@@ -1118,6 +1118,41 @@ interface MigrationRow {
 	version: number | bigint | string;
 }
 
+async function addSendApiKeys(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_api_keys (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      label VARCHAR(100) NOT NULL,
+      secret_hash VARCHAR(64) NOT NULL UNIQUE,
+      created_at VARCHAR(32) NOT NULL,
+      last_used_at VARCHAR(32),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_api_keys_account
+    ON rabbitmail_api_keys (account_id)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_api_idempotency (
+      api_key_id VARCHAR(64) NOT NULL,
+      key_hash VARCHAR(64) NOT NULL,
+      request_hash VARCHAR(64) NOT NULL,
+      response_status INTEGER,
+      response_json TEXT,
+      created_at VARCHAR(32) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (api_key_id, key_hash),
+      FOREIGN KEY (api_key_id) REFERENCES rabbitmail_api_keys(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_api_idempotency_expiry
+    ON rabbitmail_api_idempotency (expires_at)
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1145,6 +1180,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 24, name: "contacts", apply: addContacts },
 	{ version: 25, name: "private aliases", apply: addPrivateAliases },
 	{ version: 26, name: "protected messages", apply: addProtectedMessages },
+	{ version: 27, name: "send API keys", apply: addSendApiKeys },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

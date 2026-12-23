@@ -66,6 +66,7 @@ export async function composeRawMail(
 			to: message.to,
 			...(message.cc && { cc: message.cc }),
 			...(options.keepBcc && message.bcc && { bcc: message.bcc }),
+			...(message.replyTo && { replyTo: message.replyTo }),
 			subject: message.subject,
 			text: message.text,
 			...(message.html && { html: message.html }),
@@ -126,6 +127,10 @@ async function composeEncryptedMail(
 
 	if (options.keepBcc && message.bcc) {
 		root.setHeader("Bcc", message.bcc);
+	}
+
+	if (message.replyTo) {
+		root.setHeader("Reply-To", message.replyTo);
 	}
 
 	root.setHeader("Subject", message.subject);

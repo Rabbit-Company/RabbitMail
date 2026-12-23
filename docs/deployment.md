@@ -261,6 +261,24 @@ Outgoing mail leaves from the RabbitMail server itself unless you turn on sendin
 
 By default an edge answers with a temporary failure while RabbitMail is unreachable, and senders retry on their own. For longer outages, turn on holding mail on the Edge servers page. RabbitMail then gives each edge a public key and a salted digest of every address that accepts mail. While the link is down the edge accepts mail only for those addresses, seals each message and its envelope with X448 and ML-KEM-1024 to that key, and writes it to disk. Only RabbitMail holds the private key, so the edge cannot read what it holds. When the link returns the edge passes the held mail on, oldest first, and deletes each message once RabbitMail has stored it. `HOLD_MAX_MB` limits the disk space it may use, 1024 MiB by default, and `0` turns holding off on that edge. Back up the server credential key, because held mail can only be opened with the key it protects.
 
+### Outgoing mail relay
+
+Instead of delivering mail itself, RabbitMail can hand outgoing mail to an SMTP relay over an authenticated, encrypted connection. The relay can be a sending service or a smarthost of your own. This helps when the hosting provider blocks port 25, when the server runs at home without an edge server, or when mail from a new address lands in spam. The relay then delivers the mail from its own addresses.
+
+Set it up under Settings in the console, in the Outgoing mail relay card:
+
+1. If the relay is a sending service, add each domain you send from to it and publish the DNS records it shows. Such services refuse mail from a domain they have not verified.
+2. Enter the host name, port, user name and password or API key the relay gives you. Port 465 starts TLS right away and port 587 uses STARTTLS. Leave the user name empty for a relay that does not ask for one.
+3. Choose Test connection, then turn on Send outgoing mail through this relay and save.
+
+Both encryption modes require a valid certificate for the host name, and RabbitMail never sends the password over an unencrypted connection. The password is stored encrypted under the server credential key and never shown again. Changing the host or user name asks for the password again, so a saved password is never sent to a different server.
+
+RabbitMail still signs each message with the domain's DKIM key before it hands it over, and a sending service usually adds its own signature. Most services use their own return path, usually on a subdomain such as `send.example.com` that their DNS records cover, so the SPF record of the domain itself does not need to change. A smarthost that keeps your own address as the return path does need its address added to the SPF record of each domain.
+
+Mail forwarded to outside addresses keeps its original sender, and returned bounces have no sender, so sending services that only accept verified domains refuse both. By default they bypass the relay and go out directly or through the edge servers. Turn on Also send forwarded mail and returned bounces through the relay only for a relay that accepts any sender, such as a smarthost of your own. Mail between mailboxes on the same server never leaves it.
+
+Bounces that arrive after a sending service accepted a message go to that service, not to RabbitMail, and most services show them in their own dashboard. A recipient the relay refuses at once still produces a bounce message in the sender's inbox. When the relay is unreachable or refuses the password, mail stays in the outgoing queue and is retried as usual for up to three days.
+
 The database schema is versioned. On start the server applies any migrations that are newer than the database, each one in its own transaction, so a failed migration leaves the database as it was. It refuses to start against a database that is newer than the server.
 
 ## Operation

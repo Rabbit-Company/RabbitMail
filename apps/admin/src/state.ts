@@ -7,6 +7,7 @@ import {
 	mailApps,
 	mailboxes,
 	overview,
+	relaySettings,
 	serverSettings,
 	spamSettings,
 	serverVersion,
@@ -19,6 +20,7 @@ import {
 	type EdgeSettings,
 	type EdgeServer,
 	type MailAppsView,
+	type RelayView,
 	type RuntimeServerSettings,
 	type SpamTestResult,
 	type SpamView,
@@ -45,6 +47,7 @@ export const state = {
 	mailboxes: [] as AdminMailbox[],
 	edges: [] as EdgeServer[],
 	edgeSettings: { outboundAvailable: false, sendThroughEdges: false, holdMail: false } as EdgeSettings,
+	relay: null as RelayView | null,
 	invitations: [] as AccountInvitation[],
 	settings: null as RuntimeServerSettings | null,
 	period: PERIODS.find((value) => String(value) === localStorage.getItem(PERIOD_KEY)) ?? 30,
@@ -106,7 +109,7 @@ export function notify(kind: "error" | "success", message: string): void {
 
 export async function reload(): Promise<void> {
 	const url = state.serverUrl;
-	const [nextOverview, nextDomains, nextMailboxes, nextInvitations, nextSettings, nextTwoFactor, nextEdges, nextSpam, nextMailApps, nextVersion] =
+	const [nextOverview, nextDomains, nextMailboxes, nextInvitations, nextSettings, nextTwoFactor, nextEdges, nextSpam, nextMailApps, nextVersion, nextRelay] =
 		await Promise.all([
 			overview(url),
 			domains(url),
@@ -118,6 +121,7 @@ export async function reload(): Promise<void> {
 			spamSettings(url),
 			mailApps(url),
 			serverVersion(url),
+			relaySettings(url),
 		]);
 	state.serverVersion = nextVersion;
 	state.overview = nextOverview;
@@ -130,6 +134,7 @@ export async function reload(): Promise<void> {
 	state.edgeSettings = nextEdges.settings;
 	state.spam = nextSpam;
 	state.mailApps = nextMailApps;
+	state.relay = nextRelay;
 }
 
 export async function run(action: () => Promise<string | void>, options: { confirm?: string; navigate?: string | (() => string) } = {}): Promise<void> {

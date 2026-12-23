@@ -12,6 +12,8 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - Use RabbitMail calendars in the clients or connect them to other apps through CalDAV. Existing CalDAV calendars can also be connected to RabbitMail.
 - Keep an address book in the clients and use it on phones and in other apps through CardDAV.
 - Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
+- Send outgoing mail through an SMTP relay when port 25 is blocked or the server address has no sending reputation.
+- Send mail from scripts, websites, and servers with one HTTPS request and an API key, now or at a scheduled time.
 
 Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types](docs/mailboxes.md#mailbox-types) and the [security model](docs/security.md) before choosing one.
 
@@ -43,17 +45,17 @@ The database, stored mail, and `credential.key` live in the `rabbitmail-data` Do
 
 ## Documentation
 
-| Guide                                        | What it covers                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------------- |
-| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, and operation |
-| [Configuration](docs/configuration.md)       | Environment variables and settings                                      |
-| [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding               |
-| [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP and SMTP clients, imports, and client behavior      |
-| [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations             |
-| [Contacts and CardDAV](docs/contacts.md)     | The address book and contacts apps                                      |
-| [Security model](docs/security.md)           | Encryption, keys, trust boundaries, and current limitations             |
-| [Development](docs/development.md)           | Repository layout, local commands, and desktop app setup                |
-| [Builds and releases](docs/releases.md)      | CI, packages, and versioning                                            |
+| Guide                                        | What it covers                                                                      |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, and operation             |
+| [Configuration](docs/configuration.md)       | Environment variables and settings                                                  |
+| [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding                           |
+| [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP and SMTP clients, the sending API, imports, and client behavior |
+| [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations                         |
+| [Contacts and CardDAV](docs/contacts.md)     | The address book and contacts apps                                                  |
+| [Security model](docs/security.md)           | Encryption, keys, trust boundaries, and current limitations                         |
+| [Development](docs/development.md)           | Repository layout, local commands, and desktop app setup                            |
+| [Builds and releases](docs/releases.md)      | CI, packages, and versioning                                                        |
 
 ## Local development
 

@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/server",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"description": "RabbitMail Server: SMTP, IMAP, CalDAV, the web API and the admin console backend",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

@@ -113,13 +113,25 @@ function setupGuide(open: boolean): string {
 function settingsCard(): string {
 	const settings = state.edgeSettings;
 	const ready = state.edges.filter((edge) => edge.status.state === "online" && edge.status.sendsMail).length;
+	const relay = state.relay?.relay;
+	const relayHint = !relay?.enabled
+		? ""
+		: relay.relayForwarded
+			? " All outgoing mail goes through the relay under Settings, so this has no effect while the relay is on."
+			: " Mail from mailboxes goes through the relay under Settings, so only forwarded mail and returned bounces use the edge servers.";
 	const sendingHint = !settings.outboundAvailable
 		? "Outgoing mail is turned off on this server."
 		: settings.sendThroughEdges
-			? ready > 0
-				? `${formatCount(ready)} edge ${ready === 1 ? "server is" : "servers are"} ready to send. RabbitMail picks the least busy one and queues mail while none is online.`
-				: "No edge server is ready to send. RabbitMail keeps outgoing mail queued until one comes online."
-			: "This server delivers outgoing mail itself. Turn this on when your network blocks port 25 or has a poor reputation, then update SPF on each domain page.";
+			? `${
+					ready > 0
+						? `${formatCount(ready)} edge ${ready === 1 ? "server is" : "servers are"} ready to send. RabbitMail picks the least busy one and queues mail while none is online.`
+						: "No edge server is ready to send. RabbitMail keeps outgoing mail queued until one comes online."
+				}${relayHint}`
+			: relay?.enabled
+				? relay.relayForwarded
+					? "All outgoing mail goes through the relay under Settings, so this has no effect while the relay is on."
+					: "Mail from mailboxes goes through the relay under Settings. Forwarded mail and returned bounces leave from this server itself. Turn this on to send them through the edge servers instead."
+				: "This server delivers outgoing mail itself. Turn this on when your network blocks port 25 or has a poor reputation, then update SPF on each domain page.";
 
 	return `
     <section class="card">

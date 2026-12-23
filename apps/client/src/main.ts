@@ -180,6 +180,11 @@ import {
 	type AppPassword,
 	type CreatedAppPassword,
 	type MailAppSettings,
+	listApiKeys,
+	createApiKey,
+	deleteApiKey,
+	type ApiKey,
+	type CreatedApiKey,
 	fetchVaultKey,
 	nativeMailStatus,
 	sendNativeMail,
@@ -694,6 +699,14 @@ const mailApps = {
 	settings: { submission: null, imap: null } as MailAppSettings,
 	label: "",
 	created: null as CreatedAppPassword | null,
+	busy: false,
+	error: "",
+};
+
+const sendApi = {
+	items: [] as ApiKey[],
+	label: "",
+	created: null as CreatedApiKey | null,
 	busy: false,
 	error: "",
 };
@@ -2580,7 +2593,7 @@ function domainManagementDialog(): string {
 		mail: () =>
 			`${conversationSection()}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		aliases: () => privateAliasesSection(),
-		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}`,
+		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}${sendApiSection()}`,
 		domains: () => domainContent,
 		about: () => `${aboutSection()}${desktopUpdateSettings()}`,
 	};
@@ -4709,6 +4722,107 @@ function mailAppsSection(): string {
     </section>`;
 }
 
+function sendApiExample(): string {
+	const example = {
+		from: state.auth.account?.email ?? "you@example.com",
+		to: "friend@example.org",
+		subject: "Hello",
+		text: "Sent from a script",
+	};
+	return [
+		`curl ${new URL("/api/v1/emails", state.auth.serverUrl).href} \\`,
+		`  -H "Authorization: Bearer ${sendApi.created?.secret ?? "rmk_..."}" \\`,
+		`  -H "Content-Type: application/json" \\`,
+		`  -d '${JSON.stringify(example, null, 2).replaceAll("\n", "\n  ")}'`,
+	].join("\n");
+}
+
+function sendApiSection(): string {
+	if (!state.mailAccounts.nativeSending) {
+		return "";
+	}
+
+	const rows = sendApi.items
+		.map(
+			(item) => `
+    <tr>
+      <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}` : "Never used"}</td>
+      <td><button type="button" class="table-action" data-action="delete-api-key" data-api-key="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></td>
+    </tr>`,
+		)
+		.join("");
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Sending API</span><h3>Send mail from your own programs</h3></div></div>
+      <p class="domain-help">Scripts, websites and servers can send mail from this mailbox with one HTTPS request, without an SMTP library. An API key can only send and manage scheduled messages. It cannot read your mail. Add scheduledAt with an ISO 8601 time to send later. Messages count toward your sending limits and a copy is saved in Sent.</p>
+      <div class="api-example"><pre>${escape(sendApiExample())}</pre><button type="button" class="connection-copy" data-action="copy-send-example" aria-label="Copy example" title="Copy">${icon("copy", 14)}</button></div>
+      <form class="license-redeem-form" data-form="api-key">
+        <label for="api-key-label"><span>Name of the program</span><input id="api-key-label" name="api-key-label" data-input="api-key-label" value="${escape(sendApi.label)}" placeholder="Website contact form" maxlength="100" required></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Create</button>
+      </form>
+      ${sendApi.created ? `<div class="invitation-secret"><div><strong>Copy this API key now</strong><span>It is shown only once, for ${escape(sendApi.created.label)}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">Copy</button></div>` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>API key</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+    </section>`;
+}
+
+async function loadSendApi(): Promise<void> {
+	try {
+		sendApi.items = await listApiKeys(state.auth.serverUrl);
+		sendApi.error = "";
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : "API keys could not be loaded";
+	}
+
+	render();
+}
+
+async function submitApiKey(): Promise<void> {
+	if (sendApi.busy) {
+		return;
+	}
+
+	sendApi.busy = true;
+	sendApi.error = "";
+	render();
+
+	try {
+		sendApi.created = await createApiKey(state.auth.serverUrl, sendApi.label);
+		sendApi.label = "";
+		sendApi.items = await listApiKeys(state.auth.serverUrl);
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : "The API key could not be created";
+	} finally {
+		sendApi.busy = false;
+		render();
+	}
+}
+
+async function removeApiKey(id: string): Promise<void> {
+	if (sendApi.busy) {
+		return;
+	}
+
+	sendApi.busy = true;
+	sendApi.error = "";
+	render();
+
+	try {
+		await deleteApiKey(state.auth.serverUrl, id);
+		sendApi.items = sendApi.items.filter((item) => item.id !== id);
+
+		if (sendApi.created?.id === id) {
+			sendApi.created = null;
+		}
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : "The API key could not be removed";
+	} finally {
+		sendApi.busy = false;
+		render();
+	}
+}
+
 function connectionCard(title: string, protocol: string, rows: Array<[string, string, boolean]> | null, unavailable = "", note = "", wide = false): string {
 	const body = rows
 		? `<dl>${rows
@@ -5031,6 +5145,7 @@ function flushFeedback(): void {
 		signature,
 		pgp,
 		mailApps,
+		sendApi,
 		mailImport,
 	];
 
@@ -8366,6 +8481,10 @@ function resetDomainManagement(): void {
 	mailApps.created = null;
 	mailApps.label = "";
 	mailApps.error = "";
+	sendApi.items = [];
+	sendApi.created = null;
+	sendApi.label = "";
+	sendApi.error = "";
 	state.domainManagement.open = false;
 	state.domainManagement.loading = false;
 	state.domainManagement.busy = false;
@@ -9205,6 +9324,7 @@ root.addEventListener("click", (event) => {
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
 		void loadMailApps();
+		if (state.mailAccounts.nativeSending) void loadSendApi();
 		const aliases = aliasContext();
 		if (aliases) void loadPrivateAliases(aliases, render);
 		if (state.mailAccounts.protectedMessages) void loadProtectedLinks(state.auth.serverUrl, render);
@@ -9232,6 +9352,17 @@ root.addEventListener("click", (event) => {
 		void navigator.clipboard.writeText(twoFactor.recoveryCodes.join("\n"));
 	} else if (action === "delete-app-password" && actionable.dataset.appPassword) {
 		void removeAppPassword(actionable.dataset.appPassword);
+		return;
+	} else if (action === "delete-api-key" && actionable.dataset.apiKey) {
+		void removeApiKey(actionable.dataset.apiKey);
+		return;
+	} else if (action === "copy-api-key" && sendApi.created) {
+		void navigator.clipboard.writeText(sendApi.created.secret);
+	} else if (action === "copy-send-example") {
+		void navigator.clipboard.writeText(sendApiExample()).then(
+			() => toast("Copied", "success"),
+			() => toast("Could not copy", "error"),
+		);
 		return;
 	} else if (action === "copy-connection-value" && actionable.dataset.value) {
 		void navigator.clipboard.writeText(actionable.dataset.value).then(
@@ -9718,6 +9849,8 @@ root.addEventListener("input", (event) => {
 		pgp.exportPassphrase = input.value;
 	} else if (name === "app-password-label") {
 		mailApps.label = input.value;
+	} else if (name === "api-key-label") {
+		sendApi.label = input.value;
 	} else if (name === "domain-license-key") {
 		state.domainManagement.licenseKey = input.value;
 	} else if (name === "domain-manager-invitation") {
@@ -9815,6 +9948,8 @@ root.addEventListener("submit", (event) => {
 		submitPgpExport();
 	} else if (form.dataset.form === "app-password") {
 		void submitAppPassword();
+	} else if (form.dataset.form === "api-key") {
+		void submitApiKey();
 	} else if (form.dataset.form === "license") {
 		void submitDomainLicense();
 	} else if (form.dataset.form === "domain-manager-invitation") {

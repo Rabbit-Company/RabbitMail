@@ -138,6 +138,46 @@ The compose window saves a draft to the Drafts folder a few seconds after each c
 
 Conversation view groups a message with its replies, using the `Message-ID`, `In-Reply-To` and `References` headers, so your own replies from Sent appear in the Inbox conversation in date order. Older messages in a conversation are collapsed to one line and open with a click, while unread ones and the newest open on their own. Archive, delete, move and mark as read act on the whole conversation in the open folder. Trash and Junk never pull in messages from other folders. The grouping happens on your device from the encrypted summaries it already holds, so the server learns nothing new. Turn it off under Settings, Mail, Conversations to list every message on its own. Quoted text from earlier messages, such as an "On ... wrote:" line with the quote under it, is hidden behind a small button that shows it again, so long reply chains stay short. This works for quotes written by RabbitMail, Gmail, Proton Mail, Outlook, Thunderbird and plain text mail apps, and never hides answers written between quoted lines.
 
+## Sending API
+
+Programs can send mail from a hosted mailbox with one HTTPS request instead of speaking SMTP. Create an API key under Settings, Apps, Sending API. The key is shown once. It starts with `rmk_` and works for standard and zero-access mailboxes.
+
+```sh
+curl https://mail.example.com/api/v1/emails \
+  -H "Authorization: Bearer rmk_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "from": "Billing <billing@example.com>",
+    "to": "customer@example.org",
+    "subject": "Your invoice",
+    "html": "<p>Thanks for your order</p>",
+    "scheduledAt": "2027-01-15T09:30:00Z"
+  }'
+```
+
+`POST /api/v1/emails` accepts these fields:
+
+| Field         | Meaning                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`        | `address` or `Name <address>`. The address must be the mailbox or one of its aliases. Without it the mailbox address is used.                      |
+| `to`          | Required. One address or a list.                                                                                                                   |
+| `cc`, `bcc`   | One address or a list.                                                                                                                             |
+| `replyTo`     | One address or a list of up to 10.                                                                                                                 |
+| `subject`     | Required.                                                                                                                                          |
+| `text`        | Plain text body. When only `html` is given, the text is made from it.                                                                              |
+| `html`        | HTML body. Give `text`, `html` or both.                                                                                                            |
+| `headers`     | Up to 20 extra headers. Names must start with `X-` or be `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `Auto-Submitted` or `Precedence`. |
+| `attachments` | A list of `{ "filename", "content", "contentType" }`. `content` is Base64. Without `contentType` it is guessed from the file name.                 |
+| `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                    |
+
+A message sent right away returns `202` with `{ "id", "status": "queued", "accepted", "rejected" }`. A scheduled message returns `201` with `{ "id", "status": "scheduled", "scheduledAt" }`. Errors return a status code and `{ "error" }`. Unknown fields are refused so a typo does not go unnoticed.
+
+The id of a scheduled message works with three more requests. `GET /api/v1/emails/{id}` shows its status, recipients and subject. `PATCH /api/v1/emails/{id}` with `{ "scheduledAt" }` moves it. `DELETE /api/v1/emails/{id}` cancels it. Scheduled messages sent through the API also appear in the web client.
+
+Send an `Idempotency-Key` header of up to 256 characters to make retries safe. For 24 hours, the same key with the same body returns the first response without sending again, and the same key with a different body returns `422`. A request that failed can be retried with the same key.
+
+Mail sent through the API counts toward the mailbox's hourly and monthly sending limits, and a copy is saved in Sent. The endpoint allows 300 requests a minute from one address. Remove a key in the same settings section to stop it working at once.
+
 ## Encryption model
 
 RabbitMail wraps every random object key with a hybrid of X448 and ML-KEM-1024, so stored mail stays protected even against an attacker who copies it today and later gains a quantum computer. Message payloads use random AES-256-GCM object keys. The details are in the [security model](security.md).

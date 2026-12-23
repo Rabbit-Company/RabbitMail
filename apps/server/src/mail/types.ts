@@ -38,6 +38,8 @@ export interface OutgoingAttachment {
 
 export interface OutgoingMailMessage {
 	from?: string;
+	fromName?: string;
+	replyTo?: string[];
 	headers?: Record<string, string>;
 	to: string[];
 	cc?: string[];
@@ -54,6 +56,10 @@ export interface OutgoingMailMessage {
 export const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 export const MAX_OUTGOING_ATTACHMENTS = 50;
 export const MAX_OUTGOING_RECIPIENTS = 500;
+export const MAX_REPLY_TO = 10;
+export const MAX_CUSTOM_HEADERS = 20;
+const CUSTOM_HEADER_NAMES = new Set(["list-unsubscribe", "list-unsubscribe-post", "list-id", "auto-submitted", "precedence"]);
+const RESERVED_HEADER = /^x-(?:spam|rspamd|virus|rabbitmail)/iu;
 
 export class MessageTooLargeError extends TypeError {
 	constructor(readonly maxMessageBytes: number) {
@@ -124,6 +130,54 @@ function email(value: unknown, path: string): string {
 
 	if (!/^[^\s@]+@[^\s@]+$/u.test(result)) {
 		throw new TypeError(`${path} is invalid`);
+	}
+
+	return result;
+}
+
+function displayName(value: unknown, path: string): string {
+	const result = singleLineText(value, 1, 200, path);
+
+	if (/[\u0000-\u001f\u007f]/u.test(result)) {
+		throw new TypeError(`${path} must not contain control characters`);
+	}
+
+	return result;
+}
+
+function customHeaders(value: unknown, path: string): Record<string, string> {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new TypeError(`${path} must be an object`);
+	}
+
+	const entries = Object.entries(value as RecordValue);
+
+	if (entries.length > MAX_CUSTOM_HEADERS) {
+		throw new TypeError(`${path} can contain at most ${MAX_CUSTOM_HEADERS} headers`);
+	}
+
+	const result: Record<string, string> = {};
+	const seen = new Set<string>();
+
+	for (const [name, headerValue] of entries) {
+		const lower = name.toLowerCase();
+
+		if (!/^[A-Za-z0-9-]{1,64}$/u.test(name) || !(CUSTOM_HEADER_NAMES.has(lower) || lower.startsWith("x-")) || RESERVED_HEADER.test(name)) {
+			throw new TypeError(
+				`${path}.${name} is not a header that can be set. Use X- headers, List-Unsubscribe, List-Unsubscribe-Post, List-Id, Auto-Submitted or Precedence`,
+			);
+		}
+
+		if (seen.has(lower)) {
+			throw new TypeError(`${path}.${name} is set more than once`);
+		}
+
+		if (typeof headerValue !== "string" || headerValue.length > 998 || /[\u0000-\u0008\u000a-\u001f\u007f]/u.test(headerValue)) {
+			throw new TypeError(`${path}.${name} must be a single line of at most 998 characters`);
+		}
+
+		seen.add(lower);
+		result[name] = headerValue.trim();
 	}
 
 	return result;
@@ -356,7 +410,9 @@ export function parseOutgoingMailMessage(
 
 	const source = value as RecordValue;
 	const allowed = [
-		...(options.allowFrom ? ["from"] : []),
+		...(options.allowFrom ? ["from", "fromName"] : []),
+		"replyTo",
+		"headers",
 		"to",
 		"cc",
 		"bcc",
@@ -374,6 +430,14 @@ export function parseOutgoingMailMessage(
 	}
 
 	const to = addressList(source.to, "message.to");
+	const replyTo = source.replyTo === undefined ? [] : addressList(source.replyTo, "message.replyTo");
+
+	if (replyTo.length > MAX_REPLY_TO) {
+		throw new TypeError(`message.replyTo must contain at most ${MAX_REPLY_TO} addresses`);
+	}
+
+	const headers = source.headers === undefined ? undefined : customHeaders(source.headers, "message.headers");
+
 	const cc = source.cc === undefined ? [] : addressList(source.cc, "message.cc");
 	const bcc = source.bcc === undefined ? [] : addressList(source.bcc, "message.bcc");
 	const total = new Set([...to, ...cc, ...bcc]).size;
@@ -407,6 +471,9 @@ export function parseOutgoingMailMessage(
 
 	return {
 		...(source.from !== undefined && { from: email(source.from, "message.from") }),
+		...(source.fromName !== undefined && { fromName: displayName(source.fromName, "message.fromName") }),
+		...(replyTo.length > 0 && { replyTo }),
+		...(headers && Object.keys(headers).length > 0 && { headers }),
 		to,
 		...(cc.length > 0 && { cc }),
 		...(bcc.length > 0 && { bcc }),

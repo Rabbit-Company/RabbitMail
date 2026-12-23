@@ -4663,6 +4663,41 @@ button {
 	flex: 1 1 240px;
 }
 
+.api-example {
+	position: relative;
+	margin: 0 0 14px;
+}
+
+.api-example pre {
+	margin: 0;
+	padding: 12px 44px 12px 14px;
+	overflow-x: auto;
+	border-radius: 10px;
+	background: var(--paint-e8effd);
+	font-family: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.55;
+}
+
+.api-example .connection-copy {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--ink-747b87);
+}
+
+.api-example .connection-copy:hover {
+	background: var(--paint-eef3fd);
+	color: inherit;
+}
+
 .message-loading {
 	display: grid;
 	place-items: center;

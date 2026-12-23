@@ -698,6 +698,33 @@ export async function deleteAppPassword(serverUrl: string, id: string): Promise<
 	});
 }
 
+export interface ApiKey {
+	id: string;
+	label: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export interface CreatedApiKey extends ApiKey {
+	secret: string;
+}
+
+export async function listApiKeys(serverUrl: string): Promise<ApiKey[]> {
+	const response = await request<{ apiKeys: ApiKey[] }>(serverUrl, "/api/v1/api-keys");
+	return response.apiKeys;
+}
+
+export async function createApiKey(serverUrl: string, label: string): Promise<CreatedApiKey> {
+	const response = await request<{ apiKey: CreatedApiKey }>(serverUrl, "/api/v1/api-keys", { method: "POST", body: JSON.stringify({ label }) });
+	return response.apiKey;
+}
+
+export async function deleteApiKey(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/api-keys/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
 export interface MailAppImap {
 	host: string;
 	port: number;

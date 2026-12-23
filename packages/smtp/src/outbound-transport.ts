@@ -114,6 +114,21 @@ function addressOf(value: unknown): string {
 	return (typeof value === "string" ? value : ((value as { address?: string } | null)?.address ?? "")).toLowerCase();
 }
 
+function recipientResults(recipients: string[], accepted: string[], failures: SmtpFailure[], acceptedDetail: string): OutboundRecipientResult[] {
+	return recipients.map((recipient) => {
+		if (accepted.includes(recipient.toLowerCase())) {
+			return { recipient, status: "delivered" as const, detail: acceptedDetail };
+		}
+
+		const failure = failures.find((entry) => entry.recipient?.toLowerCase() === recipient.toLowerCase()) ?? {};
+		return {
+			recipient,
+			status: permanent(failure) ? ("failed" as const) : ("retry" as const),
+			detail: detail(failure, "Recipient was not accepted"),
+		};
+	});
+}
+
 export class SmtpOutboundTransport implements OutboundTransport {
 	readonly #options: SmtpOutboundTransportOptions;
 	readonly #resolver: MailExchangeResolver;
@@ -236,21 +251,6 @@ export class SmtpOutboundTransport implements OutboundTransport {
 		return blocked === exchanges.length ? all("failed", lastError) : all("retry", lastError);
 	}
 
-	#results(recipients: string[], accepted: string[], failures: SmtpFailure[], acceptedDetail: string): OutboundRecipientResult[] {
-		return recipients.map((recipient) => {
-			if (accepted.includes(recipient.toLowerCase())) {
-				return { recipient, status: "delivered" as const, detail: acceptedDetail };
-			}
-
-			const failure = failures.find((entry) => entry.recipient?.toLowerCase() === recipient.toLowerCase()) ?? {};
-			return {
-				recipient,
-				status: permanent(failure) ? ("failed" as const) : ("retry" as const),
-				detail: detail(failure, "Recipient was not accepted"),
-			};
-		});
-	}
-
 	#sendDane(address: string, exchange: ExchangeRoute, envelopeFrom: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
 		const records: TlsaRecord[] = exchange.dane.kind === "required" ? exchange.dane.records : [];
 		const connection = new SMTPConnection({
@@ -317,7 +317,12 @@ export class SmtpOutboundTransport implements OutboundTransport {
 						: (((info as { rejectedErrors?: SmtpFailure[] } | undefined)?.rejectedErrors ?? []) as SmtpFailure[]);
 					finish(
 						null,
-						this.#results(recipients, accepted, failures, records.length > 0 ? "Accepted over TLS verified with DANE" : "Accepted over TLS required by DANE"),
+						recipientResults(
+							recipients,
+							accepted,
+							failures,
+							records.length > 0 ? "Accepted over TLS verified with DANE" : "Accepted over TLS required by DANE",
+						),
 					);
 				});
 			});
@@ -386,7 +391,136 @@ export class SmtpOutboundTransport implements OutboundTransport {
 				failures = failure.rejectedErrors;
 			}
 
-			return this.#results(recipients, accepted, failures, "Accepted");
+			return recipientResults(recipients, accepted, failures, "Accepted");
+		} finally {
+			transport.close();
+		}
+	}
+}
+
+export type SmtpRelaySecurity = "tls" | "starttls";
+
+type Mailer = ReturnType<typeof createTransport>;
+
+export interface SmtpRelayOptions {
+	host: string;
+	port: number;
+	security: SmtpRelaySecurity;
+	username: string;
+	password: string;
+	heloName: string;
+	allowPrivateHosts?: boolean;
+	connectionTimeoutMs?: number;
+	socketTimeoutMs?: number;
+	trustedCertificates?: string[];
+	resolveHost?: (host: string) => Promise<ResolvedMailHost>;
+}
+
+export class SmtpRelayError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "SmtpRelayError";
+	}
+}
+
+function relayRefusedMessage(failure: SmtpFailure): boolean {
+	return permanent(failure) && (failure.code === "EENVELOPE" || failure.code === "EMESSAGE");
+}
+
+export class SmtpRelayTransport implements OutboundTransport {
+	readonly #options: SmtpRelayOptions;
+
+	constructor(options: SmtpRelayOptions) {
+		this.#options = options;
+	}
+
+	get host(): string {
+		return this.#options.host;
+	}
+
+	#explain(failure: SmtpFailure): string {
+		const text = detail(failure, "connection failed");
+		return failure.code === "EAUTH" ? `${this.#options.host} refused the user name or password: ${text}` : `${this.#options.host}: ${text}`;
+	}
+
+	async #transport(): Promise<Mailer> {
+		let host: ResolvedMailHost;
+
+		try {
+			host = await (this.#options.resolveHost?.(this.#options.host) ?? resolveAllowedMailHost(this.#options.host, this.#options.allowPrivateHosts ?? false));
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "";
+			throw new SmtpRelayError(/private/iu.test(message) ? `${this.#options.host} is not a public mail server` : `${this.#options.host} could not be resolved`);
+		}
+
+		return createTransport({
+			host: host.address,
+			port: this.#options.port,
+			name: this.#options.heloName,
+			secure: this.#options.security === "tls",
+			requireTLS: this.#options.security === "starttls",
+			...(this.#options.username && { auth: { user: this.#options.username, pass: this.#options.password } }),
+			connectionTimeout: this.#options.connectionTimeoutMs ?? 30_000,
+			greetingTimeout: this.#options.connectionTimeoutMs ?? 30_000,
+			socketTimeout: this.#options.socketTimeoutMs ?? 120_000,
+			maxResponseSize: 1024 * 1024,
+			disableFileAccess: true,
+			disableUrlAccess: true,
+			logger: false,
+			debug: false,
+			tls: {
+				rejectUnauthorized: true,
+				minVersion: "TLSv1.2",
+				...(host.servername && { servername: host.servername }),
+				...(this.#options.trustedCertificates && { ca: this.#options.trustedCertificates }),
+			},
+		});
+	}
+
+	async verify(): Promise<string> {
+		const transport = await this.#transport();
+
+		try {
+			await transport.verify();
+			return this.#options.username ? `Signed in to ${this.#options.host} over TLS` : `Connected to ${this.#options.host} over TLS`;
+		} catch (error) {
+			throw new SmtpRelayError(this.#explain(error as SmtpFailure));
+		} finally {
+			transport.close();
+		}
+	}
+
+	async deliver(envelopeFrom: string, _domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
+		const all = (status: "retry" | "failed", text: string): OutboundRecipientResult[] => recipients.map((recipient) => ({ recipient, status, detail: text }));
+		let transport: Mailer;
+
+		try {
+			transport = await this.#transport();
+		} catch (error) {
+			return all("retry", error instanceof Error ? error.message : "The relay could not be reached");
+		}
+
+		try {
+			const result = await transport.sendMail({
+				envelope: { from: envelopeFrom, to: recipients },
+				raw: Buffer.from(raw),
+				disableFileAccess: true,
+				disableUrlAccess: true,
+			});
+			return recipientResults(
+				recipients,
+				result.accepted.map(addressOf),
+				(result as { rejectedErrors?: SmtpFailure[] }).rejectedErrors ?? [],
+				`Accepted by ${this.#options.host}`,
+			);
+		} catch (error) {
+			const failure = error as SmtpFailure;
+
+			if (failure.code === "EENVELOPE" && failure.rejectedErrors?.length) {
+				return recipientResults(recipients, [], failure.rejectedErrors, `Accepted by ${this.#options.host}`);
+			}
+
+			return all(relayRefusedMessage(failure) ? "failed" : "retry", this.#explain(failure));
 		} finally {
 			transport.close();
 		}

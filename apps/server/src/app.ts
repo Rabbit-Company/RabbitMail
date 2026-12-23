@@ -13,6 +13,8 @@ import { registerAdminRoutes, type AdminServices } from "./routes/admin.ts";
 import { registerDomainPortalRoutes, type DomainPortalServices } from "./routes/domains.ts";
 import { registerNativeMailRoutes, type NativeMailServices } from "./routes/native-mail.ts";
 import { registerAppPasswordRoutes, type AppPasswordServices } from "./routes/app-passwords.ts";
+import { registerApiKeyRoutes, type ApiKeyServices } from "./routes/api-keys.ts";
+import { registerSendApiRoutes } from "./routes/send-api.ts";
 import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
 import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
 import { registerMailboxRoutes, type MailboxServices } from "./routes/mailbox.ts";
@@ -76,6 +78,7 @@ export function createServerApp(
 				DomainPortalServices &
 				NativeMailServices &
 				AppPasswordServices &
+				ApiKeyServices &
 				MailboxServices &
 				TransportSecurityServices &
 				MailRoutingServices &
@@ -173,6 +176,16 @@ export function createServerApp(
 			headers: true,
 		}),
 	);
+	for (const path of ["/api/v1/emails", "/api/v1/emails/*"]) {
+		app.use(
+			path,
+			rateLimit({
+				windowMs: 60_000,
+				max: 300,
+				headers: true,
+			}),
+		);
+	}
 	app.use(
 		"/api/v1/sender-icons",
 		rateLimit({
@@ -190,6 +203,7 @@ export function createServerApp(
 				return (
 					context.req.method === "POST" &&
 					(path === "/api/v1/mail/send" ||
+						path === "/api/v1/emails" ||
 						path === "/api/v1/mail/drafts" ||
 						path === PROTECTED_CREATE_PATH ||
 						/^\/api\/v1\/mail-accounts\/[^/]+\/send$/u.test(path))
@@ -426,6 +440,19 @@ export function createServerApp(
 					vaultKeys: services.vaultKeys,
 				},
 			);
+		}
+
+		if (services.apiKeys) {
+			registerApiKeyRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, apiKeys: services.apiKeys },
+			);
+			registerSendApiRoutes(app, { ...services, apiKeys: services.apiKeys });
 		}
 
 		if (services.domainAccess && services.licenses && services.domains && services.domainDns) {

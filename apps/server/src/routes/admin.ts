@@ -17,7 +17,9 @@ import {
 } from "../database/two-factor-repository.ts";
 import type { EdgeRepository } from "../database/edge-repository.ts";
 import type { EdgeManager } from "../services/edge-manager.ts";
+import type { OutboundRelay } from "../services/outbound-relay.ts";
 import { registerEdgeRoutes } from "./edges.ts";
+import { registerRelayRoutes } from "./relay.ts";
 import { registerSpamRoutes } from "./spam.ts";
 import { registerMailAppsRoutes } from "./mail-apps.ts";
 import type { MailApps } from "../services/mail-apps.ts";
@@ -81,6 +83,7 @@ export interface AdminServices {
 	vaultKeys?: VaultKeyRepository;
 	edges?: EdgeRepository;
 	edgeManager?: EdgeManager;
+	outboundRelay?: OutboundRelay;
 	daneSetup?: DaneSetup;
 	spamSettings?: SpamSettingsRepository;
 	accountTwoFactor?: AccountTwoFactorRepository;
@@ -1449,6 +1452,15 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			authorizeMutation: authorizedMutation,
 			edges: services.edges,
 			manager: services.edgeManager,
+			outboundMailAvailable: config.outboundMailAvailable ?? false,
+		});
+	}
+
+	if (services.outboundRelay) {
+		registerRelayRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			relay: services.outboundRelay,
 			outboundMailAvailable: config.outboundMailAvailable ?? false,
 		});
 	}
