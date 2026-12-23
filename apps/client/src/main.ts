@@ -6981,7 +6981,8 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 	const own = new Set(available.map((item) => item.address.toLowerCase()));
 	const others = (addresses: string[]) => [...new Set(addresses)].filter((address) => !own.has(address.toLowerCase()));
 	const author = message.replyTo ?? message.senderAddress;
-	const sentByMe = own.has(message.senderAddress.toLowerCase());
+	const sentByMe =
+		own.has(message.senderAddress.toLowerCase()) && (message.folder === "sent" || message.recipients.some((address) => !own.has(address.toLowerCase())));
 	detachCompose();
 	state.compose.open = true;
 	state.compose.accountId = account?.id ?? "";
