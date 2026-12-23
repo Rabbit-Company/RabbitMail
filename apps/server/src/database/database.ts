@@ -1035,6 +1035,68 @@ async function addMailAccountMessages(database: SQL): Promise<void> {
   `;
 }
 
+async function addPrivateAliases(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_aliases ADD COLUMN created_by VARCHAR(16) NOT NULL DEFAULT 'admin'`;
+	await database`ALTER TABLE rabbitmail_aliases ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`;
+	await database`ALTER TABLE rabbitmail_aliases ADD COLUMN note TEXT`;
+	await database`ALTER TABLE rabbitmail_aliases ADD COLUMN received_count INTEGER NOT NULL DEFAULT 0`;
+	await database`ALTER TABLE rabbitmail_aliases ADD COLUMN refused_count INTEGER NOT NULL DEFAULT 0`;
+	await database`ALTER TABLE rabbitmail_aliases ADD COLUMN last_received_at VARCHAR(32)`;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_retired_addresses (
+      address VARCHAR(320) PRIMARY KEY,
+      account_id VARCHAR(64),
+      retired_at VARCHAR(32) NOT NULL
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_retired_addresses_account
+    ON rabbitmail_retired_addresses (account_id)
+  `;
+}
+
+async function addProtectedMessages(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_protected_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      sender VARCHAR(320) NOT NULL,
+      sender_name VARCHAR(200) NOT NULL,
+      hint VARCHAR(200),
+      kdf TEXT NOT NULL,
+      verifier VARCHAR(64) NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_protected_messages_account
+    ON rabbitmail_protected_messages (account_id)
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_protected_messages_expiry
+    ON rabbitmail_protected_messages (expires_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_protected_links (
+      id VARCHAR(64) PRIMARY KEY,
+      message_id VARCHAR(64) NOT NULL,
+      recipient VARCHAR(320) NOT NULL,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      replies INTEGER NOT NULL DEFAULT 0,
+      opened_at VARCHAR(32),
+      notice_id VARCHAR(255),
+      FOREIGN KEY (message_id) REFERENCES rabbitmail_protected_messages(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_protected_links_message
+    ON rabbitmail_protected_links (message_id)
+  `;
+}
+
 async function addContacts(database: SQL): Promise<void> {
 	await database`
     CREATE TABLE IF NOT EXISTS rabbitmail_contacts (
@@ -1081,6 +1143,8 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 22, name: "push notifications", apply: addPushNotifications },
 	{ version: 23, name: "connected account message state", apply: addMailAccountMessages },
 	{ version: 24, name: "contacts", apply: addContacts },
+	{ version: 25, name: "private aliases", apply: addPrivateAliases },
+	{ version: 26, name: "protected messages", apply: addProtectedMessages },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

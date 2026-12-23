@@ -44,6 +44,10 @@ export function registerVaultObjectRoutes(app: Web, config: AuthRouteConfig, ser
 				return context.json({ error: "Summaries are stored with their message" }, 400);
 			}
 
+			if (object.descriptor.purpose === "alias-note") {
+				return context.json({ error: "Alias notes are stored with their alias" }, 400);
+			}
+
 			if (object.keyId !== account.vaultRegistration.keyId) {
 				return context.json({ error: "Vault key does not belong to this account" }, 409);
 			}

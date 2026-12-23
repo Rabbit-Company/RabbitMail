@@ -26,7 +26,29 @@ const PAGE_HEADERS = {
 	"X-Frame-Options": "DENY",
 };
 
-async function fileResponse(root: string, relativePath: string, head: boolean): Promise<Response | null> {
+const SECURE_PAGE_HEADERS = {
+	"Cache-Control": "no-store",
+	"Content-Security-Policy": [
+		"default-src 'self'",
+		"script-src 'self' 'wasm-unsafe-eval'",
+		"worker-src 'self' blob:",
+		"style-src 'self' 'unsafe-inline'",
+		"img-src 'self' data: blob:",
+		"font-src 'self' data:",
+		"frame-src 'self' blob:",
+		"connect-src 'self'",
+		"object-src 'none'",
+		"base-uri 'none'",
+		"form-action 'none'",
+		"frame-ancestors 'none'",
+	].join("; "),
+	"Referrer-Policy": "no-referrer",
+	"X-Content-Type-Options": "nosniff",
+	"X-Frame-Options": "DENY",
+	"X-Robots-Tag": "noindex, nofollow",
+};
+
+async function fileResponse(root: string, relativePath: string, head: boolean, pageHeaders: Record<string, string> = PAGE_HEADERS): Promise<Response | null> {
 	const base = resolve(root);
 	const path = resolve(base, relativePath);
 
@@ -45,7 +67,7 @@ async function fileResponse(root: string, relativePath: string, head: boolean): 
 	return new Response(head ? null : file, {
 		headers: {
 			"Content-Type": file.type,
-			...(page ? PAGE_HEADERS : { "Cache-Control": hashed ? "public, max-age=31536000, immutable" : "no-cache" }),
+			...(page ? pageHeaders : { "Cache-Control": hashed ? "public, max-age=31536000, immutable" : "no-cache" }),
 			...(!page ? { "X-Content-Type-Options": "nosniff" } : {}),
 		},
 	});
@@ -70,6 +92,17 @@ export async function staticSiteResponse(sites: StaticSites, request: Request): 
 
 	if (pathname === "/admin" && sites.adminDirectory) {
 		return new Response(null, { status: 308, headers: { Location: "/admin/" } });
+	}
+
+	if (pathname.startsWith("/s/") && sites.clientDirectory) {
+		const rest = pathname.slice("/s/".length);
+		const head = request.method === "HEAD";
+
+		if (/^[A-Za-z0-9_-]{16,64}$/u.test(rest)) {
+			return fileResponse(sites.clientDirectory, "secure.html", head, SECURE_PAGE_HEADERS);
+		}
+
+		return /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|wasm|svg|png|woff2?)$/u.test(rest) ? fileResponse(sites.clientDirectory, rest, head) : null;
 	}
 
 	const admin = pathname.startsWith("/admin/") && sites.adminDirectory !== undefined;

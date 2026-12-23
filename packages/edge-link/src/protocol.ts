@@ -370,6 +370,10 @@ export function readChunkFrame(frame: Uint8Array): { id: string; chunk: Uint8Arr
 	};
 }
 
+export function deniedAddress(email: string): string {
+	return `deny ${email.trim().toLowerCase()}`;
+}
+
 export async function addressDigest(salt: string, email: string): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${email.trim().toLowerCase()}`));
 	return Buffer.from(digest).toString("base64url").slice(0, 22);

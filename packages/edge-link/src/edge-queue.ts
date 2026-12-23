@@ -2,7 +2,7 @@ import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { InboundEnvelope } from "@rabbitmail/smtp";
 import { sealMessage } from "@rabbitmail/vault";
-import { addressDigest, transferId, validTransferId } from "./protocol.ts";
+import { addressDigest, deniedAddress, transferId, validTransferId } from "./protocol.ts";
 
 export interface HeldMessage {
 	id: string;
@@ -177,6 +177,14 @@ export class EdgeQueue {
 		const at = address.lastIndexOf("@");
 		const plus = address.indexOf("+");
 		const base = plus > 0 && plus < at ? `${address.slice(0, plus)}${address.slice(at)}` : null;
+
+		if (
+			this.#digests.has(await addressDigest(salt, deniedAddress(address))) ||
+			(base !== null && this.#digests.has(await addressDigest(salt, deniedAddress(base))))
+		) {
+			return false;
+		}
+
 		return (
 			this.#digests.has(await addressDigest(salt, address)) ||
 			(base !== null && this.#digests.has(await addressDigest(salt, base))) ||

@@ -284,6 +284,7 @@ export interface NativeMailStatus {
 	sending: boolean;
 	maxMessageBytes?: number;
 	scheduledLimit?: number;
+	protectedMessages?: boolean;
 }
 
 export interface ScheduledMessage {
@@ -550,6 +551,44 @@ export interface AutoReplySettings {
 	body: string;
 	startsOn: string | null;
 	endsOn: string | null;
+}
+
+export interface PrivateAlias {
+	address: string;
+	createdAt: string;
+	createdBy: "admin" | "user";
+	enabled: boolean;
+	note: EncryptedVaultObject | null;
+	received: number;
+	refused: number;
+	lastReceivedAt: string | null;
+}
+
+export interface PrivateAliasState {
+	aliases: PrivateAlias[];
+	domains: string[];
+	limit: number;
+	created?: PrivateAlias;
+}
+
+export async function listPrivateAliases(serverUrl: string): Promise<PrivateAliasState> {
+	return await request<PrivateAliasState>(serverUrl, "/api/v1/aliases");
+}
+
+export async function createPrivateAlias(serverUrl: string, input: { domain?: string; prefix?: string }): Promise<PrivateAliasState> {
+	return await request<PrivateAliasState>(serverUrl, "/api/v1/aliases", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function updatePrivateAlias(
+	serverUrl: string,
+	address: string,
+	change: { enabled?: boolean; note?: EncryptedVaultObject | null },
+): Promise<PrivateAliasState> {
+	return await request<PrivateAliasState>(serverUrl, `/api/v1/aliases/${encodeURIComponent(address)}`, { method: "PATCH", body: JSON.stringify(change) });
+}
+
+export async function deletePrivateAlias(serverUrl: string, address: string): Promise<PrivateAliasState> {
+	return await request<PrivateAliasState>(serverUrl, `/api/v1/aliases/${encodeURIComponent(address)}`, { method: "DELETE" });
 }
 
 export async function mailRules(serverUrl: string): Promise<MailRules> {
@@ -976,6 +1015,47 @@ export async function sendNativeMail(serverUrl: string, message: OutgoingMailMes
 		body: JSON.stringify(message),
 	});
 	return response.result;
+}
+
+export interface ProtectedLink {
+	id: string;
+	recipient: string;
+	openedAt: string | null;
+	replies: number;
+}
+
+export interface ProtectedMessageSummary {
+	id: string;
+	sender: string;
+	createdAt: string;
+	expiresAt: string;
+	links: ProtectedLink[];
+}
+
+export interface CreateProtectedMessage {
+	from?: string;
+	to: string[];
+	hint: string;
+	expiresInDays: number;
+	envelope: unknown;
+	access: string;
+	secret: string;
+}
+
+export async function createProtectedMessage(
+	serverUrl: string,
+	message: CreateProtectedMessage,
+): Promise<{ id: string; expiresAt: string; sent: string[]; failed: string[] }> {
+	return request(serverUrl, "/api/v1/protected-messages", { method: "POST", body: JSON.stringify(message) });
+}
+
+export async function listProtectedMessages(serverUrl: string): Promise<ProtectedMessageSummary[]> {
+	return (await request<{ messages: ProtectedMessageSummary[] }>(serverUrl, "/api/v1/protected-messages")).messages;
+}
+
+export async function revokeProtectedMessage(serverUrl: string, id: string): Promise<ProtectedMessageSummary[]> {
+	return (await request<{ messages: ProtectedMessageSummary[] }>(serverUrl, `/api/v1/protected-messages/${encodeURIComponent(id)}`, { method: "DELETE" }))
+		.messages;
 }
 
 export async function scheduledMessages(serverUrl: string): Promise<{ scheduled: ScheduledMessage[]; limit: number }> {

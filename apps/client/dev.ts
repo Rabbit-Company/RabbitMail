@@ -1,4 +1,5 @@
 import page from "./index.html";
+import securePage from "./secure.html";
 import { argon2AssetPath } from "./assets.ts";
 
 const port = Number(Bun.env.PORT ?? 3001);
@@ -10,6 +11,7 @@ Bun.serve({
 	},
 	routes: {
 		"/": page,
+		"/s/:link": securePage,
 		"/sw.js": async () => {
 			const worker = await Bun.build({ entrypoints: [new URL("./src/service-worker.ts", import.meta.url).pathname], target: "browser" });
 			return new Response(worker.outputs[0], { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" } });

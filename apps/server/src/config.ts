@@ -1,5 +1,22 @@
 import { LETS_ENCRYPT_DIRECTORY } from "@rabbitmail/acme";
 import { parseDaneDnsConfig, parseDnsServer, type DaneDnsConfig, type DnsServer } from "@rabbitmail/smtp";
+function publicUrl(value: string | undefined, hostname: string): string {
+	const source = value ?? `https://${hostname}`;
+	let url: URL;
+
+	try {
+		url = new URL(source);
+	} catch {
+		throw new Error("RABBITMAIL_PUBLIC_URL must be an absolute URL");
+	}
+
+	if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.search || url.hash) {
+		throw new Error("RABBITMAIL_PUBLIC_URL must be a plain http or https URL");
+	}
+
+	return url.origin + url.pathname.replace(/\/+$/u, "");
+}
+
 export interface ServerConfig {
 	host: string;
 	port: number;
@@ -49,6 +66,7 @@ export interface ServerConfig {
 	acmeDirectory: string;
 	acmeCaPath: string | undefined;
 	clientDirectory: string | undefined;
+	publicUrl: string;
 	adminDirectory: string | undefined;
 	trustedProxies: string[];
 	credentialRateLimit: number;
@@ -241,6 +259,7 @@ function baseConfig() {
 		acmeDirectory: optional("RABBITMAIL_ACME_DIRECTORY") ?? LETS_ENCRYPT_DIRECTORY,
 		acmeCaPath: optional("RABBITMAIL_ACME_CA_PATH"),
 		clientDirectory: optional("RABBITMAIL_CLIENT_DIR"),
+		publicUrl: publicUrl(optional("RABBITMAIL_PUBLIC_URL"), smtpHostname),
 		adminDirectory: optional("RABBITMAIL_ADMIN_DIR"),
 		credentialRateLimit: integerSetting("RABBITMAIL_CREDENTIAL_RATE_LIMIT", 10, 1, 100_000),
 		credentialRateWindowSeconds: integerSetting("RABBITMAIL_CREDENTIAL_RATE_WINDOW", 900, 1, 86_400),

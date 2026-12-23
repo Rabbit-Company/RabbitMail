@@ -1,13 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SQL } from "bun";
-import { createVault } from "@rabbitmail/vault";
+import { deniedAddress } from "@rabbitmail/edge-link";
+import { createVault, encryptVaultObject } from "@rabbitmail/vault";
 import { AccountRepository, AddressInUseError, type Account } from "../src/database/account-repository.ts";
 import { AdministratorRepository } from "../src/database/administrator-repository.ts";
 import { createDatabase, initializeDatabase } from "../src/database/database.ts";
 import { DomainAlreadyExistsError, DomainRepository } from "../src/database/domain-repository.ts";
 import { AlternativeDomainRepository } from "../src/database/alternative-domain-repository.ts";
 import { HostedMailboxRepository, type HostedMailbox } from "../src/database/hosted-mailbox-repository.ts";
-import { AliasRepository, AutoReplyRepository, CatchAllRepository, ForwardingRepository, MailRoutingError } from "../src/database/mail-routing-repository.ts";
+import {
+	AliasRepository,
+	AutoReplyRepository,
+	CatchAllRepository,
+	ForwardingRepository,
+	MailRoutingError,
+	validAliasNote,
+} from "../src/database/mail-routing-repository.ts";
 import type { OutgoingMailMessage } from "../src/mail/types.ts";
 import { FORWARDED_HEADER, MailRules, type MailRuleSender } from "../src/services/mail-rules.ts";
 import { SenderRewriter } from "../src/mail/srs.ts";
@@ -313,5 +321,96 @@ describe("mail routing", () => {
 		expect(await alternatives.remove(domainId, "example.net")).toBe(true);
 		expect(await hosted.findDeliverable("info@example.net")).toBeNull();
 		expect(await alternatives.remove(domainId, "example.net")).toBe(false);
+	});
+
+	test("creates private aliases with random addresses on the mailbox's own domains", async () => {
+		const plain = await aliases.createPrivate(owner.id, {});
+		const named = await aliases.createPrivate(owner.id, { prefix: "  Big Shop! " });
+
+		expect(plain.address).toMatch(/^[a-z2-9]{10}@example\.com$/u);
+		expect(named.address).toMatch(/^big-shop\.[a-z2-9]{6}@example\.com$/u);
+		expect(plain).toMatchObject({ createdBy: "user", enabled: true, received: 0, refused: 0, note: null });
+		expect(await mailbox(plain.address)).toMatchObject({ id: owner.id, route: "alias", alias: plain.address });
+		expect(await aliases.sendingAddresses(owner.id)).toEqual([named.address, plain.address].sort());
+		expect(await aliases.privateDomains(owner.id)).toEqual(["example.com"]);
+		await expect(aliases.createPrivate(owner.id, { domain: "elsewhere.example" })).rejects.toThrow("own domain");
+
+		const admin = await aliases.add(owner.id, "hello@example.com");
+		expect(admin.createdBy).toBe("admin");
+		await expect(aliases.update(owner.id, "hello@example.com", { enabled: false })).rejects.toThrow("administrator");
+	});
+
+	test("refuses mail for a switched off alias, even with a catch-all, and counts it", async () => {
+		await catchAll.set(domainId, owner.id);
+		const alias = await aliases.createPrivate(owner.id, {});
+		const tagged = alias.address.replace("@", "+news@");
+
+		await aliases.update(owner.id, alias.address, { enabled: false });
+
+		expect(await hosted.findDeliverable(alias.address)).toBeNull();
+		expect(await hosted.findDeliverable(tagged)).toBeNull();
+		expect(await hosted.deliverableAddresses()).not.toContain(alias.address);
+		expect(await hosted.deliverableAddresses()).toContain(deniedAddress(alias.address));
+		expect(await aliases.sendingAddresses(owner.id)).toEqual([]);
+		expect(await hosted.findSender(owner.id, alias.address)).toBeNull();
+
+		await hosted.recordRefusal(alias.address.toUpperCase());
+		await hosted.recordRefusal(tagged);
+		await hosted.recordRefusal("unknown@example.com");
+		expect((await aliases.find(owner.id, alias.address))?.refused).toBe(2);
+
+		await aliases.update(owner.id, alias.address, { enabled: true });
+		expect(await mailbox(alias.address)).toMatchObject({ route: "alias" });
+		await hosted.recordAliasDelivery(alias.address, new Date("2026-12-20T08:00:00Z"));
+		expect(await aliases.find(owner.id, alias.address)).toMatchObject({ received: 1, lastReceivedAt: "2026-12-20T08:00:00.000Z", refused: 2 });
+	});
+
+	test("never hands out a deleted private alias again", async () => {
+		await catchAll.set(domainId, owner.id);
+		const alias = await aliases.createPrivate(owner.id, {});
+		const admin = await aliases.add(owner.id, "team@example.com");
+
+		expect(await aliases.remove(owner.id, alias.address)).toBe(true);
+		expect(await hosted.findDeliverable(alias.address)).toBeNull();
+		expect(await accounts.addressInUse(alias.address)).toBe(true);
+		await expect(aliases.add(other.id, alias.address)).rejects.toThrow("already in use");
+		await expect(createMember(alias.address)).rejects.toThrow(AddressInUseError);
+
+		expect(await hosted.deliverableAddresses()).toContain(deniedAddress(alias.address));
+
+		expect(await aliases.remove(owner.id, admin.address)).toBe(true);
+		await aliases.add(other.id, admin.address);
+		expect(await mailbox(admin.address)).toMatchObject({ id: other.id });
+	});
+
+	test("keeps private aliases retired after their account is deleted", async () => {
+		const kept = await aliases.createPrivate(owner.id, {});
+		const removed = await aliases.createPrivate(owner.id, {});
+		const team = await aliases.add(owner.id, "team@example.com");
+		await aliases.remove(owner.id, removed.address);
+
+		await accounts.delete(owner.id);
+
+		for (const address of [kept.address, removed.address]) {
+			expect(await accounts.addressInUse(address)).toBe(true);
+			await expect(aliases.add(other.id, address)).rejects.toThrow("already in use");
+		}
+
+		expect(await accounts.addressInUse(team.address)).toBe(false);
+		const [orphaned] = await database<Array<{ total: number }>>`SELECT COUNT(*) AS total FROM rabbitmail_retired_addresses WHERE account_id IS NOT NULL`;
+		expect(Number(orphaned!.total)).toBe(0);
+	});
+
+	test("counts the encryption keys of alias notes", async () => {
+		const alias = await aliases.createPrivate(owner.id, {});
+		const note = await encryptVaultObject(
+			owner.vaultRegistration,
+			{ accountId: owner.id, objectId: alias.address, purpose: "alias-note" },
+			new TextEncoder().encode("Shop"),
+		);
+		await aliases.update(owner.id, alias.address, { note: validAliasNote(owner.id, alias.address, note, owner.vaultRegistration.keyId) });
+
+		expect(await aliases.noteKeyCounts(owner.id)).toEqual(new Map([[owner.vaultRegistration.keyId, 1]]));
+		expect(() => validAliasNote(owner.id, alias.address, note, "another-key")).toThrow("current key");
 	});
 });

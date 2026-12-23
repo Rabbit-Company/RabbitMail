@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/edge",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "RabbitMail edge server that receives and sends mail on a VPS for a RabbitMail server elsewhere",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

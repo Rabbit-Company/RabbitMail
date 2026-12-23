@@ -37,6 +37,8 @@ import { LIVE_EVENTS_PATH } from "./routes/events.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
 import { MAX_OUTGOING_RECIPIENTS } from "./mail/types.ts";
 import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
+import { ProtectedMessages } from "./services/protected-messages.ts";
+import { sendNativeMessage } from "./services/native-send.ts";
 import { ScheduledMessageRepository } from "./database/scheduled-message-repository.ts";
 import { CloudflareTurnstile } from "./services/turnstile.ts";
 import { EncryptedSentMessageArchive } from "./services/sent-message-archive.ts";
@@ -366,6 +368,26 @@ const scheduledMail = new ScheduledMailService({
 	log: (message) => console.log(message),
 });
 
+const protectedMessages =
+	outboundMail && config.clientDirectory
+		? new ProtectedMessages({
+				database,
+				blobs,
+				publicUrl: config.publicUrl,
+				send: (owner, message) => sendNativeMessage(owner, message, { outboundMail, sentMessages, mailUsage, mailQuota: quota }),
+				deliver: (envelope, raw) => inboundDelivery.deliver(envelope, raw),
+			})
+		: undefined;
+
+if (protectedMessages) {
+	setInterval(
+		() => {
+			void protectedMessages.sweep().catch((error: unknown) => console.error("Expired protected message cleanup failed", error));
+		},
+		15 * 60 * 1000,
+	).unref();
+}
+
 async function scheduledLimit(): Promise<number> {
 	return (await serverSettings.get(settingDefaults)).scheduledMessageLimit ?? DEFAULT_SCHEDULED_MESSAGE_LIMIT;
 }
@@ -399,7 +421,12 @@ const app = createServerApp(config, {
 	spamSettings,
 	spamFilterConnected: Boolean(config.rspamd),
 	accounts,
-	accountRemoval: new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs, scheduledMail),
+	accountRemoval: new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs, {
+		removeAccount: async (accountId) => {
+			await scheduledMail.removeAccount(accountId);
+			await protectedMessages?.removeAccount(accountId);
+		},
+	}),
 	mailboxStore,
 	mailSearch: new MailSearch(vaultObjects, mailboxStore),
 	filterRules,
@@ -443,6 +470,7 @@ const app = createServerApp(config, {
 	sentMessages,
 	scheduledMail,
 	scheduledLimit,
+	...(protectedMessages && { protectedMessages }),
 	mailUsage,
 	appPasswords,
 	admin: new AdminRepository(database),

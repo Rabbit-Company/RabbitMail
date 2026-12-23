@@ -9,6 +9,7 @@ import { AdministratorRepository } from "../src/database/administrator-repositor
 import { createDatabase, initializeDatabase } from "../src/database/database.ts";
 import { DomainRepository } from "../src/database/domain-repository.ts";
 import { HostedMailboxRepository } from "../src/database/hosted-mailbox-repository.ts";
+import { AliasRepository } from "../src/database/mail-routing-repository.ts";
 import { ServerSettingsRepository } from "../src/database/server-settings-repository.ts";
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
@@ -117,6 +118,26 @@ describe("native inbound mail delivery", () => {
 		expect(storedRaw).toContain("by mail.example.com with ESMTP");
 		expect(storedRaw).toContain("Secret inbound text");
 		expect(JSON.stringify(encrypted)).not.toContain("Secret inbound text");
+	});
+
+	test("counts mail an alias receives once and refusals while it is switched off", async () => {
+		await domains.markVerified(domainId);
+		const aliases = new AliasRepository(database);
+		const alias = await aliases.createPrivate(account.id, { prefix: "shop" });
+		const raw = new TextEncoder().encode(`From: shop@outside.example\r\nTo: ${alias.address}\r\nSubject: Offer\r\n\r\nHello\r\n`);
+		const envelope = { sender: "shop@outside.example", recipients: [alias.address], remoteAddress: "203.0.113.20", helo: "mx.outside.example" };
+
+		expect(await delivery.acceptsRecipient(alias.address)).toBe(true);
+		const result = await delivery.deliver(envelope, raw);
+		await delivery.deliver(envelope, raw);
+
+		expect(result.recipients).toEqual([{ email: alias.address, delivered: true }]);
+		expect(await aliases.find(account.id, alias.address)).toMatchObject({ received: 1, refused: 0 });
+
+		await aliases.update(account.id, alias.address, { enabled: false });
+		expect(await delivery.acceptsRecipient(alias.address)).toBe(false);
+		expect(await delivery.acceptsRecipient(alias.address)).toBe(false);
+		expect(await aliases.find(account.id, alias.address)).toMatchObject({ received: 1, refused: 2 });
 	});
 
 	test("announces new inbox mail but not junk", async () => {

@@ -108,6 +108,24 @@ After Send, the compose window waits 10 seconds before the message leaves, with 
 
 Messages from the RabbitMail mailbox can be scheduled with Schedule next to Send, using a suggested time or any date and time up to a year ahead. The server keeps the message and sends it at that time even when no device is open. Scheduled in the sidebar lists the waiting messages, where the time can be changed, a message can be sent right away, cancelled, or turned back into a draft with Edit. A message that could not be sent at its time, for example because the send limit was reached, stays there marked as failed. The console sets how many messages each mailbox can keep scheduled. Scheduling is available for the RabbitMail mailbox and its addresses, not for connected provider accounts.
 
+### Private aliases
+
+Settings, Aliases creates random addresses on the mailbox's own domain, such as `k7x2m9qpwa@example.com`, one for each website or newsletter. An optional start makes the address easier to recognize, so `shop` gives `shop.n6g857@example.com`. The start is part of the address, so the website sees it. Mail to an alias arrives in the Inbox, and replies and new messages can be sent from it like from any other alias.
+
+Each alias can carry a note such as the name of the website. The client encrypts the note with the mailbox's vault key before saving it, so only the mailbox owner can read it, also for standard mailboxes. The list shows how many messages each alias received and when the last one arrived.
+
+Switching an alias off refuses its mail during the SMTP session, so the sender gets a rejection and the mailbox no bounce. Edge servers refuse it too, a catch-all never takes it over, and it disappears from the From list until it is switched on again. The list counts the refused attempts, which shows whether a leaked address is still being used. Deleting an alias refuses its mail for good, and the address is never handed out again, not to the same person, another mailbox or an administrator, so nobody can receive mail meant for it later. Deleting the mailbox retires all its private aliases in the same way.
+
+A mailbox can have 100 aliases in total, counting the ones an administrator added, and a person can create 20 an hour. Aliases an administrator added appear in the same list but can only be changed in the console.
+
+### Password-protected messages
+
+Protect in the compose window sends a message to people who use neither RabbitMail nor OpenPGP. Choose a password, an optional hint and how long the message can be opened, from one day to 90 days. Instead of the message, recipients get a short email with a link to a page on your server. The page asks for the password, shows the message and its attachments, and lets them reply. Replies arrive in your Inbox from the recipient's address, in the same conversation as the notification in Sent. Tell them the password another way, for example in person or by phone, never in the same email.
+
+Every recipient gets a separate link, and a message can go to at most 10 people. Settings, Mail lists the active messages and shows who opened them, and Withdraw deletes a message at once. A link stops working after ten wrong passwords, and each link can send ten replies. A message with its attachments can be up to 25 MB, and a mailbox can keep 100 of them with 100 MB in total. Expired messages are deleted automatically.
+
+Protect is offered for the RabbitMail mailbox when the server delivers mail itself and serves the web client. It cannot be combined with OpenPGP encryption or Schedule. The links use the address in `RABBITMAIL_PUBLIC_URL`, which defaults to the mail hostname.
+
 ### Sender icons and appearance
 
 Senders are shown with their brand logo when their domain publishes one through BIMI, and otherwise with their Gravatar picture. The RabbitMail server looks icons up, checks them and caches them for a day, so logo hosts and Gravatar never see the reader's address or when a message was opened. A logo gets a blue check mark when a trusted authority certified it with a mark certificate, the domain enforces DMARC and the message passed DMARC. Logos without a valid certificate are shown with an orange warning, because anyone can publish them. Messages rated dangerous never show an icon. Settings under Privacy turn brand logos, unverified logos and Gravatar on or off for the device, and the administrator can turn the lookups off for the whole server under Settings in the console.

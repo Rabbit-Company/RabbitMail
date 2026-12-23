@@ -82,7 +82,11 @@ export class AccountRepository {
 		const createdAt = now.toISOString();
 
 		await this.#database.begin(async (transaction) => {
-			const alias = await transaction`SELECT address FROM rabbitmail_aliases WHERE address = ${email}`;
+			const alias = await transaction`
+        SELECT address FROM rabbitmail_aliases WHERE address = ${email}
+        UNION ALL
+        SELECT address FROM rabbitmail_retired_addresses WHERE address = ${email}
+      `;
 
 			if (alias.length > 0) {
 				throw new AddressInUseError();
@@ -152,6 +156,8 @@ export class AccountRepository {
       SELECT id FROM rabbitmail_accounts WHERE email = ${normalized}
       UNION ALL
       SELECT address FROM rabbitmail_aliases WHERE address = ${normalized}
+      UNION ALL
+      SELECT address FROM rabbitmail_retired_addresses WHERE address = ${normalized}
     `;
 		return rows.length > 0;
 	}
@@ -325,7 +331,15 @@ export class AccountRepository {
     `;
 	}
 
-	async delete(accountId: string): Promise<void> {
-		await this.#database`DELETE FROM rabbitmail_accounts WHERE id = ${accountId}`;
+	async delete(accountId: string, now = new Date()): Promise<void> {
+		await this.#database.begin(async (transaction) => {
+			await transaction`
+        INSERT INTO rabbitmail_retired_addresses (address, account_id, retired_at)
+        SELECT address, ${null}, ${now.toISOString()} FROM rabbitmail_aliases
+        WHERE account_id = ${accountId} AND created_by = 'user'
+      `;
+			await transaction`UPDATE rabbitmail_retired_addresses SET account_id = ${null} WHERE account_id = ${accountId}`;
+			await transaction`DELETE FROM rabbitmail_accounts WHERE id = ${accountId}`;
+		});
 	}
 }

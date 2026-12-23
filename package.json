@@ -1,6 +1,6 @@
 {
 	"name": "rabbitmail",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "Self-hosted mail server and client with zero-access mailboxes, post-quantum encryption, edge servers, CalDAV and an admin console",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
@@ -55,6 +55,6 @@
 		"format:check": "bun fmt --check"
 	},
 	"devDependencies": {
-		"@types/bun": "^1.4.5"
+		"@types/bun": "^1.5.0"
 	}
 }

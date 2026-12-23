@@ -127,6 +127,8 @@ export class MailboxRepository {
         SELECT id FROM rabbitmail_accounts WHERE email = ${email}
         UNION ALL
         SELECT address FROM rabbitmail_aliases WHERE address = ${email}
+        UNION ALL
+        SELECT address FROM rabbitmail_retired_addresses WHERE address = ${email}
       `;
 
 			if (existing[0]) {

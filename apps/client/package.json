@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/client",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "RabbitMail web client for mail, calendars and contacts",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
@@ -12,7 +12,7 @@
 		"@rabbitmail/protocol": "workspace:*",
 		"@rabbitmail/vault": "workspace:*",
 		"@tauri-apps/api": "^2.13.0",
-		"postal-mime": "^4.2.1"
+		"postal-mime": "^4.3.0"
 	},
 	"scripts": {
 		"build": "bun run build.ts",

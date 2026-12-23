@@ -22,3 +22,5 @@ export type { CreatedStandardVault, CreatedVault, PasskeyEnrollment, UnlockedVau
 export { generateSealingKeyPair, openSealedMessage, sealMessage } from "./sealed-message.ts";
 export type { SealingKeyPair } from "./sealed-message.ts";
 export { deriveLocalStorageKey } from "./local-key.ts";
+export { PROTECTED_SECRET_LENGTH, protectedAccessDigest, protectedAccessToken, protectedKdf, sealProtectedMessage } from "./protected.ts";
+export type { ProtectedEnvelope, SealedProtectedMessage } from "./protected.ts";

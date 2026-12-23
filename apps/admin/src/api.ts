@@ -130,6 +130,7 @@ export interface AdminMailbox {
 	receivedThisMonth: number;
 	twoFactor: boolean;
 	aliases: string[];
+	privateAliases: number;
 }
 
 export interface ActivityDay {

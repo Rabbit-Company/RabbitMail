@@ -1,6 +1,6 @@
 [package]
 name = "rabbitmail"
-version = "0.4.0"
+version = "0.5.0"
 description = "RabbitMail desktop app for private mail with post-quantum encryption"
 authors = ["Rabbit Company <info@rabbit-company.com>"]
 license = "EUPL-1.2"
@@ -28,7 +28,7 @@ serde_json = "1"
 url = "2.5.9"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-keyring = { version = "3.6", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+keyring = "4.2"
 tauri-plugin-notification = "2.8"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-autostart = "2.7"

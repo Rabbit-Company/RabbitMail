@@ -289,6 +289,7 @@ function aliasCard(mailbox: AdminMailbox, domainName: string): string {
     <section class="card">
       <h2>Aliases</h2>
       <p class="muted">Mail to an alias arrives in this mailbox, and the owner can send from it too. Aliases must end in @${escapeHtml(domainName)}.</p>
+      ${mailbox.privateAliases > 0 ? `<p class="muted">The owner also has ${mailbox.privateAliases} private ${mailbox.privateAliases === 1 ? "alias" : "aliases"}, which they manage themselves in the web client.</p>` : ""}
       <form id="alias-form" class="inline-grid mode-form">
         <label>New alias
           <input name="address" type="email" required maxlength="320" placeholder="sales@${escapeHtml(domainName)}" autocomplete="off">

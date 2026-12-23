@@ -1,4 +1,5 @@
 import type { SQL } from "bun";
+import { deniedAddress } from "@rabbitmail/edge-link";
 import { parseVaultRegistration, type VaultRegistration } from "@rabbitmail/protocol";
 
 interface HostedMailboxRow {
@@ -145,6 +146,7 @@ export class HostedMailboxRepository {
       JOIN rabbitmail_account_status status ON status.account_id = account.id
       JOIN rabbitmail_domains hosted_domain ON hosted_domain.id = alias.domain_id
       WHERE alias.address = ${email}
+        AND alias.enabled = 1
         AND status.enabled = 1
         AND hosted_domain.verified_at IS NOT NULL
       LIMIT 1
@@ -158,6 +160,8 @@ export class HostedMailboxRepository {
       SELECT id FROM rabbitmail_accounts WHERE email IN (${email}, ${base})
       UNION ALL
       SELECT address FROM rabbitmail_aliases WHERE address IN (${email}, ${base})
+      UNION ALL
+      SELECT address FROM rabbitmail_retired_addresses WHERE address IN (${email}, ${base})
     `;
 
 		if (claimed.length > 0) {
@@ -176,6 +180,37 @@ export class HostedMailboxRepository {
       LIMIT 1
     `;
 		return rows[0];
+	}
+
+	async recordAliasDelivery(address: string, at: Date): Promise<void> {
+		await this.#database`
+      UPDATE rabbitmail_aliases
+      SET received_count = received_count + 1, last_received_at = ${at.toISOString()}
+      WHERE address = ${address}
+    `;
+	}
+
+	async recordRefusal(emailValue: string): Promise<void> {
+		const email = normalizeRecipient(emailValue);
+
+		if (!email) {
+			return;
+		}
+
+		const at = email.lastIndexOf("@");
+		const primary = await this.#primaryDomain(email.slice(at + 1));
+		const target = primary ? `${email.slice(0, at)}@${primary}` : email;
+		const candidates = [target, withoutTag(target)].filter((value): value is string => Boolean(value));
+
+		for (const address of candidates) {
+			const result = await this.#database`
+        UPDATE rabbitmail_aliases SET refused_count = refused_count + 1 WHERE address = ${address} AND enabled = 0
+      `;
+
+			if (result.count > 0) {
+				return;
+			}
+		}
 	}
 
 	async deliverableAddresses(): Promise<string[]> {
@@ -199,7 +234,7 @@ export class HostedMailboxRepository {
       FROM rabbitmail_aliases alias
       JOIN rabbitmail_account_status status ON status.account_id = alias.account_id
       JOIN rabbitmail_domains hosted_domain ON hosted_domain.id = alias.domain_id
-      WHERE status.enabled = 1 AND hosted_domain.verified_at IS NOT NULL
+      WHERE alias.enabled = 1 AND status.enabled = 1 AND hosted_domain.verified_at IS NOT NULL
     `;
 		const catchAll = await this.#database<Array<{ name: string }>>`
       SELECT hosted_domain.name
@@ -214,7 +249,20 @@ export class HostedMailboxRepository {
       JOIN rabbitmail_domains hosted_domain ON hosted_domain.id = alternative.domain_id
       WHERE alternative.verified_at IS NOT NULL AND hosted_domain.verified_at IS NOT NULL
     `;
+		const catchAllDomains = new Set(catchAll.map((row) => row.name.toLowerCase()));
+		const refused =
+			catchAllDomains.size === 0
+				? []
+				: await this.#database<Array<{ address: string }>>`
+      SELECT address FROM rabbitmail_aliases WHERE enabled = 0
+      UNION
+      SELECT address FROM rabbitmail_retired_addresses
+    `;
 		const addresses = [
+			...refused
+				.map((row) => row.address.toLowerCase())
+				.filter((address) => catchAllDomains.has(address.slice(address.lastIndexOf("@") + 1)))
+				.map(deniedAddress),
 			...accounts.map((row) => row.email.toLowerCase()),
 			...aliases.map((row) => row.address.toLowerCase()),
 			...catchAll.map((row) => `*@${row.name.toLowerCase()}`),
@@ -269,7 +317,7 @@ export class HostedMailboxRepository {
       SELECT alias.address, hosted_domain.id AS domain_id, hosted_domain.name AS domain_name
       FROM rabbitmail_aliases alias
       JOIN rabbitmail_domains hosted_domain ON hosted_domain.id = alias.domain_id
-      WHERE alias.account_id = ${accountId} AND alias.address = ${address} AND hosted_domain.verified_at IS NOT NULL
+      WHERE alias.account_id = ${accountId} AND alias.address = ${address} AND alias.enabled = 1 AND hosted_domain.verified_at IS NOT NULL
       LIMIT 1
     `;
 		const alias = rows[0];

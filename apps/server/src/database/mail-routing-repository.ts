@@ -1,10 +1,13 @@
 import type { SQL } from "bun";
+import { parseEncryptedVaultObject } from "@rabbitmail/protocol";
 
 const ROLE_LOCAL_PARTS = new Set(["postmaster", "abuse"]);
 const FORWARDING_CODE_MS = 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
 const CODE_REQUEST_INTERVAL_MS = 2 * 60 * 1000;
 const MAX_ALIASES_PER_ACCOUNT = 100;
+const MAX_NOTE_BYTES = 8192;
+const PRIVATE_ALIAS_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 const AUTO_REPLY_INTERVAL_MS = 4 * 24 * 60 * 60 * 1000;
 
 export class MailRoutingError extends Error {
@@ -19,6 +22,81 @@ export interface MailAlias {
 	accountId: string;
 	domainId: string;
 	createdAt: string;
+	createdBy: "admin" | "user";
+	enabled: boolean;
+	note: string | null;
+	received: number;
+	refused: number;
+	lastReceivedAt: string | null;
+}
+
+interface MailAliasRow {
+	address: string;
+	account_id: string;
+	domain_id: string;
+	created_at: string;
+	created_by: string;
+	enabled: number | boolean | string;
+	note: string | null;
+	received_count: number | bigint | string;
+	refused_count: number | bigint | string;
+	last_received_at: string | null;
+}
+
+function aliasFromRow(row: MailAliasRow): MailAlias {
+	return {
+		address: row.address,
+		accountId: row.account_id,
+		domainId: row.domain_id,
+		createdAt: row.created_at,
+		createdBy: row.created_by === "user" ? "user" : "admin",
+		enabled: Number(row.enabled) === 1 || row.enabled === true,
+		note: row.note,
+		received: Number(row.received_count),
+		refused: Number(row.refused_count),
+		lastReceivedAt: row.last_received_at,
+	};
+}
+
+function randomLocal(length: number): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(length));
+	return [...bytes].map((byte) => PRIVATE_ALIAS_ALPHABET[byte % PRIVATE_ALIAS_ALPHABET.length]).join("");
+}
+
+export function privateAliasPrefix(value: string): string {
+	return value
+		.normalize("NFKD")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/gu, "-")
+		.replace(/^-+|-+$/gu, "")
+		.slice(0, 24)
+		.replace(/-+$/u, "");
+}
+
+export function validAliasNote(accountId: string, address: string, value: unknown, currentKeyId?: string): string {
+	const text = JSON.stringify(value);
+
+	if (new TextEncoder().encode(text).byteLength > MAX_NOTE_BYTES) {
+		throw new MailRoutingError("The note is too long");
+	}
+
+	let object;
+
+	try {
+		object = parseEncryptedVaultObject(value);
+	} catch {
+		throw new MailRoutingError("The note is invalid");
+	}
+
+	if (object.descriptor.purpose !== "alias-note" || object.descriptor.accountId !== accountId || object.descriptor.objectId !== address) {
+		throw new MailRoutingError("The note does not belong to this alias");
+	}
+
+	if (currentKeyId !== undefined && object.keyId !== currentKeyId) {
+		throw new MailRoutingError("The note must be encrypted with the mailbox's current key. Reload the app and try again");
+	}
+
+	return JSON.stringify(object);
 }
 
 export interface CatchAll {
@@ -81,11 +159,103 @@ export class AliasRepository {
 		this.#database = database;
 	}
 
-	async list(accountId: string): Promise<MailAlias[]> {
-		const rows = await this.#database<{ address: string; account_id: string; domain_id: string; created_at: string }[]>`
-      SELECT address, account_id, domain_id, created_at FROM rabbitmail_aliases WHERE account_id = ${accountId} ORDER BY address
+	async noteKeyCounts(accountId: string): Promise<Map<string, number>> {
+		const rows = await this.#database<Array<{ note: string }>>`
+      SELECT note FROM rabbitmail_aliases WHERE account_id = ${accountId} AND note IS NOT NULL
     `;
-		return rows.map((row) => ({ address: row.address, accountId: row.account_id, domainId: row.domain_id, createdAt: row.created_at }));
+		const counts = new Map<string, number>();
+
+		for (const row of rows) {
+			try {
+				const keyId = (JSON.parse(row.note) as { keyId?: unknown }).keyId;
+
+				if (typeof keyId === "string") {
+					counts.set(keyId, (counts.get(keyId) ?? 0) + 1);
+				}
+			} catch {
+				continue;
+			}
+		}
+
+		return counts;
+	}
+
+	async list(accountId: string): Promise<MailAlias[]> {
+		const rows = await this.#database<MailAliasRow[]>`
+      SELECT address, account_id, domain_id, created_at, created_by, enabled, note, received_count, refused_count, last_received_at
+      FROM rabbitmail_aliases WHERE account_id = ${accountId} ORDER BY address
+    `;
+		return rows.map(aliasFromRow);
+	}
+
+	async find(accountId: string, value: string): Promise<MailAlias | null> {
+		const rows = await this.#database<MailAliasRow[]>`
+      SELECT address, account_id, domain_id, created_at, created_by, enabled, note, received_count, refused_count, last_received_at
+      FROM rabbitmail_aliases WHERE account_id = ${accountId} AND address = ${value.trim().toLowerCase()}
+    `;
+		return rows[0] ? aliasFromRow(rows[0]) : null;
+	}
+
+	async privateDomains(accountId: string): Promise<string[]> {
+		const rows = await this.#database<{ name: string }[]>`
+      SELECT hosted_domain.name
+      FROM rabbitmail_domains hosted_domain
+      JOIN rabbitmail_domain_accounts member ON member.domain_id = hosted_domain.id
+      WHERE member.account_id = ${accountId} AND hosted_domain.verified_at IS NOT NULL
+      ORDER BY hosted_domain.name
+    `;
+		return rows.map((row) => row.name);
+	}
+
+	async createPrivate(accountId: string, input: { domain?: string; prefix?: string }, now = new Date()): Promise<MailAlias> {
+		const domains = await this.privateDomains(accountId);
+		const domain = input.domain?.trim().toLowerCase() || domains[0];
+
+		if (!domain || !domains.includes(domain)) {
+			throw new MailRoutingError("Aliases can only use your mailbox's own domain");
+		}
+
+		const prefix = privateAliasPrefix(input.prefix ?? "");
+
+		for (let attempt = 0; attempt < 5; attempt += 1) {
+			const local = prefix ? `${prefix}.${randomLocal(6)}` : randomLocal(10);
+
+			try {
+				return await this.add(accountId, `${local}@${domain}`, now, "user");
+			} catch (error) {
+				if (!(error instanceof MailRoutingError) || error.message !== "This address is already in use") {
+					throw error;
+				}
+			}
+		}
+
+		throw new MailRoutingError("No free address was found, try again");
+	}
+
+	async update(accountId: string, value: string, change: { enabled?: boolean; note?: string | null }): Promise<MailAlias | null> {
+		const alias = await this.find(accountId, value);
+
+		if (!alias) {
+			return null;
+		}
+
+		if (alias.createdBy !== "user") {
+			throw new MailRoutingError("Your administrator manages this alias");
+		}
+
+		if (change.enabled !== undefined) {
+			await this.#database`
+        UPDATE rabbitmail_aliases SET enabled = ${change.enabled ? 1 : 0} WHERE account_id = ${accountId} AND address = ${alias.address}
+      `;
+		}
+
+		if (change.note !== undefined) {
+			await this.#database`
+        UPDATE rabbitmail_aliases SET note = ${change.note} WHERE account_id = ${accountId} AND address = ${alias.address}
+      `;
+		}
+
+		return this.find(accountId, alias.address);
 	}
 
 	async sendingAddresses(accountId: string): Promise<string[]> {
@@ -93,13 +263,13 @@ export class AliasRepository {
       SELECT alias.address
       FROM rabbitmail_aliases alias
       JOIN rabbitmail_domains hosted_domain ON hosted_domain.id = alias.domain_id
-      WHERE alias.account_id = ${accountId} AND hosted_domain.verified_at IS NOT NULL
+      WHERE alias.account_id = ${accountId} AND alias.enabled = 1 AND hosted_domain.verified_at IS NOT NULL
       ORDER BY alias.address
     `;
 		return rows.map((row) => row.address);
 	}
 
-	async add(accountId: string, value: string, now = new Date()): Promise<MailAlias> {
+	async add(accountId: string, value: string, now = new Date(), createdBy: "admin" | "user" = "admin"): Promise<MailAlias> {
 		const address = normalizeAddress(value);
 		const at = address.lastIndexOf("@");
 
@@ -123,6 +293,8 @@ export class AliasRepository {
         SELECT id FROM rabbitmail_accounts WHERE email = ${address}
         UNION ALL
         SELECT address FROM rabbitmail_aliases WHERE address = ${address}
+        UNION ALL
+        SELECT address FROM rabbitmail_retired_addresses WHERE address = ${address}
       `;
 
 			if (taken.length > 0) {
@@ -139,18 +311,36 @@ export class AliasRepository {
 
 			const createdAt = now.toISOString();
 			await transaction`
-        INSERT INTO rabbitmail_aliases (address, account_id, domain_id, created_at)
-        VALUES (${address}, ${accountId}, ${domain.id}, ${createdAt})
+        INSERT INTO rabbitmail_aliases (address, account_id, domain_id, created_at, created_by)
+        VALUES (${address}, ${accountId}, ${domain.id}, ${createdAt}, ${createdBy})
       `;
-			return { address, accountId, domainId: domain.id, createdAt };
+			return { address, accountId, domainId: domain.id, createdAt, createdBy, enabled: true, note: null, received: 0, refused: 0, lastReceivedAt: null };
 		});
 	}
 
-	async remove(accountId: string, value: string): Promise<boolean> {
-		const result = await this.#database`
-      DELETE FROM rabbitmail_aliases WHERE account_id = ${accountId} AND address = ${value.trim().toLowerCase()}
-    `;
-		return result.count > 0;
+	async remove(accountId: string, value: string, now = new Date()): Promise<boolean> {
+		const address = value.trim().toLowerCase();
+		return this.#database.begin(async (transaction) => {
+			const rows = await transaction<{ created_by: string }[]>`
+        SELECT created_by FROM rabbitmail_aliases WHERE account_id = ${accountId} AND address = ${address}
+      `;
+
+			if (!rows[0]) {
+				return false;
+			}
+
+			if (rows[0].created_by === "user") {
+				await transaction`
+          INSERT INTO rabbitmail_retired_addresses (address, account_id, retired_at)
+          VALUES (${address}, ${accountId}, ${now.toISOString()})
+        `;
+			}
+
+			await transaction`
+        DELETE FROM rabbitmail_aliases WHERE account_id = ${accountId} AND address = ${address}
+      `;
+			return true;
+		});
 	}
 }
 

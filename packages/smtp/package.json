@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/smtp",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"description": "SMTP listener, client and mail security checks shared by the server and edge",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
@@ -10,10 +10,7 @@
 		".": "./src/index.ts"
 	},
 	"dependencies": {
-		"nodemailer": "^10.6.7"
-	},
-	"devDependencies": {
-		"@types/nodemailer": "^8.0.2"
+		"nodemailer": "^11.1.0"
 	},
 	"scripts": {
 		"check": "bun check --no-script"

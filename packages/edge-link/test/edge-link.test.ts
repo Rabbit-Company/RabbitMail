@@ -16,6 +16,7 @@ import {
 } from "@rabbitmail/smtp";
 import {
 	addressDigest,
+	deniedAddress,
 	EdgeLinkClient,
 	EdgeLinkServer,
 	EdgeOfflineError,
@@ -464,6 +465,22 @@ describe("edge link", () => {
 		expect(await queue.knows("info+shop@example.com")).toBe(true);
 		expect(await queue.knows("other+shop@example.com")).toBe(false);
 		expect(await queue.knows("+info@example.com")).toBe(false);
+	});
+
+	test("refuses addresses the home server denies even under a catch-all", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "edge-queue-"));
+		cleanup.push(() => void rm(directory, { recursive: true, force: true }));
+		const queue = await new EdgeQueue(directory, 1024).load();
+		const salt = "s".repeat(22);
+		await queue.setDirectory({
+			version: "3".repeat(32),
+			salt,
+			digests: [await addressDigest(salt, "*@catch.example"), await addressDigest(salt, deniedAddress("old.shop@catch.example"))],
+		});
+
+		expect(await queue.knows("anyone@catch.example")).toBe(true);
+		expect(await queue.knows("OLD.shop@catch.example")).toBe(false);
+		expect(await queue.knows("old.shop+news@catch.example")).toBe(false);
 	});
 
 	test("keeps held mail until the home server takes it", async () => {

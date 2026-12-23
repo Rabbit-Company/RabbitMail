@@ -23,7 +23,7 @@ type RecordValue = Record<string, unknown>;
 
 const BASE64_URL_PATTERN = /^[a-zA-Z0-9_-]+$/u;
 const IDENTIFIER_PATTERN = /^[^\u0000-\u001f\u007f]+$/u;
-const PURPOSES = new Set<VaultObjectPurpose>(["message", "attachment", "draft", "private-key", "public-key", "summary"]);
+const PURPOSES = new Set<VaultObjectPurpose>(["message", "attachment", "draft", "private-key", "public-key", "summary", "alias-note"]);
 
 export class ProtocolValidationError extends TypeError {
 	readonly path: string;
@@ -134,6 +134,35 @@ function kdfParameters(value: unknown, path: string): PasswordKdfParameters {
 		memoryExponent: integer(source.memoryExponent, 16, 24, `${path}.memoryExponent`),
 		parallelism: integer(source.parallelism, 1, 16, `${path}.parallelism`),
 		outputLength: literal(source.outputLength, 32, `${path}.outputLength`),
+	};
+}
+
+export const PROTECTED_ENVELOPE_MAX_BYTES = 40 * 1024 * 1024;
+
+export interface ProtectedMessageEnvelope {
+	version: 1;
+	kdf: PasswordKdfParameters;
+	payload: BinaryEnvelope;
+}
+
+export function parseProtectedEnvelope(value: unknown): ProtectedMessageEnvelope {
+	const source = record(value, "envelope", ["version", "kdf", "payload"]);
+	const kdf = kdfParameters(source.kdf, "envelope.kdf");
+
+	if (kdf.memoryExponent > 20 || kdf.parallelism > 4) {
+		fail("envelope.kdf", "asks for more memory than a browser can give");
+	}
+
+	const payload = record(source.payload, "envelope.payload", ["algorithm", "nonce", "ciphertext"]);
+
+	return {
+		version: literal(source.version, 1, "envelope.version"),
+		kdf,
+		payload: {
+			algorithm: literal(payload.algorithm, "AES-256-GCM", "envelope.payload.algorithm"),
+			nonce: base64Url(payload.nonce, 12, "envelope.payload.nonce"),
+			ciphertext: base64Url(payload.ciphertext, { minimum: 17, maximum: PROTECTED_ENVELOPE_MAX_BYTES }, "envelope.payload.ciphertext"),
+		},
 	};
 }
 

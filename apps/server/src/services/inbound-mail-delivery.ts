@@ -16,6 +16,7 @@ export interface InboundRecipientResult {
 	email: string;
 	delivered: boolean;
 	reason?: "mailbox-unavailable" | "storage-limit" | "temporary-failure";
+	duplicate?: boolean;
 }
 
 export interface InboundDeliveryResult {
@@ -116,7 +117,12 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 	}
 
 	async acceptsRecipient(email: string): Promise<boolean> {
-		return Boolean(await this.#mailboxes.findDeliverable(email));
+		if (await this.#mailboxes.findDeliverable(email)) {
+			return true;
+		}
+
+		await this.#mailboxes.recordRefusal(email).catch((error: unknown) => console.error("Alias statistics could not be recorded", error));
+		return false;
 	}
 
 	async deliver(envelope: InboundEnvelope, raw: Uint8Array, assessment?: MessageAssessment): Promise<InboundDeliveryResult> {
@@ -148,7 +154,18 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 			}),
 		);
 
-		return { id, recipients: results };
+		const counted = new Set<string>();
+
+		for (const [index, { mailbox }] of resolved.entries()) {
+			if (mailbox?.alias && results[index]?.delivered && !results[index]?.duplicate && !counted.has(mailbox.alias)) {
+				counted.add(mailbox.alias);
+				await this.#mailboxes
+					.recordAliasDelivery(mailbox.alias, receivedAt)
+					.catch((error: unknown) => console.error("Alias statistics could not be recorded", error));
+			}
+		}
+
+		return { id, recipients: results.map(({ duplicate: _duplicate, ...result }) => result) };
 	}
 
 	async #deliverTo(
@@ -169,7 +186,7 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 		const existing = await this.#objects.findByDescriptor(mailbox.id, descriptor);
 
 		if (existing) {
-			return { email: mailbox.email, delivered: true };
+			return { email: mailbox.email, delivered: true, duplicate: true };
 		}
 
 		const verdict = assessment?.forRecipient(mailbox.address);

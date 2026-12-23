@@ -20,7 +20,7 @@ export { buildVCard, parseVCard, validContactInput, MAX_VCARD_BYTES, type Contac
 export const VAULT_PAYLOAD_CHUNK_SIZE = 256 * 1024;
 export const VAULT_MAX_PAYLOAD_CHUNKS = 16_384;
 
-export type VaultObjectPurpose = "message" | "attachment" | "draft" | "private-key" | "public-key" | "summary";
+export type VaultObjectPurpose = "message" | "attachment" | "draft" | "private-key" | "public-key" | "summary" | "alias-note";
 
 export interface VaultObjectDescriptor {
 	accountId: Identifier;
@@ -107,7 +107,14 @@ export interface EncryptedVaultObject {
 	payload: ChunkedPayloadEnvelope;
 }
 
-export { parseEncryptedVaultObject, parseVaultRegistration, ProtocolValidationError } from "./validation.ts";
+export {
+	parseEncryptedVaultObject,
+	parseProtectedEnvelope,
+	parseVaultRegistration,
+	PROTECTED_ENVELOPE_MAX_BYTES,
+	ProtocolValidationError,
+	type ProtectedMessageEnvelope,
+} from "./validation.ts";
 export {
 	decodeStoredMailMessage,
 	encodeLocalStoredMailMessage,

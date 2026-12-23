@@ -107,6 +107,7 @@ import {
 	deriveLocalStorageKey,
 	encryptVaultObject,
 	rotateVault,
+	sealProtectedMessage,
 	unlockVault,
 	unlockVaultWithKey,
 	unlockVaultWithPasskey,
@@ -220,6 +221,7 @@ import { filterRules, inboxUnread, saveFilterRules, searchMailbox, type FilterFi
 import { forgetImport, importState, runImport, startImport, stopImport, updateImport, type ImportState } from "./api.ts";
 import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
 import { publishedKeys, publishKey, unpublishKey, type PublishedKey } from "./api.ts";
+import { createProtectedMessage } from "./api.ts";
 import { accounts, initialMessages, profiles, type MailAccount, type MailMessage } from "./data.ts";
 import {
 	addInvitation,
@@ -249,6 +251,26 @@ import {
 	savedContacts,
 	submitContactForm,
 } from "./address-book.ts";
+import {
+	handleAliasAction,
+	loadPrivateAliases,
+	reencryptAliasNotes,
+	privateAliasesSection,
+	rememberAliasField,
+	resetPrivateAliases,
+	submitAliasForm,
+	type AliasContext,
+} from "./private-aliases.ts";
+import { handleProtectedAction, loadProtectedLinks, protectedLinksSection, resetProtectedLinks } from "./protected-links.ts";
+import {
+	encodeProtectedPayload,
+	protectedPayloadBytes,
+	PROTECTED_DEFAULT_DAYS,
+	PROTECTED_EXPIRY_CHOICES,
+	PROTECTED_MAX_PAYLOAD_BYTES,
+	PROTECTED_MAX_RECIPIENTS,
+	PROTECTED_MIN_PASSWORD,
+} from "./protected-mail.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
 import type { KeyUse } from "@rabbitmail/openpgp";
@@ -304,6 +326,11 @@ interface ComposeState {
 	scheduling: boolean;
 	scheduleAt: string;
 	scheduledFor: string;
+	protect: boolean;
+	protectPassword: string;
+	protectConfirm: string;
+	protectHint: string;
+	protectDays: number;
 }
 
 interface ComposeAttachment {
@@ -366,6 +393,7 @@ interface MailAccountsState {
 	nativeAddresses: string[];
 	maxMessageBytes: number;
 	scheduledLimit: number;
+	protectedMessages: boolean;
 	loading: boolean;
 	testingId: string;
 	syncingId: string;
@@ -566,6 +594,7 @@ const state = {
 		nativeAddresses: [],
 		maxMessageBytes: DEFAULT_MAX_MESSAGE_BYTES,
 		scheduledLimit: 0,
+		protectedMessages: false,
 		loading: false,
 		testingId: "",
 		syncingId: "",
@@ -650,6 +679,11 @@ const state = {
 		scheduling: false,
 		scheduleAt: "",
 		scheduledFor: "",
+		protect: false,
+		protectPassword: "",
+		protectConfirm: "",
+		protectHint: "",
+		protectDays: PROTECTED_DEFAULT_DAYS,
 	} as ComposeState,
 };
 
@@ -802,6 +836,28 @@ function activeAccounts(): MailAccount[] {
 
 	const native = nativeAccountView();
 	return [...(native ? [native] : []), ...state.mailAccounts.items.map(serverAccountView)];
+}
+
+function aliasContext(): AliasContext | null {
+	const account = state.auth.account;
+
+	if (state.auth.stage !== "ready" || !account) {
+		return null;
+	}
+
+	return {
+		serverUrl: state.auth.serverUrl,
+		accountId: account.id,
+		registration: account.vaultRegistration,
+		vault: unlockedVault,
+		changed: () => {
+			void nativeMailStatus(state.auth.serverUrl)
+				.then((status) => {
+					state.mailAccounts.nativeAddresses = status.addresses;
+				})
+				.catch(() => undefined);
+		},
+	};
 }
 
 function sendingAccounts(): MailAccount[] {
@@ -2206,7 +2262,7 @@ function composeDialog(): string {
 	if (state.compose.sent) {
 		return `
       <div class="compose-overlay">
-        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.scheduledFor ? "clock" : "check", 22)}</span><h2>${state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
+        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.protect ? "lock" : state.compose.scheduledFor ? "clock" : "check", 22)}</span><h2>${state.compose.protect ? "Secure link sent" : state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
       </div>`;
 	}
 
@@ -2257,10 +2313,11 @@ function composeDialog(): string {
         </div>
         ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
         ${state.compose.scheduling && !pending && canSchedule() ? schedulePanel() : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button><small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
+        ${state.compose.protect && !pending && canProtect() ? protectPanel() : ""}
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
 					pending
 						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">Undo</button><button type="button" class="primary-button send-button" data-action="send-now">Send now${icon("send", 17)}</button></div>`
-						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
+						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() && !state.compose.protect ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
 				}</div>
       </div>
     </div>`;
@@ -2520,7 +2577,9 @@ function domainManagementDialog(): string {
 		privacy: () => `${privacySection()}${senderIconSection()}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
 		openpgp: () => openPgpSection(),
-		mail: () => `${conversationSection()}${sendDelaySection()}${signatureSection()}${mailRulesSection()}${filterSection()}`,
+		mail: () =>
+			`${conversationSection()}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
+		aliases: () => privateAliasesSection(),
 		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}`,
 		domains: () => domainContent,
 		about: () => `${aboutSection()}${desktopUpdateSettings()}`,
@@ -2552,7 +2611,7 @@ function domainManagementDialog(): string {
     </div>`;
 }
 
-type SettingsTab = "account" | "appearance" | "notifications" | "privacy" | "security" | "openpgp" | "mail" | "apps" | "domains" | "about";
+type SettingsTab = "account" | "appearance" | "notifications" | "privacy" | "security" | "openpgp" | "mail" | "aliases" | "apps" | "domains" | "about";
 
 const settingsView: { tab: SettingsTab } = { tab: "account" };
 
@@ -2565,6 +2624,7 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
+		{ id: "aliases", label: "Aliases", icon: "at", detail: "Private addresses for websites, so your own address stays hidden." },
 		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server, check connected accounts and connect other mail apps." },
 		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
 		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
@@ -2889,6 +2949,9 @@ async function reencryptStoredMail(): Promise<void> {
 	showKeyProgress();
 
 	try {
+		const aliases = aliasContext();
+		const aliasNotesFailed = aliases ? await reencryptAliasNotes(aliases) : 0;
+
 		for (;;) {
 			const status = await vaultKeyStatus(state.auth.serverUrl);
 			keyRotation.remaining = status.previousKeys.reduce((total, key) => total + key.objects, 0);
@@ -2904,6 +2967,14 @@ async function reencryptStoredMail(): Promise<void> {
 			}
 
 			const records = (await listVaultObjectsByKey(state.auth.serverUrl, pending.keyId)).filter((record) => !keyRotation.failed.has(record.id));
+
+			if (records.length === 0 && keyRotation.failed.size === 0) {
+				keyRotation.error =
+					aliasNotesFailed > 0
+						? `${aliasNotesFailed} alias ${aliasNotesFailed === 1 ? "note" : "notes"} could not be re-encrypted, so the old key is kept for ${aliasNotesFailed === 1 ? "it" : "them"}`
+						: "Some stored items could not be re-encrypted, so the old key is kept for them";
+				break;
+			}
 
 			if (records.length === 0) {
 				keyRotation.error = `${keyRotation.failed.size} stored ${keyRotation.failed.size === 1 ? "item" : "items"} could not be re-encrypted, so the old key is kept for ${keyRotation.failed.size === 1 ? "it" : "them"}`;
@@ -6035,6 +6106,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 	state.mailAccounts.nativeAddresses = nativeResult.status === "fulfilled" ? nativeResult.value.addresses : [];
 	state.mailAccounts.maxMessageBytes = (nativeResult.status === "fulfilled" && nativeResult.value.maxMessageBytes) || DEFAULT_MAX_MESSAGE_BYTES;
 	state.mailAccounts.scheduledLimit = (nativeResult.status === "fulfilled" && nativeResult.value.sending && nativeResult.value.scheduledLimit) || 0;
+	state.mailAccounts.protectedMessages = nativeResult.status === "fulfilled" && nativeResult.value.sending && nativeResult.value.protectedMessages === true;
 
 	if (state.mailAccounts.scheduledLimit > 0) {
 		void loadScheduled();
@@ -7077,6 +7149,11 @@ function blankCompose(): ComposeState {
 		scheduling: false,
 		scheduleAt: "",
 		scheduledFor: "",
+		protect: false,
+		protectPassword: "",
+		protectConfirm: "",
+		protectHint: "",
+		protectDays: PROTECTED_DEFAULT_DAYS,
 	};
 }
 
@@ -7612,10 +7689,7 @@ function canSchedule(): boolean {
 		return false;
 	}
 
-	const available = sendingAccounts();
-	const account = available.find((item) => item.id === state.compose.accountId) ?? available[0];
-	const primary = nativeAccountView();
-	return Boolean(primary && account && (account.id === primary.id || account.id.startsWith(`${primary.id}:`)));
+	return composingFromNativeMailbox();
 }
 
 function localInputValue(date: Date): string {
@@ -7649,6 +7723,120 @@ function schedulePresets(now = new Date()): Array<{ label: string; at: Date }> {
 		...(untilMonday > 1 ? [{ label: "Monday morning", at: at(untilMonday, 8) }] : []),
 	];
 	return presets;
+}
+
+function composingFromNativeMailbox(): boolean {
+	const available = sendingAccounts();
+	const account = available.find((item) => item.id === state.compose.accountId) ?? available[0];
+	const primary = nativeAccountView();
+	return Boolean(primary && account && (account.id === primary.id || account.id.startsWith(`${primary.id}:`)));
+}
+
+function canProtect(): boolean {
+	return state.auth.stage !== "demo" && state.mailAccounts.protectedMessages && composingFromNativeMailbox();
+}
+
+function protectExpiryLabel(days: number): string {
+	if (days === 1) return "1 day";
+	if (days % 7 === 0 && days <= 28) return days === 7 ? "1 week" : `${days / 7} weeks`;
+	return `${days} days`;
+}
+
+function protectPanel(): string {
+	const days = PROTECTED_EXPIRY_CHOICES.map(
+		(choice) => `<option value="${choice}" ${choice === state.compose.protectDays ? "selected" : ""}>${protectExpiryLabel(choice)}</option>`,
+	).join("");
+	return `
+        <div class="protect-panel" role="group" aria-label="Password protect">
+          <p class="protect-intro">${icon("shield", 16)}<span>Recipients get a link to a secure page instead of the message, and open it with this password. Tell them the password another way, for example in person or by phone. Replies written on the page arrive in your Inbox.</span></p>
+          <div class="protect-fields">
+            <label for="protect-password"><span>Password</span><input id="protect-password" type="password" data-input="protect-password" value="${escape(state.compose.protectPassword)}" autocomplete="new-password" spellcheck="false"></label>
+            <label for="protect-confirm"><span>Repeat password</span><input id="protect-confirm" type="password" data-input="protect-confirm" value="${escape(state.compose.protectConfirm)}" autocomplete="new-password" spellcheck="false"></label>
+            <label for="protect-hint"><span>Hint, shown before the password (optional)</span><input id="protect-hint" data-input="protect-hint" value="${escape(state.compose.protectHint)}" maxlength="200" autocomplete="off" placeholder="The street where we met"></label>
+            <label for="protect-days"><span>Can be opened for</span><select id="protect-days" data-input="protect-days">${days}</select></label>
+          </div>
+        </div>`;
+}
+
+function clearComposeError(): void {
+	if (state.compose.error) {
+		state.compose.error = "";
+		root.querySelector(".compose-error")?.remove();
+	}
+}
+
+function protectRecipients(): string[] {
+	return [
+		...new Set(
+			[...composeRecipients(state.compose.to), ...composeRecipients(state.compose.cc), ...composeRecipients(state.compose.bcc)].map((address) =>
+				address.toLowerCase(),
+			),
+		),
+	];
+}
+
+function protectProblem(native: boolean): string {
+	if (!native || !canProtect()) {
+		return "Only your RabbitMail mailbox can send password-protected messages";
+	}
+
+	if (protectRecipients().length > PROTECTED_MAX_RECIPIENTS) {
+		return `A password-protected message can go to at most ${PROTECTED_MAX_RECIPIENTS} people`;
+	}
+
+	if ([...state.compose.protectPassword].length < PROTECTED_MIN_PASSWORD) {
+		return `Choose a password with at least ${PROTECTED_MIN_PASSWORD} characters`;
+	}
+
+	if (state.compose.protectPassword !== state.compose.protectConfirm) {
+		return "The two passwords do not match";
+	}
+
+	const content = composeContent();
+
+	if (
+		protectedPayloadBytes({
+			subject: state.compose.subject,
+			text: content.text,
+			...(content.html && { html: content.html }),
+			attachments: state.compose.attachments,
+		}) > PROTECTED_MAX_PAYLOAD_BYTES
+	) {
+		return `A password-protected message can be up to ${humanSize(PROTECTED_MAX_PAYLOAD_BYTES)} with its attachments`;
+	}
+
+	return "";
+}
+
+async function sendProtectedCompose(from: string | undefined, subject: string, content: { text: string; html?: string }): Promise<void> {
+	const payload = encodeProtectedPayload({
+		subject,
+		text: content.text,
+		...(content.html && { html: content.html }),
+		sentAt: new Date().toISOString(),
+		attachments: state.compose.attachments.map((attachment) => ({ name: attachment.name, type: attachment.type, content: attachment.content })),
+	});
+	const sealed = await sealProtectedMessage(state.compose.protectPassword, payload);
+	payload.fill(0);
+	const result = await createProtectedMessage(state.auth.serverUrl, {
+		...(from && { from }),
+		to: protectRecipients(),
+		hint: state.compose.protectHint.trim(),
+		expiresInDays: state.compose.protectDays,
+		envelope: sealed.envelope,
+		access: sealed.access,
+		secret: sealed.secret,
+	});
+	state.compose.protectPassword = "";
+	state.compose.protectConfirm = "";
+	state.compose.sent = true;
+	state.compose.dirty = false;
+	await dropSentDraft();
+	const people = `${result.sent.length} ${result.sent.length === 1 ? "person" : "people"}`;
+	const until = displayDate(new Date(result.expiresAt), { day: "numeric", month: "long", year: "numeric" });
+	const failed = result.failed.length > 0 ? ` The link could not be sent to ${result.failed.join(", ")}.` : "";
+	state.compose.result = `${people} got a link to a secure page that opens with your password until ${until}. Remember to tell them the password another way.${failed}`;
+	await synchronizeVaultIndex();
 }
 
 function schedulePanel(): string {
@@ -7911,6 +8099,16 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 		return;
 	}
 
+	if (state.compose.protect) {
+		const problem = sendAt ? "A password-protected message cannot be scheduled" : protectProblem(native);
+
+		if (problem) {
+			state.compose.error = problem;
+			render();
+			return;
+		}
+	}
+
 	const delay = immediately || sendAt ? 0 : sendDelaySeconds();
 
 	if (delay > 0) {
@@ -7925,6 +8123,12 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 
 	try {
 		await draftPromise;
+
+		if (state.compose.protect) {
+			await sendProtectedCompose(account.address !== primary?.address ? account.address : undefined, subject, content);
+			return;
+		}
+
 		const cc = composeRecipients(state.compose.cc);
 		const attachments = state.compose.attachments.map((attachment) => ({
 			filename: attachment.name,
@@ -8528,6 +8732,8 @@ async function signOut(): Promise<void> {
 	calendarInviteStatus.clear();
 	resetCalendar();
 	resetAddressBook();
+	resetPrivateAliases();
+	resetProtectedLinks();
 	state.view = "mail";
 	messageErrors.clear();
 	frameHeights.clear();
@@ -8681,6 +8887,12 @@ root.addEventListener("click", (event) => {
 	}
 	if (action && handleCalendarAction(action, actionable, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
 	if (action && handleAddressBookAction(action, actionable, state.auth.serverUrl, render)) return;
+	if (action?.startsWith("protected-") && handleProtectedAction(action, actionable, state.auth.serverUrl, render)) return;
+	if (action?.startsWith("alias-")) {
+		const context = aliasContext();
+
+		if (context && handleAliasAction(action, actionable, context, render)) return;
+	}
 
 	if (action === "profile" && actionable.dataset.profile) {
 		chooseProfile(actionable.dataset.profile);
@@ -8958,8 +9170,18 @@ root.addEventListener("click", (event) => {
 		root.querySelector("[data-settings-panel]")?.scrollTo({ top: 0 });
 		root.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 		return;
+	} else if (action === "toggle-protect") {
+		state.compose.protect = !state.compose.protect;
+		state.compose.error = "";
+
+		if (state.compose.protect) {
+			state.compose.encrypt = false;
+			state.compose.keyStatus = "";
+			state.compose.scheduling = false;
+		}
 	} else if (action === "toggle-encryption") {
 		state.compose.encrypt = !state.compose.encrypt;
+		if (state.compose.encrypt) state.compose.protect = false;
 		state.compose.keyStatus = "";
 		void checkComposeKeys();
 	} else if (action === "mobile-navigation") {
@@ -8982,6 +9204,9 @@ root.addEventListener("click", (event) => {
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
 		void loadMailApps();
+		const aliases = aliasContext();
+		if (aliases) void loadPrivateAliases(aliases, render);
+		if (state.mailAccounts.protectedMessages) void loadProtectedLinks(state.auth.serverUrl, render);
 		void loadOpenPgp();
 		void loadTwoFactor();
 		void loadMailRules();
@@ -9252,6 +9477,7 @@ root.addEventListener("input", (event) => {
 	const input = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 	if (rememberCalendarFields(root, event.target)) render();
 	rememberContactField(root, event.target);
+	rememberAliasField(root, event.target);
 	const name = input.dataset.input;
 	const editor = (event.target as HTMLElement).closest?.<HTMLElement>("[data-editor]");
 
@@ -9338,6 +9564,16 @@ root.addEventListener("input", (event) => {
 		refreshDetailsContent();
 	} else if (name === "schedule-at") {
 		state.compose.scheduleAt = input.value;
+	} else if (name === "protect-password") {
+		state.compose.protectPassword = input.value;
+		clearComposeError();
+	} else if (name === "protect-confirm") {
+		state.compose.protectConfirm = input.value;
+		clearComposeError();
+	} else if (name === "protect-hint") {
+		state.compose.protectHint = input.value;
+	} else if (name === "protect-days") {
+		state.compose.protectDays = Number(input.value) || PROTECTED_DEFAULT_DAYS;
 	} else if (name === "send-delay") {
 		setSendDelaySeconds(Number(input.value));
 	} else if (name === "account-display-name") {
@@ -9512,6 +9748,12 @@ root.addEventListener("submit", (event) => {
 	}
 
 	if (submitContactForm(form.dataset.form ?? "", state.auth.serverUrl, render)) {
+		return;
+	}
+
+	const aliases = form.dataset.form?.startsWith("alias-") ? aliasContext() : null;
+
+	if (aliases && submitAliasForm(form, aliases, render)) {
 		return;
 	}
 

@@ -9,7 +9,7 @@ const outputDirectory = join(projectDirectory, "dist");
 await rm(outputDirectory, { recursive: true, force: true });
 
 const result = await Bun.build({
-	entrypoints: [join(projectDirectory, "index.html")],
+	entrypoints: [join(projectDirectory, "index.html"), join(projectDirectory, "secure.html")],
 	outdir: outputDirectory,
 	target: "browser",
 	minify: true,

@@ -66,7 +66,7 @@ The owner of a zero-access mailbox can replace its encryption key from the setti
 
 The server only accepts the new key from a client that holds the current private key. It seals 32 random bytes to the current public key, bound to the account and the key, and the client has to return them within five minutes. A stolen session cookie alone therefore cannot install a key chosen by an attacker and receive the mail that arrives afterwards. The server also refuses a new registration that would drop a key still used by stored mail, so a faulty client cannot make mail unreadable.
 
-New mail uses the new key at once, and every session of the account is signed out except the one that made the change. The earlier private keys stay in the registration, each encrypted under the new root key and bound to the new and the earlier key identifiers, so stored mail stays readable. The client then downloads each object that still uses an earlier key, decrypts it, encrypts it again under the new key with a new data key, and replaces it together with its summary. The server tracks the remaining objects by key identifier, and the work resumes on the next unlock if it is interrupted. When no object uses an earlier key any more, the server removes that key from the registration. At most eight earlier keys can wait for re-encryption at once.
+New mail uses the new key at once, and every session of the account is signed out except the one that made the change. The earlier private keys stay in the registration, each encrypted under the new root key and bound to the new and the earlier key identifiers, so stored mail stays readable. The client then downloads each object that still uses an earlier key, decrypts it, encrypts it again under the new key with a new data key, and replaces it together with its summary. Notes on private aliases are re-encrypted the same way, and the server accepts a new note only when it uses the current key. The server tracks the remaining objects and notes by key identifier, and the work resumes on the next unlock if it is interrupted. When no object uses an earlier key any more, the server removes that key from the registration. At most eight earlier keys can wait for re-encryption at once.
 
 Replacing the key protects new mail from anyone who learned the old key, and protects stored mail once it has been re-encrypted. It cannot protect copies made before that, such as older backups or blob storage snapshots, which remain readable with the old key.
 
@@ -175,6 +175,23 @@ Calendar events are stored in readable form in the database, for zero-access mai
 ## Contacts
 
 Contacts are stored in readable form in the database, for zero-access mailboxes as well, because CardDAV apps need them. Anyone with access to the database or a decrypted backup can read names, addresses, phone numbers and notes. CardDAV access needs HTTPS, an app password and a standard mailbox.
+
+## Private aliases
+
+Alias addresses, whether they are switched on, the number of received and refused messages and the time of the last message are stored in readable form, because the server needs them to accept or refuse mail. Notes are encrypted on the device with the mailbox's vault key, bound to the account and to the alias address, and the server checks only that a note is an encrypted object for that alias. Deleted aliases are kept in a list of retired addresses, so they can never be issued again and mail for them is refused instead of reaching a catch-all or a later owner. Deleting a mailbox moves all its private aliases to that list, and the list outlives the mailbox. Edge servers receive salted digests of the switched off and retired addresses on domains with a catch-all, so they refuse that mail while the home server is offline instead of accepting it under the catch-all.
+
+## Password-protected messages
+
+The client packs the subject, body and attachments of a protected message into one payload and encrypts it with AES-256-GCM. The key comes from HKDF-SHA256 over the Argon2id hash of the password together with a random 32-byte link secret. A second value derived the same way is the access token, and the server stores only its SHA-256 hash. The link secret is the part of the link after `#`, which browsers never send to a server. Neither the password nor the stored data alone is enough to decrypt the message.
+
+The recipient page decrypts in the browser. The server returns the ciphertext only for the right access token, counts wrong tokens per link and deletes the link after ten, and limits the page's requests per network address. Guessing the password offline needs the link secret, the ciphertext and one Argon2id computation per guess. The page has its own content security policy that allows connections only to its own server. HTML is sanitized and shown in a sandboxed frame with remote content blocked, as in the client, and attachments are only offered as downloads.
+
+Some things stay visible to the server:
+
+- The server writes and sends the notification emails, so it sees the link with its secret while sending. Someone who controls the server at that moment and also learns the password could read the message. The Sent copies of the notifications are encrypted like any other Sent message.
+- The sender, the recipient addresses, the hint, the expiry, the size, when each link was opened and how many replies it sent are stored readable. The hint is shown to anyone with the link, so it must not give the password away.
+- A reply is sent to the server over HTTPS as plain text and delivered to the Inbox, where it is stored like any incoming message. Its subject refers to the notification email, not to the protected message, so the original subject stays encrypted. It carries a note that it was written on the secure page and never shows as verified, because the server only knows that the writer had the link and the password, not who they are.
+- Mail providers that carry the notification learn the link, but still need the password.
 
 ## Unsubscribe requests
 

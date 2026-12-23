@@ -1,4 +1,4 @@
-FROM clamav/clamav-debian:1.4
+FROM clamav/clamav-debian:1.5
 
 COPY clamd-limits.conf /tmp/clamd-limits.conf
 

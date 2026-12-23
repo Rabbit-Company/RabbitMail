@@ -25,6 +25,8 @@ import { registerFilterRuleRoutes, type FilterRuleServices } from "./routes/filt
 import { registerCalendarRoutes, type CalendarServices } from "./routes/calendars.ts";
 import { registerPushRoutes, type PushServices } from "./routes/push.ts";
 import packageJson from "../package.json";
+import { registerAliasRoutes } from "./routes/aliases.ts";
+import { PROTECTED_CREATE_PATH, registerProtectedMessageRoutes, type ProtectedMessageServices } from "./routes/protected-messages.ts";
 import { registerLiveEventRoutes, type LiveEventServices } from "./routes/events.ts";
 import { handleCalDav } from "./routes/caldav.ts";
 import { handleCardDav } from "./routes/carddav.ts";
@@ -83,7 +85,8 @@ export function createServerApp(
 				CalendarServices &
 				PushServices &
 				LiveEventServices &
-				Omit<OpenPgpServices, "domains" | "aliases">
+				Omit<OpenPgpServices, "domains" | "aliases"> &
+				Pick<ProtectedMessageServices, "protectedMessages">
 		> & { inboundRateLimited?: () => Readonly<{ ip: number; recipient: number }> },
 ): Web {
 	const app = new Web();
@@ -163,6 +166,14 @@ export function createServerApp(
 		);
 	}
 	app.use(
+		"/api/v1/protected/*",
+		rateLimit({
+			windowMs: 60_000,
+			max: 30,
+			headers: true,
+		}),
+	);
+	app.use(
 		"/api/v1/sender-icons",
 		rateLimit({
 			windowMs: 60_000,
@@ -178,7 +189,10 @@ export function createServerApp(
 				const path = new URL(context.req.url).pathname;
 				return (
 					context.req.method === "POST" &&
-					(path === "/api/v1/mail/send" || path === "/api/v1/mail/drafts" || /^\/api\/v1\/mail-accounts\/[^/]+\/send$/u.test(path))
+					(path === "/api/v1/mail/send" ||
+						path === "/api/v1/mail/drafts" ||
+						path === PROTECTED_CREATE_PATH ||
+						/^\/api\/v1\/mail-accounts\/[^/]+\/send$/u.test(path))
 				);
 			},
 		}),
@@ -266,6 +280,7 @@ export function createServerApp(
 						security: "tls",
 					}
 				: null,
+			protectedMessages: Boolean(services?.protectedMessages && services.outboundMail),
 		}),
 	);
 
@@ -498,6 +513,30 @@ export function createServerApp(
 				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
 			},
 			{ ...services, filterRules: services.filterRules },
+		);
+	}
+
+	if (services?.aliases) {
+		registerAliasRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, aliases: services.aliases },
+		);
+	}
+
+	if (services?.protectedMessages && services.outboundMail) {
+		registerProtectedMessageRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			{ ...services, protectedMessages: services.protectedMessages, outboundMail: services.outboundMail },
 		);
 	}
 

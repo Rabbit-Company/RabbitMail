@@ -19,6 +19,7 @@ import {
 export interface VaultKeyServices {
 	vaultKeys: VaultKeyRepository;
 	vaultObjects: VaultObjectRepository;
+	aliases?: { noteKeyCounts(accountId: string): Promise<Map<string, number>> };
 }
 
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000;
@@ -48,8 +49,18 @@ export function registerVaultKeyRoutes(app: Web, config: AuthRouteConfig, servic
 		return { account };
 	}
 
-	async function status(accountId: string, keyId: string, previous: string[]) {
+	async function keyCounts(accountId: string): Promise<Map<string, number>> {
 		const counts = await services.vaultObjects.keyCounts(accountId);
+
+		for (const [keyId, total] of (await services.aliases?.noteKeyCounts(accountId)) ?? []) {
+			counts.set(keyId, (counts.get(keyId) ?? 0) + total);
+		}
+
+		return counts;
+	}
+
+	async function status(accountId: string, keyId: string, previous: string[]) {
+		const counts = await keyCounts(accountId);
 		return {
 			keyId,
 			previousKeys: previous.map((id) => ({ keyId: id, objects: counts.get(id) ?? 0 })),
@@ -121,7 +132,7 @@ export function registerVaultKeyRoutes(app: Web, config: AuthRouteConfig, servic
 			return context.json({ error: "The proof of the current key is missing, expired or wrong" }, 403);
 		}
 
-		const inUse = [...(await services.vaultObjects.keyCounts(account.id)).entries()].filter(([, total]) => total > 0).map(([keyId]) => keyId);
+		const inUse = [...(await keyCounts(account.id)).entries()].filter(([, total]) => total > 0).map(([keyId]) => keyId);
 		let updated;
 
 		try {
@@ -160,7 +171,7 @@ export function registerVaultKeyRoutes(app: Web, config: AuthRouteConfig, servic
 			return context.json({ error: "This key is not an earlier key of the mailbox" }, 404);
 		}
 
-		if (((await services.vaultObjects.keyCounts(account.id)).get(keyId) ?? 0) > 0) {
+		if (((await keyCounts(account.id)).get(keyId) ?? 0) > 0) {
 			return context.json({ error: "Stored mail still uses this key" }, 409);
 		}
 

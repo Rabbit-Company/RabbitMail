@@ -27,6 +27,7 @@ export interface NativeMailServices {
 	maxMessageBytes?: () => number;
 	scheduledMail?: ScheduledMailService;
 	scheduledLimit?: () => Promise<number>;
+	protectedMessages?: object;
 }
 
 const SCHEDULED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -83,6 +84,7 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 					sending: Boolean(sender),
 					maxMessageBytes: services.maxMessageBytes?.() ?? DEFAULT_MAX_MESSAGE_BYTES,
 					scheduledLimit: sender && services.scheduledMail ? ((await services.scheduledLimit?.()) ?? 0) : 0,
+					protectedMessages: Boolean(sender && services.protectedMessages),
 				},
 			},
 			200,

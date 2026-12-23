@@ -167,13 +167,18 @@ export class AdminRepository {
       ORDER BY account.email ASC
     `;
 
-		const aliasRows = await this.#database<{ account_id: string; address: string }[]>`
-      SELECT account_id, address FROM rabbitmail_aliases ORDER BY address
+		const aliasRows = await this.#database<{ account_id: string; address: string; created_by: string }[]>`
+      SELECT account_id, address, created_by FROM rabbitmail_aliases ORDER BY address
     `;
 		const aliases = new Map<string, string[]>();
+		const privateAliases = new Map<string, number>();
 
 		for (const alias of aliasRows) {
-			aliases.set(alias.account_id, [...(aliases.get(alias.account_id) ?? []), alias.address]);
+			if (alias.created_by === "user") {
+				privateAliases.set(alias.account_id, (privateAliases.get(alias.account_id) ?? 0) + 1);
+			} else {
+				aliases.set(alias.account_id, [...(aliases.get(alias.account_id) ?? []), alias.address]);
+			}
 		}
 
 		return rows.map((row) => {
@@ -193,6 +198,7 @@ export class AdminRepository {
 				mode: amount(row.standard) === 1 ? "standard" : "zero-access",
 				twoFactor: amount(row.two_factor) === 1,
 				aliases: aliases.get(row.id) ?? [],
+				privateAliases: privateAliases.get(row.id) ?? 0,
 				domainId: row.domain_id,
 				domainName: row.domain_name,
 				limits,

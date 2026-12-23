@@ -715,7 +715,11 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 				throw error;
 			}
 
-			return context.json({ aliases: (await services.aliases.list(accountId)).map((alias) => alias.address) }, 201, { "Cache-Control": "no-store" });
+			return context.json(
+				{ aliases: (await services.aliases.list(accountId)).filter((alias) => alias.createdBy === "admin").map((alias) => alias.address) },
+				201,
+				{ "Cache-Control": "no-store" },
+			);
 		}),
 	);
 
@@ -725,7 +729,11 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 				return context.json({ error: "Alias not found" }, 404);
 			}
 
-			return context.json({ aliases: (await services.aliases.list(accountId)).map((alias) => alias.address) }, 200, { "Cache-Control": "no-store" });
+			return context.json(
+				{ aliases: (await services.aliases.list(accountId)).filter((alias) => alias.createdBy === "admin").map((alias) => alias.address) },
+				200,
+				{ "Cache-Control": "no-store" },
+			);
 		}),
 	);
 
