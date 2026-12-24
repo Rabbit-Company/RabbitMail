@@ -299,7 +299,7 @@ export async function buildDomainDnsGuide(
 
 	if (mtaStsSettings) {
 		const hosts = mailExchangeHosts(domainMailHost(domain, options.mailHostname), options.edgeHosts ?? []);
-		const decision = await mtaStsSettings.decide(domain.id, hosts);
+		const decision = await mtaStsSettings.decide(domain, hosts);
 		mtaSts = { ...decision, id: await mtaStsPolicyId(mtaStsPolicyText(decision.mode, hosts)) };
 	}
 

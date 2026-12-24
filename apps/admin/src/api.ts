@@ -233,11 +233,24 @@ export interface AdminDomain {
 	};
 	tlsReports: TlsReportSummary | null;
 	dmarcReports: DmarcSummary | null;
+	publicEndpoints: EndpointCheck | null;
 	catchAll: string | null;
 	alternatives: Array<{ name: string; verifiedAt: string | null; records: DomainDnsRecord[] }>;
 }
 
 export type MtaStsMode = "testing" | "enforce" | "none";
+
+export interface EndpointResult {
+	name: "mta-sts" | "autoconfig" | "openpgpkey" | "autodiscover";
+	host: string;
+	status: "ok" | "unpublished" | "warning" | "failed";
+	detail: string;
+}
+
+export interface EndpointCheck {
+	checkedAt: string;
+	results: EndpointResult[];
+}
 export type MtaStsSetting = MtaStsMode | "automatic";
 
 export interface TlsReport {
@@ -727,6 +740,10 @@ export async function updateDomain(
 export async function verifyDomain(serverUrl: string, id: string): Promise<AdminDomain> {
 	const response = await request<{ domain: AdminDomain }>(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/verify`, { method: "POST" });
 	return response.domain;
+}
+
+export async function checkDomainEndpoints(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/endpoint-check`, { method: "POST" });
 }
 
 export async function checkDomainDns(serverUrl: string, id: string, scope?: string, index?: number): Promise<DomainDnsCheck[]> {

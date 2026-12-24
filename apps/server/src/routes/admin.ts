@@ -38,6 +38,8 @@ import { DomainAlreadyExistsError, DomainNotEmptyError, type DomainRepository, t
 import { alternativeDomainRecords, buildDomainDnsGuide, domainMailHost, type DomainDnsRecord, type DomainDnsVerifier } from "../services/domain-dns.ts";
 import { checkDnsRecord } from "../services/dns-record-check.ts";
 import type { DaneSetup } from "../services/dane-setup.ts";
+import type { PublicEndpointRepository } from "../database/public-endpoint-repository.ts";
+import type { PublicEndpointMonitor } from "../services/public-endpoints.ts";
 import { AlternativeDomainLimitError, type AlternativeDomainRepository } from "../database/alternative-domain-repository.ts";
 import { exactRecord, jsonRequest, originAllowed, requestBody, turnstileRejection, withoutTurnstileToken, type AuthRouteConfig } from "./auth.ts";
 import type { TurnstileVerifier } from "../services/turnstile.ts";
@@ -61,6 +63,8 @@ export interface AdminRouteConfig extends AuthRouteConfig {
 
 export interface AdminServices {
 	turnstile?: TurnstileVerifier;
+	publicEndpoints?: PublicEndpointRepository;
+	endpointMonitor?: PublicEndpointMonitor;
 	admin: AdminRepository;
 	domains: DomainRepository;
 	domainDns: DomainDnsVerifier;
@@ -209,6 +213,7 @@ async function domainView(domain: HostedDomain, config: AdminRouteConfig, servic
 			: null,
 		catchAll: services.catchAll ? ((await services.catchAll.get(domain.id))?.accountId ?? null) : null,
 		alternatives,
+		publicEndpoints: services.publicEndpoints ? await services.publicEndpoints.get(domain.id) : null,
 	};
 }
 
@@ -862,6 +867,17 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			})),
 		);
 		return context.json({ checks }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/admin/domains/:id/endpoint-check", async (context) => {
+		if (!originAllowed(context, config)) return context.json({ error: "Origin is not allowed" }, 403);
+		const authorization = await authorizeAdmin(context, config, services);
+		if (authorization.response) return authorization.response;
+		const domain = await services.domains.findById(context.params.id ?? "");
+		if (!domain || !services.endpointMonitor) return context.json({ error: "Domain not found" }, 404);
+		if (!domain.verifiedAt) return context.json({ error: "Verify the domain before checking its public addresses" }, 409);
+		await services.endpointMonitor.check(domain);
+		return context.json({ domain: await domainView(domain, config, services) }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.put("/api/v1/admin/domains/:id/dane/:hostname", async (context) => {

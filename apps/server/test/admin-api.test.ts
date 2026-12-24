@@ -20,6 +20,8 @@ import { SessionRepository } from "../src/database/session-repository.ts";
 import { MtaStsSettingsRepository, TlsReportRepository } from "../src/database/transport-security-repository.ts";
 import { AlternativeDomainRepository } from "../src/database/alternative-domain-repository.ts";
 import type { DomainDnsVerifier } from "../src/services/domain-dns.ts";
+import { PublicEndpointRepository } from "../src/database/public-endpoint-repository.ts";
+import { PublicEndpointMonitor } from "../src/services/public-endpoints.ts";
 
 const allowedOrigin = "https://admin.example.com";
 
@@ -107,8 +109,52 @@ describe("server administration API", () => {
 				catchAll: new CatchAllRepository(database),
 				alternativeDomains: new AlternativeDomainRepository(database),
 				accountRemoval: { remove: async (id: string) => accounts.delete(id).then(() => true) },
+				publicEndpoints: new PublicEndpointRepository(database),
+				endpointMonitor: new PublicEndpointMonitor(
+					domainRepository,
+					new PublicEndpointRepository(database),
+					async (domain) => ({
+						domain: domain.name,
+						mailHost: "mail.rabbit.example",
+						mtaSts: { mode: "enforce", mx: ["mail.rabbit.example"] },
+						autoconfig: false,
+						openpgpkey: false,
+					}),
+					{
+						fetch: async () => ({ status: 421, headers: new Map(), body: new Uint8Array() }),
+						addresses: async () => ["203.0.113.10"],
+						txt: async () => ["v=STSv1; id=1"],
+						srv: async () => [],
+					},
+				),
 			},
 		);
+	});
+
+	test("checks the public addresses of a verified domain on request", async () => {
+		const pending = await domainRepository.create(administratorId, "proxy.example");
+		const check = (id: string, cookie = adminCookie) =>
+			app.handle(
+				new Request(`http://localhost/api/v1/admin/domains/${id}/endpoint-check`, { method: "POST", headers: { Cookie: cookie, Origin: allowedOrigin } }),
+			);
+
+		expect((await check(pending.id, "")).status).toBe(401);
+		expect((await check(pending.id)).status).toBe(409);
+		expect((await check("missing")).status).toBe(404);
+
+		await domainRepository.markVerified(pending.id);
+		const response = await check(pending.id);
+		const body = (await response.json()) as { domain: { publicEndpoints: { results: { name: string; host: string; status: string; detail: string }[] } } };
+
+		expect(response.status).toBe(200);
+		expect(body.domain.publicEndpoints.results).toEqual([
+			{
+				name: "mta-sts",
+				host: "mta-sts.proxy.example",
+				status: "failed",
+				detail: expect.stringContaining("Your reverse proxy probably has no site for mta-sts.proxy.example"),
+			},
+		]);
 	});
 
 	afterEach(async () => {

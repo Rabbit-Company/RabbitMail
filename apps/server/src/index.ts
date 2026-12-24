@@ -62,6 +62,9 @@ import { HostedMailboxRepository } from "./database/hosted-mailbox-repository.ts
 import { EncryptedInboundMailDelivery } from "./services/inbound-mail-delivery.ts";
 import { probeMxCertificate, startSmtpListener, type SmtpTlsMaterial } from "@rabbitmail/smtp";
 import { MxCertificateStatus } from "./services/mx-certificates.ts";
+import { PublicEndpointMonitor, systemEndpointProbe } from "./services/public-endpoints.ts";
+import { PublicEndpointRepository } from "./database/public-endpoint-repository.ts";
+import { domainMailHost } from "./services/domain-dns.ts";
 import { mailExchangeHosts } from "./services/transport-security.ts";
 import { SecretCipher } from "./auth/secret-cipher.ts";
 import { AccountTwoFactorRepository, AdministratorTwoFactorRepository } from "./database/two-factor-repository.ts";
@@ -278,6 +281,26 @@ const mxCertificates = new MxCertificateStatus(
 		}),
 	{ ready: Promise.race([startup, Bun.sleep(60_000)]) },
 );
+const mtaStsSettings = new MtaStsSettingsRepository(database, mxCertificates);
+const hostedDomains = new DomainRepository(database);
+const publicEndpoints = new PublicEndpointRepository(database);
+const endpointMonitor = new PublicEndpointMonitor(
+	hostedDomains,
+	publicEndpoints,
+	async (domain) => {
+		const hosts = mailExchangeHosts(domainMailHost(domain, config.smtpHostname), edgeManager.hostnames());
+		const mode = await mtaStsSettings.mode(domain, hosts);
+		return {
+			domain: domain.name,
+			mailHost: mailApps?.host ?? config.smtpHostname,
+			mtaSts: { mode, mx: mode === "none" ? [] : hosts },
+			autoconfig: config.imapEnabled || config.smtpSubmissionEnabled,
+			openpgpkey: true,
+		};
+	},
+	systemEndpointProbe(config.allowPrivateMailServers),
+	{ ready: Promise.race([startup, Bun.sleep(60_000)]).then(() => Bun.sleep(30_000)), log: (message) => console.warn(message) },
+);
 if (config.daneDns && !config.dnssecResolver) throw new Error("RABBITMAIL_DNSSEC_RESOLVER is required for automatic DANE DNS updates");
 const directDaneRotation = config.daneDns && config.dnssecResolver ? createDaneRotation(config.smtpHostname, config.dnssecResolver, config.daneDns) : null;
 mailApps = new MailApps({
@@ -482,7 +505,9 @@ const app = createServerApp(config, {
 	administratorSessions: new AdministratorSessionRepository(database),
 	administratorTwoFactor: new AdministratorTwoFactorRepository(database, new SecretCipher(credentialKey)),
 	accountTwoFactor: new AccountTwoFactorRepository(database, new SecretCipher(credentialKey)),
-	mtaStsSettings: new MtaStsSettingsRepository(database, mxCertificates),
+	mtaStsSettings,
+	publicEndpoints,
+	endpointMonitor,
 	aliases,
 	catchAll,
 	alternativeDomains,
@@ -525,7 +550,7 @@ const app = createServerApp(config, {
 	deliveryTracking,
 	admin: new AdminRepository(database),
 	mailboxes: new MailboxRepository(database),
-	domains: new DomainRepository(database),
+	domains: hostedDomains,
 	domainDns: new SystemDomainDnsVerifier(),
 	dkimKeys,
 	vaultKeys,
@@ -703,9 +728,12 @@ if (config.imapEnabled) {
 
 mailApps.usePorts(mailAppPorts);
 listenersReady();
+endpointMonitor.start();
 
 if (config.smtpHostname !== "localhost" || edgeManager.hostnames().length > 0) {
-	void mxCertificates.check(mailExchangeHosts(config.smtpHostname, edgeManager.hostnames()));
+	for (const host of mailExchangeHosts(config.smtpHostname, edgeManager.hostnames())) {
+		void mxCertificates.probe(host);
+	}
 }
 
 let stopping = false;
@@ -730,6 +758,7 @@ async function shutdown(signal: string): Promise<void> {
 
 	mailApps?.stop();
 	webhooks.stop();
+	endpointMonitor.stop();
 	remoteChanges.stop();
 	await edgeManager.stop().catch(() => undefined);
 	await database.close({ timeout: 5 }).catch(() => undefined);

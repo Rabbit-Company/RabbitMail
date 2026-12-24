@@ -231,7 +231,7 @@ export function registerTransportSecurityRoutes(app: Web, config: TransportSecur
 		}
 
 		const hosts = mailExchangeHosts(domainMailHost(domain, config.mailHostname), services.edgeManager?.hostnames() ?? []);
-		const policy = mtaStsPolicyText(await services.mtaStsSettings.mode(domain.id, hosts), hosts);
+		const policy = mtaStsPolicyText(await services.mtaStsSettings.mode(domain, hosts), hosts);
 		return new Response(policy, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "max-age=300" } });
 	});
 

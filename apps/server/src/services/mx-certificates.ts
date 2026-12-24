@@ -1,4 +1,5 @@
-import { MIN_CERTIFICATE_VALIDITY_MS, type MxCertificateResult } from "@rabbitmail/smtp";
+import { resolveMx } from "node:dns/promises";
+import { MIN_CERTIFICATE_VALIDITY_MS, mxMatchesPolicy, type MxCertificateResult } from "@rabbitmail/smtp";
 import type { MxCertificateCheck } from "../database/transport-security-repository.ts";
 
 export interface MxCertificateStatusOptions {
@@ -6,7 +7,27 @@ export interface MxCertificateStatusOptions {
 	invalidForMs?: number;
 	minimumValidityMs?: number;
 	ready?: Promise<unknown>;
+	lookupMx?: (domain: string) => Promise<string[]>;
 	now?: () => number;
+}
+
+type MxLookup = { hosts: string[] } | { error: string };
+
+interface MxEntry {
+	lookup: MxLookup;
+	nextCheckAt: number;
+}
+
+async function publishedMx(domain: string): Promise<string[]> {
+	try {
+		return (await resolveMx(domain)).map((record) => record.exchange.toLowerCase().replace(/\.$/u, "")).filter(Boolean);
+	} catch (error) {
+		if ((error as { code?: string }).code === "ENODATA" || (error as { code?: string }).code === "ENOTFOUND") {
+			return [];
+		}
+
+		throw error;
+	}
 }
 
 interface Entry {
@@ -22,6 +43,9 @@ export class MxCertificateStatus implements MxCertificateCheck {
 	readonly #minimumValidityMs: number;
 	readonly #now: () => number;
 	readonly #ready: Promise<unknown>;
+	readonly #lookupMx: (domain: string) => Promise<string[]>;
+	readonly #mx = new Map<string, MxEntry>();
+	readonly #mxPending = new Map<string, Promise<MxLookup>>();
 	readonly #entries = new Map<string, Entry>();
 	readonly #pending = new Map<string, Promise<MxCertificateResult>>();
 
@@ -32,10 +56,28 @@ export class MxCertificateStatus implements MxCertificateCheck {
 		this.#minimumValidityMs = options.minimumValidityMs ?? MIN_CERTIFICATE_VALIDITY_MS;
 		this.#now = options.now ?? Date.now;
 		this.#ready = options.ready ?? Promise.resolve();
+		this.#lookupMx = options.lookupMx ?? publishedMx;
 	}
 
-	async check(hosts: string[]): Promise<{ valid: boolean; detail: string | null }> {
+	async check(domain: string, hosts: string[]): Promise<{ valid: boolean; detail: string | null }> {
 		await this.#ready;
+		const patterns = hosts.map((host) => host.toLowerCase());
+		const lookup = await this.#mxLookup(domain.toLowerCase());
+
+		if ("error" in lookup) {
+			return { valid: false, detail: lookup.error };
+		}
+
+		if (lookup.hosts.length === 0) {
+			return { valid: false, detail: `${domain} publishes no MX record` };
+		}
+
+		const foreign = lookup.hosts.find((host) => !mxMatchesPolicy(host, patterns));
+
+		if (foreign) {
+			return { valid: false, detail: `The MX record ${foreign} is not one of this server's MX hosts (${patterns.join(", ")})` };
+		}
+
 		const results = await Promise.all([...new Set(hosts.map((host) => host.toLowerCase()))].map((host) => this.#result(host)));
 		const failed = results.find((result): result is Extract<MxCertificateResult, { valid: false }> => !result.valid);
 
@@ -45,6 +87,44 @@ export class MxCertificateStatus implements MxCertificateCheck {
 
 		const expiresAt = Math.min(...results.map((result) => (result.valid ? result.expiresAt.valueOf() : Infinity)));
 		return { valid: true, detail: `Every MX host offers a trusted certificate, valid until ${new Date(expiresAt).toISOString().slice(0, 10)}` };
+	}
+
+	async probe(host: string): Promise<boolean> {
+		await this.#ready;
+		return (await this.#result(host.toLowerCase())).valid;
+	}
+
+	async #mxLookup(domain: string): Promise<MxLookup> {
+		const entry = this.#mx.get(domain);
+
+		if (!entry) {
+			return this.#refreshMx(domain);
+		}
+
+		if (this.#now() >= entry.nextCheckAt) {
+			void this.#refreshMx(domain);
+		}
+
+		return entry.lookup;
+	}
+
+	#refreshMx(domain: string): Promise<MxLookup> {
+		const pending = this.#mxPending.get(domain);
+
+		if (pending) {
+			return pending;
+		}
+
+		const lookup = this.#lookupMx(domain)
+			.then((hosts): MxLookup => ({ hosts }))
+			.catch((): MxLookup => this.#mx.get(domain)?.lookup ?? { error: `The MX records of ${domain} could not be looked up` })
+			.then((result) => {
+				this.#mx.set(domain, { lookup: result, nextCheckAt: this.#now() + this.#invalidForMs });
+				return result;
+			})
+			.finally(() => this.#mxPending.delete(domain));
+		this.#mxPending.set(domain, lookup);
+		return lookup;
 	}
 
 	async #result(host: string): Promise<MxCertificateResult> {

@@ -2,6 +2,7 @@ import {
 	addAlternativeDomain,
 	addDomain,
 	checkDomainDns,
+	checkDomainEndpoints,
 	removeAlternativeDomain,
 	verifyAlternativeDomain,
 	deleteDomain,
@@ -15,17 +16,74 @@ import {
 	type DomainDnsRecord,
 	type DomainDnsCheck,
 	type MtaStsMode,
+	type EndpointResult,
 	type MtaStsSetting,
 	type DmarcDay,
 } from "../api.ts";
 import { renderChart, type ChartSpec } from "../chart.ts";
 import { bytesToGib, escapeHtml, formatBytes, formatCount, formatDate, gibToBytes, usageBar } from "../format.ts";
-import { errorMessage, notify, rerender, run, state } from "../state.ts";
+import { errorMessage, notify, reload, rerender, run, state } from "../state.ts";
 import { bindActivity, bindCommon, breadcrumb, chartCard, emptyState, onSubmit, pageHeader, periodFilter, statTile } from "../ui.ts";
 import { bindMailboxDialog, mailboxDialog, mailboxTable } from "./mailboxes.ts";
 
+export function endpointProblems(domain: AdminDomain): number {
+	return (domain.publicEndpoints?.results ?? []).filter((result) => result.status === "failed" || result.status === "warning").length;
+}
+
 function domainStatus(domain: AdminDomain): string {
-	return domain.verifiedAt ? `<span class="status status-good">Verified</span>` : `<span class="status status-warning">Waiting for DNS</span>`;
+	const problems = domain.verifiedAt ? endpointProblems(domain) : 0;
+	return `${domain.verifiedAt ? `<span class="status status-good">Verified</span>` : `<span class="status status-warning">Waiting for DNS</span>`}${problems > 0 ? ` <span class="status status-warning">${problems === 1 ? "1 address needs attention" : `${formatCount(problems)} addresses need attention`}</span>` : ""}`;
+}
+
+const ENDPOINT_LABELS: Record<EndpointResult["status"], string> = {
+	ok: "Reachable",
+	unpublished: "Not published",
+	warning: "Needs attention",
+	failed: "Unreachable",
+};
+
+const ENDPOINT_PURPOSES: Record<EndpointResult["name"], string> = {
+	"mta-sts": "MTA-STS policy for other mail servers",
+	autoconfig: "Settings for Thunderbird and other mail apps",
+	openpgpkey: "OpenPGP keys for other mail apps",
+	autodiscover: "Settings for Outlook",
+};
+
+function endpointsCard(domain: AdminDomain): string {
+	if (!domain.verifiedAt) {
+		return "";
+	}
+
+	const check = domain.publicEndpoints;
+	const rows = (check?.results ?? [])
+		.map(
+			(result) => `
+          <tr>
+            <td><code>${escapeHtml(result.host)}</code><small>${escapeHtml(ENDPOINT_PURPOSES[result.name])}</small></td>
+            <td><span class="status ${result.status === "ok" ? "status-good" : result.status === "unpublished" ? "status-paused" : result.status === "warning" ? "status-warning" : "status-critical"}">${ENDPOINT_LABELS[result.status]}</span></td>
+            <td>${escapeHtml(result.detail)}</td>
+          </tr>`,
+		)
+		.join("");
+
+	return `
+    <section class="card">
+      <div class="card-heading dane-heading"><h2>Public addresses</h2><button class="secondary-button" type="button" data-check-endpoints>Check now</button></div>
+      <p class="muted">Other mail servers and mail apps fetch these addresses over the internet. RabbitMail fetches them the same way every 6 hours. An unreachable address usually means your reverse proxy or CDN has no site for that name yet. Add one that forwards to RabbitMail, the same way as the web address of this server.</p>
+      ${
+				check
+					? `
+      <div class="table-wrap">
+        <table class="records-table endpoints-table">
+          <thead><tr><th>Address</th><th>Status</th><th>Details</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <p class="muted">Last checked ${escapeHtml(formatDate(check.checkedAt))}.</p>`
+					: emptyState("Not checked yet", "The first check runs a few minutes after the server starts. Choose Check now to run it right away.")
+			}
+    </section>
+  `;
 }
 
 function domainRow(domain: AdminDomain): string {
@@ -483,6 +541,7 @@ export function domainPage(id: string): string {
       ${statTile("Sent this month", formatCount(domain.usage.sentThisMonth), `of ${formatCount(domain.monthlySendLimit)} allowed`)}
     </div>
     ${setupSteps(domain)}
+    ${endpointsCard(domain)}
 		${daneCard(domain)}
     ${domain.tlsReports ? transportSecurity(domain) : ""}
     ${dmarcCard(domain)}
@@ -551,7 +610,10 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 		button.disabled = true;
 		button.textContent = "Checking...";
 		try {
-			const checks = await checkDomainDns(state.serverUrl, id, scope, index);
+			const [checks] = await Promise.all([
+				checkDomainDns(state.serverUrl, id, scope, index),
+				scope === undefined && domain.verifiedAt ? checkDomainEndpoints(state.serverUrl, id).then(reload) : null,
+			]);
 			for (const check of checks) dnsChecks.set(dnsCheckKey(id, check.scope, check.index, check.expected), check);
 			const matches = checks.filter((check) => check.check.status === "match").length;
 			if (root.isConnected) rerender();
@@ -565,6 +627,19 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 			notify("error", errorMessage(error));
 		}
 	};
+	root.querySelector<HTMLButtonElement>("[data-check-endpoints]")?.addEventListener("click", (event) => {
+		const button = event.currentTarget as HTMLButtonElement;
+		button.disabled = true;
+		button.textContent = "Checking...";
+		void run(async () => {
+			await checkDomainEndpoints(state.serverUrl, id);
+		}).finally(() => {
+			if (root.isConnected) {
+				button.disabled = false;
+				button.textContent = "Check now";
+			}
+		});
+	});
 	root.querySelector<HTMLButtonElement>("[data-check-all-dns]")?.addEventListener("click", (event) => {
 		void checkDns(event.currentTarget as HTMLButtonElement);
 	});

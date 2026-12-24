@@ -11,7 +11,7 @@ export interface MtaStsDecision {
 }
 
 export interface MxCertificateCheck {
-	check(hosts: string[]): Promise<{ valid: boolean; detail: string | null }>;
+	check(domain: string, hosts: string[]): Promise<{ valid: boolean; detail: string | null }>;
 }
 const REPORT_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 const MAX_FAILURES_PER_REPORT = 20;
@@ -91,8 +91,8 @@ export class MtaStsSettingsRepository {
 		return isMode(row?.mode) ? row.mode : "automatic";
 	}
 
-	async decide(domainId: string, hosts: string[]): Promise<MtaStsDecision> {
-		const setting = await this.setting(domainId);
+	async decide(domain: { id: string; name: string }, hosts: string[]): Promise<MtaStsDecision> {
+		const setting = await this.setting(domain.id);
 
 		if (setting !== "automatic") {
 			return { mode: setting, automatic: false, detail: null };
@@ -102,12 +102,12 @@ export class MtaStsSettingsRepository {
 			return { mode: "testing", automatic: true, detail: "The certificates of the MX hosts are not checked on this server" };
 		}
 
-		const result = await this.#certificates.check(hosts);
+		const result = await this.#certificates.check(domain.name, hosts);
 		return { mode: result.valid ? "enforce" : "testing", automatic: true, detail: result.detail };
 	}
 
-	async mode(domainId: string, hosts: string[]): Promise<MtaStsMode> {
-		return (await this.decide(domainId, hosts)).mode;
+	async mode(domain: { id: string; name: string }, hosts: string[]): Promise<MtaStsMode> {
+		return (await this.decide(domain, hosts)).mode;
 	}
 
 	async setMode(domainId: string, mode: MtaStsSetting, now = new Date()): Promise<void> {

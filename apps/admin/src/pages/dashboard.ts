@@ -1,6 +1,7 @@
 import { escapeHtml, formatBytes, formatCount } from "../format.ts";
 import { state } from "../state.ts";
 import { bindActivity, bindCommon, chartCard, pageHeader, periodFilter, statTile } from "../ui.ts";
+import { endpointProblems } from "./domains.ts";
 
 function checklist(): string {
 	const hasDomain = state.domains.length > 0;
@@ -28,6 +29,36 @@ function checklist(): string {
         ${step(hasMailbox, "Add a mailbox", "Pick an address and a password, and it is ready to use.", "#/mailboxes", "Add mailbox")}
         ${step(secured, "Turn on two-factor sign-in", "Ask for a code from your phone when anyone signs in to this console.", "#/settings", "Open settings")}
       </ol>
+    </section>
+  `;
+}
+
+function unreachable(): string {
+	const affected = state.domains.filter((domain) => domain.verifiedAt && endpointProblems(domain) > 0);
+
+	if (affected.length === 0) {
+		return "";
+	}
+
+	return `
+    <section class="card flush">
+      <div class="card-heading"><h2>Public addresses that need attention</h2><span class="status status-warning">${affected.length === 1 ? "1 domain" : `${formatCount(affected.length)} domains`}</span></div>
+      <p class="muted card-intro">Other mail servers or mail apps cannot use some addresses of these domains, usually because the reverse proxy has no site for them. Open a domain to see what to fix.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Domain</th><th class="numeric">Addresses to fix</th></tr></thead>
+          <tbody>${affected
+						.map(
+							(domain) => `
+            <tr>
+              <td><a class="row-link" href="#/domains/${encodeURIComponent(domain.id)}">${escapeHtml(domain.name)}</a></td>
+              <td class="numeric">${formatCount(endpointProblems(domain))}</td>
+            </tr>`,
+						)
+						.join("")}
+          </tbody>
+        </table>
+      </div>
     </section>
   `;
 }
@@ -75,6 +106,7 @@ export function dashboardPage(): string {
 	return `
     ${pageHeader("Dashboard", "Everything on this server at a glance")}
     ${checklist()}
+    ${unreachable()}
     <div class="stat-grid">
       ${statTile("Mailboxes", formatCount(overview.mailboxes))}
       ${statTile("Domains", formatCount(overview.domains), `${formatCount(overview.verifiedDomains)} verified`)}

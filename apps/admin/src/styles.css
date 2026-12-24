@@ -603,6 +603,10 @@ legend {
 	padding: 18px 22px;
 }
 
+.card.flush .card-intro {
+	padding: 0 22px 16px;
+}
+
 .card-heading {
 	display: flex;
 	align-items: center;
@@ -1298,6 +1302,14 @@ td small {
 
 .records-table code {
 	overflow-wrap: anywhere;
+}
+
+.endpoints-table td:first-child code {
+	white-space: nowrap;
+}
+
+.endpoints-table td:nth-child(2) {
+	white-space: nowrap;
 }
 
 .record-value {

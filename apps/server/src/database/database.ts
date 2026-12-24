@@ -1257,6 +1257,17 @@ async function addDmarcReports(database: SQL): Promise<void> {
   `;
 }
 
+async function addPublicEndpointChecks(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_domain_endpoint_checks (
+      domain_id VARCHAR(64) PRIMARY KEY,
+      checked_at VARCHAR(32) NOT NULL,
+      results TEXT NOT NULL,
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1287,6 +1298,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 27, name: "send API keys", apply: addSendApiKeys },
 	{ version: 28, name: "delivery tracking and webhooks", apply: addDeliveryTracking },
 	{ version: 29, name: "DMARC reports", apply: addDmarcReports },
+	{ version: 30, name: "public endpoint checks", apply: addPublicEndpointChecks },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

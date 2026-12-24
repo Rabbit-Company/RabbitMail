@@ -93,66 +93,116 @@ describe("MX certificate status", () => {
 				calls.push(host);
 				return results[host]!;
 			},
-			{ now: () => now },
+			{ now: () => now, lookupMx: async () => ["a.example.com"] },
 		);
 
-		expect(await status.check(["a.example.com"])).toEqual({
+		expect(await status.check("example.com", ["a.example.com"])).toEqual({
 			valid: true,
 			detail: "Every MX host offers a trusted certificate, valid until 1970-03-02",
 		});
-		expect(await status.check(["A.example.com", "b.example.com"])).toEqual({ valid: false, detail: "mx.example.com: connection refused" });
+		expect(await status.check("example.com", ["A.example.com", "b.example.com"])).toEqual({ valid: false, detail: "mx.example.com: connection refused" });
 		expect(calls).toEqual(["a.example.com", "b.example.com"]);
 
 		now = 60 * 60 * 1000;
-		await status.check(["a.example.com"]);
+		await status.check("example.com", ["a.example.com"]);
 		expect(calls).toHaveLength(2);
 	});
 
 	test("keeps a good result through one failed check and drops it when the failure repeats", async () => {
 		let now = 0;
 		let result = valid(60, 0);
-		const status = new MxCertificateStatus(async () => result, { now: () => now });
+		const status = new MxCertificateStatus(async () => result, { now: () => now, lookupMx: async () => ["mx.example.com"] });
 		const settle = () => Bun.sleep(5);
 
-		expect((await status.check(["mx.example.com"])).valid).toBe(true);
+		expect((await status.check("example.com", ["mx.example.com"])).valid).toBe(true);
 
 		result = invalid;
 		now = 7 * 60 * 60 * 1000;
-		await status.check(["mx.example.com"]);
+		await status.check("example.com", ["mx.example.com"]);
 		await settle();
-		expect((await status.check(["mx.example.com"])).valid).toBe(true);
+		expect((await status.check("example.com", ["mx.example.com"])).valid).toBe(true);
 
 		now += 16 * 60 * 1000;
-		await status.check(["mx.example.com"]);
+		await status.check("example.com", ["mx.example.com"]);
 		await settle();
-		expect(await status.check(["mx.example.com"])).toEqual({ valid: false, detail: "mx.example.com: connection refused" });
+		expect(await status.check("example.com", ["mx.example.com"])).toEqual({ valid: false, detail: "mx.example.com: connection refused" });
 
 		result = valid(60, now);
 		now += 16 * 60 * 1000;
-		await status.check(["mx.example.com"]);
+		await status.check("example.com", ["mx.example.com"]);
 		await settle();
-		expect((await status.check(["mx.example.com"])).valid).toBe(true);
+		expect((await status.check("example.com", ["mx.example.com"])).valid).toBe(true);
 	});
 
 	test("drops a good result at once when the known certificate is close to expiry", async () => {
 		let now = 0;
 		let result = valid(20, 0);
-		const status = new MxCertificateStatus(async () => result, { now: () => now });
+		const status = new MxCertificateStatus(async () => result, { now: () => now, lookupMx: async () => ["mx.example.com"] });
 
-		expect((await status.check(["mx.example.com"])).valid).toBe(true);
+		expect((await status.check("example.com", ["mx.example.com"])).valid).toBe(true);
 
 		result = { valid: false, reason: "The certificate of mx.example.com expires on 1970-01-21" };
 		now = 7 * DAY;
-		await status.check(["mx.example.com"]);
+		await status.check("example.com", ["mx.example.com"]);
 		await Bun.sleep(5);
-		expect((await status.check(["mx.example.com"])).valid).toBe(false);
+		expect((await status.check("example.com", ["mx.example.com"])).valid).toBe(false);
+	});
+
+	test("enforces only when every published MX host is one of the server's MX hosts", async () => {
+		let now = 0;
+		let mx: string[] | Error = ["mx1.rabbit.example"];
+		const probed: string[] = [];
+		const status = new MxCertificateStatus(
+			async (host) => {
+				probed.push(host);
+				return valid(60, 0);
+			},
+			{
+				now: () => now,
+				lookupMx: async () => {
+					if (mx instanceof Error) throw mx;
+					return mx;
+				},
+			},
+		);
+
+		expect(await status.check("example.com", ["mail.rabbit.example"])).toEqual({
+			valid: false,
+			detail: "The MX record mx1.rabbit.example is not one of this server's MX hosts (mail.rabbit.example)",
+		});
+		expect(probed).toEqual([]);
+
+		mx = [];
+		now += 16 * 60 * 1000;
+		await status.check("example.com", ["mail.rabbit.example"]);
+		await Bun.sleep(5);
+		expect(await status.check("example.com", ["mail.rabbit.example"])).toEqual({ valid: false, detail: "example.com publishes no MX record" });
+
+		mx = ["edge1.rabbit.example", "edge2.rabbit.example"];
+		now += 16 * 60 * 1000;
+		await status.check("example.com", ["edge1.rabbit.example", "edge2.rabbit.example", "edge3.rabbit.example"]);
+		await Bun.sleep(5);
+		expect((await status.check("example.com", ["edge1.rabbit.example", "edge2.rabbit.example", "edge3.rabbit.example"])).valid).toBe(true);
+
+		mx = new Error("SERVFAIL");
+		now += 16 * 60 * 1000;
+		await status.check("example.com", ["edge1.rabbit.example", "edge2.rabbit.example"]);
+		await Bun.sleep(5);
+		expect((await status.check("example.com", ["edge1.rabbit.example", "edge2.rabbit.example"])).valid).toBe(true);
+		expect(await status.check("other.example", ["edge1.rabbit.example"])).toEqual({
+			valid: false,
+			detail: "The MX records of other.example could not be looked up",
+		});
 	});
 
 	test("waits until the server has started before checking", async () => {
 		let started = false;
 		const { promise, resolve } = Promise.withResolvers<void>();
-		const status = new MxCertificateStatus(async () => (started ? valid(60, Date.now()) : invalid), { ready: promise });
-		const check = status.check(["mx.example.com"]);
+		const status = new MxCertificateStatus(async () => (started ? valid(60, Date.now()) : invalid), {
+			ready: promise,
+			lookupMx: async () => ["mx.example.com"],
+		});
+		const check = status.check("example.com", ["mx.example.com"]);
 
 		started = true;
 		resolve();
@@ -174,8 +224,8 @@ describe("automatic MTA-STS mode", () => {
 		domain = (await domains.markVerified((await domains.create(administrator.id, "example.com")).id))!;
 		certificates = { valid: true, detail: "Every MX host offers a trusted certificate, valid until 2027-03-01", hosts: [] };
 		const check: MxCertificateCheck = {
-			check: async (hosts) => {
-				certificates.hosts.push(hosts);
+			check: async (name, hosts) => {
+				certificates.hosts.push([name, ...hosts]);
 				return { valid: certificates.valid, detail: certificates.detail };
 			},
 		};
@@ -198,7 +248,7 @@ describe("automatic MTA-STS mode", () => {
 
 		expect(await settings.setting(domain.id)).toBe("automatic");
 		expect(await policy()).toEqual({ mode: "enforce", mx: ["mail.rabbit.example"], maxAge: 604800 });
-		expect(certificates.hosts.at(-1)).toEqual(["mail.rabbit.example"]);
+		expect(certificates.hosts.at(-1)).toEqual(["example.com", "mail.rabbit.example"]);
 
 		certificates = { ...certificates, valid: false, detail: "mail.rabbit.example: connection refused" };
 		expect((await policy()).mode).toBe("testing");
@@ -235,7 +285,7 @@ describe("automatic MTA-STS mode", () => {
 	});
 
 	test("stays in testing without a certificate check", async () => {
-		expect(await new MtaStsSettingsRepository(database).decide(domain.id, ["mail.rabbit.example"])).toEqual({
+		expect(await new MtaStsSettingsRepository(database).decide(domain, ["mail.rabbit.example"])).toEqual({
 			mode: "testing",
 			automatic: true,
 			detail: "The certificates of the MX hosts are not checked on this server",
