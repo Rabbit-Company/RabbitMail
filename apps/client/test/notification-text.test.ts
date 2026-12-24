@@ -19,5 +19,15 @@ describe("notification text", () => {
 			body: "a@example.com",
 		});
 		expect(notificationText({ type: "mail", mailbox: "a@example.com", from: "Ana", subject: "" })).toEqual({ title: "Ana", body: "No subject" });
+		expect(notificationText({ type: "mail", mailbox: "a@example.com", count: 1, reason: "snooze" })).toEqual({
+			title: "A snoozed message is back",
+			body: "a@example.com",
+		});
+		expect(notificationText({ type: "mail", mailbox: "a@example.com", count: 2, reason: "follow-up" })).toEqual({
+			title: "2 messages have no reply yet",
+			body: "a@example.com",
+		});
+		expect(parsePushPayload({ type: "mail", mailbox: "a@example.com", reason: "follow-up" })?.reason).toBe("follow-up");
+		expect(parsePushPayload({ type: "mail", mailbox: "a@example.com", reason: "other" })?.reason).toBeUndefined();
 	});
 });

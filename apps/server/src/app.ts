@@ -3,9 +3,10 @@ import { cors } from "@rabbit-company/web-middleware/cors";
 import { logger } from "@rabbit-company/web-middleware/logger";
 import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
 import { bodyLimit } from "@rabbit-company/web-middleware/body-limit";
-import { ipExtract } from "@rabbit-company/web-middleware/ip-extract";
+import { getClientIp, ipExtract } from "@rabbit-company/web-middleware/ip-extract";
 import type { ServerConfig } from "./config.ts";
-import { NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, SESSION_SLOT_HEADER, type AuthServices } from "./routes/auth.ts";
+import { DEVICE_HEADER, NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, SESSION_SLOT_HEADER, type AuthServices } from "./routes/auth.ts";
+import { registerAuditTrail } from "./routes/audit.ts";
 import { registerVaultObjectRoutes, type VaultSyncServices } from "./routes/vault-objects.ts";
 import { registerMailAccountRoutes, type MailAccountServices } from "./routes/mail-accounts.ts";
 import { registerUnsubscribeRoutes, type UnsubscribeServices } from "./routes/unsubscribe.ts";
@@ -20,6 +21,8 @@ import type { DeliveryTracking } from "./services/delivery-tracking.ts";
 import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
 import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
 import { registerMailboxRoutes, type MailboxServices } from "./routes/mailbox.ts";
+import { registerReminderRoutes, type ReminderServices } from "./routes/reminders.ts";
+import { registerSharedMailboxRoutes } from "./routes/shared-mailboxes.ts";
 import { registerMailRoutingRoutes, type MailRoutingServices } from "./routes/mail-routing.ts";
 import { registerTransportSecurityRoutes, type TransportSecurityServices } from "./routes/transport-security.ts";
 import { registerOpenPgpRoutes, type OpenPgpServices } from "./routes/openpgp.ts";
@@ -82,6 +85,7 @@ export function createServerApp(
 				AppPasswordServices &
 				ApiKeyServices &
 				WebhookServices & { deliveryTracking: DeliveryTracking } & MailboxServices &
+				ReminderServices &
 				TransportSecurityServices &
 				MailRoutingServices &
 				SenderIconServices &
@@ -115,7 +119,7 @@ export function createServerApp(
 		cors({
 			origin: clientOrigins,
 			credentials: true,
-			allowHeaders: ["Authorization", "Content-Type", SESSION_MODE_HEADER, SESSION_SLOT_HEADER],
+			allowHeaders: ["Authorization", "Content-Type", SESSION_MODE_HEADER, SESSION_SLOT_HEADER, DEVICE_HEADER],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 		}),
 	);
@@ -301,6 +305,10 @@ export function createServerApp(
 	);
 
 	if (services) {
+		if (services.securityLog) {
+			registerAuditTrail(app, { ...services, securityLog: services.securityLog });
+		}
+
 		registerAuthRoutes(
 			app,
 			{
@@ -390,7 +398,26 @@ export function createServerApp(
 				},
 				{ ...services, mailboxStore: services.mailboxStore },
 			);
+			registerReminderRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				services,
+			);
 		}
+
+		registerSharedMailboxRoutes(
+			app,
+			{
+				allowedOrigins: clientOrigins,
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			},
+			services,
+		);
 
 		if (services.liveEvents) {
 			registerLiveEventRoutes(
@@ -666,11 +693,21 @@ export function createServerApp(
 
 	app.onNotFound(async (context) => {
 		if (services?.calendars && services.appPasswords) {
-			const caldav = await handleCalDav(context.req, services.calendars, services.appPasswords, config.sessionCookieSecure ?? false);
+			const caldav = await handleCalDav(
+				context.req,
+				services.calendars,
+				services.securityLog ? services.securityLog.appPasswords(services.appPasswords, "caldav", getClientIp(context)) : services.appPasswords,
+				config.sessionCookieSecure ?? false,
+			);
 			if (caldav) return caldav;
 		}
 		if (services?.contacts && services.appPasswords) {
-			const carddav = await handleCardDav(context.req, services.contacts, services.appPasswords, config.sessionCookieSecure ?? false);
+			const carddav = await handleCardDav(
+				context.req,
+				services.contacts,
+				services.securityLog ? services.securityLog.appPasswords(services.appPasswords, "carddav", getClientIp(context)) : services.appPasswords,
+				config.sessionCookieSecure ?? false,
+			);
 			if (carddav) return carddav;
 		}
 		const page = await staticSiteResponse(

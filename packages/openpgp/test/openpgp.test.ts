@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+	AUTOCRYPT_MAX_HEADER_BYTES,
+	autocryptHeader,
+	autocryptKey,
 	decrypt,
 	encrypt,
 	encryptedFor,
@@ -121,6 +124,53 @@ describe("OpenPGP", async () => {
 	test("keyrings with several keys are read", async () => {
 		const ring = exportPublicKey(alice.key) + exportPublicKey(bob.key);
 		expect((await readKeys(ring)).map((key) => summarize(key).fingerprint)).toEqual([alice.fingerprint, bob.fingerprint]);
+	});
+
+	test("Autocrypt keydata holds only the five packets of the address", async () => {
+		const minimal = autocryptKey(alice.key, "Alice@Example.org")!;
+		expect(minimal).not.toBeNull();
+		const tags: number[] = [];
+
+		for (let offset = 0; offset < minimal.keydata.length;) {
+			const header = minimal.keydata[offset]!;
+			tags.push(header & 0x3f);
+			const first = minimal.keydata[offset + 1]!;
+			const [length, size] =
+				first < 192
+					? [first, 1]
+					: first < 224
+						? [((first - 192) << 8) + minimal.keydata[offset + 2]! + 192, 2]
+						: [new DataView(minimal.keydata.buffer, minimal.keydata.byteOffset + offset + 2, 4).getUint32(0), 5];
+			offset += 1 + size + length;
+		}
+
+		expect(tags).toEqual([6, 13, 2, 14, 2]);
+		const parsed = await readKey(minimal.keydata);
+		const summary = summarize(parsed);
+		expect(summary.fingerprint).toBe(summarize(alice.key).fingerprint);
+		expect(summary.emails).toEqual(["alice@example.org"]);
+		expect(summary.canEncrypt && summary.canSign && !summary.hasSecret).toBe(true);
+		expect(autocryptKey(alice.key, "eve@example.org")).toBeNull();
+	});
+
+	test("Autocrypt headers are folded, small and refuse large keys", async () => {
+		const header = autocryptHeader("Alice@Example.org", autocryptKey(alice.key, "alice@example.org")!.keydata)!;
+		expect(header.startsWith("addr=alice@example.org; keydata=\r\n ")).toBe(true);
+		expect(header.split("\r\n").every((line) => line.length <= 78)).toBe(true);
+		expect(header.length).toBeLessThan(3 * 1024);
+		expect(autocryptHeader("alice@example.org", new Uint8Array([1]), { preferEncrypt: true })).toContain("; prefer-encrypt=mutual; keydata=");
+		expect(autocryptHeader("alice;x=1@example.org", new Uint8Array([1]))).toBeNull();
+		const large = autocryptKey(bob.key, "bob@example.org")!;
+		expect(large).not.toBeNull();
+		expect(autocryptHeader("bob@example.org", large.keydata)).toBeNull();
+		expect(autocryptHeader("bob@example.org", new Uint8Array(AUTOCRYPT_MAX_HEADER_BYTES))).toBeNull();
+	});
+
+	test("Autocrypt leaves out expired keys", async () => {
+		const expiring = await generateKey({ email: "short@example.org", expiresInYears: 1 });
+		const minimal = autocryptKey(expiring.key, "short@example.org")!;
+		expect(minimal.expires).toBeGreaterThan(Math.floor(Date.now() / 1000));
+		expect(autocryptKey(expiring.key, "short@example.org", minimal.expires! + 1)).toBeNull();
 	});
 
 	test("WKD hashes match the specification", async () => {

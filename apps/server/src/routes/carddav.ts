@@ -45,7 +45,7 @@ function paths(accountId: string): { principal: string; home: string; book: stri
 export async function handleCardDav(
 	request: Request,
 	contacts: ContactRepository,
-	appPasswords: AppPasswordRepository,
+	appPasswords: Pick<AppPasswordRepository, "authenticate">,
 	secureDeployment = false,
 ): Promise<Response | null> {
 	const url = new URL(request.url);

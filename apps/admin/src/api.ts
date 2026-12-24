@@ -328,6 +328,21 @@ export interface RuntimeServerSettings {
 	automaticCertificate?: boolean;
 	certificateEmail?: string;
 	scheduledMessageLimit?: number;
+	signInHistoryDays?: number;
+	signInHistoryRows?: number;
+	signInAlerts?: boolean;
+	auditLogDays?: number;
+	auditLogRows?: number;
+}
+
+export interface AuditEntry {
+	id: string;
+	createdAt: string;
+	actorKind: "administrator" | "account" | "system";
+	actor: string;
+	action: string;
+	target: string;
+	address: string;
 }
 
 export interface MailAppsView {
@@ -499,6 +514,67 @@ export async function updateServerSettings(serverUrl: string, settings: RuntimeS
 		body: JSON.stringify(settings),
 	});
 	return response.settings;
+}
+
+export type SharedRole = "read" | "reply" | "manage";
+
+export interface SharedMailboxView {
+	id: string;
+	email: string;
+	displayName: string;
+	showMemberName: boolean;
+	createdBy: string;
+	createdAt: string;
+	members: Array<{ id: string; email: string; displayName: string; role: SharedRole; addedBy: string; createdAt: string }>;
+}
+
+export async function sharedMailboxes(serverUrl: string): Promise<SharedMailboxView[]> {
+	return (await request<{ sharedMailboxes: SharedMailboxView[] }>(serverUrl, "/api/v1/admin/shared-mailboxes")).sharedMailboxes;
+}
+
+export async function createSharedMailbox(serverUrl: string, email: string, displayName: string): Promise<SharedMailboxView> {
+	return (
+		await request<{ sharedMailbox: SharedMailboxView }>(serverUrl, "/api/v1/admin/shared-mailboxes", {
+			method: "POST",
+			body: JSON.stringify({ email, displayName }),
+		})
+	).sharedMailbox;
+}
+
+export async function setSharedMemberName(serverUrl: string, id: string, showMemberName: boolean): Promise<SharedMailboxView> {
+	return (
+		await request<{ sharedMailbox: SharedMailboxView }>(serverUrl, `/api/v1/admin/shared-mailboxes/${encodeURIComponent(id)}`, {
+			method: "PUT",
+			body: JSON.stringify({ showMemberName }),
+		})
+	).sharedMailbox;
+}
+
+export async function setSharedMember(serverUrl: string, id: string, email: string, role: SharedRole): Promise<SharedMailboxView> {
+	return (
+		await request<{ sharedMailbox: SharedMailboxView }>(serverUrl, `/api/v1/admin/shared-mailboxes/${encodeURIComponent(id)}/members`, {
+			method: "POST",
+			body: JSON.stringify({ email, role }),
+		})
+	).sharedMailbox;
+}
+
+export async function removeSharedMember(serverUrl: string, id: string, memberId: string): Promise<SharedMailboxView> {
+	return (
+		await request<{ sharedMailbox: SharedMailboxView }>(
+			serverUrl,
+			`/api/v1/admin/shared-mailboxes/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}`,
+			{
+				method: "DELETE",
+			},
+		)
+	).sharedMailbox;
+}
+
+export async function auditLog(serverUrl: string, before?: string): Promise<AuditEntry[]> {
+	const query = new URLSearchParams({ limit: "100", ...(before && { before }) });
+	const response = await request<{ entries: AuditEntry[] }>(serverUrl, `/api/v1/admin/audit-log?${query}`);
+	return response.entries;
 }
 
 export async function mailApps(serverUrl: string): Promise<MailAppsView> {

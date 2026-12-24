@@ -79,7 +79,9 @@ describe("OpenPGP keys API", () => {
 		const published = await call("PUT", "/api/v1/openpgp/published", { publicKey: generated.publicKey });
 
 		expect(published.status).toBe(200);
-		expect((await published.json()).published).toEqual([expect.objectContaining({ email: "info@example.com", fingerprint: generated.fingerprint })]);
+		expect((await published.json()).published).toEqual([
+			expect.objectContaining({ email: "info@example.com", fingerprint: generated.fingerprint, autocrypt: true }),
+		]);
 
 		const hash = await wkdHash("info");
 		const direct = await wkd(`/.well-known/openpgpkey/hu/${hash}?l=info`, "example.com");

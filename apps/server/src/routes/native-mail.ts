@@ -9,13 +9,14 @@ import { ScheduleError, type ScheduledMailService } from "../services/scheduled-
 import type { SentMessageArchive } from "../services/sent-message-archive.ts";
 import {
 	BODY_TOO_LARGE,
-	currentAccount,
+	currentAccess,
 	jsonRequest,
 	limitedRequestBody,
 	originAllowed,
 	requestBody,
 	type AuthRouteConfig,
 	type AuthServices,
+	type CurrentAccess,
 } from "./auth.ts";
 
 export interface NativeMailServices {
@@ -67,15 +68,25 @@ export async function readOutgoingMessage(
 	}
 }
 
+async function delegatedMessage(services: AuthServices, access: CurrentAccess, message: OutgoingMailMessage): Promise<OutgoingMailMessage> {
+	if (!access.delegate || !services.sharedMailboxes) {
+		return message;
+	}
+
+	const fromName = await services.sharedMailboxes.fromName(access.account.id, access.delegate.memberId, message.fromName?.trim() || undefined);
+	return fromName ? { ...message, fromName } : message;
+}
+
 export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & NativeMailServices): void {
 	app.get("/api/v1/mail/native", async (context) => {
-		const owner = await currentAccount(context, services);
+		const access = await currentAccess(context, services);
 
-		if (!owner) {
+		if (!access) {
 			return context.json({ error: "Authentication required" }, 401);
 		}
 
-		const sender = await services.outboundMail?.senderFor(owner.id);
+		const owner = access.account;
+		const sender = access.delegate?.role === "read" ? null : await services.outboundMail?.senderFor(owner.id);
 		return context.json(
 			{
 				native: {
@@ -101,11 +112,13 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 			return context.json({ error: "Content-Type must be application/json" }, 415);
 		}
 
-		const owner = await currentAccount(context, services);
+		const access = await currentAccess(context, services);
 
-		if (!owner) {
+		if (!access) {
 			return context.json({ error: "Authentication required" }, 401);
 		}
+
+		const owner = access.account;
 
 		if (!services.outboundMail) {
 			return context.json({ error: "Native mail sending is unavailable" }, 503);
@@ -121,7 +134,8 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 			return context.json({ error: read.error }, read.status);
 		}
 
-		const outcome = await sendNativeMessage(owner, read.message, {
+		const message = await delegatedMessage(services, access, read.message);
+		const outcome = await sendNativeMessage(owner, message, {
 			outboundMail: services.outboundMail,
 			...(services.sentMessages && { sentMessages: services.sentMessages }),
 			...(services.mailUsage && { mailUsage: services.mailUsage }),
@@ -132,17 +146,25 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 			return context.json({ error: outcome.error }, outcome.status, { "Cache-Control": "no-store" });
 		}
 
+		if (access.delegate) {
+			const member = await services.sharedMailboxes?.member(access.delegate.memberId);
+			await services.sharedMailboxes?.record(owner.id, member?.email ?? "", "sent", "message", [outcome.result.messageId]);
+		}
+
 		return context.json({ result: outcome.result }, 202, { "Cache-Control": "no-store" });
 	});
 
-	const scheduledOwner = async (context: Context, mutation: boolean): Promise<{ owner: Account; scheduled: ScheduledMailService } | Response> => {
+	const scheduledOwner = async (
+		context: Context,
+		mutation: boolean,
+	): Promise<{ owner: Account; access: CurrentAccess; scheduled: ScheduledMailService } | Response> => {
 		if (mutation && !originAllowed(context, config)) {
 			return context.json({ error: "Origin is not allowed" }, 403);
 		}
 
-		const owner = await currentAccount(context, services);
+		const access = await currentAccess(context, services);
 
-		if (!owner) {
+		if (!access) {
 			return context.json({ error: "Authentication required" }, 401);
 		}
 
@@ -150,7 +172,7 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 			return context.json({ error: "Scheduled sending is unavailable" }, 503);
 		}
 
-		return { owner, scheduled: services.scheduledMail };
+		return { owner: access.account, access, scheduled: services.scheduledMail };
 	};
 
 	app.get("/api/v1/mail/scheduled", async (context) => {
@@ -184,7 +206,15 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 		}
 
 		try {
-			return context.json({ scheduled: await access.scheduled.schedule(access.owner, read.message, sendAt) }, 201, { "Cache-Control": "no-store" });
+			const message = await delegatedMessage(services, access.access, read.message);
+			const scheduled = await access.scheduled.schedule(access.owner, message, sendAt);
+
+			if (access.access.delegate) {
+				const member = await services.sharedMailboxes?.member(access.access.delegate.memberId);
+				await services.sharedMailboxes?.record(access.owner.id, member?.email ?? "", "scheduled", "scheduled", [scheduled.id]);
+			}
+
+			return context.json({ scheduled }, 201, { "Cache-Control": "no-store" });
 		} catch (error) {
 			return scheduleFailure(context, error);
 		}

@@ -12,7 +12,7 @@ import { DomainRepository, type HostedDomain } from "../src/database/domain-repo
 import { InvitationRepository } from "../src/database/invitation-repository.ts";
 import { MailboxRepository } from "../src/database/mailbox-repository.ts";
 import { AdministratorRepository, AdministratorSessionRepository } from "../src/database/administrator-repository.ts";
-import { ServerSettingsRepository } from "../src/database/server-settings-repository.ts";
+import { SECURITY_LOG_DEFAULTS, ServerSettingsRepository } from "../src/database/server-settings-repository.ts";
 import { DomainAccessRepository } from "../src/database/domain-access-repository.ts";
 import { LicenseRepository } from "../src/database/license-repository.ts";
 import { DomainSetupRepository } from "../src/database/domain-setup-repository.ts";
@@ -380,6 +380,7 @@ describe("server administration API", () => {
 			defaultStorageLimitBytes: 5_368_709_120,
 			freeMonthlySendLimit: 250,
 			registrationRequiresInvite: false,
+			...SECURITY_LOG_DEFAULTS,
 		});
 	});
 

@@ -22,7 +22,7 @@ export interface ImapIdentity {
 }
 
 export interface ImapAccess {
-	authenticate(username: string, password: string): Promise<ImapIdentity | null>;
+	authenticate(username: string, password: string, remoteAddress?: string): Promise<ImapIdentity | null>;
 	open(accountId: string): Promise<{ vault: UnlockedVault; registration: VaultRegistration } | null>;
 }
 
@@ -573,7 +573,7 @@ export class ImapSession {
 	}
 
 	async #signIn(tag: string, username: string, password: string, command: string): Promise<void> {
-		const identity = await this.#access.authenticate(username, password);
+		const identity = await this.#access.authenticate(username, password, this.#options.remoteAddress);
 		const opened = identity ? await this.#access.open(identity.accountId) : null;
 
 		mailLog("imap.login", {

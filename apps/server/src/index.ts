@@ -96,6 +96,13 @@ import {
 	smtpTlsaDigest,
 } from "@rabbitmail/smtp";
 import { OutboundMailService } from "./services/outbound-mail.ts";
+import { AutocryptHeaders } from "./services/autocrypt.ts";
+import { ReminderService } from "./services/reminders.ts";
+import { SharedMailboxRepository } from "./database/shared-mailbox-repository.ts";
+import { sharedMailboxNotifier, SharedMailboxService } from "./services/shared-mailboxes.ts";
+import { SecurityLog } from "./services/security-log.ts";
+import { SecurityLogRepository } from "./database/security-log-repository.ts";
+import { ReminderRepository } from "./database/reminder-repository.ts";
 import { SignatureRepository } from "./database/signature-repository.ts";
 import { SenderIconService } from "./mail/sender-icons.ts";
 import { ImapImportRepository } from "./database/imap-import-repository.ts";
@@ -129,6 +136,7 @@ if (blobs instanceof S3BlobStore && config.storage.driver === "s3") {
 	}
 }
 const vaultObjects = new VaultObjectRepository(database);
+const openPgpKeys = new OpenPgpKeyRepository(database);
 const encryptedMessages = new EncryptedMessageStore(blobs);
 const invitations = new InvitationRepository(database);
 const administrators = new AdministratorRepository(database);
@@ -337,7 +345,7 @@ const outboundMail = config.smtpOutboundEnabled
 			dkimKeys,
 			outboundRelay,
 			inboundDelivery,
-			{ serverName: config.smtpHostname, srs: senderRewriter, tracking: deliveryTracking },
+			{ serverName: config.smtpHostname, srs: senderRewriter, tracking: deliveryTracking, autocrypt: new AutocryptHeaders(openPgpKeys) },
 		)
 	: undefined;
 const accounts = new AccountRepository(database);
@@ -367,8 +375,32 @@ const pushNotifier = new PushNotifier({
 	previewAllowed: async (accountId) => (await vaultKeys.mode(accountId)) === "standard",
 });
 const liveEvents = new LiveEvents();
-const newMailNotifier = new NotifierGroup([pushNotifier, liveEvents]);
+const sharedMailboxRepository = new SharedMailboxRepository(database);
+const newMailNotifier = new NotifierGroup([sharedMailboxNotifier(sharedMailboxRepository, pushNotifier), liveEvents]);
 inboundDelivery.useNotifier(newMailNotifier);
+const reminders = new ReminderService({
+	repository: new ReminderRepository(database),
+	mailbox: mailboxStore,
+	accounts,
+	notifier: newMailNotifier,
+	log: (message) => console.log(message),
+});
+inboundDelivery.useReplyWatcher(reminders);
+
+const securityLog = new SecurityLog({
+	repository: new SecurityLogRepository(database),
+	settings: () => serverSettings.get(settingDefaults),
+	accounts,
+	serverName: config.smtpHostname,
+	deliver: async (recipient, raw) => {
+		const result = await inboundDelivery.deliver({ sender: "", recipients: [recipient], remoteAddress: "127.0.0.1", helo: "security-alert" }, raw);
+
+		if (!result.recipients.some((item) => item.delivered)) {
+			throw new Error("The mailbox did not accept the alert");
+		}
+	},
+	log: (message) => console.log(message),
+});
 
 const sessions = new SessionRepository(database);
 const importCipher = new CredentialCipher(credentialKey);
@@ -478,6 +510,24 @@ const inboundRateLimit = new InboundRateLimiter({
 	messagesPerIpPerMinute: config.smtpMessagesPerIpPerMinute,
 	messagesPerRecipientPerMinute: config.smtpMessagesPerRecipientPerMinute,
 });
+const accountRemoval = new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs, {
+	removeAccount: async (accountId) => {
+		await scheduledMail.removeAccount(accountId);
+		await protectedMessages?.removeAccount(accountId);
+	},
+});
+const mailboxes = new MailboxRepository(database);
+const sharedMailboxes = new SharedMailboxService({
+	repository: sharedMailboxRepository,
+	accounts,
+	mailboxes,
+	vaultKeys,
+	sessions,
+	accountRemoval,
+	retentionDays: async () => (await securityLog.settings()).signInHistoryDays,
+	log: (message) => console.log(message),
+});
+scheduledMail.onSent((accountId, scheduledId, messageId) => sharedMailboxes.scheduledSent(accountId, scheduledId, messageId));
 const app = createServerApp(config, {
 	inboundRateLimited: () => inboundRateLimit.rejections,
 	calendars,
@@ -490,13 +540,11 @@ const app = createServerApp(config, {
 	spamSettings,
 	spamFilterConnected: Boolean(config.rspamd),
 	accounts,
-	accountRemoval: new AccountRemoval(accounts, sessions, vaultObjects, encryptedMessages, new OutboundQueueRepository(database), blobs, {
-		removeAccount: async (accountId) => {
-			await scheduledMail.removeAccount(accountId);
-			await protectedMessages?.removeAccount(accountId);
-		},
-	}),
+	accountRemoval,
+	sharedMailboxes,
 	mailboxStore,
+	reminders,
+	securityLog,
 	mailSearch: new MailSearch(vaultObjects, mailboxStore),
 	filterRules,
 	sessions,
@@ -531,7 +579,7 @@ const app = createServerApp(config, {
 	sealImportPassword: (accountId, importId, password) =>
 		importCipher.encrypt(accountId, `import:${importId}`, { imapPassword: password, smtpPassword: password }),
 	senderIcons: new SenderIconService(),
-	openPgpKeys: new OpenPgpKeyRepository(database),
+	openPgpKeys,
 	...(config.turnstile && { turnstile: new CloudflareTurnstile(config.turnstile.siteKey, config.turnstile.secretKey) }),
 	allowPrivateKeyServers: config.allowPrivateMailServers,
 	senderIconsEnabled: () => live.senderIcons,
@@ -549,7 +597,7 @@ const app = createServerApp(config, {
 	webhooks,
 	deliveryTracking,
 	admin: new AdminRepository(database),
-	mailboxes: new MailboxRepository(database),
+	mailboxes,
 	domains: hostedDomains,
 	domainDns: new SystemDomainDnsVerifier(),
 	dkimKeys,
@@ -592,6 +640,10 @@ const server = Bun.serve({
 	},
 });
 console.log(`RabbitMail Server listening on http://${server.hostname}:${server.port}`);
+
+reminders.start();
+securityLog.start();
+sharedMailboxes.start();
 
 if (outboundMail) {
 	outboundMail.start();
@@ -668,6 +720,7 @@ const fromEdgeLink = () => true;
 
 if (config.smtpSubmissionEnabled && outboundMail) {
 	const submission = new MailSubmissionService(appPasswords, outboundMail, config.smtpHostname, quota, mailUsage);
+	submission.useSecurityLog(securityLog);
 	const listenForSubmission = (hostname: string, port: number, implicitTls: boolean, proxy?: (address: string) => boolean): number => {
 		const listener = startSmtpListener(inbound, {
 			hostname,
@@ -702,7 +755,7 @@ if (config.smtpSubmissionEnabled && outboundMail) {
 }
 
 if (config.imapEnabled) {
-	const access = new StandardMailboxAccess(appPasswords, vaultKeys, accounts);
+	const access = new StandardMailboxAccess(appPasswords, vaultKeys, accounts, securityLog);
 	const listenForImap = async (hostname: string, port: number, proxy?: (address: string) => boolean): Promise<number> => {
 		const listener = await startImapListener(access, mailboxStore, {
 			hostname,
@@ -750,7 +803,10 @@ async function shutdown(signal: string): Promise<void> {
 		listener.stop(false);
 	}
 
-	await Promise.race([Promise.all([outboundMail?.drain(), scheduledMail.drain(), Bun.sleep(3000)]), Bun.sleep(25_000)]);
+	await Promise.race([
+		Promise.all([outboundMail?.drain(), scheduledMail.drain(), reminders.drain(), securityLog.stop(), sharedMailboxes.stop(), Bun.sleep(3000)]),
+		Bun.sleep(25_000),
+	]);
 
 	for (const listener of listeners) {
 		listener.stop(true);

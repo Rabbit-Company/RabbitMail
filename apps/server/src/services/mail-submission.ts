@@ -3,6 +3,7 @@ import type { AppPasswordIdentity, AppPasswordRepository } from "../database/app
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
 import { headerAddresses, splitMessage } from "../mail/headers.ts";
 import { NativeSenderUnavailableError, type OutboundMailService } from "./outbound-mail.ts";
+import type { SecurityLog } from "./security-log.ts";
 import { SendQuotaExceededError, SendRateExceededError, type SendQuotaPolicy, type SendQuotaReservation } from "./quota-service.ts";
 
 export type SubmissionIdentity = AppPasswordIdentity;
@@ -15,6 +16,7 @@ export class MailSubmissionService implements MailSubmission {
 	readonly #quota: SendQuotaPolicy | undefined;
 	readonly #usage: MailUsageRecorder | undefined;
 	readonly #serverName: string;
+	#securityLog: SecurityLog | undefined;
 
 	constructor(appPasswords: AppPasswordRepository, outbound: OutboundMailService, serverName: string, quota?: SendQuotaPolicy, usage?: MailUsageRecorder) {
 		this.#appPasswords = appPasswords;
@@ -24,8 +26,15 @@ export class MailSubmissionService implements MailSubmission {
 		this.#usage = usage;
 	}
 
-	authenticate(username: string, password: string): Promise<SubmissionIdentity | null> {
-		return this.#appPasswords.authenticate(username, password);
+	useSecurityLog(securityLog: SecurityLog): void {
+		this.#securityLog = securityLog;
+	}
+
+	authenticate(username: string, password: string, remoteAddress?: string): Promise<SubmissionIdentity | null> {
+		return (this.#securityLog ? this.#securityLog.appPasswords(this.#appPasswords, "smtp", remoteAddress) : this.#appPasswords).authenticate(
+			username,
+			password,
+		);
 	}
 
 	async submit(identity: SubmissionIdentity, recipients: string[], raw: Uint8Array, now = new Date()): Promise<SubmissionResult> {

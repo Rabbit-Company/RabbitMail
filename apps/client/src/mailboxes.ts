@@ -5,6 +5,7 @@ export interface SavedMailbox {
 	serverUrl: string;
 	email: string;
 	accountId: string;
+	shared?: boolean;
 }
 
 interface AddingMailbox {
@@ -49,7 +50,7 @@ export function savedMailboxes(): SavedMailbox[] {
 		)
 		.filter((item) => !seen.has(item.slot) && seen.add(item.slot))
 		.slice(0, MAX_MAILBOXES)
-		.map(({ slot, serverUrl, email, accountId }) => ({ slot, serverUrl, email, accountId }));
+		.map(({ slot, serverUrl, email, accountId, shared }) => ({ slot, serverUrl, email, accountId, ...(shared === true && { shared: true }) }));
 }
 
 function store(mailboxes: SavedMailbox[]): void {

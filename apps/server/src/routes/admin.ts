@@ -1,3 +1,5 @@
+import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
+import type { SecurityLog } from "../services/security-log.ts";
 import { MailRoutingError, type AliasRepository, type CatchAllRepository } from "../database/mail-routing-repository.ts";
 import type { MtaStsSettingsRepository, TlsReportRepository } from "../database/transport-security-repository.ts";
 import type { DmarcReportRepository } from "../database/dmarc-report-repository.ts";
@@ -26,7 +28,7 @@ import { registerSpamRoutes } from "./spam.ts";
 import { registerMailAppsRoutes } from "./mail-apps.ts";
 import type { MailApps } from "../services/mail-apps.ts";
 import type { SpamSettingsRepository } from "../database/spam-settings-repository.ts";
-import type { ServerSettingsRepository } from "../database/server-settings-repository.ts";
+import { SECURITY_LOG_DEFAULTS, type ServerSettingsRepository } from "../database/server-settings-repository.ts";
 import type { DomainAccessRepository } from "../database/domain-access-repository.ts";
 import type { LicenseRepository } from "../database/license-repository.ts";
 import type { DomainSetupRepository } from "../database/domain-setup-repository.ts";
@@ -34,6 +36,8 @@ import type { DkimKeyProvider } from "../database/dkim-key-repository.ts";
 import type { AccountRepository } from "../database/account-repository.ts";
 import type { SessionRepository } from "../database/session-repository.ts";
 import type { AccountRemover } from "../services/account-removal.ts";
+import type { SharedMailboxService } from "../services/shared-mailboxes.ts";
+import { registerSharedMailboxManagement } from "./shared-mailboxes.ts";
 import { DomainAlreadyExistsError, DomainNotEmptyError, type DomainRepository, type HostedDomain } from "../database/domain-repository.ts";
 import { alternativeDomainRecords, buildDomainDnsGuide, domainMailHost, type DomainDnsRecord, type DomainDnsVerifier } from "../services/domain-dns.ts";
 import { checkDnsRecord } from "../services/dns-record-check.ts";
@@ -86,6 +90,7 @@ export interface AdminServices {
 	accounts?: AccountRepository;
 	sessions?: SessionRepository;
 	accountRemoval?: AccountRemover;
+	sharedMailboxes?: SharedMailboxService;
 	mailboxes?: MailboxRepository;
 	vaultKeys?: VaultKeyRepository;
 	edges?: EdgeRepository;
@@ -98,6 +103,7 @@ export interface AdminServices {
 	mailApps?: MailApps;
 	ownCertificateExpiresAt?: () => string | null;
 	settingsChanged?: () => Promise<void>;
+	securityLog?: SecurityLog;
 }
 
 export type AdminAuthorization = { administrator: Administrator; response?: never } | { administrator?: never; response: Response };
@@ -144,6 +150,15 @@ function expiredCookie(config: AdminRouteConfig): string {
 	}
 
 	return attributes.join("; ");
+}
+
+export async function signedInAdministrator(
+	request: Request,
+	services: Pick<AdminServices, "administratorSessions" | "administrators">,
+): Promise<Administrator | null> {
+	const token = cookieValue(request);
+	const administratorId = token ? await services.administratorSessions.resolve(token) : null;
+	return administratorId ? services.administrators.findById(administratorId) : null;
 }
 
 async function authorizeAdmin(context: Context, config: AdminRouteConfig, services: AdminServices): Promise<AdminAuthorization> {
@@ -222,6 +237,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 		defaultStorageLimitBytes: config.defaultStorageLimitBytes,
 		freeMonthlySendLimit: config.freeMonthlySendLimit,
 		registrationRequiresInvite: config.registrationRequiresInvite ?? false,
+		...SECURITY_LOG_DEFAULTS,
 	};
 	app.post("/api/v1/admin/login", async (context) => {
 		if (!originAllowed(context, config)) {
@@ -249,6 +265,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 		const administrator = await services.administrators.authenticate(body.email, body.password);
 
 		if (!administrator) {
+			services.securityLog?.adminFailure(getClientIp(context));
 			return context.json({ error: "Email or password is incorrect" }, 401);
 		}
 
@@ -260,11 +277,18 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			const check = await services.administratorTwoFactor.verify(administrator.id, body.code);
 
 			if (check !== "accepted") {
+				await services.securityLog?.audit({
+					actorKind: "administrator",
+					actor: administrator.email,
+					action: "Entered a wrong two-factor code",
+					address: getClientIp(context) ?? "",
+				});
 				return twoFactorFailure(context, check);
 			}
 		}
 
 		const session = await services.administratorSessions.create(administrator.id);
+		await services.securityLog?.audit({ actorKind: "administrator", actor: administrator.email, action: "Signed in", address: getClientIp(context) ?? "" });
 		return context.json({ administrator, sessionExpiresAt: session.expiresAt }, 200, {
 			"Cache-Control": "no-store",
 			"Set-Cookie": sessionCookie(session.token, config),
@@ -556,6 +580,37 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 		}
 	});
 
+	app.get("/api/v1/admin/audit-log", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!services.securityLog) {
+			return context.json({ error: "The audit log is unavailable" }, 503);
+		}
+
+		const query = new URL(context.req.url).searchParams;
+		const limit = Number(query.get("limit") ?? "100");
+		const entries = await services.securityLog.auditLog(Number.isFinite(limit) ? limit : 100, query.get("before") ?? undefined);
+		return context.json({ entries, settings: await services.securityLog.settings() }, 200, { "Cache-Control": "no-store" });
+	});
+
+	if (services.sharedMailboxes) {
+		registerSharedMailboxManagement(
+			app,
+			config,
+			services.sharedMailboxes,
+			"/api/v1/admin/shared-mailboxes",
+			async (context) => {
+				const authorization = await authorizeAdmin(context, config, services);
+				return authorization.response ? { response: authorization.response } : { actor: authorization.administrator.email };
+			},
+			async () => undefined,
+		);
+	}
+
 	app.get("/api/v1/admin/mailboxes", async (context) => {
 		const authorization = await authorizeAdmin(context, config, services);
 
@@ -704,6 +759,10 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 
 	app.post("/api/v1/admin/mailboxes/:id/password", (context) =>
 		accountChange(context, false, async (accountId) => {
+			if (await services.sharedMailboxes?.isShared(accountId)) {
+				return context.json({ error: "Shared mailboxes have no password. Add members instead" }, 409);
+			}
+
 			const password = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64url");
 			await services.accounts?.setPassword(accountId, password);
 			await services.sessions?.deleteForAccount(accountId);
@@ -804,6 +863,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 		try {
 			await services.serverSettings.update(await requestBody(context));
 			await services.settingsChanged?.();
+			services.securityLog?.pruneSoon();
 			return context.json(
 				{
 					settings: await services.serverSettings.get(defaultSettings),

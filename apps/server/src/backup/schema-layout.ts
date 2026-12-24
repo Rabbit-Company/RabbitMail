@@ -12,7 +12,14 @@ export interface TableLayout {
 }
 
 const IDENTIFIER = /^[a-z_][a-z0-9_]*$/u;
-const SKIPPED_TABLES = new Set(["rabbitmail_schema_migrations", "rabbitmail_sessions", "rabbitmail_administrator_sessions"]);
+const SKIPPED_TABLES = new Set([
+	"rabbitmail_schema_migrations",
+	"rabbitmail_sessions",
+	"rabbitmail_administrator_sessions",
+	"rabbitmail_sign_ins",
+	"rabbitmail_sign_in_failures",
+	"rabbitmail_shared_activity",
+]);
 
 export function latestSchemaVersion(): number {
 	return Math.max(...MIGRATIONS.map((migration) => migration.version));

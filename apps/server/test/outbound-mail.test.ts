@@ -31,6 +31,9 @@ import { QuotaService } from "../src/services/quota-service.ts";
 import { SenderRewriter } from "../src/mail/srs.ts";
 import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
 import { DeliveryTracking, overallStatus } from "../src/services/delivery-tracking.ts";
+import { exportPublicKey, generateKey, readKey, summarize, wkdHash } from "@rabbitmail/openpgp";
+import { OpenPgpKeyRepository } from "../src/database/openpgp-key-repository.ts";
+import { AutocryptHeaders } from "../src/services/autocrypt.ts";
 
 const MASTER_PASSWORD = "outbound mailbox master password";
 
@@ -263,6 +266,54 @@ describe("native outbound mail", () => {
 		expect(await queue.messageIds()).toEqual([]);
 		expect(await blobs.exists(`outbound/m-${queuedId}.bin`)).toBe(false);
 		expect(await outbound.runOnce()).toBe(0);
+	});
+
+	test("adds the Autocrypt header of a published key without breaking DKIM", async () => {
+		const keys = new OpenPgpKeyRepository(database);
+		const generated = await generateKey({ name: "Info", email: "info@example.com" });
+		await keys.publish(sender.id, [{ email: "info@example.com", wkdHash: await wkdHash("info") }], generated.fingerprint, exportPublicKey(generated.key, true));
+		const outbound = new OutboundMailService(queue, blobs, cipher, mailboxes, dkimKeys, transport, local, {
+			serverName: "mail.example.com",
+			srs,
+			autocrypt: new AutocryptHeaders(keys),
+		});
+		const published = await dkimKeys.ensure(domainId);
+
+		for (const message of [
+			{ to: ["friend@remote.example"], subject: "Plain", text: "Hello" },
+			{ to: ["friend@remote.example"], subject: "", text: "", openpgp: "-----BEGIN PGP MESSAGE-----\n\nwcBMA\n-----END PGP MESSAGE-----\n" },
+		]) {
+			const raw = (await outbound.submit(sender.id, message)).raw.toString("latin1");
+			const header = /^Autocrypt: (.*(?:\r\n[ \t].*)*)/imu.exec(raw)?.[1];
+			expect(header).toBeDefined();
+			expect(header!.startsWith("addr=info@example.com; keydata=")).toBe(true);
+			expect(header!.split("\r\n").every((line) => line.length <= 78)).toBe(true);
+			const keydata = Buffer.from(header!.slice(header!.indexOf("keydata=") + 8).replace(/\s+/gu, ""), "base64");
+			expect(summarize(await readKey(keydata)).fingerprint).toBe(generated.fingerprint);
+			expect(verifyDkim(raw, published.publicKey).domain).toBe("example.com");
+		}
+
+		await keys.remove(sender.id, generated.fingerprint);
+		expect((await outbound.submit(sender.id, { to: ["friend@remote.example"], subject: "Plain", text: "Hello" })).raw.toString("latin1")).not.toMatch(
+			/^Autocrypt:/imu,
+		);
+	});
+
+	test("leaves the Autocrypt header out for keys of another account or that are too large", async () => {
+		const pq = await generateKey({ email: "info@example.com", profile: "post-quantum" });
+		const curve = await generateKey({ email: "info@example.com" });
+		const entry = (accountId: string, key: typeof pq) => ({
+			email: "info@example.com",
+			accountId,
+			domain: "example.com",
+			wkdHash: "",
+			fingerprint: key.fingerprint,
+			publicKey: exportPublicKey(key.key, true),
+			updatedAt: new Date().toISOString(),
+		});
+		expect(await new AutocryptHeaders({ find: async () => entry(sender.id, pq) }).header(sender.id, "info@example.com")).toBeNull();
+		expect(await new AutocryptHeaders({ find: async () => entry(colleague.id, curve) }).header(sender.id, "info@example.com")).toBeNull();
+		expect(await new AutocryptHeaders({ find: async () => entry(sender.id, curve) }).header(sender.id, "info@example.com")).toContain("addr=info@example.com;");
 	});
 
 	test("drains a 500 recipient message in bounded delivery batches", async () => {

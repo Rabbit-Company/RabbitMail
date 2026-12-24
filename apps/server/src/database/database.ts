@@ -1268,6 +1268,150 @@ async function addPublicEndpointChecks(database: SQL): Promise<void> {
   `;
 }
 
+async function addRemindersAndSnooze(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_snoozed_messages (
+      account_id VARCHAR(64) NOT NULL,
+      record_id VARCHAR(64) NOT NULL,
+      wake_at VARCHAR(32) NOT NULL,
+      return_mailbox VARCHAR(255) NOT NULL,
+      woke_at VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, record_id),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_snoozed_messages_wake
+    ON rabbitmail_snoozed_messages (woke_at, wake_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_follow_ups (
+      account_id VARCHAR(64) NOT NULL,
+      message_hash VARCHAR(64) NOT NULL,
+      remind_at VARCHAR(32) NOT NULL,
+      due_at VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, message_hash),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_follow_ups_remind
+    ON rabbitmail_follow_ups (due_at, remind_at)
+  `;
+}
+
+async function addSecurityLog(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sign_ins (
+      account_id VARCHAR(64) NOT NULL,
+      device_key VARCHAR(80) NOT NULL,
+      kind VARCHAR(16) NOT NULL,
+      label VARCHAR(120) NOT NULL,
+      protocols VARCHAR(64) NOT NULL,
+      address VARCHAR(64) NOT NULL,
+      first_at VARCHAR(32) NOT NULL,
+      last_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, device_key),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_sign_ins_last
+    ON rabbitmail_sign_ins (last_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sign_in_failures (
+      account_id VARCHAR(64) NOT NULL,
+      day VARCHAR(10) NOT NULL,
+      protocol VARCHAR(16) NOT NULL,
+      attempts INTEGER NOT NULL,
+      address VARCHAR(64) NOT NULL,
+      last_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, day, protocol),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_sign_in_failures_day
+    ON rabbitmail_sign_in_failures (day)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_audit_log (
+      id VARCHAR(36) PRIMARY KEY,
+      created_at VARCHAR(32) NOT NULL,
+      actor_kind VARCHAR(16) NOT NULL,
+      actor VARCHAR(320) NOT NULL,
+      action VARCHAR(80) NOT NULL,
+      target VARCHAR(320) NOT NULL,
+      address VARCHAR(64) NOT NULL
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_audit_log_created
+    ON rabbitmail_audit_log (created_at)
+  `;
+}
+
+async function addSharedMailboxes(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_shared_mailboxes (
+      account_id VARCHAR(64) PRIMARY KEY,
+      show_member_name INTEGER NOT NULL,
+      created_by VARCHAR(320) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_shared_mailbox_members (
+      shared_account_id VARCHAR(64) NOT NULL,
+      member_account_id VARCHAR(64) NOT NULL,
+      role VARCHAR(16) NOT NULL,
+      notify INTEGER NOT NULL,
+      added_by VARCHAR(320) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (shared_account_id, member_account_id),
+      FOREIGN KEY (shared_account_id) REFERENCES rabbitmail_shared_mailboxes(account_id) ON DELETE CASCADE,
+      FOREIGN KEY (member_account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_shared_mailbox_members_member
+    ON rabbitmail_shared_mailbox_members (member_account_id)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_shared_activity (
+      id VARCHAR(36) PRIMARY KEY,
+      shared_account_id VARCHAR(64) NOT NULL,
+      member VARCHAR(320) NOT NULL,
+      action VARCHAR(32) NOT NULL,
+      target_kind VARCHAR(16) NOT NULL,
+      target VARCHAR(255) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (shared_account_id) REFERENCES rabbitmail_shared_mailboxes(account_id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_shared_activity_mailbox
+    ON rabbitmail_shared_activity (shared_account_id, created_at)
+  `;
+	await database`ALTER TABLE rabbitmail_sessions ADD COLUMN delegate_of VARCHAR(64)`;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_sessions_delegate
+    ON rabbitmail_sessions (delegate_of)
+  `;
+}
+
+async function addDelegatedSessionParents(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_sessions ADD COLUMN delegate_parent VARCHAR(64)`;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_sessions_delegate_parent
+    ON rabbitmail_sessions (delegate_parent)
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1299,6 +1443,10 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 28, name: "delivery tracking and webhooks", apply: addDeliveryTracking },
 	{ version: 29, name: "DMARC reports", apply: addDmarcReports },
 	{ version: 30, name: "public endpoint checks", apply: addPublicEndpointChecks },
+	{ version: 31, name: "snooze and follow-up reminders", apply: addRemindersAndSnooze },
+	{ version: 32, name: "sign-in history and audit log", apply: addSecurityLog },
+	{ version: 33, name: "shared mailboxes", apply: addSharedMailboxes },
+	{ version: 34, name: "delegated session parents", apply: addDelegatedSessionParents },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

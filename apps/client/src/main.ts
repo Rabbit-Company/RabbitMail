@@ -23,6 +23,7 @@ import {
 	nativeApp,
 	routeExternalLinks,
 	saveAndroidFile,
+	forgetSessionToken,
 	sessionSlot,
 	setSessionSlot,
 } from "./native.ts";
@@ -32,6 +33,7 @@ import {
 	canAddMailbox,
 	forgetMailbox,
 	mailboxInitials,
+	newMailboxSlot,
 	rememberMailbox,
 	savedMailboxes,
 	selectMailbox,
@@ -124,6 +126,22 @@ import {
 	disableTwoFactor,
 	regenerateRecoveryCodes,
 	twoFactorStatus,
+	signInHistory,
+	sharedMailboxes as fetchSharedMailboxes,
+	openSharedMailbox,
+	setSharedNotifications,
+	sharedActivity,
+	type SharedActivityEntry,
+	listDomainSharedMailboxes,
+	createDomainSharedMailbox,
+	setDomainSharedMember,
+	removeDomainSharedMember,
+	setDomainSharedMemberName,
+	type DomainSharedMailbox,
+	type SharedMembership,
+	type SharedRole,
+	type SignInHistory,
+	type SignInProtocol,
 	mailRules as fetchMailRules,
 	requestForwarding,
 	confirmForwarding,
@@ -169,6 +187,12 @@ import {
 	getMailboxPage,
 	indexMailboxMessages,
 	moveMailboxMessages,
+	mailReminders,
+	snoozeMessages,
+	unsnoozeMessages,
+	setFollowUp,
+	cancelFollowUp,
+	type MailReminders,
 	type DateRange,
 	type MailboxEntry,
 	type MailboxOverview,
@@ -342,6 +366,8 @@ interface ComposeState {
 	protectConfirm: string;
 	protectHint: string;
 	protectDays: number;
+	remind: boolean;
+	remindDays: number;
 }
 
 interface ComposeAttachment {
@@ -355,6 +381,7 @@ const MAX_COMPOSE_ATTACHMENTS = 50;
 
 const BUILT_IN_FOLDERS: Record<string, string> = {
 	inbox: "INBOX",
+	snoozed: "Snoozed",
 	sent: "Sent",
 	drafts: "Drafts",
 	archive: "Archive",
@@ -480,6 +507,7 @@ function normalizeServerUrl(value: string): string {
 
 const builtInFolderItems: Array<{ id: Folder; label: string; icon: string }> = [
 	{ id: "inbox", label: "Inbox", icon: "inbox" },
+	{ id: "snoozed", label: "Snoozed", icon: "clock" },
 	{ id: "sent", label: "Sent", icon: "send" },
 	{ id: "drafts", label: "Drafts", icon: "draft" },
 	{ id: "archive", label: "Archive", icon: "archive" },
@@ -488,7 +516,8 @@ const builtInFolderItems: Array<{ id: Folder; label: string; icon: string }> = [
 ];
 
 function folderItems(): Array<{ id: Folder; label: string; icon: string }> {
-	return [...builtInFolderItems, ...state.customFolders.map((name) => ({ id: `custom:${name}`, label: name, icon: "folder" }))];
+	const builtIn = remindersAvailable() ? builtInFolderItems : builtInFolderItems.filter((item) => item.id !== "snoozed");
+	return [...builtIn, ...state.customFolders.map((name) => ({ id: `custom:${name}`, label: name, icon: "folder" }))];
 }
 
 function localDay(date: Date): string {
@@ -695,6 +724,8 @@ const state = {
 		protectConfirm: "",
 		protectHint: "",
 		protectDays: PROTECTED_DEFAULT_DAYS,
+		remind: false,
+		remindDays: 3,
 	} as ComposeState,
 };
 
@@ -881,6 +912,235 @@ function aliasContext(): AliasContext | null {
 				.catch(() => undefined);
 		},
 	};
+}
+
+function sharedAccess() {
+	return state.auth.stage === "demo" ? undefined : state.auth.account?.shared;
+}
+
+function canWrite(): boolean {
+	return sharedAccess()?.role !== "read";
+}
+
+const SHARED_ROLES: Record<SharedRole, string> = { read: "Read and sort", reply: "Read and reply", manage: "Manage" };
+
+const shared = {
+	memberships: [] as SharedMembership[],
+	activity: [] as SharedActivityEntry[],
+	busy: "",
+	error: "",
+};
+
+function plainMessageId(value: string | undefined): string {
+	return (value ?? "").trim().replace(/^<|>$/gu, "").toLowerCase();
+}
+
+function sharedActivityNote(message: MailMessage): string {
+	if (!sharedAccess() || shared.activity.length === 0) {
+		return "";
+	}
+
+	const messageId = plainMessageId(message.messageId);
+	const entry = shared.activity.find(
+		(item) =>
+			(item.targetKind === "message" && messageId !== "" && plainMessageId(item.target) === messageId) ||
+			(item.targetKind === "record" && item.target === message.id && item.action === "trashed" && message.folder === "trash"),
+	);
+
+	if (!entry) {
+		return "";
+	}
+
+	const who = entry.member.toLowerCase() === sharedAccess()?.memberEmail.toLowerCase() ? "you" : entry.member;
+	return `<p class="shared-activity">${icon("user", 14)}<span>${entry.action === "sent" ? "Sent" : "Moved to Trash"} by ${escape(who)}, ${escape(new Date(entry.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</span></p>`;
+}
+
+async function loadSharedActivity(): Promise<void> {
+	if (!sharedAccess()) {
+		return;
+	}
+
+	try {
+		shared.activity = await sharedActivity(state.auth.serverUrl);
+		render();
+	} catch {
+		shared.activity = [];
+	}
+}
+
+async function loadSharedMemberships(): Promise<void> {
+	if (state.auth.stage === "demo" || sharedAccess() || !state.auth.account || state.auth.account.mode !== "standard") {
+		return;
+	}
+
+	try {
+		shared.memberships = await fetchSharedMailboxes(state.auth.serverUrl);
+		shared.error = "";
+	} catch (error) {
+		shared.error = error instanceof Error ? error.message : "Shared mailboxes could not be loaded";
+	}
+
+	render();
+}
+
+async function openShared(sharedId: string): Promise<void> {
+	const membership = shared.memberships.find((item) => item.accountId === sharedId);
+
+	if (!membership || shared.busy) {
+		return;
+	}
+
+	const saved = savedMailboxes().find((mailbox) => mailbox.accountId === sharedId && mailbox.serverUrl === state.auth.serverUrl);
+
+	if (saved) {
+		openMailbox(saved.slot);
+		return;
+	}
+
+	if (!canAddMailbox()) {
+		toast("Remove a mailbox from the list before opening another one.", "error");
+		return;
+	}
+
+	if (state.compose.open) {
+		toast("Send or close the message you are writing before opening another mailbox.", "error");
+		return;
+	}
+
+	shared.busy = sharedId;
+	render();
+
+	try {
+		const slot = newMailboxSlot();
+		await openSharedMailbox(state.auth.serverUrl, sharedId, slot);
+		rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: membership.email, accountId: sharedId, shared: true });
+		selectMailbox(slot);
+		location.reload();
+	} catch (error) {
+		shared.busy = "";
+		toast(error instanceof Error ? error.message : "The shared mailbox could not be opened", "error");
+		render();
+	}
+}
+
+async function toggleSharedNotifications(sharedId: string): Promise<void> {
+	const membership = shared.memberships.find((item) => item.accountId === sharedId);
+
+	if (!membership || shared.busy) {
+		return;
+	}
+
+	shared.busy = sharedId;
+	render();
+
+	try {
+		await setSharedNotifications(state.auth.serverUrl, sharedId, !membership.notify);
+		membership.notify = !membership.notify;
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "The setting could not be saved", "error");
+	}
+
+	shared.busy = "";
+	render();
+}
+
+const domainShared = { domainId: "", items: [] as DomainSharedMailbox[], busy: false, error: "" };
+
+async function loadDomainShared(domainId: string): Promise<void> {
+	try {
+		const items = await listDomainSharedMailboxes(state.auth.serverUrl, domainId);
+
+		if (state.domainManagement.selectedDomainId === domainId) {
+			Object.assign(domainShared, { domainId, items, error: "" });
+		}
+	} catch (error) {
+		Object.assign(domainShared, { domainId, items: [], error: error instanceof Error ? error.message : "Shared mailboxes could not be loaded" });
+	}
+
+	render();
+}
+
+async function changeDomainShared(task: (domainId: string) => Promise<DomainSharedMailbox>, message: string, form?: HTMLFormElement): Promise<void> {
+	const domainId = state.domainManagement.selectedDomainId;
+
+	if (!domainId || domainShared.busy) {
+		return;
+	}
+
+	domainShared.busy = true;
+	render();
+
+	try {
+		const updated = await task(domainId);
+		const known = domainShared.items.some((item) => item.id === updated.id);
+		domainShared.items = known ? domainShared.items.map((item) => (item.id === updated.id ? updated : item)) : [...domainShared.items, updated];
+		form?.reset();
+		toast(message);
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "The change could not be saved", "error");
+	}
+
+	domainShared.busy = false;
+	render();
+}
+
+function domainSharedSection(domainName: string): string {
+	const disabled = domainShared.busy ? "disabled" : "";
+	const cards = domainShared.items
+		.map((item) => {
+			const members = item.members
+				.map(
+					(member) =>
+						`<tr><td>${escape(member.email)}</td><td><select data-domain-shared-role="${escape(item.id)}" data-member-email="${escape(member.email)}" aria-label="Access for ${escape(member.email)}" ${disabled}>${(Object.keys(SHARED_ROLES) as SharedRole[]).map((role) => `<option value="${role}" ${role === member.role ? "selected" : ""}>${SHARED_ROLES[role]}</option>`).join("")}</select></td><td><button type="button" class="text-button" data-action="domain-shared-remove" data-shared="${escape(item.id)}" data-member="${escape(member.id)}" data-member-email="${escape(member.email)}" ${disabled}>Remove</button></td></tr>`,
+				)
+				.join("");
+			return `
+        <div class="domain-shared-card">
+          <div class="domain-section-heading"><div><h4>${escape(item.email)}</h4>${item.displayName ? `<p class="domain-help">Sends as ${escape(item.displayName)}</p>` : ""}</div></div>
+          <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Member</th><th>Access</th><th></th></tr></thead><tbody>${members || '<tr><td colspan="3">Nobody can open it yet</td></tr>'}</tbody></table></div>
+          <form class="domain-invite-form" data-form="domain-shared-member" data-shared="${escape(item.id)}">
+            <label><span>Mailbox</span><input name="email" type="email" placeholder="name@${escape(domainName)}" required autocomplete="off"></label>
+            <label><span>Access</span><select name="role">${(Object.keys(SHARED_ROLES) as SharedRole[]).map((role) => `<option value="${role}" ${role === "reply" ? "selected" : ""}>${SHARED_ROLES[role]}</option>`).join("")}</select></label>
+            <button class="secondary-button" type="submit" ${disabled}>Add member</button>
+          </form>
+          <label class="shared-notify"><input type="checkbox" data-action="domain-shared-name" data-shared="${escape(item.id)}" ${item.showMemberName ? "checked" : ""} ${disabled}><span>Show who replied, for example Ana from ${escape(item.displayName || item.email.slice(0, item.email.indexOf("@")))}</span></label>
+        </div>`;
+		})
+		.join("");
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Shared mailboxes</span><h3>Addresses your team reads together</h3></div></div>
+      <p class="domain-help">Members open a shared mailbox from their own standard mailbox on ${escape(domainName)}. Read status, folders and drafts are the same for everyone, and replies come from the shared address.</p>
+      ${domainShared.error ? `<p class="auth-error">${escape(domainShared.error)}</p>` : cards}
+      <form class="domain-invite-form" data-form="domain-shared-create">
+        <label><span>Address</span><input name="email" type="email" placeholder="support@${escape(domainName)}" required autocomplete="off"></label>
+        <label><span>Name on sent mail</span><input name="displayName" type="text" maxlength="200" placeholder="Support" autocomplete="off"></label>
+        <button class="primary-button" type="submit" ${disabled}>Add shared mailbox</button>
+      </form>
+    </section>`;
+}
+
+function sharedMailboxesSection(): string {
+	if (sharedAccess() || (shared.memberships.length === 0 && !shared.error)) {
+		return "";
+	}
+
+	const rows = shared.memberships
+		.map(
+			(item) => `
+        <li>
+          <div><strong>${escape(item.displayName || item.email)}</strong><span>${escape(item.email)}, ${escape(SHARED_ROLES[item.role])}</span></div>
+          <label class="shared-notify"><input type="checkbox" data-action="shared-notify" data-shared="${escape(item.accountId)}" ${item.notify ? "checked" : ""} ${shared.busy ? "disabled" : ""}><span>Notify me</span></label>
+          <button type="button" class="secondary-button" data-action="open-shared" data-shared="${escape(item.accountId)}" ${shared.busy ? "disabled" : ""}>${shared.busy === item.accountId ? "Opening" : "Open"}</button>
+        </li>`,
+		)
+		.join("");
+	return `
+    <section class="domain-section shared-mailboxes">
+      <div class="domain-section-heading"><div><span class="eyebrow">Team</span><h3>Shared mailboxes</h3></div></div>
+      <p class="domain-help">Mailboxes your team reads together. Read status, folders and drafts are the same for everyone, and replies come from the shared address.</p>
+      ${shared.error ? `<p class="auth-error">${escape(shared.error)}</p>` : `<ul class="shared-mailbox-list">${rows}</ul>`}
+    </section>`;
 }
 
 function sendingAccounts(): MailAccount[] {
@@ -1081,16 +1341,26 @@ function mailboxRailButtons(): string {
 			const unread = current ? (native ? unreadForAccount(native.id) : 0) : otherMailboxUnread.get(mailbox.slot);
 			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
 			return `
-      <button class="profile-button${current ? " profile-active" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
+      <button class="profile-button${current ? " profile-active" : ""}${mailbox.shared ? " profile-shared" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
         ${mailboxBadge(mailbox.email)}
         ${unreadBadge(unread)}
       </button>`;
 		})
 		.join("");
+	const saved = new Set(savedMailboxes().map((mailbox) => `${mailbox.serverUrl}|${mailbox.accountId}`));
+	const unopened = shared.memberships
+		.filter((item) => !saved.has(`${state.auth.serverUrl}|${item.accountId}`))
+		.map(
+			(item) => `
+      <button class="profile-button profile-shared profile-unopened" data-action="open-shared" data-shared="${escape(item.accountId)}" aria-label="Open shared mailbox ${escape(item.email)}" title="Open shared mailbox ${escape(item.email)}">
+        ${mailboxBadge(item.email)}
+      </button>`,
+		)
+		.join("");
 	const add = canAddMailbox()
 		? `<button class="profile-button add-profile" data-action="add-mailbox" aria-label="Add mailbox" title="Add mailbox"><span>${icon("plus", 17)}</span></button>`
 		: "";
-	return `${buttons}${add}`;
+	return `${buttons}${unopened}${add}`;
 }
 
 function profileRail(): string {
@@ -1200,15 +1470,19 @@ function navigation(): string {
         ${
 					state.auth.stage === "demo" || !state.auth.account
 						? `<div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>`
-						: `<div><span class="eyebrow">Mailbox</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1></div>`
+						: `<div><span class="eyebrow">${sharedAccess() ? "Shared mailbox" : "Mailbox"}</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1>${sharedAccess() ? `<p class="shared-role">${escape(SHARED_ROLES[sharedAccess()!.role])} as ${escape(sharedAccess()!.memberEmail)}</p>` : ""}</div>`
 				}
       </div>
-      <button class="compose-button" data-action="compose">${icon("pen")}Compose</button>
-      <button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
-      <button class="calendar-nav-button contacts-nav-button${state.view === "contacts" ? " active" : ""}" data-action="open-contacts">${icon("contacts")}Contacts</button>
+      ${canWrite() ? `<button class="compose-button" data-action="compose">${icon("pen")}Compose</button>` : ""}
+      ${
+				sharedAccess()
+					? ""
+					: `<button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
+      <button class="calendar-nav-button contacts-nav-button${state.view === "contacts" ? " active" : ""}" data-action="open-contacts">${icon("contacts")}Contacts</button>`
+			}
       ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>Scheduled</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
-      <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
+      <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
 			<div class="sync-status"><button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
     </aside>`;
@@ -1333,7 +1607,7 @@ function visibleMessages(): MailMessage[] {
 			return deepSearch.ids.has(message.id) || local;
 		}
 
-		return !extraIds.has(message.id) && message.folder === state.folder && local;
+		return !extraIds.has(message.id) && (message.folder === state.folder || (state.folder === "inbox" && dueFollowUp(message) !== undefined)) && local;
 	});
 }
 
@@ -1561,6 +1835,7 @@ function messageCard(conversation: Conversation<MailMessage>): string {
         ${conversation.members.some((member) => member.encrypted) ? icon("lock", 14) : ""}
         ${conversation.members.some((member) => member.attachment) ? icon("paperclip", 14) : ""}
         ${message.tag ? `<span class="tag">${escape(message.tag)}</span>` : ""}
+        ${reminderTag(conversation)}
         ${deepSearchActive() ? `<span class="tag folder-tag">${escape(folderItems().find((item) => item.id === message.folder)?.label ?? folderNameFor(message.folder))}</span>` : ""}
         ${riskBadge(message)}
         <button class="${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${thread ? ` data-thread="1"` : ""} aria-label="Toggle star">${icon("star", 15, starred)}</button>
@@ -1619,7 +1894,7 @@ function canMove(message: MailMessage): boolean {
 }
 
 function canMoveTo(message: MailMessage, folder: string): boolean {
-	return canMove(message) && (message.connected !== true || CONNECTED_FOLDERS.has(folder));
+	return canMove(message) && folder !== "snoozed" && (message.connected !== true || CONNECTED_FOLDERS.has(folder));
 }
 
 const pendingFrames = new Map<string, () => string>();
@@ -1733,8 +2008,18 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 	const unread = conversation ? conversation.inFolder.some((member) => member.unread) : message.unread;
 	const items = [unread ? item("mark-read", "Mark as read", "check") : item("mark-unread", "Mark as unread", "mail")];
 
+	const followed = followUpTarget(message, conversation);
+
+	if (followed) {
+		items.push(
+			followUpFor(followed)
+				? item("follow-up-cancel", "Cancel the reply reminder", "bell", ` data-hash="${escape(followUpHash(followed) ?? "")}"`)
+				: `<button data-action="follow-up-message" data-message="${followed.id}">${icon("bell", 15)}Remind me if nobody replies</button>`,
+		);
+	}
+
 	if (canMove(message)) {
-		if (message.folder !== "inbox") {
+		if (message.folder !== "inbox" && message.folder !== "snoozed") {
 			items.push(item("move-inbox", message.folder === "junk" ? "Not junk" : "Move to Inbox", "inbox"));
 		}
 
@@ -2177,7 +2462,7 @@ function securityDialog(): string {
 	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${encryption}${signatures}${formatNote}${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
 }
 
-function messageBlock(message: MailMessage): string {
+function messageBlock(message: MailMessage, footer = { notice: "", actions: "" }): string {
 	const full = fullMessage(message);
 	const shown = full ?? message;
 	const attachments = (shown.attachments ?? (shown.attachment ? [shown.attachment] : []))
@@ -2205,21 +2490,23 @@ function messageBlock(message: MailMessage): string {
         ${readerBody(message, full)}
 		${full ? messageDisplayControls(full) : ""}
         ${attachments}
-        ${full ? `<div class="reply-row"><button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button></div>` : ""}`;
+        ${footer.notice}
+        ${sharedActivityNote(message)}
+        ${full && (canWrite() || footer.actions) ? `<div class="reply-row">${canWrite() ? `<button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button>` : ""}${footer.actions}</div>` : ""}`;
 }
 
 function folderLabel(folder: string): string {
 	return folderItems().find((item) => item.id === folder)?.label ?? folderNameFor(folder);
 }
 
-function threadEntry(message: MailMessage): string {
+function threadEntry(message: MailMessage, footer?: { notice: string; actions: string }): string {
 	const elsewhere = message.folder !== state.folder ? `<span class="tag folder-tag">${escape(folderLabel(message.folder))}</span>` : "";
 
 	if (!threadView.expanded.has(message.id)) {
 		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span class="thread-preview">${escape(previewWithoutQuote(message.preview))}</span><time>${escape(message.time)}</time></button>`;
 	}
 
-	return `<section class="thread-message" data-thread-message="${message.id}"><button type="button" class="thread-message-top" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse message from ${escape(message.sender)}" title="Collapse message">${elsewhere}<span class="thread-fold" aria-hidden="true">${icon("chevronUp", 16)}</span></button>${messageBlock(message)}</section>`;
+	return `<section class="thread-message" data-thread-message="${message.id}"><button type="button" class="thread-message-top" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse message from ${escape(message.sender)}" title="Collapse message">${elsewhere}<span class="thread-fold" aria-hidden="true">${icon("chevronUp", 16)}</span></button>${messageBlock(message, footer)}</section>`;
 }
 
 function reader(): string {
@@ -2240,17 +2527,20 @@ function reader(): string {
 		syncThreadView(conversation);
 	}
 
+	const footer = { notice: reminderNotice(message, thread ? conversation : undefined), actions: reminderActions(message, thread ? conversation : undefined) };
 	const body = thread
 		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${conversation.members.length} messages</span></div>
-        <div class="thread-list">${conversation.members.map(threadEntry).join("")}</div>`
+        <div class="thread-list">${conversation.members.map((member) => threadEntry(member, member.id === message.id ? footer : undefined)).join("")}</div>`
 		: `<div class="reader-subject"><h2>${escape(message.subject)}</h2></div>
-        ${messageBlock(message)}`;
+        ${messageBlock(message, footer)}`;
 
 	return `
     <section class="reader-column">
       <header class="reader-toolbar">
         <button class="mobile-back icon-button" data-action="mobile-messages" aria-label="Back to messages">${icon("arrowLeft", 20)}</button>
         <div class="reader-actions">
+          ${canSnooze(message) ? `<button class="icon-button" data-action="snooze-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Snooze conversation" : "Snooze"}" title="${thread ? "Snooze conversation" : "Snooze"}">${icon("clock")}</button>` : ""}
+          ${message.folder === "snoozed" && message.indexed ? `<button class="icon-button" data-action="unsnooze-message" data-message="${message.id}"${threadAttribute} aria-label="Unsnooze" title="Unsnooze">${icon("inbox")}</button>` : ""}
           ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Archive conversation" : "Archive"}" title="${thread ? "Archive conversation" : "Archive"}">${icon("archive")}</button>` : ""}
           <button class="icon-button" data-action="delete-message" data-message="${message.id}"${threadAttribute} aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
           <button class="icon-button ${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${threadAttribute} aria-label="Toggle star" title="Star">${icon("star", 18, starred)}</button>
@@ -2337,7 +2627,8 @@ function composeDialog(): string {
         ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
         ${state.compose.scheduling && !pending && canSchedule() ? schedulePanel() : ""}
         ${state.compose.protect && !pending && canProtect() ? protectPanel() : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
+        ${state.compose.remind && !pending && canRemind() ? remindPanel() : ""}
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="Bring the message back if nobody replies" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? "Reminder on" : "Remind me"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
 					pending
 						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">Undo</button><button type="button" class="primary-button send-button" data-action="send-now">Send now${icon("send", 17)}</button></div>`
 						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() && !state.compose.protect ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
@@ -2553,6 +2844,7 @@ function domainManagementDialog(): string {
       <p class="domain-help">Leave a mailbox limit empty to let it use the shared domain allowance.</p>
       <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Address</th><th>Status</th><th>Storage</th><th>Sends</th><th></th></tr></thead><tbody>${mailboxRows || '<tr><td colspan="5">No mailboxes yet</td></tr>'}</tbody></table></div>
     </section>
+    ${domainSharedSection(selected.name)}
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">New mailbox</span><h3>Send a private setup invitation</h3></div></div>
       <p class="domain-help">The mailbox owner creates their own passwords and encryption keys. The invitation secret is shown only once.</p>
@@ -2593,12 +2885,12 @@ function domainManagementDialog(): string {
 	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : tabs[0]!.id;
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
-		account: () => `${accountProfileSection()}${storageSettingsSection()}`,
+		account: () => `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}`,
 		appearance: () =>
 			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage your account, notifications, security, mail and domains.</p></section>` : ""}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
 		privacy: () => `${privacySection()}${senderIconSection()}`,
-		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}`,
+		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}${signInSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () =>
 			`${conversationSection()}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
@@ -2623,7 +2915,7 @@ function domainManagementDialog(): string {
 								)
 								.join("")}
             </div>
-            <button type="button" class="secondary-button settings-sign-out" data-action="logout">Sign out</button>
+            <button type="button" class="secondary-button settings-sign-out" data-action="logout">${sharedAccess() ? "Close shared mailbox" : "Sign out"}</button>
           </nav>
           <div class="domain-management-body settings-panel" role="tabpanel" data-settings-panel>
             <p class="settings-intro">${escape(active.detail)}</p>
@@ -2644,7 +2936,7 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "appearance", label: "Appearance", icon: "palette", detail: "Theme, date and time format and how messages are shown." },
 		{ id: "notifications", label: "Notifications", icon: "bell", detail: "Notifications about new mail and running in the background." },
 		{ id: "privacy", label: "Privacy", icon: "eye", detail: "Remote content in messages and sender pictures." },
-		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys and two-factor sign-in." },
+		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys, two-factor sign-in and recent sign-ins." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
 		{ id: "aliases", label: "Aliases", icon: "at", detail: "Private addresses for websites, so your own address stays hidden." },
@@ -2653,7 +2945,9 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
 	];
 	const demoTabs: SettingsTab[] = ["appearance", "privacy", "about"];
-	return demo ? all.filter((item) => demoTabs.includes(item.id)) : all;
+	const access = sharedAccess();
+	const sharedTabs: SettingsTab[] = access?.role === "manage" ? ["account", "appearance", "privacy", "mail", "about"] : ["appearance", "privacy", "about"];
+	return demo ? all.filter((item) => demoTabs.includes(item.id)) : access ? all.filter((item) => sharedTabs.includes(item.id)) : all;
 }
 
 function passwordField(label: string, name: string, value: string, autocomplete: string): string {
@@ -4185,6 +4479,55 @@ async function changeMailRules(change: () => Promise<MailRules>, message: string
 	}
 }
 
+const signIns = { history: null as SignInHistory | null, error: "" };
+
+async function loadSignIns(): Promise<void> {
+	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		signIns.history = await signInHistory(state.auth.serverUrl);
+		signIns.error = "";
+	} catch (error) {
+		signIns.error = error instanceof Error ? error.message : "Recent sign-ins could not be loaded";
+	}
+
+	render();
+}
+
+const SIGN_IN_PROTOCOLS: Record<SignInProtocol, string> = { web: "Browser", imap: "IMAP", smtp: "SMTP", caldav: "Calendar", carddav: "Contacts" };
+
+function signInSection(): string {
+	const history = signIns.history;
+
+	if (!history) {
+		return signIns.error
+			? `<section class="domain-section"><div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Recent sign-ins</h3></div></div><p class="domain-help">${escape(signIns.error)}</p></section>`
+			: "";
+	}
+
+	const devices = history.devices
+		.map((device) => {
+			const kind = device.kind === "web" ? "Browser or app" : `App password, ${device.protocols.map((protocol) => SIGN_IN_PROTOCOLS[protocol]).join(", ")}`;
+			const used = device.kind === "web" ? "Last signed in" : "Last used";
+			return `<li><span><strong>${escape(device.label)}${device.current ? ' <span class="two-factor-state two-factor-on">This device</span>' : ""}</strong><small>${escape(kind)}</small><small>${escape(used)} ${escape(displayDateTime(new Date(device.lastAt)))}${device.address ? ` from ${escape(device.address)}` : ""}</small></span></li>`;
+		})
+		.join("");
+	const failures = history.failures;
+	const failed =
+		failures.attempts > 0
+			? `<p class="domain-help">${failures.attempts.toLocaleString()} failed sign-in ${failures.attempts === 1 ? "attempt" : "attempts"} in the last ${history.retentionDays} days${failures.lastAt ? `, the latest ${escape(displayDateTime(new Date(failures.lastAt)))}${failures.address ? ` from ${escape(failures.address)}` : ""}` : ""}. Bots try common passwords on every mail server all day, so this is normal and RabbitMail does not email you about it. ${twoFactor.status?.enabled ? "Two-factor sign-in keeps them out even if they guess the password." : "Two-factor sign-in keeps them out even if they guess the password, so turn it on above."}</p>`
+			: `<p class="domain-help">No failed sign-ins in the last ${history.retentionDays} days.</p>`;
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Recent sign-ins</h3></div></div>
+      <p class="domain-help">Browsers and apps that signed in with your password, and app passwords that mail apps use. You get an email when a new browser signs in. The server forgets this after ${history.retentionDays} days. If you do not recognise something, change your password above. That signs out every other browser. Remove app passwords you do not use under Import and apps.</p>
+      ${devices ? `<ul class="passkey-list sign-in-list">${devices}</ul>` : ""}
+      ${failed}
+    </section>`;
+}
+
 async function loadTwoFactor(): Promise<void> {
 	if (state.auth.stage === "demo") {
 		return;
@@ -4401,11 +4744,13 @@ function openPgpSection(): string {
 		.map(({ summary }) => {
 			const live = published.has(summary.fingerprint);
 			const status = summary.revoked ? "Revoked" : summary.expired ? "Expired" : live ? "Published" : "Private";
+			const attached = pgp.published.some((entry) => entry.fingerprint === summary.fingerprint && entry.autocrypt);
+			const delivery = live ? `<small>${attached ? "Sent with your mail" : "Too large to send with your mail"}</small>` : "";
 			return `
     <tr>
       <td><strong>${escape(summary.emails.join(", ") || summary.userIds.join(", "))}</strong><small><code>${escape(groupedFingerprint(summary.fingerprint))}</code></small></td>
       <td>${escape(summary.algorithm)}${summary.postQuantum ? "<small>Post quantum</small>" : ""}<small>Created ${escape(keyDate(summary.created))}, expires ${escape(keyDate(summary.expires))}</small></td>
-      <td><span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span></td>
+      <td><span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span>${delivery}</td>
       <td class="pgp-actions">
         <button type="button" class="table-action" data-action="pgp-download-public" data-fingerprint="${escape(summary.fingerprint)}">Public key</button>
         <button type="button" class="table-action" data-action="${live ? "pgp-unpublish" : "pgp-publish"}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${live ? "Unpublish" : "Publish"}</button>
@@ -4440,7 +4785,7 @@ function openPgpSection(): string {
 	return `
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Your encryption keys</h3></div></div>
-      <p class="domain-help">Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys are kept inside your encrypted vault. Publishing a key lets other mail apps find it through Web Key Directory.</p>
+      <p class="domain-help">Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys are kept inside your encrypted vault. Publishing a key lets other mail apps find it through Web Key Directory, and mail you send from RabbitMail carries it in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header.</p>
       ${keyring.error ? `<p class="auth-error domain-error">${escape(keyring.error)}</p>` : ""}
       ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading your keys</p></div>` : ""}
       ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Key</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded ? `<p class="domain-help">You have no OpenPGP key yet.</p>` : ""}
@@ -5295,12 +5640,13 @@ function render(): void {
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}">
       ${profileRail()}
       ${navigation()}
-      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen(state.auth.stage === "demo") : `${messageColumn()}${reader()}<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>`}
+      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen(state.auth.stage === "demo") : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>` : ""}`}
       ${composeDialog()}
       ${mailAccountDialog()}
       ${domainManagementDialog()}
       ${detailsDialog()}
       ${securityDialog()}
+      ${reminderDialog()}
 			${storageDetailsDialog()}
     </main>`;
 	const list = root.querySelector(".message-list");
@@ -5617,7 +5963,7 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 		body: [],
 		time: date.short,
 		date: date.full,
-		sortTime: Date.parse(summary.date ?? summary.internalDate ?? "") || 0,
+		...sortTimes(id, summary.messageId ?? undefined, Date.parse(summary.date ?? summary.internalDate ?? "") || 0),
 		unread: !flags.includes("\\Seen"),
 		starred: flags.includes("\\Flagged"),
 		encrypted: summary.encrypted,
@@ -6071,11 +6417,12 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 	const range = selectedRange();
 	const changes = localChanges;
 	const accountId = state.auth.account?.id;
-	const [overview, others, storage, connected] = await Promise.all([
+	const [overview, others, storage, connected, reminders] = await Promise.all([
 		getMailboxOverview(state.auth.serverUrl, range),
 		listVaultObjects(state.auth.serverUrl, range, true),
 		getMailboxStorageUsage(state.auth.serverUrl).catch(() => null),
 		getConnectedMessages(state.auth.serverUrl).catch(() => null),
+		remindersAvailable() ? mailReminders(state.auth.serverUrl).catch(() => null) : Promise.resolve(null),
 	]);
 	if (state.auth.account?.id === accountId) state.sync.storage = storage;
 
@@ -6090,7 +6437,11 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 		connected.forEach((entry) => connectedEntries.set(entry.id, entry));
 	}
 
-	await Promise.all([loadFolderPage(state.folder), conversationViewEnabled() && state.folder !== "sent" ? loadFolderPage("sent").catch(() => false) : false]);
+	const followUpsDue = reminders?.followUps.some((item) => item.dueAt !== null) ?? false;
+	await Promise.all([
+		loadFolderPage(state.folder),
+		(conversationViewEnabled() || (followUpsDue && state.folder === "inbox")) && state.folder !== "sent" ? loadFolderPage("sent").catch(() => false) : false,
+	]);
 	const filed = await fileUnindexed(overview, range);
 	const records = loadedRecords();
 	state.sync.objectCount = records.filter((record) => record.descriptor.purpose === "message").length;
@@ -6099,6 +6450,10 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 	if (full || localChanges === changes) {
 		applyOverview(filed);
 		applyEntries();
+	}
+
+	if (reminders) {
+		await applyReminders(reminders);
 	}
 
 	void openEncryptedSummaries();
@@ -6141,6 +6496,7 @@ async function openFolder(folder: string): Promise<void> {
 		if (await loadFolderPage(folder)) {
 			await loadVaultMessages(loadedRecords());
 			applyEntries();
+			await matchLoadedFollowUps();
 		}
 	} catch {
 		state.sync.error = "This folder could not be loaded";
@@ -6163,6 +6519,7 @@ async function loadOlderMessages(): Promise<void> {
 		if (await loadFolderPage(state.folder, true)) {
 			await loadVaultMessages(loadedRecords());
 			applyEntries();
+			await matchLoadedFollowUps();
 			state.listLimit += 200;
 		}
 	} catch {
@@ -6200,6 +6557,18 @@ async function restoreSession(): Promise<void> {
 			if (account.mode === "standard") {
 				await openStandardVault(account);
 			}
+		} else if (saved?.shared) {
+			const remaining = forgetMailbox(slot);
+			await forgetSessionToken(state.auth.serverUrl, slot);
+
+			if (remaining[0]) {
+				selectMailbox(remaining[0].slot);
+				location.reload();
+				return;
+			}
+
+			state.auth.stage = "login";
+			state.auth.email = "";
 		} else {
 			state.auth.stage = "login";
 			state.auth.email = saved?.email ?? "";
@@ -6218,11 +6587,20 @@ let otherMailboxesRefreshing = false;
 
 function rememberActiveMailbox(account: ServerAccount): void {
 	const slot = sessionSlot();
-	const replaced = rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: account.email, accountId: account.id });
+	const replaced = rememberMailbox({
+		slot,
+		serverUrl: state.auth.serverUrl,
+		email: account.email,
+		accountId: account.id,
+		...(account.shared && { shared: true }),
+	});
 	selectMailbox(slot);
 	restoreAccountFilter(account.id);
 	loadServerVersion();
-	void refreshPush(state.auth.serverUrl, slot).catch(() => undefined);
+
+	if (!account.shared) {
+		void refreshPush(state.auth.serverUrl, slot).catch(() => undefined);
+	}
 
 	for (const mailbox of replaced) {
 		otherMailboxUnread.delete(mailbox.slot);
@@ -6315,12 +6693,23 @@ async function synchronizeVaultIndex(): Promise<void> {
 	state.sync.error = "";
 	void loadSignature();
 	if (!filters.loaded) void loadFilters();
-	void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+	const delegated = Boolean(sharedAccess());
+
+	if (delegated) {
+		void loadSharedActivity();
+	} else {
+		void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+		void loadSharedMemberships();
+	}
+
 	state.mailAccounts.loading = true;
 	state.mailAccounts.error = "";
 	render();
 
-	const [accountsResult, nativeResult] = await Promise.allSettled([listMailAccounts(state.auth.serverUrl), nativeMailStatus(state.auth.serverUrl)]);
+	const [accountsResult, nativeResult] = await Promise.allSettled([
+		delegated ? Promise.resolve([]) : listMailAccounts(state.auth.serverUrl),
+		nativeMailStatus(state.auth.serverUrl),
+	]);
 
 	state.mailAccounts.nativeSending = nativeResult.status === "fulfilled" && nativeResult.value.sending;
 	state.mailAccounts.nativeAddresses = nativeResult.status === "fulfilled" ? nativeResult.value.addresses : [];
@@ -6399,6 +6788,7 @@ async function refreshQuietly(): Promise<void> {
 	}
 
 	if (mailboxSignature() !== before && quietRefreshAllowed()) {
+		void loadSharedActivity();
 		render();
 	}
 }
@@ -7185,6 +7575,10 @@ function openWriteTo(address: string, messageId: string): void {
 }
 
 function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
+	if (!canWrite()) {
+		return;
+	}
+
 	const listed = state.messages.find((item) => item.id === id);
 	const message = listed && fullMessage(listed);
 
@@ -7288,6 +7682,10 @@ function originalHtml(message: MailMessage): string {
 }
 
 function openCompose(): void {
+	if (!canWrite()) {
+		return;
+	}
+
 	const availableAccounts = sendingAccounts();
 
 	if (!state.compose.html && !state.compose.draftId) {
@@ -7375,6 +7773,8 @@ function blankCompose(): ComposeState {
 		protectConfirm: "",
 		protectHint: "",
 		protectDays: PROTECTED_DEFAULT_DAYS,
+		remind: false,
+		remindDays: 3,
 	};
 }
 
@@ -7894,6 +8294,390 @@ async function dropSentDraft(): Promise<void> {
 	await deleteMailboxMessages(state.auth.serverUrl, [draftId]).catch(() => undefined);
 }
 
+const REMIND_CHOICES = [1, 2, 3, 7, 14];
+
+const reminderState = {
+	loaded: false,
+	snoozed: new Map<string, { wakeAt: string; wokeAt: string | null; returnMailbox: string }>(),
+	followUps: new Map<string, { remindAt: string; dueAt: string | null }>(),
+	hashes: new Map<string, string>(),
+	panel: null as { kind: "snooze" | "follow-up"; ids: string[]; at: string } | null,
+	busy: false,
+};
+
+function resetReminders(): void {
+	reminderState.loaded = false;
+	reminderState.snoozed = new Map();
+	reminderState.followUps = new Map();
+	reminderState.hashes = new Map();
+	reminderState.panel = null;
+	reminderState.busy = false;
+}
+
+function remindersAvailable(): boolean {
+	return state.auth.stage === "ready" && nativeAccountView() !== null;
+}
+
+function bareMessageId(value: string | undefined): string {
+	return /^\s*<([^<>\s]{1,990})>\s*$/u.exec(value ?? "")?.[1] ?? "";
+}
+
+async function reminderHash(messageId: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${state.auth.account?.id ?? ""}\n${messageId}`));
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashMessageIds(values: Array<string | undefined>): Promise<void> {
+	for (const value of values) {
+		const bare = bareMessageId(value);
+
+		if (bare && !reminderState.hashes.has(bare)) {
+			reminderState.hashes.set(bare, await reminderHash(bare));
+		}
+	}
+}
+
+function followUpHash(message: MailMessage): string | undefined {
+	const bare = bareMessageId(message.messageId);
+	return bare ? reminderState.hashes.get(bare) : undefined;
+}
+
+function followUpFor(message: MailMessage): { remindAt: string; dueAt: string | null } | undefined {
+	const hash = followUpHash(message);
+	return hash ? reminderState.followUps.get(hash) : undefined;
+}
+
+function dueFollowUp(message: MailMessage): string | undefined {
+	return message.folder === "sent" && message.indexed ? (followUpFor(message)?.dueAt ?? undefined) : undefined;
+}
+
+function liftTime(id: string, messageId: string | undefined): number {
+	const woke = reminderState.snoozed.get(id)?.wokeAt;
+	const bare = bareMessageId(messageId);
+	const hash = bare ? reminderState.hashes.get(bare) : undefined;
+	const due = hash ? reminderState.followUps.get(hash)?.dueAt : undefined;
+	return Math.max(woke ? Date.parse(woke) || 0 : 0, due ? Date.parse(due) || 0 : 0);
+}
+
+function sortTimes(id: string, messageId: string | undefined, base: number): { dateTime: number; sortTime: number } {
+	return { dateTime: base, sortTime: Math.max(base, liftTime(id, messageId)) };
+}
+
+function relift(): void {
+	state.messages = state.messages
+		.map((message) => {
+			const sortTime = Math.max(message.dateTime ?? message.sortTime ?? 0, liftTime(message.id, message.messageId));
+
+			if (sortTime === message.sortTime) {
+				return message;
+			}
+
+			const updated = { ...message, sortTime };
+
+			if (messageCache.has(message.id)) {
+				messageCache.set(message.id, updated);
+			}
+
+			return updated;
+		})
+		.sort((left, right) => (right.sortTime ?? 0) - (left.sortTime ?? 0));
+}
+
+async function applyReminders(value: MailReminders): Promise<void> {
+	reminderState.snoozed = new Map(value.snoozed.map((item) => [item.id, { wakeAt: item.wakeAt, wokeAt: item.wokeAt, returnMailbox: item.returnMailbox }]));
+	reminderState.followUps = new Map(value.followUps.map((item) => [item.hash, { remindAt: item.remindAt, dueAt: item.dueAt }]));
+	reminderState.loaded = true;
+
+	if (reminderState.followUps.size > 0) {
+		await hashMessageIds(state.messages.filter((message) => message.folder === "sent").map((message) => message.messageId));
+	}
+
+	relift();
+}
+
+async function matchLoadedFollowUps(): Promise<void> {
+	if (reminderState.followUps.size === 0) {
+		return;
+	}
+
+	await hashMessageIds(state.messages.filter((message) => message.folder === "sent").map((message) => message.messageId));
+	relift();
+}
+
+function canSnooze(message: MailMessage): boolean {
+	return (
+		remindersAvailable() && message.indexed === true && (message.folder === "inbox" || message.folder === "archive" || message.folder.startsWith("custom:"))
+	);
+}
+
+function canRemind(): boolean {
+	return remindersAvailable() && composingFromNativeMailbox() && !state.compose.protect && !state.compose.scheduling;
+}
+
+function followUpTarget(message: MailMessage, conversation?: Conversation<MailMessage>): MailMessage | undefined {
+	if (!remindersAvailable()) {
+		return undefined;
+	}
+
+	return [...(conversation ? conversation.members : [message])]
+		.reverse()
+		.find((member) => member.folder === "sent" && member.indexed === true && bareMessageId(member.messageId) !== "");
+}
+
+function reminderWhen(date: Date): string {
+	return displayDateTime(date, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function snoozePresets(now = new Date()): Array<{ label: string; at: Date }> {
+	const at = (days: number, hour: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour, 0, 0, 0);
+	const later = new Date(now.valueOf() + 3 * 60 * 60_000);
+	later.setMinutes(0, 0, 0);
+	const untilSaturday = (6 - now.getDay() + 7) % 7;
+	const untilMonday = (8 - now.getDay()) % 7 || 7;
+	return [
+		...(later.toDateString() === now.toDateString() && later.getHours() >= 8 && later.getHours() <= 20 ? [{ label: "In a few hours", at: later }] : []),
+		{ label: "Tomorrow morning", at: at(1, 8) },
+		...(untilSaturday > 1 && untilSaturday < 6 ? [{ label: "This weekend", at: at(untilSaturday, 9) }] : []),
+		...(untilMonday > 1 ? [{ label: "Monday morning", at: at(untilMonday, 8) }] : []),
+		{ label: "In a week", at: at(7, 8) },
+	].slice(0, 4);
+}
+
+function followUpPresets(now = new Date()): Array<{ label: string; at: Date }> {
+	const at = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9, 0, 0, 0);
+	return [
+		{ label: "Tomorrow", at: at(1) },
+		{ label: "In 3 days", at: at(3) },
+		{ label: "In a week", at: at(7) },
+		{ label: "In 2 weeks", at: at(14) },
+	];
+}
+
+function reminderTag(conversation: Conversation<MailMessage>): string {
+	if (!reminderState.loaded) {
+		return "";
+	}
+
+	const tag = (name: string, text: string) => `<span class="tag reminder-tag">${icon(name, 12)}${escape(text)}</span>`;
+
+	if (conversation.inFolder.some((member) => dueFollowUp(member))) {
+		return tag("bell", "No reply yet");
+	}
+
+	if (state.folder === "snoozed") {
+		const entry = conversation.inFolder.map((member) => reminderState.snoozed.get(member.id)).find((item) => item && !item.wokeAt);
+		return entry ? tag("clock", reminderWhen(new Date(entry.wakeAt))) : "";
+	}
+
+	const pending = state.folder === "sent" ? conversation.inFolder.map(followUpFor).find((item) => item && !item.dueAt) : undefined;
+
+	if (pending) {
+		return tag("bell", reminderWhen(new Date(pending.remindAt)));
+	}
+
+	return conversation.inFolder.some((member) => member.unread && reminderState.snoozed.get(member.id)?.wokeAt) ? tag("clock", "Snoozed") : "";
+}
+
+function reminderActions(message: MailMessage, conversation?: Conversation<MailMessage>): string {
+	const thread = conversation ? ` data-thread="1"` : "";
+
+	if (canSnooze(message)) {
+		return `<button class="reply-extra" data-action="snooze-message" data-message="${message.id}"${thread} aria-label="${conversation ? "Snooze conversation" : "Snooze"}" title="${conversation ? "Snooze conversation" : "Snooze"}">${icon("clock", 17)}<span>Snooze</span></button>`;
+	}
+
+	const target = followUpTarget(message, conversation);
+
+	return target && !followUpFor(target)
+		? `<button class="reply-extra" data-action="follow-up-message" data-message="${target.id}" aria-label="Remind me if nobody replies" title="Remind me if nobody replies">${icon("bell", 17)}<span>Remind me</span></button>`
+		: "";
+}
+
+function reminderDialog(): string {
+	const panel = reminderState.panel;
+
+	if (!panel) {
+		return "";
+	}
+
+	const now = new Date();
+	const latest = new Date(now.valueOf() + 365 * 24 * 60 * 60_000);
+	const busy = reminderState.busy ? "disabled" : "";
+	const snooze = panel.kind === "snooze";
+	const options = (snooze ? snoozePresets(now) : followUpPresets(now))
+		.map(
+			(preset) =>
+				`<button type="button" class="reminder-option" data-action="reminder-preset" data-at="${escape(preset.at.toISOString())}" ${busy}><strong>${escape(preset.label)}</strong><span>${escape(reminderWhen(preset.at))}</span></button>`,
+		)
+		.join("");
+	return `<div class="compose-overlay reminder-overlay"><section class="compose-card reminder-card" role="dialog" aria-modal="true" aria-labelledby="reminder-title"><div class="compose-header"><div><span class="eyebrow">${snooze ? "Snooze" : "Reply reminder"}</span><h2 id="reminder-title">${snooze ? "Snooze until" : "Remind me if nobody replies"}</h2></div><button type="button" class="icon-button" data-action="reminder-close" aria-label="Close" title="Close">${icon("x", 19)}</button></div><div class="reminder-content"><p class="reminder-intro">${escape(snooze ? "The message waits in Snoozed and comes back unread at the time you pick." : "If nobody in the conversation replies by then, the message comes back to the top of your Inbox.")}</p><div class="reminder-options">${options}</div><label class="reminder-custom" for="reminder-at"><span>Another time</span><input id="reminder-at" name="reminder-at" type="datetime-local" data-input="reminder-at" value="${escape(panel.at)}" min="${localInputValue(now)}" max="${localInputValue(latest)}"></label></div><div class="security-modal-footer reminder-footer"><button type="button" class="secondary-button" data-action="reminder-close">Cancel</button><button type="button" class="primary-button" data-action="reminder-custom" ${busy}>${snooze ? "Snooze" : "Set reminder"}</button></div></section></div>`;
+}
+
+function reminderNotice(message: MailMessage, conversation?: Conversation<MailMessage>): string {
+	if (!reminderState.loaded) {
+		return "";
+	}
+
+	const thread = conversation ? ` data-thread="1"` : "";
+	const notice = (name: string, text: string, actions: string) =>
+		`<div class="remote-notice reminder-notice"><span>${icon(name, 15)}${escape(text)}</span><div class="remote-actions">${actions}</div></div>`;
+	const snoozed = (conversation ? conversation.inFolder : [message])
+		.filter((member) => member.folder === "snoozed")
+		.map((member) => reminderState.snoozed.get(member.id))
+		.find((item) => item && !item.wokeAt);
+
+	if (snoozed) {
+		return notice(
+			"clock",
+			`Snoozed until ${scheduleTimeText(new Date(snoozed.wakeAt))}. It comes back to ${folderItems().find((item) => item.id === folderIdFor(snoozed.returnMailbox))?.label ?? snoozed.returnMailbox} unread.`,
+			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>Unsnooze</button>`,
+		);
+	}
+
+	const target = followUpTarget(message, conversation);
+	const followUp = target ? followUpFor(target) : undefined;
+	const hash = target ? followUpHash(target) : undefined;
+
+	if (!target || !followUp || !hash) {
+		return "";
+	}
+
+	const done = `<button data-action="follow-up-cancel" data-hash="${escape(hash)}">${followUp.dueAt ? "Done" : "Cancel reminder"}</button>`;
+	return followUp.dueAt
+		? notice(
+				"bell",
+				target.id === message.id ? "Nobody has replied to this message yet." : `Nobody has replied to your message from ${target.date} yet.`,
+				`<button data-action="follow-up-message" data-message="${target.id}">Remind me again</button>${done}`,
+			)
+		: notice("bell", `RabbitMail reminds you ${scheduleTimeText(new Date(followUp.remindAt))} if nobody replies.`, done);
+}
+
+function remindPanel(): string {
+	const options = REMIND_CHOICES.map(
+		(days) => `<option value="${days}" ${days === state.compose.remindDays ? "selected" : ""}>${protectExpiryLabel(days)}</option>`,
+	).join("");
+	return `
+        <div class="protect-panel remind-panel" role="group" aria-label="Reply reminder">
+          <p class="protect-intro">${icon("bell", 16)}<span>If nobody replies in time, the message comes back to the top of your Inbox and you get a notification. A reply from anyone in the conversation cancels it.</span></p>
+          <div class="protect-fields">
+            <label for="remind-days"><span>Remind me after</span><select id="remind-days" data-input="remind-days">${options}</select></label>
+          </div>
+        </div>`;
+}
+
+async function applyReminderPanel(at: Date): Promise<void> {
+	const panel = reminderState.panel;
+
+	if (!panel || reminderState.busy) {
+		return;
+	}
+
+	reminderState.busy = true;
+	render();
+
+	try {
+		if (panel.kind === "snooze") {
+			await snoozeIds(panel.ids, at);
+		} else {
+			await remindAbout(panel.ids[0] ?? "", at);
+		}
+
+		reminderState.panel = null;
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "The reminder could not be saved", "error");
+	} finally {
+		reminderState.busy = false;
+		render();
+	}
+}
+
+async function snoozeIds(ids: string[], at: Date): Promise<void> {
+	const wanted = new Set(ids);
+	const snoozing = state.messages.filter((item) => wanted.has(item.id) && item.indexed).map((item) => item.id);
+
+	if (snoozing.length === 0) {
+		return;
+	}
+
+	const result = await snoozeMessages(state.auth.serverUrl, snoozing, at);
+
+	if (state.folder !== "snoozed") {
+		selectAfterRemoval(snoozing);
+	}
+
+	changeMessages(snoozing, (item) => ({ ...item, folder: "snoozed" }));
+	await applyReminders(result);
+	toast(`Snoozed until ${scheduleTimeText(at)}`, "success");
+}
+
+async function unsnooze(ids: string[]): Promise<void> {
+	const returning = new Map(ids.map((id) => [id, folderIdFor(reminderState.snoozed.get(id)?.returnMailbox ?? "INBOX")]));
+
+	try {
+		const result = await unsnoozeMessages(state.auth.serverUrl, ids);
+
+		if (state.folder === "snoozed") {
+			selectAfterRemoval(ids);
+		}
+
+		changeMessages(ids, (item) => (item.folder === "snoozed" ? { ...item, folder: returning.get(item.id) ?? "inbox" } : item));
+		await applyReminders(result);
+		render();
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+async function remindAbout(id: string, at: Date): Promise<void> {
+	const message = state.messages.find((item) => item.id === id);
+	const bare = bareMessageId(message?.messageId);
+
+	if (!message || !bare) {
+		throw new Error("This message has no Message-ID, so replies to it cannot be recognized");
+	}
+
+	await hashMessageIds([message.messageId]);
+	await applyReminders(await setFollowUp(state.auth.serverUrl, `<${bare}>`, at));
+	toast(`RabbitMail reminds you ${scheduleTimeText(at)} if nobody replies`, "success");
+}
+
+async function cancelReminder(hash: string): Promise<void> {
+	try {
+		await applyReminders(await cancelFollowUp(state.auth.serverUrl, hash));
+		render();
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+async function rememberReply(messageId: string): Promise<string> {
+	const at = new Date(Date.now() + state.compose.remindDays * 24 * 60 * 60_000);
+
+	try {
+		await hashMessageIds([messageId]);
+		await applyReminders(await setFollowUp(state.auth.serverUrl, messageId, at));
+		return `RabbitMail reminds you ${scheduleTimeText(at)} if nobody replies`;
+	} catch {
+		return "The reply reminder could not be set";
+	}
+}
+
+async function clearAnsweredFollowUps(values: string[]): Promise<void> {
+	if (![...reminderState.followUps.values()].some((item) => item.dueAt)) {
+		return;
+	}
+
+	const ids = values.map((value) => (value.startsWith("<") ? value : `<${value}>`));
+	await hashMessageIds(ids);
+
+	for (const value of ids) {
+		const hash = reminderState.hashes.get(bareMessageId(value));
+
+		if (hash && reminderState.followUps.get(hash)?.dueAt) {
+			await cancelReminder(hash);
+		}
+	}
+}
+
 const scheduledState = {
 	items: [] as ScheduledMessage[],
 	loaded: false,
@@ -8406,6 +9190,14 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			? `${deliveryResult}. An encrypted copy was saved in Sent`
 			: `${deliveryResult}. The encrypted Sent copy could not be saved, so do not resend automatically`;
 
+		if (native && state.compose.remind && canRemind()) {
+			state.compose.result += `. ${await rememberReply(result.messageId)}`;
+		}
+
+		if (native) {
+			await clearAnsweredFollowUps([state.compose.inReplyTo, ...state.compose.references]);
+		}
+
 		if (result.archived) {
 			await synchronizeVaultIndex();
 		}
@@ -8644,6 +9436,12 @@ async function loadSelectedDomain(): Promise<void> {
 	}
 
 	const domainId = management.selectedDomainId;
+
+	if (domainShared.domainId !== domainId) {
+		Object.assign(domainShared, { domainId, items: [], error: "" });
+	}
+
+	void loadDomainShared(domainId);
 	const [mailboxes, invitations, usage, dns] = await Promise.all([
 		listDomainMailboxes(state.auth.serverUrl, domainId),
 		listDomainInvitations(state.auth.serverUrl, domainId),
@@ -8692,7 +9490,7 @@ function openDomainManagement(): void {
 	state.domainManagement.error = "";
 	render();
 
-	if (state.auth.stage !== "demo") {
+	if (state.auth.stage !== "demo" && !sharedAccess()) {
 		void loadDomainManagement();
 	}
 }
@@ -8952,6 +9750,7 @@ async function signOut(): Promise<void> {
 	emptyTrashBusy = false;
 	state.selectedId = "";
 	state.customFolders = [];
+	resetReminders();
 	state.range = { from: defaultRangeStart(), to: "" };
 	messageCache.clear();
 	vaultMetadata.clear();
@@ -9275,8 +10074,48 @@ root.addEventListener("click", (event) => {
 	} else if (action === "send-message") {
 		void submitCompose();
 		return;
+	} else if (action === "toggle-remind") {
+		state.compose.remind = !state.compose.remind;
+	} else if (action === "snooze-message" && messageId) {
+		reminderState.panel = { kind: "snooze", ids: threadTargets(actionable, messageId), at: localInputValue(snoozePresets()[0]!.at) };
+		state.readerMenuOpen = false;
+		render();
+		root.querySelector<HTMLElement>(".reminder-option")?.focus();
+		return;
+	} else if (action === "unsnooze-message" && messageId) {
+		void unsnooze(threadTargets(actionable, messageId));
+		return;
+	} else if (action === "follow-up-message" && messageId) {
+		reminderState.panel = { kind: "follow-up", ids: [messageId], at: localInputValue(followUpPresets()[1]!.at) };
+		state.readerMenuOpen = false;
+		render();
+		root.querySelector<HTMLElement>(".reminder-option")?.focus();
+		return;
+	} else if (action === "follow-up-cancel" && actionable.dataset.hash) {
+		void cancelReminder(actionable.dataset.hash);
+		return;
+	} else if (action === "reminder-preset" && actionable.dataset.at) {
+		void applyReminderPanel(new Date(actionable.dataset.at));
+		return;
+	} else if (action === "reminder-custom") {
+		const value = root.querySelector<HTMLInputElement>("#reminder-at")?.value ?? reminderState.panel?.at ?? "";
+		const at = new Date(value);
+
+		if (!value || !Number.isFinite(at.valueOf())) {
+			toast("Pick a date and time", "error");
+			return;
+		}
+
+		void applyReminderPanel(at);
+		return;
+	} else if (action === "reminder-close") {
+		reminderState.panel = null;
 	} else if (action === "toggle-schedule") {
 		state.compose.scheduling = !state.compose.scheduling;
+
+		if (state.compose.scheduling) {
+			state.compose.remind = false;
+		}
 
 		if (state.compose.scheduling && !state.compose.scheduleAt) {
 			state.compose.scheduleAt = localInputValue(schedulePresets().find((preset) => preset.label === "Tomorrow morning")?.at ?? new Date());
@@ -9353,7 +10192,9 @@ root.addEventListener("click", (event) => {
 		const fingerprint = actionable.dataset.fingerprint;
 		void pgpAction(async () => {
 			pgp.published = await publishKey(state.auth.serverUrl, publicKeyText(fingerprint));
-			return "The key is published. Other mail apps can now find it through Web Key Directory";
+			return pgp.published.some((entry) => entry.fingerprint === fingerprint && entry.autocrypt)
+				? "The key is published. Other mail apps can find it through Web Key Directory, and mail you send carries it"
+				: "The key is published. Other mail apps can now find it through Web Key Directory";
 		});
 		return;
 	} else if (action === "pgp-unpublish" && actionable.dataset.fingerprint) {
@@ -9429,8 +10270,19 @@ root.addEventListener("click", (event) => {
 	} else if (action === "remove-mail-account" && actionable.dataset.mailAccount) {
 		void removeMailAccount(actionable.dataset.mailAccount);
 		return;
+	} else if (action === "open-domain-management" && sharedAccess()) {
+		openDomainManagement();
+		void loadSignature().then(render);
+
+		if (sharedAccess()?.role === "manage") {
+			void loadMailRules();
+			void loadFilters();
+		}
+
+		return;
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
+		void loadSharedMemberships();
 		void loadMailApps();
 		if (state.mailAccounts.nativeSending) void loadSendApi();
 		const aliases = aliasContext();
@@ -9438,6 +10290,7 @@ root.addEventListener("click", (event) => {
 		if (state.mailAccounts.protectedMessages) void loadProtectedLinks(state.auth.serverUrl, render);
 		void loadOpenPgp();
 		void loadTwoFactor();
+		void loadSignIns();
 		void loadMailRules();
 		void loadImport();
 		void loadFilters();
@@ -9672,6 +10525,29 @@ root.addEventListener("click", (event) => {
 	} else if (action === "logout") {
 		void signOut();
 		return;
+	} else if (action === "domain-shared-remove" && actionable.dataset.shared && actionable.dataset.member) {
+		const sharedId = actionable.dataset.shared;
+		const memberId = actionable.dataset.member;
+
+		if (confirm(`Remove ${actionable.dataset.memberEmail ?? "this member"}? The shared mailbox closes on their devices.`)) {
+			void changeDomainShared((domainId) => removeDomainSharedMember(state.auth.serverUrl, domainId, sharedId, memberId), "The member was removed");
+		}
+
+		return;
+	} else if (action === "domain-shared-name" && actionable.dataset.shared && actionable instanceof HTMLInputElement) {
+		const sharedId = actionable.dataset.shared;
+		const show = actionable.checked;
+		void changeDomainShared(
+			(domainId) => setDomainSharedMemberName(state.auth.serverUrl, domainId, sharedId, show),
+			show ? "Replies show the member's name" : "Replies show only the shared name",
+		);
+		return;
+	} else if (action === "open-shared" && actionable.dataset.shared) {
+		void openShared(actionable.dataset.shared);
+		return;
+	} else if (action === "shared-notify" && actionable.dataset.shared) {
+		void toggleSharedNotifications(actionable.dataset.shared);
+		return;
 	} else if (action === "open-mailbox" && actionable.dataset.slot !== undefined) {
 		openMailbox(actionable.dataset.slot);
 		return;
@@ -9812,6 +10688,12 @@ root.addEventListener("input", (event) => {
 		refreshDetailsContent();
 	} else if (name === "schedule-at") {
 		state.compose.scheduleAt = input.value;
+	} else if (name === "reminder-at") {
+		if (reminderState.panel) {
+			reminderState.panel.at = input.value;
+		}
+	} else if (name === "remind-days") {
+		state.compose.remindDays = REMIND_CHOICES.includes(Number(input.value)) ? Number(input.value) : 3;
 	} else if (name === "protect-password") {
 		state.compose.protectPassword = input.value;
 		clearComposeError();
@@ -10076,6 +10958,23 @@ root.addEventListener("submit", (event) => {
 		void submitDomainManagerInvitation();
 	} else if (form.dataset.form === "domain-invitation") {
 		void submitDomainInvitation();
+	} else if (form.dataset.form === "domain-shared-create") {
+		const data = new FormData(form);
+		const email = String(data.get("email") ?? "").trim();
+		void changeDomainShared(
+			(domainId) => createDomainSharedMailbox(state.auth.serverUrl, domainId, email, String(data.get("displayName") ?? "").trim()),
+			`${email} was added`,
+			form,
+		);
+	} else if (form.dataset.form === "domain-shared-member" && form.dataset.shared) {
+		const data = new FormData(form);
+		const email = String(data.get("email") ?? "").trim();
+		const sharedId = form.dataset.shared;
+		void changeDomainShared(
+			(domainId) => setDomainSharedMember(state.auth.serverUrl, domainId, sharedId, email, String(data.get("role")) as SharedRole),
+			`${email} can open it now`,
+			form,
+		);
 	} else if (form.dataset.form === "domain-mailbox-limits") {
 		void submitMailboxLimits(form);
 	}
@@ -10097,6 +10996,7 @@ function deleteOpenMessageOnKey(event: KeyboardEvent): boolean {
 		state.mailAccountDraft.open ||
 		state.domainManagement.open ||
 		state.securityMessageId ||
+		reminderState.panel ||
 		details.open
 	)
 		return false;
@@ -10162,6 +11062,12 @@ document.addEventListener("keydown", (event) => {
 		return;
 	}
 
+	if (event.key === "Escape" && reminderState.panel) {
+		reminderState.panel = null;
+		render();
+		return;
+	}
+
 	if (event.key === "Escape" && state.securityMessageId) {
 		const previous = state.securityMessageId;
 		state.securityMessageId = "";
@@ -10215,6 +11121,13 @@ root.addEventListener("change", (event) => {
 	}
 	if (input.dataset.formatColor) {
 		applyFormat(input.dataset.formatColor, input.dataset.editorTarget ?? "", input.value);
+		return;
+	}
+	if (input instanceof HTMLSelectElement && input.dataset.domainSharedRole) {
+		const sharedId = input.dataset.domainSharedRole;
+		const email = input.dataset.memberEmail ?? "";
+		const role = input.value as SharedRole;
+		void changeDomainShared((domainId) => setDomainSharedMember(state.auth.serverUrl, domainId, sharedId, email, role), "Access changed");
 		return;
 	}
 	if (rememberCalendarFields(root, event.target)) render();
@@ -10454,6 +11367,11 @@ function androidBack(): boolean {
 	}
 	if (details.open) {
 		closeDetails();
+		render();
+		return true;
+	}
+	if (reminderState.panel) {
+		reminderState.panel = null;
 		render();
 		return true;
 	}

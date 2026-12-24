@@ -693,6 +693,52 @@ export class ImapMailboxStore {
 		}
 	}
 
+	async returnRecord(accountId: string, recordId: string, fromName: string, toName: string, internalDate: Date, removeFlags: string[] = []): Promise<boolean> {
+		const from = await this.mailbox(accountId, fromName);
+		const to = await this.mailbox(accountId, toName);
+
+		if (!from || !to) {
+			throw new ImapMailboxError("Mailbox does not exist");
+		}
+
+		const removed = new Set(normalizeFlags(removeFlags));
+		const entries = (await this.messages(accountId, from.name)).filter((message) => message.recordId === recordId);
+
+		for (const entry of entries) {
+			const flags = entry.flags.filter((flag) => !removed.has(flag));
+			await this.#database.begin(async (transaction) => {
+				await transaction`
+          UPDATE rabbitmail_imap_mailboxes SET uid_next = uid_next + 1
+          WHERE account_id = ${accountId} AND name = ${to.name}
+        `;
+				const rows = await transaction<MailboxRow[]>`
+          SELECT name, uid_validity, uid_next FROM rabbitmail_imap_mailboxes
+          WHERE account_id = ${accountId} AND name = ${to.name}
+          LIMIT 1
+        `;
+
+				if (!rows[0]) {
+					throw new ImapMailboxError("Mailbox does not exist");
+				}
+
+				await transaction`
+          INSERT INTO rabbitmail_imap_messages (
+            account_id, mailbox, uid, record_id, flags, internal_date, size
+          ) VALUES (
+            ${accountId}, ${to.name}, ${Number(rows[0].uid_next) - 1}, ${recordId},
+            ${flags.join(" ")}, ${internalDate.toISOString()}, ${entry.size}
+          )
+        `;
+				await transaction`
+          DELETE FROM rabbitmail_imap_messages
+          WHERE account_id = ${accountId} AND mailbox = ${from.name} AND uid = ${entry.uid}
+        `;
+			});
+		}
+
+		return entries.length > 0;
+	}
+
 	async deleteRecords(accountId: string, recordIds: string[]): Promise<void> {
 		const byMailbox = new Map<string, number[]>();
 

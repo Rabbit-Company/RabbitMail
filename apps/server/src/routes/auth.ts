@@ -16,6 +16,9 @@ import {
 	type DomainAccessRepository,
 } from "../database/domain-access-repository.ts";
 import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
+import type { SecurityLog } from "../services/security-log.ts";
+import type { SharedRole } from "../database/session-repository.ts";
+import type { SharedMailboxService } from "../services/shared-mailboxes.ts";
 import type { TurnstileAction, TurnstileVerifier } from "../services/turnstile.ts";
 import {
 	TwoFactorAlreadyEnabledError,
@@ -30,6 +33,7 @@ const SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
 
 export const SESSION_MODE_HEADER = "RabbitMail-Session";
 export const SESSION_SLOT_HEADER = "RabbitMail-Slot";
+export const DEVICE_HEADER = "RabbitMail-Device";
 const SESSION_SLOT_PATTERN = /^[a-z0-9]{8,32}$/;
 export const NATIVE_APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
@@ -44,7 +48,9 @@ export interface AuthServices {
 	domainSetups?: DomainSetupRepository;
 	vaultKeys?: VaultKeyRepository;
 	accountRemoval?: AccountRemover;
+	sharedMailboxes?: SharedMailboxService;
 	accountTwoFactor?: AccountTwoFactorRepository;
+	securityLog?: SecurityLog;
 }
 
 export interface AuthRouteConfig {
@@ -151,7 +157,15 @@ export function issuedSession(context: Context, session: { token: string; expire
 }
 
 export function sessionCookie(token: string, config: AuthRouteConfig, request: Request): string {
-	const attributes = [`${sessionCookieName(request)}=${token}`, "Path=/", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, `Max-Age=${SESSION_MAX_AGE}`];
+	return namedSessionCookie(sessionCookieName(request), token, config);
+}
+
+export function slotSessionCookie(token: string, config: AuthRouteConfig, slot: string): string | null {
+	return SESSION_SLOT_PATTERN.test(slot) ? namedSessionCookie(`${SESSION_COOKIE}_${slot}`, token, config) : null;
+}
+
+function namedSessionCookie(name: string, token: string, config: AuthRouteConfig): string {
+	const attributes = [`${name}=${token}`, "Path=/", "HttpOnly", `SameSite=${config.sessionCookieSameSite}`, `Max-Age=${SESSION_MAX_AGE}`];
 
 	if (config.sessionCookieSecure) {
 		attributes.push("Secure");
@@ -281,20 +295,74 @@ export async function limitedRequestBody(context: Context, maxBytes: number): Pr
 	}
 }
 
-export async function currentAccount(context: Context, services: AuthServices): Promise<Account | null> {
+export interface SessionDelegate {
+	memberId: string;
+	role: SharedRole;
+}
+
+export interface CurrentAccess {
+	account: Account;
+	delegate: SessionDelegate | null;
+}
+
+const ROLE_RANK: Record<SharedRole, number> = { read: 0, reply: 1, manage: 2 };
+
+const DELEGATED_ROUTES: Array<{ methods: string[]; pattern: RegExp; role: SharedRole }> = [
+	{ methods: ["GET"], pattern: /^\/api\/v1\/auth\/(?:me|vault-key)$/u, role: "read" },
+	{ methods: ["POST"], pattern: /^\/api\/v1\/mailbox\/(?:delete|empty-trash)$/u, role: "reply" },
+	{ methods: ["DELETE"], pattern: /^\/api\/v1\/vault\/objects\/[^/]+$/u, role: "reply" },
+	{ methods: ["POST"], pattern: /^\/api\/v1\/vault\/objects$/u, role: "reply" },
+	{ methods: ["GET", "POST", "PUT", "DELETE"], pattern: /^\/api\/v1\/mailbox(?:\/.*)?$/u, role: "read" },
+	{ methods: ["GET", "PUT"], pattern: /^\/api\/v1\/vault\/objects(?:\/.*)?$/u, role: "read" },
+	{ methods: ["POST"], pattern: /^\/api\/v1\/vault\/summaries$/u, role: "read" },
+	{ methods: ["GET", "POST"], pattern: /^\/api\/v1\/sender-icons$/u, role: "read" },
+	{ methods: ["GET"], pattern: /^\/api\/v1\/(?:events|settings\/signature|mail\/native|filter-rules|shared-mailbox\/activity)$/u, role: "read" },
+	{ methods: ["GET", "POST", "PUT", "PATCH", "DELETE"], pattern: /^\/api\/v1\/mail\/(?:send|drafts|scheduled)(?:\/.*)?$/u, role: "reply" },
+	{ methods: ["GET", "POST"], pattern: /^\/api\/v1\/(?:openpgp\/lookup|unsubscribe)$/u, role: "reply" },
+	{ methods: ["GET", "POST", "PUT", "DELETE"], pattern: /^\/api\/v1\/(?:filter-rules|mail-rules)(?:\/.*)?$/u, role: "manage" },
+	{ methods: ["PUT"], pattern: /^\/api\/v1\/(?:settings\/signature|auth\/profile)$/u, role: "manage" },
+];
+
+export function delegatedRouteAllowed(method: string, path: string, role: SharedRole): boolean {
+	const route = DELEGATED_ROUTES.find((candidate) => candidate.methods.includes(method) && candidate.pattern.test(path));
+	return route !== undefined && ROLE_RANK[role] >= ROLE_RANK[route.role];
+}
+
+export async function currentAccess(context: Context, services: AuthServices): Promise<CurrentAccess | null> {
 	const token = sessionToken(context.req);
 
 	if (!token) {
 		return null;
 	}
 
-	const accountId = await services.sessions.resolve(token);
+	const session = await services.sessions.resolveSession(token);
 
-	if (!accountId || !(await services.accounts.isEnabled(accountId))) {
+	if (!session || !(await services.accounts.isEnabled(session.accountId))) {
 		return null;
 	}
 
-	return services.accounts.findById(accountId);
+	if (session.delegate && !delegatedRouteAllowed(context.req.method.toUpperCase(), new URL(context.req.url).pathname, session.delegate.role)) {
+		return null;
+	}
+
+	const account = await services.accounts.findById(session.accountId);
+	return account ? { account, delegate: session.delegate } : null;
+}
+
+export async function currentAccount(context: Context, services: AuthServices): Promise<Account | null> {
+	return (await currentAccess(context, services))?.account ?? null;
+}
+
+async function signedInDevice(context: Context, services: AuthServices, account: Account): Promise<string | null> {
+	if (!services.securityLog) {
+		return null;
+	}
+
+	return services.securityLog.webSignIn(account, {
+		device: context.req.headers.get(DEVICE_HEADER),
+		userAgent: context.req.headers.get("user-agent"),
+		address: getClientIp(context),
+	});
 }
 
 export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: AuthServices): void {
@@ -572,8 +640,9 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 			}
 
 			const session = await services.sessions.create(account.id);
+			const device = await signedInDevice(context, services, account);
 
-			return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session) }, 201, {
+			return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session), ...(device && { device }) }, 201, {
 				"Cache-Control": "no-store",
 				"Set-Cookie": sessionCookie(session.token, config, context.req),
 			});
@@ -628,27 +697,32 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 			return rejected;
 		}
 
-		const account = await services.accounts.authenticate(parsed.email, parsed.authenticationPassword);
+		const authenticated = await services.accounts.authenticate(parsed.email, parsed.authenticationPassword);
+		const account = authenticated && !(await services.sharedMailboxes?.isShared(authenticated.id)) ? authenticated : null;
 
 		if (!account) {
+			services.securityLog?.failure(parsed.email, "web", getClientIp(context));
 			return context.json({ error: "Email or password is incorrect" }, 401);
 		}
 
 		if (services.accountTwoFactor && (await services.accountTwoFactor.enabled(account.id))) {
 			if (!parsed.code?.trim()) {
+				services.securityLog?.webPasswordAccepted(account, { userAgent: context.req.headers.get("user-agent"), address: getClientIp(context) });
 				return context.json({ error: "Enter the code from your authenticator app", twoFactorRequired: true }, 401);
 			}
 
 			const check = await services.accountTwoFactor.verify(account.id, parsed.code);
 
 			if (check !== "accepted") {
+				await services.securityLog?.webTwoFactorFailure(account, { userAgent: context.req.headers.get("user-agent"), address: getClientIp(context) });
 				return twoFactorFailure(context, check);
 			}
 		}
 
 		const session = await services.sessions.create(account.id);
+		const device = await signedInDevice(context, services, account);
 
-		return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session) }, 200, {
+		return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session), ...(device && { device }) }, 200, {
 			"Cache-Control": "no-store",
 			"Set-Cookie": sessionCookie(session.token, config, context.req),
 		});
@@ -671,14 +745,40 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 		});
 	});
 
-	app.get("/api/v1/auth/me", async (context) => {
+	app.get("/api/v1/auth/sign-ins", async (context) => {
 		const account = await currentAccount(context, services);
 
 		if (!account) {
 			return context.json({ error: "Authentication required" }, 401);
 		}
 
-		return context.json({ account: await publicAccount(account, services) }, 200, { "Cache-Control": "no-store" });
+		if (!services.securityLog) {
+			return context.json({ error: "Sign-in history is unavailable" }, 503);
+		}
+
+		return context.json({ signIns: await services.securityLog.signIns(account.id, context.req.headers.get(DEVICE_HEADER)) }, 200, {
+			"Cache-Control": "no-store",
+		});
+	});
+
+	app.get("/api/v1/auth/me", async (context) => {
+		const access = await currentAccess(context, services);
+
+		if (!access) {
+			return context.json({ error: "Authentication required" }, 401);
+		}
+
+		const member = access.delegate ? await services.accounts.findById(access.delegate.memberId) : null;
+		return context.json(
+			{
+				account: {
+					...(await publicAccount(access.account, services)),
+					...(access.delegate && member && { shared: { role: access.delegate.role, memberEmail: member.email, memberId: member.id } }),
+				},
+			},
+			200,
+			{ "Cache-Control": "no-store" },
+		);
 	});
 
 	app.put("/api/v1/auth/profile", async (context) => {

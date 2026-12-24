@@ -8,6 +8,7 @@ import { mailLog } from "@rabbitmail/smtp";
 import { composeRawMail, signRawMail } from "../mail/smtp-sender.ts";
 import { isSrsAddress, type SenderRewriter } from "../mail/srs.ts";
 import { outgoingRecipients, type OutgoingMailMessage } from "../mail/types.ts";
+import type { AutocryptHeaderSource } from "./autocrypt.ts";
 import type { DeliveryTracker } from "./delivery-tracking.ts";
 import type { InboundMailDelivery } from "./inbound-mail-delivery.ts";
 
@@ -47,6 +48,7 @@ export interface OutboundMailOptions {
 	concurrency?: number;
 	srs?: SenderRewriter;
 	tracking?: DeliveryTracker;
+	autocrypt?: AutocryptHeaderSource;
 }
 
 const RETRY_DELAYS_MS = [5, 15, 30, 60, 120, 240, 480, 720].map((minutes) => minutes * 60 * 1000);
@@ -177,11 +179,21 @@ export class OutboundMailService implements NativeMailSubmitter {
 			throw new Error("Domain signing key is unavailable");
 		}
 
-		const composed = await composeRawMail({ email: sender.email, displayName: message.fromName ?? sender.displayName }, message, now, {
-			domainName: sender.domainName,
-			selector: key.selector,
-			privateKey: key.privateKey,
+		const autocrypt = await this.#options.autocrypt?.header(sender.id, sender.email, now).catch((error: unknown) => {
+			console.error("Autocrypt header could not be built", error);
+			return null;
 		});
+		const composed = await composeRawMail(
+			{ email: sender.email, displayName: message.fromName ?? sender.displayName },
+			message,
+			now,
+			{
+				domainName: sender.domainName,
+				selector: key.selector,
+				privateKey: key.privateKey,
+			},
+			autocrypt ? { autocrypt } : {},
+		);
 
 		try {
 			await this.#enqueue(sender, composed.messageId, outgoingRecipients(message), composed.raw, now, sender.email, options.trackingId);

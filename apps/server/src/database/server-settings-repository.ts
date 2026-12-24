@@ -18,7 +18,27 @@ export interface RuntimeServerSettings {
 	automaticCertificate?: boolean;
 	certificateEmail?: string;
 	scheduledMessageLimit?: number;
+	signInHistoryDays?: number;
+	signInHistoryRows?: number;
+	signInAlerts?: boolean;
+	auditLogDays?: number;
+	auditLogRows?: number;
 }
+
+export const SECURITY_LOG_DEFAULTS = {
+	signInHistoryDays: 30,
+	signInHistoryRows: 30,
+	signInAlerts: true,
+	auditLogDays: 90,
+	auditLogRows: 10_000,
+} as const;
+
+export const SECURITY_LOG_LIMITS = {
+	signInHistoryDays: [1, 365],
+	signInHistoryRows: [5, 500],
+	auditLogDays: [1, 3650],
+	auditLogRows: [100, 1_000_000],
+} as const;
 
 export type OptionalServerSettings = Pick<RuntimeServerSettings, "hourlySendLimit" | "maxMessageBytes" | "imapSearchDays" | "senderIcons">;
 
@@ -39,6 +59,11 @@ const KNOWN_SETTINGS = [
 	"automaticCertificate",
 	"certificateEmail",
 	"scheduledMessageLimit",
+	"signInHistoryDays",
+	"signInHistoryRows",
+	"signInAlerts",
+	"auditLogDays",
+	"auditLogRows",
 ];
 
 function optionalBoolean(value: unknown): boolean {
@@ -66,6 +91,11 @@ function validSettings(value: unknown): value is RuntimeServerSettings {
 		integerWithin(record.maxMessageBytes, MIN_MESSAGE_BYTES, MAX_MESSAGE_BYTES) &&
 		integerWithin(record.imapSearchDays, 0, 36_500) &&
 		integerWithin(record.scheduledMessageLimit, 0, 10_000) &&
+		integerWithin(record.signInHistoryDays, ...SECURITY_LOG_LIMITS.signInHistoryDays) &&
+		integerWithin(record.signInHistoryRows, ...SECURITY_LOG_LIMITS.signInHistoryRows) &&
+		integerWithin(record.auditLogDays, ...SECURITY_LOG_LIMITS.auditLogDays) &&
+		integerWithin(record.auditLogRows, ...SECURITY_LOG_LIMITS.auditLogRows) &&
+		optionalBoolean(record.signInAlerts) &&
 		optionalBoolean(record.senderIcons) &&
 		optionalBoolean(record.mailAppsThroughEdges) &&
 		optionalBoolean(record.automaticCertificate) &&

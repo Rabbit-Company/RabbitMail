@@ -3,6 +3,7 @@ import { exportPublicKey, hasSecret, readKey, readKeys, summarize, wkdHash, type
 import { httpsGet } from "@rabbitmail/smtp";
 import type { DomainRepository } from "../database/domain-repository.ts";
 import { MAX_PUBLISHED_KEY_BYTES, OpenPgpKeyTakenError, type OpenPgpKeyRepository, type PublishedOpenPgpKey } from "../database/openpgp-key-repository.ts";
+import { autocryptFor } from "../services/autocrypt.ts";
 import {
 	BODY_TOO_LARGE,
 	currentAccount,
@@ -41,8 +42,15 @@ async function ownedAddresses(services: OpenPgpServices, accountId: string, emai
 	return new Set([email, ...((await services.aliases?.sendingAddresses(accountId)) ?? [])].map((address) => address.toLowerCase()));
 }
 
-function describe(entries: PublishedOpenPgpKey[]) {
-	return entries.map((entry) => ({ email: entry.email, fingerprint: entry.fingerprint, updatedAt: entry.updatedAt }));
+async function describe(entries: PublishedOpenPgpKey[]) {
+	return Promise.all(
+		entries.map(async (entry) => ({
+			email: entry.email,
+			fingerprint: entry.fingerprint,
+			updatedAt: entry.updatedAt,
+			autocrypt: (await autocryptFor(entry.email, entry.publicKey)).value !== null,
+		})),
+	);
 }
 
 function usableFor(key: PgpKey, email: string): boolean {
@@ -117,7 +125,7 @@ export function registerOpenPgpRoutes(app: Web, config: AuthRouteConfig, service
 			return context.json({ error: "Authentication required" }, 401);
 		}
 
-		return context.json({ published: describe(await services.openPgpKeys.list(owner.id)) }, 200, { "Cache-Control": "no-store" });
+		return context.json({ published: await describe(await services.openPgpKeys.list(owner.id)) }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.put("/api/v1/openpgp/published", async (context) => {
@@ -188,7 +196,7 @@ export function registerOpenPgpRoutes(app: Web, config: AuthRouteConfig, service
 			lookups.delete(email);
 		}
 
-		return context.json({ published: describe(await services.openPgpKeys.list(owner.id)) }, 200, { "Cache-Control": "no-store" });
+		return context.json({ published: await describe(await services.openPgpKeys.list(owner.id)) }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.delete("/api/v1/openpgp/published/:fingerprint", async (context) => {
@@ -215,7 +223,7 @@ export function registerOpenPgpRoutes(app: Web, config: AuthRouteConfig, service
 		}
 
 		await services.openPgpKeys.remove(owner.id, fingerprint);
-		return context.json({ published: describe(await services.openPgpKeys.list(owner.id)) }, 200, { "Cache-Control": "no-store" });
+		return context.json({ published: await describe(await services.openPgpKeys.list(owner.id)) }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.get("/api/v1/openpgp/lookup", async (context) => {

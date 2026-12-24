@@ -27,6 +27,6 @@ export interface SubmissionIdentity {
 export type SubmissionResult = { accepted: true; id: string } | { accepted: false; permanent: boolean; message: string };
 
 export interface MailSubmission {
-	authenticate(username: string, password: string): Promise<SubmissionIdentity | null>;
+	authenticate(username: string, password: string, remoteAddress?: string): Promise<SubmissionIdentity | null>;
 	submit(identity: SubmissionIdentity, recipients: string[], raw: Uint8Array): Promise<SubmissionResult>;
 }

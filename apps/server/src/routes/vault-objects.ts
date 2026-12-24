@@ -5,7 +5,7 @@ import { BlobNotFoundError } from "@rabbitmail/storage";
 import type { VaultObjectRepository } from "../database/vault-object-repository.ts";
 import type { EncryptedMessageStore } from "../services/encrypted-message-store.ts";
 import { StorageQuotaExceededError, type StorageQuotaPolicy } from "../services/quota-service.ts";
-import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import { currentAccess, currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 
 export interface VaultSyncServices {
 	vaultObjects: VaultObjectRepository;
@@ -218,16 +218,22 @@ export function registerVaultObjectRoutes(app: Web, config: AuthRouteConfig, ser
 			return context.json({ error: "Origin is not allowed" }, 403);
 		}
 
-		const account = await currentAccount(context, services);
+		const access = await currentAccess(context, services);
 
-		if (!account) {
+		if (!access) {
 			return context.json({ error: "Authentication required" }, 401);
 		}
 
+		const account = access.account;
 		const record = await services.vaultObjects.find(account.id, context.params.id ?? "");
 
 		if (!record) {
 			return context.json({ error: "Vault object not found" }, 404);
+		}
+
+		if (access.delegate && services.sharedMailboxes) {
+			const member = await services.sharedMailboxes.member(access.delegate.memberId);
+			await services.sharedMailboxes.record(account.id, member?.email ?? "", "deleted", "record", [record.id]);
 		}
 
 		const remoteAccount = await services.mailAccountMessages?.markDeleted(account.id, record.id);

@@ -10,6 +10,7 @@ import type { StorageUsage } from "../services/quota-service.ts";
 import type { MailSearch } from "../services/mail-search.ts";
 import {
 	BODY_TOO_LARGE,
+	currentAccess,
 	currentAccount,
 	exactRecord,
 	jsonRequest,
@@ -18,7 +19,9 @@ import {
 	requestBody,
 	type AuthRouteConfig,
 	type AuthServices,
+	type CurrentAccess,
 } from "./auth.ts";
+import type { SharedAction } from "../database/shared-mailbox-repository.ts";
 
 export interface MailboxServices {
 	mailboxStore: ImapMailboxStore;
@@ -59,10 +62,13 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 
 	app.post("/api/v1/mailbox/empty-trash", async (context) => {
 		if (!originAllowed(context, config)) return context.json({ error: "Origin is not allowed" }, 403);
-		const account = await currentAccount(context, services);
+		const access = await currentAccess(context, services);
 
-		if (!account) return context.json({ error: "Authentication required" }, 401);
+		if (!access) return context.json({ error: "Authentication required" }, 401);
+		const account = access.account;
+		const trash = access.delegate ? (await services.mailboxStore.messages(account.id, "Trash")).map((message) => message.recordId) : [];
 		const deleted = await services.mailboxStore.emptyTrash(account.id);
+		await recordShared(access, "deleted", trash);
 		return context.json({ deleted }, 200, { "Cache-Control": "no-store" });
 	});
 
@@ -391,7 +397,21 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 		return context.json({ signature: body.signature }, 200, { "Cache-Control": "no-store" });
 	});
 
-	const change = (path: string, keys: string[], apply: (accountId: string, ids: string[], body: Record<string, unknown>) => Promise<boolean>) => {
+	const recordShared = async (access: CurrentAccess, action: SharedAction, ids: string[]) => {
+		if (!access.delegate || !services.sharedMailboxes || ids.length === 0) {
+			return;
+		}
+
+		const member = await services.sharedMailboxes.member(access.delegate.memberId);
+		await services.sharedMailboxes.record(access.account.id, member?.email ?? "", action, "record", ids);
+	};
+
+	const change = (
+		path: string,
+		keys: string[],
+		apply: (accountId: string, ids: string[], body: Record<string, unknown>) => Promise<boolean>,
+		action?: (body: Record<string, unknown>) => SharedAction | null,
+	) => {
 		app.post(path, async (context) => {
 			if (!originAllowed(context, config)) {
 				return context.json({ error: "Origin is not allowed" }, 403);
@@ -401,12 +421,13 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 				return context.json({ error: "Content-Type must be application/json" }, 415);
 			}
 
-			const account = await currentAccount(context, services);
+			const access = await currentAccess(context, services);
 
-			if (!account) {
+			if (!access) {
 				return context.json({ error: "Authentication required" }, 401);
 			}
 
+			const account = access.account;
 			const body = exactRecord(await requestBody(context), keys);
 			const ids = body ? recordIds(body.ids ?? (body.messages as unknown[] | undefined)?.map((message) => (message as { id?: unknown } | null)?.id)) : null;
 
@@ -426,6 +447,12 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 				throw error;
 			}
 
+			const shared = action?.(body);
+
+			if (shared) {
+				await recordShared(access, shared, ids);
+			}
+
 			return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
 		});
 	};
@@ -442,19 +469,29 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 		return true;
 	});
 
-	change("/api/v1/mailbox/move", ["ids", "folder"], async (accountId, ids, body) => {
-		if (typeof body.folder !== "string") {
-			return false;
-		}
+	change(
+		"/api/v1/mailbox/move",
+		["ids", "folder"],
+		async (accountId, ids, body) => {
+			if (typeof body.folder !== "string") {
+				return false;
+			}
 
-		await services.mailboxStore.moveRecords(accountId, ids, body.folder);
-		return true;
-	});
+			await services.mailboxStore.moveRecords(accountId, ids, body.folder);
+			return true;
+		},
+		(body) => (body.folder === "Trash" ? "trashed" : null),
+	);
 
-	change("/api/v1/mailbox/delete", ["ids"], async (accountId, ids) => {
-		await services.mailboxStore.deleteRecords(accountId, ids);
-		return true;
-	});
+	change(
+		"/api/v1/mailbox/delete",
+		["ids"],
+		async (accountId, ids) => {
+			await services.mailboxStore.deleteRecords(accountId, ids);
+			return true;
+		},
+		() => "deleted",
+	);
 
 	change("/api/v1/mailbox/index", ["messages"], async (accountId, _ids, body) => {
 		const messages = body.messages as unknown[];

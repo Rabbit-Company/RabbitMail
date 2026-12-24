@@ -2,6 +2,8 @@ import { icon } from "./icons.ts";
 import "./styles.css";
 import { ApiError, adminSession, login, logout } from "./api.ts";
 import { escapeHtml } from "./format.ts";
+import { auditPage, bindAuditPage } from "./pages/audit.ts";
+import { bindSharedPage, sharedPage } from "./pages/shared.ts";
 import { bindDashboardPage, dashboardPage } from "./pages/dashboard.ts";
 import { bindDomainPage, bindDomainsPage, domainPage, domainsPage } from "./pages/domains.ts";
 import { bindEdgePage, bindEdgesPage, edgePage, edgesPage } from "./pages/edges.ts";
@@ -33,10 +35,12 @@ const NAVIGATION = [
 	{ section: "dashboard", href: "#/", label: "Dashboard", icon: "dashboard" },
 	{ section: "domains", href: "#/domains", label: "Domains", icon: "globe" },
 	{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes", icon: "inbox" },
+	{ section: "shared", href: "#/shared", label: "Shared mailboxes", icon: "users" },
 	{ section: "edges", href: "#/edges", label: "Edge servers", icon: "server" },
 	{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps", icon: "phone" },
 	{ section: "spam", href: "#/spam", label: "Spam and security", icon: "shield" },
 	{ section: "hosting", href: "#/hosting", label: "Hosting", icon: "key" },
+	{ section: "audit", href: "#/audit", label: "Audit log", icon: "history" },
 ];
 
 function route(): Route {
@@ -51,6 +55,8 @@ function route(): Route {
 			return id
 				? { section, view: () => mailboxPage(id), bind: (element) => bindMailboxPage(element, id) }
 				: { section, view: mailboxesPage, bind: bindMailboxesPage };
+		case "shared":
+			return { section, view: sharedPage, bind: bindSharedPage };
 		case "edges":
 			return id ? { section, view: () => edgePage(id), bind: (element) => bindEdgePage(element, id) } : { section, view: edgesPage, bind: bindEdgesPage };
 		case "mail-apps":
@@ -59,6 +65,8 @@ function route(): Route {
 			return { section, view: spamPage, bind: bindSpamPage };
 		case "hosting":
 			return { section, view: hostingPage, bind: bindHostingPage };
+		case "audit":
+			return { section, view: auditPage, bind: bindAuditPage };
 		case "settings":
 			return { section, view: settingsPage, bind: bindSettingsPage };
 		default:

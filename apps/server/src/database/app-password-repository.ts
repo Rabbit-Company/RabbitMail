@@ -9,6 +9,7 @@ interface AppPasswordRow {
 
 interface AuthenticationRow {
 	id: string;
+	label: string;
 	account_id: string;
 	email: string;
 }
@@ -31,6 +32,8 @@ export interface CreatedAppPassword extends AppPassword {
 export interface AppPasswordIdentity {
 	accountId: string;
 	email: string;
+	passwordId?: string;
+	label?: string;
 }
 
 export class AppPasswordLimitError extends Error {
@@ -127,7 +130,7 @@ export class AppPasswordRepository {
 		}
 
 		const rows = await this.#database<AuthenticationRow[]>`
-      SELECT app_password.id, account.id AS account_id, account.email
+      SELECT app_password.id, app_password.label, account.id AS account_id, account.email
       FROM rabbitmail_app_passwords app_password
       JOIN rabbitmail_accounts account ON account.id = app_password.account_id
       JOIN rabbitmail_account_status status ON status.account_id = account.id
@@ -147,6 +150,6 @@ export class AppPasswordRepository {
       SET last_used_at = ${now.toISOString()}
       WHERE id = ${row.id}
     `;
-		return { accountId: row.account_id, email: row.email };
+		return { accountId: row.account_id, email: row.email, passwordId: row.id, label: row.label };
 	}
 }

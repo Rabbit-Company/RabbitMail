@@ -16,6 +16,24 @@ The web client and the apps can stay signed in to several mailboxes at once, on 
 
 Every mailbox keeps its own session. In a browser each one has its own HttpOnly cookie, and the apps keep one token per mailbox in the system keychain or in Android Keystore. Signing out ends only the session of the open mailbox and opens the next one. A device keeps up to 20 mailboxes.
 
+## Shared mailboxes
+
+A shared mailbox is an address like support@ or billing@ that several people read from their own mailbox. An administrator adds it on the Shared mailboxes page of the console, and a domain manager adds it under Settings, Domains and licenses. Members must have a standard mailbox on the same domain. Zero-access mailboxes cannot be members, because their mail opens only with one person's key, and a shared mailbox is always a standard mailbox for the same reason.
+
+Nobody signs in to a shared mailbox. It has no password, no app passwords and no two-factor sign-in, and the console refuses to reset its password. Members find it in the bar on the left with a round badge, dashed until they first open it, and selecting it opens it beside their own mailbox, each in its own session. It also appears under Settings, Account with an Open button and a Notify me switch.
+
+Everyone sees the same mailbox. Read status, stars, folders, snoozed messages and drafts are shared, so a message one member opened is read for everyone. Replies come from the shared address and copies go to its Sent folder. The mailbox can show who replied, so a reply from Ana goes out as "Ana from Example Support". This is off by default and is switched on per mailbox.
+
+Each member has one of three levels of access.
+
+| Access         | What the member can do                                                        |
+| -------------- | ----------------------------------------------------------------------------- |
+| Read and sort  | Read, flag, move, archive, snooze and move to Trash                           |
+| Read and reply | Also send, reply, forward, keep drafts and delete for good                    |
+| Manage         | Also filters, auto-reply, forwarding, the signature and the name on sent mail |
+
+The reader shows who sent a message from the shared mailbox and who moved it to Trash. This activity is kept as long as the sign-in history, 30 days by default. New mail notifications go to every member with Notify me on. Removing a member, suspending their own mailbox or deleting it closes the shared mailbox on all of their devices at once. Signing out of their own mailbox closes it on that device, and changes of access apply to open sessions right away. Shared mailboxes are not offered over IMAP yet.
+
 ## Notifications
 
 Settings under Notifications turns on notifications about new mail for the open mailbox on this device. The server sends a notice when mail arrives in the inbox, either over SMTP or from a connected account during its automatic check. Mail that filter rules file in another folder or mark as read, and mail that lands in Junk, does not notify.
@@ -59,6 +77,8 @@ The compose window can submit validated messages through a selected account. Rab
 ### OpenPGP
 
 Under Settings, each user can create an OpenPGP key for any of their sending addresses, import a private key with its passphrase, download the public key and back up the private key with a new passphrase. A Curve25519 key works with every OpenPGP app. A post quantum key uses ML-KEM-1024 with X448 and ML-DSA-87 with Ed448, and only recent apps such as GnuPG 2.5 and Sequoia read it, so someone who writes to people with older apps also needs a Curve25519 key. Publish lets other mail apps find the key through Web Key Directory. Only one key is published for each address, and publishing another key for the same address replaces it.
+
+Mail sent from RabbitMail with a published key also carries that key in an Autocrypt header, so Thunderbird, Delta Chat and other Autocrypt apps can reply encrypted without looking anything up. This covers the web and desktop clients, scheduled mail, the send API and automatic replies. The key table shows Sent with your mail next to such a key. Post quantum keys are too large for the 10 KiB limit of the header, so their table row says Too large to send with your mail and Web Key Directory stays the only way to find them. The header does not ask other apps to encrypt automatically. Mail that other apps send through SMTP submission is left as the app wrote it, because only that app knows which key it holds.
 
 In compose, Encrypt looks up a key for every recipient. Keys of RabbitMail users who published one are found on the server, and keys of other people are found through the Web Key Directory of their domain. Keys that are found are kept under Contact keys, where keys can also be added by hand. A message is sent only when every recipient has a key. The reader decrypts OpenPGP mail, checks its signature and shows the result above the subject. Replies to an encrypted message are encrypted by default.
 
@@ -107,6 +127,14 @@ The More actions menu of an open message has View details and headers and Downlo
 After Send, the compose window waits 10 seconds before the message leaves, with Undo and Send now buttons. Settings under Mail change the wait from 5 to 60 seconds or turn it off for the device.
 
 Messages from the RabbitMail mailbox can be scheduled with Schedule next to Send, using a suggested time or any date and time up to a year ahead. The server keeps the message and sends it at that time even when no device is open. Scheduled in the sidebar lists the waiting messages, where the time can be changed, a message can be sent right away, cancelled, or turned back into a draft with Edit. A message that could not be sent at its time, for example because the send limit was reached, stays there marked as failed. The console sets how many messages each mailbox can keep scheduled. Scheduling is available for the RabbitMail mailbox and its addresses, not for connected provider accounts.
+
+### Snooze and reply reminders
+
+The clock button of an open message snoozes it, or its whole conversation, until a suggested time or any date and time up to a year ahead. The server moves it to the Snoozed folder, so other mail apps also stop showing it, and at that time moves it back to the folder it came from, marks it unread, gives it the time it came back as its date so it sits at the top, and sends a notification. Snoozed lists the waiting messages with their time, and Unsnooze brings one back early. A message moved out of Snoozed by hand stays where it was put. Messages in Drafts, Junk and Trash cannot be snoozed.
+
+Remind me in the compose window, or Remind me if nobody replies in the More actions menu of a sent message, sets a reply reminder. If nobody replies by then, the sent message comes back to the top of the Inbox marked No reply yet, with a notification and Remind me again and Done buttons. A reply from anyone in the conversation cancels the reminder, recognised by its In-Reply-To and References headers. Automatic replies, delivery reports, mail in Junk and copies you send yourself do not count. Replying in the conversation after the reminder came back marks it done. Reminders cannot be combined with Schedule or Protect.
+
+Each mailbox can have up to 1000 snoozed messages and 1000 reminders. Both work for the RabbitMail mailbox, in standard and zero-access mode, and not for connected provider accounts.
 
 ### Private aliases
 

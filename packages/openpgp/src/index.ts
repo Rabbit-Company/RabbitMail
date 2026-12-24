@@ -1,3 +1,4 @@
+export { AUTOCRYPT_MAX_HEADER_BYTES, autocryptHeader, autocryptKey, type AutocryptHeaderOptions, type AutocryptKey } from "./autocrypt.ts";
 export { OpenPgpError, toHex } from "./bytes.ts";
 export { generateKey, type GeneratedKey, type GenerateOptions, type KeyProfile } from "./generate.ts";
 export {

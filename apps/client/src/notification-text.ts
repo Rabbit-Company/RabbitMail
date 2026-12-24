@@ -5,6 +5,7 @@ export interface PushPayload {
 	source?: string;
 	from?: string;
 	subject?: string;
+	reason?: "snooze" | "follow-up";
 }
 
 export function parsePushPayload(value: unknown): PushPayload | null {
@@ -24,7 +25,16 @@ export function parsePushPayload(value: unknown): PushPayload | null {
 	const source = text("source");
 	const from = text("from");
 	const subject = text("subject");
-	return { type: item.type, mailbox, count, ...(source && { source }), ...(from !== undefined && { from }), ...(subject !== undefined && { subject }) };
+	const reason = item.reason === "snooze" || item.reason === "follow-up" ? item.reason : undefined;
+	return {
+		type: item.type,
+		mailbox,
+		count,
+		...(source && { source }),
+		...(from !== undefined && { from }),
+		...(subject !== undefined && { subject }),
+		...(reason && { reason }),
+	};
 }
 
 export function notificationText(payload: PushPayload): { title: string; body: string } {
@@ -32,6 +42,14 @@ export function notificationText(payload: PushPayload): { title: string; body: s
 
 	if (payload.type === "test") {
 		return { title: "RabbitMail", body: `Notifications work for ${payload.mailbox}` };
+	}
+
+	if (payload.reason === "snooze") {
+		return { title: count === 1 ? "A snoozed message is back" : `${count} snoozed messages are back`, body: payload.mailbox };
+	}
+
+	if (payload.reason === "follow-up") {
+		return { title: count === 1 ? "No reply yet" : `${count} messages have no reply yet`, body: payload.mailbox };
 	}
 
 	if (payload.from) {

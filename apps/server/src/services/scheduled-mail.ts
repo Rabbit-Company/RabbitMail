@@ -83,8 +83,14 @@ export class ScheduledMailService {
 	#timer: ReturnType<typeof setInterval> | null = null;
 	#running: Promise<number> | null = null;
 
+	#sent: ((accountId: string, scheduledId: string, messageId: string) => Promise<void>) | undefined;
+
 	constructor(options: ScheduledMailOptions) {
 		this.#options = options;
+	}
+
+	onSent(handler: (accountId: string, scheduledId: string, messageId: string) => Promise<void>): void {
+		this.#sent = handler;
 	}
 
 	async #encryptText(context: string, value: unknown): Promise<string> {
@@ -351,6 +357,12 @@ export class ScheduledMailService {
 		}
 
 		const outcome = await sendNativeMessage(owner, message, sending, record.tracked ? { trackingId: record.id } : {});
-		return outcome.ok ? null : outcome.error;
+
+		if (!outcome.ok) {
+			return outcome.error;
+		}
+
+		await this.#sent?.(owner.id, record.id, outcome.result.messageId).catch(() => undefined);
+		return null;
 	}
 }

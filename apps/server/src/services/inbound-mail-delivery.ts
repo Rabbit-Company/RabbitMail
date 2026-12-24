@@ -83,6 +83,7 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 	readonly #maxMessageBytes: () => number;
 	readonly #receipts: MailReceiptRecorder | undefined;
 	#rules: { afterDelivery(mail: DeliveredMail): Promise<void> } | undefined;
+	#replies: { afterDelivery(mail: DeliveredMail): Promise<void> } | undefined;
 	#filer: DeliveryFiler | undefined;
 	#notifier: NewMailNotifier | undefined;
 
@@ -96,6 +97,10 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 
 	useRules(rules: { afterDelivery(mail: DeliveredMail): Promise<void> }): void {
 		this.#rules = rules;
+	}
+
+	useReplyWatcher(watcher: { afterDelivery(mail: DeliveredMail): Promise<void> }): void {
+		this.#replies = watcher;
 	}
 
 	constructor(
@@ -226,6 +231,9 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 					await this.#rules
 						?.afterDelivery({ mailbox, envelope, raw: traced, junk, receivedAt })
 						.catch((error: unknown) => console.error("Mail rules could not run", error));
+					await this.#replies
+						?.afterDelivery({ mailbox, envelope, raw: traced, junk, receivedAt })
+						.catch((error: unknown) => console.error("Reply reminders could not be checked", error));
 
 					if (this.#notifier && !junk && (!filing?.folder || filing.folder === "INBOX") && !filing?.flags.includes("\\Seen")) {
 						const preview = mailPreview(traced);

@@ -14,6 +14,8 @@ export interface NewMailNotice {
 	count: number;
 	source?: string;
 	preview?: MailPreview;
+	reason?: "snooze" | "follow-up";
+	deliverTo?: string;
 }
 
 export interface NewMailNotifier {
@@ -74,14 +76,15 @@ export class PushNotifier implements NewMailNotifier {
 			return;
 		}
 
-		const subscriptions = await this.#options.subscriptions.forAccount(notice.accountId);
+		const recipient = notice.deliverTo ?? notice.accountId;
+		const subscriptions = await this.#options.subscriptions.forAccount(recipient);
 
 		if (subscriptions.length === 0) {
 			return;
 		}
 
 		const preview =
-			notice.preview && subscriptions.some((item) => item.preview) && (await this.#options.previewAllowed(notice.accountId)) ? notice.preview : undefined;
+			notice.preview && subscriptions.some((item) => item.preview) && (await this.#options.previewAllowed(recipient)) ? notice.preview : undefined;
 		const pushTopic = await topic(notice.accountId);
 
 		await Promise.all(
@@ -93,6 +96,7 @@ export class PushNotifier implements NewMailNotifier {
 						mailbox: notice.mailbox,
 						count: notice.count,
 						...(notice.source && { source: clip(notice.source, 100) }),
+						...(notice.reason && { reason: notice.reason }),
 						...(preview && subscription.preview && preview),
 					},
 					pushTopic,

@@ -2017,3 +2017,54 @@ td small {
 .turnstile-card .secondary-button {
 	justify-self: end;
 }
+
+.audit-table td {
+	vertical-align: top;
+}
+
+.audit-table .nowrap {
+	white-space: nowrap;
+}
+
+.audit-role {
+	display: block;
+	font-size: 12px;
+}
+
+.shared-member-form,
+.shared-create-form {
+	margin: 16px 0 12px;
+}
+
+.shared-member-name {
+	display: block;
+	margin-top: 2px;
+}
+
+.shared-roles {
+	display: grid;
+	gap: 10px;
+	margin: 0 0 12px;
+}
+
+.shared-roles div {
+	display: grid;
+	grid-template-columns: 140px 1fr;
+	gap: 12px;
+}
+
+.shared-roles dt {
+	font-weight: 650;
+}
+
+.shared-roles dd {
+	margin: 0;
+	color: var(--ink-muted);
+}
+
+@media (max-width: 560px) {
+	.shared-roles div {
+		grid-template-columns: 1fr;
+		gap: 2px;
+	}
+}

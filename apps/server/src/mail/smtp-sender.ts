@@ -33,12 +33,17 @@ export interface MailSigningKey {
 
 export type MailIdentity = Pick<MailAccount, "email" | "displayName">;
 
+export interface ComposeOptions {
+	keepBcc?: boolean;
+	autocrypt?: string;
+}
+
 export async function composeRawMail(
 	account: MailIdentity,
 	message: OutgoingMailMessage,
 	sentAt = new Date(),
 	signingKey?: MailSigningKey,
-	options: { keepBcc?: boolean } = {},
+	options: ComposeOptions = {},
 ): Promise<ComposedMail> {
 	if (message.openpgp) {
 		return composeEncryptedMail(account, message, sentAt, signingKey, options);
@@ -73,7 +78,9 @@ export async function composeRawMail(
 			date: sentAt,
 			...(message.inReplyTo && { inReplyTo: message.inReplyTo }),
 			...(message.references && { references: message.references }),
-			...(message.headers && { headers: message.headers }),
+			...((message.headers || options.autocrypt) && {
+				headers: { ...message.headers, ...(options.autocrypt && { Autocrypt: { prepared: true, value: options.autocrypt } }) },
+			}),
 			...(message.attachments && {
 				attachments: message.attachments.map((attachment) => ({
 					filename: attachment.filename,
@@ -109,7 +116,7 @@ async function composeEncryptedMail(
 	message: OutgoingMailMessage,
 	sentAt: Date,
 	signingKey: MailSigningKey | undefined,
-	options: { keepBcc?: boolean },
+	options: ComposeOptions,
 ): Promise<ComposedMail> {
 	const root = new MimeNode('multipart/encrypted; protocol="application/pgp-encrypted"', {
 		newline: "\r\n",
@@ -147,6 +154,10 @@ async function composeEncryptedMail(
 
 	for (const [name, value] of Object.entries(message.headers ?? {})) {
 		root.setHeader(name, value);
+	}
+
+	if (options.autocrypt) {
+		root.setHeader("Autocrypt", { prepared: true, value: options.autocrypt });
 	}
 
 	const version = root.createChild("application/pgp-encrypted");

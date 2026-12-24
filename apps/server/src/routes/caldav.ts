@@ -78,7 +78,7 @@ function collectionPaths(accountId: string): { principal: string; home: string; 
 export async function handleCalDav(
 	request: Request,
 	calendars: CalendarRepository,
-	appPasswords: AppPasswordRepository,
+	appPasswords: Pick<AppPasswordRepository, "authenticate">,
 	secureDeployment = false,
 ): Promise<Response | null> {
 	const url = new URL(request.url);

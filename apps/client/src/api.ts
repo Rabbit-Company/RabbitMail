@@ -35,6 +35,33 @@ export interface ServerAccount {
 	vaultRegistration: VaultRegistration;
 	createdAt: string;
 	updatedAt: string;
+	shared?: SharedAccess;
+}
+
+export type SharedRole = "read" | "reply" | "manage";
+
+export interface SharedAccess {
+	role: SharedRole;
+	memberEmail: string;
+	memberId: string;
+}
+
+export interface SharedMembership {
+	accountId: string;
+	email: string;
+	displayName: string;
+	role: SharedRole;
+	notify: boolean;
+	showMemberName: boolean;
+}
+
+export interface SharedActivityEntry {
+	id: string;
+	member: string;
+	action: "sent" | "scheduled" | "trashed" | "deleted";
+	targetKind: "record" | "message" | "scheduled";
+	target: string;
+	createdAt: string;
 }
 
 interface AccountResponse {
@@ -207,6 +234,34 @@ export function moveMailboxMessages(serverUrl: string, ids: string[], folder: st
 
 export function deleteMailboxMessages(serverUrl: string, ids: string[]): Promise<void> {
 	return changeMailbox(serverUrl, "delete", { ids });
+}
+
+export interface MailReminders {
+	snoozed: Array<{ id: string; wakeAt: string; wokeAt: string | null; returnMailbox: string }>;
+	followUps: Array<{ hash: string; remindAt: string; dueAt: string | null }>;
+}
+
+export function mailReminders(serverUrl: string): Promise<MailReminders> {
+	return request<MailReminders>(serverUrl, "/api/v1/mailbox/reminders");
+}
+
+export function snoozeMessages(serverUrl: string, ids: string[], until: Date): Promise<MailReminders> {
+	return request<MailReminders>(serverUrl, "/api/v1/mailbox/snooze", { method: "POST", body: JSON.stringify({ ids, until: until.toISOString() }) });
+}
+
+export function unsnoozeMessages(serverUrl: string, ids: string[]): Promise<MailReminders> {
+	return request<MailReminders>(serverUrl, "/api/v1/mailbox/unsnooze", { method: "POST", body: JSON.stringify({ ids }) });
+}
+
+export function setFollowUp(serverUrl: string, messageId: string, remindAt: Date): Promise<MailReminders> {
+	return request<MailReminders>(serverUrl, "/api/v1/mailbox/follow-ups", {
+		method: "POST",
+		body: JSON.stringify({ messageId, remindAt: remindAt.toISOString() }),
+	});
+}
+
+export function cancelFollowUp(serverUrl: string, hash: string): Promise<MailReminders> {
+	return request<MailReminders>(serverUrl, `/api/v1/mailbox/follow-ups/${encodeURIComponent(hash)}`, { method: "DELETE" });
 }
 
 export interface ConnectedMessageState {
@@ -418,6 +473,34 @@ async function withTurnstile<T>(serverUrl: string, action: TurnstileAction, send
 	}
 }
 
+const DEVICE_KEY = "rabbitmail.device.";
+const DEVICE_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
+
+function deviceKey(serverUrl: string): string {
+	return `${DEVICE_KEY}${serverUrl.replace(/\/+$/u, "")}`;
+}
+
+function deviceHeaders(serverUrl: string): Record<string, string> {
+	try {
+		const token = localStorage.getItem(deviceKey(serverUrl)) ?? "";
+		return DEVICE_TOKEN.test(token) ? { "RabbitMail-Device": token } : {};
+	} catch {
+		return {};
+	}
+}
+
+function rememberDevice(serverUrl: string, token: unknown): void {
+	if (typeof token !== "string" || !DEVICE_TOKEN.test(token)) {
+		return;
+	}
+
+	try {
+		localStorage.setItem(deviceKey(serverUrl), token);
+	} catch {
+		return;
+	}
+}
+
 function endpoint(serverUrl: string, path: string): string {
 	return `${serverUrl.replace(/\/+$/u, "")}${path}`;
 }
@@ -442,6 +525,11 @@ async function requestIn<T>(slot: string, serverUrl: string, path: string, optio
 	if (response.ok && "sessionToken" in body) {
 		await rememberSessionToken(serverUrl, body.sessionToken, slot);
 		delete body.sessionToken;
+	}
+
+	if (response.ok && "device" in body) {
+		rememberDevice(serverUrl, body.device);
+		delete body.device;
 	}
 
 	if (!response.ok) {
@@ -518,10 +606,59 @@ export async function updateAccountDisplayName(serverUrl: string, displayName: s
 	return response.account;
 }
 
+export type SignInProtocol = "web" | "imap" | "smtp" | "caldav" | "carddav";
+
+export interface SignInHistory {
+	retentionDays: number;
+	devices: Array<{
+		id: string;
+		kind: "web" | "app";
+		label: string;
+		protocols: SignInProtocol[];
+		address: string;
+		firstAt: string;
+		lastAt: string;
+		current: boolean;
+	}>;
+	failures: {
+		attempts: number;
+		lastAt: string | null;
+		address: string;
+		days: Array<{ day: string; attempts: number }>;
+		protocols: Array<{ protocol: SignInProtocol; attempts: number }>;
+	};
+}
+
+export async function sharedMailboxes(serverUrl: string): Promise<SharedMembership[]> {
+	return (await request<{ sharedMailboxes: SharedMembership[] }>(serverUrl, "/api/v1/shared-mailboxes")).sharedMailboxes;
+}
+
+export async function openSharedMailbox(serverUrl: string, sharedId: string, slot: string): Promise<void> {
+	const response = await request<{ sharedSessionToken?: string }>(serverUrl, `/api/v1/shared-mailboxes/${encodeURIComponent(sharedId)}/session`, {
+		method: "POST",
+		body: JSON.stringify({ slot }),
+	});
+	await rememberSessionToken(serverUrl, response.sharedSessionToken, slot);
+}
+
+export async function setSharedNotifications(serverUrl: string, sharedId: string, notify: boolean): Promise<void> {
+	await request(serverUrl, `/api/v1/shared-mailboxes/${encodeURIComponent(sharedId)}/notifications`, { method: "PUT", body: JSON.stringify({ notify }) });
+}
+
+export async function sharedActivity(serverUrl: string): Promise<SharedActivityEntry[]> {
+	return (await request<{ entries: SharedActivityEntry[] }>(serverUrl, "/api/v1/shared-mailbox/activity")).entries;
+}
+
+export async function signInHistory(serverUrl: string): Promise<SignInHistory> {
+	const response = await request<{ signIns: SignInHistory }>(serverUrl, "/api/v1/auth/sign-ins", { headers: deviceHeaders(serverUrl) });
+	return response.signIns;
+}
+
 export async function login(serverUrl: string, email: string, authenticationPassword: string, code = ""): Promise<ServerAccount> {
 	const response = await withTurnstile(serverUrl, "login", (fields) =>
 		request<AccountResponse>(serverUrl, "/api/v1/auth/login", {
 			method: "POST",
+			headers: deviceHeaders(serverUrl),
 			body: JSON.stringify(code.trim() ? { email, authenticationPassword, code: code.trim(), ...fields } : { email, authenticationPassword, ...fields }),
 		}),
 	);
@@ -651,6 +788,7 @@ export async function register(
 	const response = await withTurnstile(serverUrl, "register", (fields) =>
 		request<AccountResponse>(serverUrl, "/api/v1/auth/register", {
 			method: "POST",
+			headers: deviceHeaders(serverUrl),
 			body: JSON.stringify({
 				email,
 				authenticationPassword,
@@ -1043,6 +1181,7 @@ export interface PublishedKey {
 	email: string;
 	fingerprint: string;
 	updatedAt: string;
+	autocrypt: boolean;
 }
 
 export async function publishedKeys(serverUrl: string): Promise<PublishedKey[]> {
@@ -1218,6 +1357,67 @@ export async function setDomainMailboxLimits(
 		},
 	);
 	return response.account;
+}
+
+export interface DomainSharedMailbox {
+	id: string;
+	email: string;
+	displayName: string;
+	showMemberName: boolean;
+	members: Array<{ id: string; email: string; displayName: string; role: SharedRole }>;
+}
+
+function domainSharedPath(domainId: string, rest = ""): string {
+	return `/api/v1/domains/${encodeURIComponent(domainId)}/shared-mailboxes${rest}`;
+}
+
+export async function listDomainSharedMailboxes(serverUrl: string, domainId: string): Promise<DomainSharedMailbox[]> {
+	return (await request<{ sharedMailboxes: DomainSharedMailbox[] }>(serverUrl, domainSharedPath(domainId))).sharedMailboxes;
+}
+
+export async function createDomainSharedMailbox(serverUrl: string, domainId: string, email: string, displayName: string): Promise<DomainSharedMailbox> {
+	return (
+		await request<{ sharedMailbox: DomainSharedMailbox }>(serverUrl, domainSharedPath(domainId), {
+			method: "POST",
+			body: JSON.stringify({ email, displayName }),
+		})
+	).sharedMailbox;
+}
+
+export async function setDomainSharedMember(
+	serverUrl: string,
+	domainId: string,
+	sharedId: string,
+	email: string,
+	role: SharedRole,
+): Promise<DomainSharedMailbox> {
+	return (
+		await request<{ sharedMailbox: DomainSharedMailbox }>(serverUrl, domainSharedPath(domainId, `/${encodeURIComponent(sharedId)}/members`), {
+			method: "POST",
+			body: JSON.stringify({ email, role }),
+		})
+	).sharedMailbox;
+}
+
+export async function removeDomainSharedMember(serverUrl: string, domainId: string, sharedId: string, memberId: string): Promise<DomainSharedMailbox> {
+	return (
+		await request<{ sharedMailbox: DomainSharedMailbox }>(
+			serverUrl,
+			domainSharedPath(domainId, `/${encodeURIComponent(sharedId)}/members/${encodeURIComponent(memberId)}`),
+			{
+				method: "DELETE",
+			},
+		)
+	).sharedMailbox;
+}
+
+export async function setDomainSharedMemberName(serverUrl: string, domainId: string, sharedId: string, showMemberName: boolean): Promise<DomainSharedMailbox> {
+	return (
+		await request<{ sharedMailbox: DomainSharedMailbox }>(serverUrl, domainSharedPath(domainId, `/${encodeURIComponent(sharedId)}`), {
+			method: "PUT",
+			body: JSON.stringify({ showMemberName }),
+		})
+	).sharedMailbox;
 }
 
 export async function listDomainInvitations(serverUrl: string, domainId: string): Promise<DomainMailboxInvitation[]> {

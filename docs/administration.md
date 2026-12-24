@@ -102,6 +102,16 @@ The administration console can suspend and restore an account, reset its passwor
 
 Resetting the password of a zero-access mailbox does not give access to its mail, which still needs the master password or recovery code. For a standard mailbox the account password is all that protects the mail, so a reset gives whoever holds the temporary password full access.
 
+## Sign-in history and audit log
+
+Users see the browsers and app passwords that used their mailbox, and how many wrong passwords came in, under Settings, Security in the client. They get an email in their own mailbox when a new browser signs in, or when someone enters the right password but a wrong two-factor code or none at all. Wrong passwords alone never send an email, because bots try them all day.
+
+The Audit log page of the console lists who changed domains, mailboxes, licenses, API keys and server settings, newest first. The same page sets how many days of sign-in history and audit log the server keeps, how many browsers and app passwords each mailbox lists, how many audit entries to keep, and whether sign-in emails are sent. The defaults are 30 days and 30 entries for sign-ins, and 90 days and 10,000 entries for the audit log. Shorter limits apply within a few seconds.
+
+## Shared mailboxes
+
+The Shared mailboxes page adds addresses like support@ that several people open from their own standard mailbox on the same domain. Enter the address and the name used on sent mail, then add members and choose their access: Read and sort, Read and reply, or Manage. The access of a member can be changed in the list, and Remove closes the mailbox on their devices at once. The checkbox under each mailbox makes replies show the member's first name, for example "Ana from Example Support". Domain managers have the same controls for their domains under Settings, Domains and licenses. A shared mailbox counts as a mailbox of its domain and is deleted like any other on the Mailboxes page. Adding a shared mailbox and every change to its members is recorded in the audit log. See [Shared mailboxes](mailboxes.md#shared-mailboxes) for what members see.
+
 ## Abuse limits
 
 Outgoing messages can address up to 500 recipients in total across To, Cc and Bcc. This applies to the web client, scheduled messages and mail apps. The separate hourly and monthly send allowances still apply, so an administrator must raise those allowances or add send credits before a mailbox can send to a large list.

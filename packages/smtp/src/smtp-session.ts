@@ -525,7 +525,7 @@ export class SmtpSession {
 	}
 
 	async #authenticate(username: string, password: string): Promise<void> {
-		this.#identity = (await this.#options.submission?.authenticate(username, password)) ?? null;
+		this.#identity = (await this.#options.submission?.authenticate(username, password, this.#options.remoteAddress)) ?? null;
 
 		if (this.#identity) {
 			this.#reply("235 2.7.0 Authentication successful");

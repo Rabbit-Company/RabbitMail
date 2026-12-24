@@ -4,6 +4,7 @@ import { createSecureContext, TLSSocket, type SecureContext } from "node:tls";
 import type { MemoryBudget } from "@rabbitmail/smtp";
 import type { AccountRepository } from "../database/account-repository.ts";
 import type { AppPasswordRepository } from "../database/app-password-repository.ts";
+import type { SecurityLog } from "../services/security-log.ts";
 import type { VaultKeyRepository } from "../database/vault-key-repository.ts";
 import { parseProxyHeader } from "@rabbitmail/smtp";
 import type { SmtpTlsMaterial } from "@rabbitmail/smtp";
@@ -14,15 +15,20 @@ export class StandardMailboxAccess implements ImapAccess {
 	readonly #appPasswords: AppPasswordRepository;
 	readonly #vaultKeys: VaultKeyRepository;
 	readonly #accounts: AccountRepository;
+	readonly #securityLog: SecurityLog | undefined;
 
-	constructor(appPasswords: AppPasswordRepository, vaultKeys: VaultKeyRepository, accounts: AccountRepository) {
+	constructor(appPasswords: AppPasswordRepository, vaultKeys: VaultKeyRepository, accounts: AccountRepository, securityLog?: SecurityLog) {
 		this.#appPasswords = appPasswords;
 		this.#vaultKeys = vaultKeys;
 		this.#accounts = accounts;
+		this.#securityLog = securityLog;
 	}
 
-	authenticate(username: string, password: string): Promise<ImapIdentity | null> {
-		return this.#appPasswords.authenticate(username, password);
+	authenticate(username: string, password: string, remoteAddress?: string): Promise<ImapIdentity | null> {
+		return (this.#securityLog ? this.#securityLog.appPasswords(this.#appPasswords, "imap", remoteAddress) : this.#appPasswords).authenticate(
+			username,
+			password,
+		);
 	}
 
 	async open(accountId: string) {

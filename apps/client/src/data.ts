@@ -33,6 +33,7 @@ export interface MailMessage {
 	connected?: boolean;
 	unsubscribe?: { oneClick?: string; web?: string; mailto?: string };
 	sortTime?: number;
+	dateTime?: number;
 	subject: string;
 	preview: string;
 	body: string[];

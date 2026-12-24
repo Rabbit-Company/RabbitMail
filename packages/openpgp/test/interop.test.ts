@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	autocryptKey,
 	decrypt,
 	encrypt,
 	exportPrivateKey,
@@ -203,4 +204,30 @@ describe.if(hasGpg && hasSq)("Mixed recipients", () => {
 		const opened = run(["sq", "--home", "none", "--batch", "decrypt", "--recipient-file", keyFile, join(dir, "pq.asc")], process.env);
 		expect(opened.out).toBe(text);
 	}, 120_000);
+});
+
+describe.if(hasGpg)("GnuPG and Autocrypt", () => {
+	const env = gpgEnv();
+	const gpg = (args: string[], input?: string | Uint8Array) => run(["gpg", "--batch", "--yes", "--trust-model", "always", ...args], env, input);
+
+	test("GnuPG imports Autocrypt keydata and encrypts to it", async () => {
+		const ours = await generateKey({ name: "Rabbit", email: "autocrypt@example.org" });
+		const minimal = autocryptKey(ours.key, "autocrypt@example.org")!;
+		expect(gpg(["--import"], minimal.keydata).ok).toBe(true);
+		expect(gpg(["--check-sigs", "autocrypt@example.org"]).out).not.toContain("sig-");
+		const encrypted = gpg(["--armor", "--encrypt", "--recipient", "autocrypt@example.org"], text);
+		expect(encrypted.ok).toBe(true);
+		const opened = await decrypt(encrypted.out, [ours.key]);
+		expect(decoder.decode(opened.data)).toBe(text);
+	});
+
+	test("keys made by GnuPG give Autocrypt keydata", async () => {
+		expect(
+			gpg(["--passphrase", "", "--pinentry-mode", "loopback", "--quick-gen-key", "Made <made@example.org>", "future-default", "default", "never"]).ok,
+		).toBe(true);
+		const exported = await readKey(gpg(["--armor", "--export", "made@example.org"]).out);
+		const minimal = autocryptKey(exported, "made@example.org")!;
+		expect(minimal).not.toBeNull();
+		expect((await readKey(minimal.keydata)).subkeys).toHaveLength(1);
+	});
 });
