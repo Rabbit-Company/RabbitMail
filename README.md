@@ -13,7 +13,8 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - Keep an address book in the clients and use it on phones and in other apps through CardDAV.
 - Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
 - Send outgoing mail through an SMTP relay when port 25 is blocked or the server address has no sending reputation.
-- Send mail from scripts, websites, and servers with one HTTPS request and an API key, now or at a scheduled time.
+- Send mail from scripts, websites, and servers with one HTTPS request and an API key, now or at a scheduled time, and follow delivery through the API or signed webhooks.
+- See which servers send mail as your domain in daily DMARC reports, collected by the server and charted in the administration console.
 
 Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types](docs/mailboxes.md#mailbox-types) and the [security model](docs/security.md) before choosing one.
 

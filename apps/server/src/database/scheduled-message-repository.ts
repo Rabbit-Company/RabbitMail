@@ -9,6 +9,7 @@ interface ScheduledRow {
 	status: string;
 	summary: string;
 	size_bytes: number | bigint | string;
+	tracked: number | bigint | string | boolean;
 	last_error: string | null;
 	created_at: string;
 }
@@ -28,6 +29,7 @@ export interface ScheduledMessageRecord {
 	status: ScheduledMessageStatus;
 	summary: string;
 	sizeBytes: number;
+	tracked: boolean;
 	lastError: string | null;
 	createdAt: string;
 }
@@ -40,6 +42,7 @@ function record(row: ScheduledRow): ScheduledMessageRecord {
 		status: row.status === "sending" || row.status === "failed" ? row.status : "scheduled",
 		summary: row.summary,
 		sizeBytes: Number(row.size_bytes),
+		tracked: Number(row.tracked) === 1,
 		lastError: row.last_error,
 		createdAt: row.created_at,
 	};
@@ -66,16 +69,16 @@ export class ScheduledMessageRepository {
 		return Number(rows[0]?.amount ?? 0);
 	}
 
-	async insert(value: { id: string; accountId: string; sendAt: Date; summary: string; sizeBytes: number }, now = new Date()): Promise<void> {
+	async insert(value: { id: string; accountId: string; sendAt: Date; summary: string; sizeBytes: number; tracked?: boolean }, now = new Date()): Promise<void> {
 		await this.#database`
-      INSERT INTO rabbitmail_scheduled_messages (id, account_id, send_at, status, summary, size_bytes, last_error, lease_until, created_at)
-      VALUES (${value.id}, ${value.accountId}, ${value.sendAt.toISOString()}, 'scheduled', ${value.summary}, ${value.sizeBytes}, ${null}, ${null}, ${now.toISOString()})
+      INSERT INTO rabbitmail_scheduled_messages (id, account_id, send_at, status, summary, size_bytes, last_error, lease_until, created_at, tracked)
+      VALUES (${value.id}, ${value.accountId}, ${value.sendAt.toISOString()}, 'scheduled', ${value.summary}, ${value.sizeBytes}, ${null}, ${null}, ${now.toISOString()}, ${value.tracked ? 1 : 0})
     `;
 	}
 
 	async list(accountId: string): Promise<ScheduledMessageRecord[]> {
 		const rows = await this.#database<ScheduledRow[]>`
-      SELECT id, account_id, send_at, status, summary, size_bytes, last_error, created_at
+      SELECT id, account_id, send_at, status, summary, size_bytes, last_error, created_at, tracked
       FROM rabbitmail_scheduled_messages
       WHERE account_id = ${accountId}
       ORDER BY send_at ASC, id ASC
@@ -85,7 +88,7 @@ export class ScheduledMessageRepository {
 
 	async find(accountId: string, id: string): Promise<ScheduledMessageRecord | null> {
 		const rows = await this.#database<ScheduledRow[]>`
-      SELECT id, account_id, send_at, status, summary, size_bytes, last_error, created_at
+      SELECT id, account_id, send_at, status, summary, size_bytes, last_error, created_at, tracked
       FROM rabbitmail_scheduled_messages
       WHERE account_id = ${accountId} AND id = ${id}
       LIMIT 1
@@ -130,7 +133,7 @@ export class ScheduledMessageRepository {
 
 			if (result.count > 0) {
 				const rows = await this.#database<ScheduledRow[]>`
-          SELECT id, account_id, send_at, status, summary, size_bytes, last_error, created_at
+          SELECT id, account_id, send_at, status, summary, size_bytes, last_error, created_at, tracked
           FROM rabbitmail_scheduled_messages WHERE id = ${candidate.id} LIMIT 1
         `;
 

@@ -133,7 +133,13 @@ export class ScheduledMailService {
 		}
 	}
 
-	async schedule(owner: Account, message: OutgoingMailMessage, sendAt: Date, now = new Date()): Promise<ScheduledMessageSummary> {
+	async schedule(
+		owner: Account,
+		message: OutgoingMailMessage,
+		sendAt: Date,
+		now = new Date(),
+		options: { tracked?: boolean } = {},
+	): Promise<ScheduledMessageSummary> {
 		try {
 			await this.#checkTime(sendAt, now);
 			const limit = await this.#options.limit();
@@ -170,7 +176,14 @@ export class ScheduledMailService {
 
 			try {
 				await this.#options.repository.insert(
-					{ id, accountId: owner.id, sendAt, summary: await this.#encryptText(`scheduled-summary:${id}`, stored), sizeBytes },
+					{
+						id,
+						accountId: owner.id,
+						sendAt,
+						summary: await this.#encryptText(`scheduled-summary:${id}`, stored),
+						sizeBytes,
+						tracked: options.tracked === true,
+					},
 					now,
 				);
 			} catch (error) {
@@ -337,7 +350,7 @@ export class ScheduledMailService {
 			return "The message has no recipients";
 		}
 
-		const outcome = await sendNativeMessage(owner, message, sending);
+		const outcome = await sendNativeMessage(owner, message, sending, record.tracked ? { trackingId: record.id } : {});
 		return outcome.ok ? null : outcome.error;
 	}
 }

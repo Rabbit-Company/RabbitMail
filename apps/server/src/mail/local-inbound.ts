@@ -1,4 +1,5 @@
 import { mailLog, type InboundEnvelope, type InboundHandler, type RecipientDecision, type SmtpReply } from "@rabbitmail/smtp";
+import { isReportAddress, type ReportCollector } from "../services/dmarc-reports.ts";
 import type { InboundMailDelivery } from "../services/inbound-mail-delivery.ts";
 import type { MailFilter, MailFilterVerdict } from "./mail-filter.ts";
 import type { MailAnalyzer, MessageAssessment } from "./mail-analyzer.ts";
@@ -14,9 +15,15 @@ export class LocalInbound implements InboundHandler {
 	readonly #filter: MailFilter | undefined;
 	readonly #analyzer: MailAnalyzer | undefined;
 	readonly #source: string | undefined;
-	readonly #shared: { bounces?: BounceRelay };
+	readonly #shared: { bounces?: BounceRelay; reports?: ReportCollector };
 
-	constructor(delivery: InboundMailDelivery, filter?: MailFilter, analyzer?: MailAnalyzer, source?: string, shared: { bounces?: BounceRelay } = {}) {
+	constructor(
+		delivery: InboundMailDelivery,
+		filter?: MailFilter,
+		analyzer?: MailAnalyzer,
+		source?: string,
+		shared: { bounces?: BounceRelay; reports?: ReportCollector } = {},
+	) {
 		this.#delivery = delivery;
 		this.#filter = filter;
 		this.#analyzer = analyzer;
@@ -32,9 +39,17 @@ export class LocalInbound implements InboundHandler {
 		this.#shared.bounces = relay;
 	}
 
+	useReportCollector(collector: ReportCollector): void {
+		this.#shared.reports = collector;
+	}
+
 	async acceptsRecipient(email: string): Promise<RecipientDecision> {
 		if (this.#shared.bounces && isSrsAddress(email)) {
 			return (await this.#shared.bounces.accepts(email)) ? "accept" : "reject";
+		}
+
+		if (this.#shared.reports && isReportAddress(email) && (await this.#shared.reports.accepts(email))) {
+			return "accept";
 		}
 
 		return (await this.#delivery.acceptsRecipient(email)) ? "accept" : "reject";
@@ -60,6 +75,12 @@ export class LocalInbound implements InboundHandler {
 		const results = await Promise.all(recipients.map((recipient) => relay.relay(recipient, raw).catch(() => false)));
 		this.#log({ ...envelope, recipients }, results.every(Boolean) ? "relayed" : "failed", { bytes: raw.byteLength });
 		return results.every(Boolean) ? null : { code: 451, text: "4.3.0 Delivery report could not be relayed, retry later" };
+	}
+
+	async #reportRecipients(collector: ReportCollector, recipients: string[]): Promise<string[]> {
+		const candidates = recipients.filter(isReportAddress);
+		const accepted = await Promise.all(candidates.map((recipient) => collector.accepts(recipient).catch(() => false)));
+		return candidates.filter((_recipient, index) => accepted[index]);
 	}
 
 	#log(envelope: InboundEnvelope, result: string, fields: Record<string, string | number | string[]>): void {
@@ -107,6 +128,24 @@ export class LocalInbound implements InboundHandler {
 
 			if (envelope.recipients.length === 0) {
 				return { code: 250, text: "2.0.0 Delivery report relayed" };
+			}
+		}
+
+		const collector = this.#shared.reports;
+		const reportRecipients = collector ? await this.#reportRecipients(collector, envelope.recipients) : [];
+
+		if (collector && reportRecipients.length > 0) {
+			const results = await Promise.all(reportRecipients.map((recipient) => collector.collect(recipient, raw).catch(() => false)));
+			this.#log({ ...envelope, recipients: reportRecipients }, results.every(Boolean) ? "report" : "failed", { bytes: raw.byteLength });
+
+			if (!results.every(Boolean)) {
+				return { code: 451, text: "4.3.0 Report could not be stored, retry later" };
+			}
+
+			envelope.recipients = envelope.recipients.filter((recipient) => !reportRecipients.includes(recipient));
+
+			if (envelope.recipients.length === 0) {
+				return { code: 250, text: "2.0.0 Report received" };
 			}
 		}
 

@@ -3,6 +3,7 @@ import type { HostedDomain } from "../database/domain-repository.ts";
 import type { MtaStsMode } from "@rabbitmail/smtp";
 import { DEFAULT_DKIM_SELECTOR, type DkimKeyProvider, type DkimPublicKey } from "../database/dkim-key-repository.ts";
 import type { MtaStsSettingsRepository } from "../database/transport-security-repository.ts";
+import { dmarcReportAddress } from "./dmarc-reports.ts";
 import { mailExchangeHosts, mtaStsPolicyId, mtaStsPolicyText, tlsReportUri } from "./transport-security.ts";
 
 export interface DomainDnsVerifier {
@@ -22,10 +23,13 @@ export interface DomainDnsGuide {
 	ownershipVerified: boolean;
 	nativeMailAvailable: boolean;
 	mtaStsMode: MtaStsMode;
+	mtaStsAutomatic: boolean;
+	mtaStsDetail: string | null;
 	records: DomainDnsRecord[];
 }
 
 export interface DomainDnsGuideOptions {
+	dmarcReports?: boolean;
 	mailPublicIpv4?: string;
 	mailPublicIpv6?: string;
 	mailHostname?: string;
@@ -34,7 +38,7 @@ export interface DomainDnsGuideOptions {
 	edgeHosts?: string[];
 	sendThroughEdges?: boolean;
 	dkim?: DkimPublicKey;
-	mtaSts?: { mode: MtaStsMode; id: string };
+	mtaSts?: { mode: MtaStsMode; id: string; automatic?: boolean; detail?: string | null };
 	imapPublicPort?: number | null;
 	submissionPublicPort?: number | null;
 	submissionTlsPublicPort?: number | null;
@@ -171,8 +175,8 @@ export function domainDnsGuide(domain: HostedDomain, options: DomainDnsGuideOpti
 		{
 			type: "TXT",
 			host: `_dmarc.${domain.name}`,
-			value: "v=DMARC1; p=quarantine; adkim=s; aspf=s",
-			purpose: "Asks receivers to treat unauthenticated mail as suspicious. Change p to reject once delivery works",
+			value: `v=DMARC1; p=${options.dkim ? "reject" : "quarantine"}; adkim=s; aspf=s${options.dmarcReports ? `; rua=mailto:${dmarcReportAddress(domain.name)}` : ""}`,
+			purpose: `${options.dkim ? "Asks receivers to refuse mail that pretends to come from this domain" : "Asks receivers to treat unauthenticated mail as suspicious"}${options.dmarcReports ? " and to send daily reports to RabbitMail" : ""}. ${options.dkim ? "Other services that send as this domain need its DKIM key first" : "Change p to reject once the domain signs with DKIM"}`,
 			phase: "native-mail",
 		},
 	);
@@ -279,6 +283,8 @@ export function domainDnsGuide(domain: HostedDomain, options: DomainDnsGuideOpti
 		ownershipVerified: domain.verifiedAt !== null,
 		nativeMailAvailable: options.nativeMailAvailable ?? false,
 		mtaStsMode: options.mtaSts?.mode ?? "testing",
+		mtaStsAutomatic: options.mtaSts?.automatic ?? false,
+		mtaStsDetail: options.mtaSts?.detail ?? null,
 		records,
 	};
 }
@@ -292,12 +298,13 @@ export async function buildDomainDnsGuide(
 	let mtaSts: DomainDnsGuideOptions["mtaSts"];
 
 	if (mtaStsSettings) {
-		const mode = await mtaStsSettings.mode(domain.id);
-		const policy = mtaStsPolicyText(mode, mailExchangeHosts(domainMailHost(domain, options.mailHostname), options.edgeHosts ?? []));
-		mtaSts = { mode, id: await mtaStsPolicyId(policy) };
+		const hosts = mailExchangeHosts(domainMailHost(domain, options.mailHostname), options.edgeHosts ?? []);
+		const decision = await mtaStsSettings.decide(domain.id, hosts);
+		mtaSts = { ...decision, id: await mtaStsPolicyId(mtaStsPolicyText(decision.mode, hosts)) };
 	}
 
 	return domainDnsGuide(domain, {
+		dmarcReports: true,
 		...(mtaSts && { mtaSts }),
 		...(options.imapPublicPort && { imapPublicPort: options.imapPublicPort }),
 		...(options.submissionPublicPort && { submissionPublicPort: options.submissionPublicPort }),

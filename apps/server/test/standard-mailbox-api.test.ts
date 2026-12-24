@@ -84,7 +84,8 @@ describe("standard mailbox API", () => {
 
 		const messages = new EncryptedMessageStore(new MemoryBlobStore());
 		const descriptor = { accountId: "native:1", objectId: "smtp:1", purpose: "message" as const };
-		const encrypted = await messages.put(body.account!.id, vault.registration, descriptor, new TextEncoder().encode("Readable by the server"));
+		await messages.put(body.account!.id, vault.registration, descriptor, new TextEncoder().encode("Readable by the server"));
+		const encrypted = await messages.get(body.account!.id, descriptor);
 		const unlocked = await vaultKeys.unlock(body.account!.id);
 		expect(new TextDecoder().decode(await decryptVaultObject(unlocked!, encrypted))).toBe("Readable by the server");
 		expect((await call("GET", "/api/v1/auth/vault-key")).status).toBe(401);

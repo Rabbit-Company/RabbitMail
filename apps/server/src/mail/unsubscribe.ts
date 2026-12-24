@@ -39,7 +39,7 @@ export function oneClickUrl(value: unknown, anyPort = false): URL | null {
 	return url;
 }
 
-function pinnedLookup(address: string, family: number): LookupFunction {
+export function pinnedLookup(address: string, family: number): LookupFunction {
 	return ((_host: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => {
 		if (options?.all) {
 			callback(null, [{ address, family }]);

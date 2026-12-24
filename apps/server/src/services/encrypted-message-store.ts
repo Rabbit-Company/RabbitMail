@@ -1,7 +1,7 @@
 import type { EncryptedVaultObject, VaultObjectDescriptor, VaultRegistration } from "@rabbitmail/protocol";
 import { parseEncryptedVaultObject } from "@rabbitmail/protocol";
 import type { BlobStore } from "@rabbitmail/storage";
-import { encryptVaultObject } from "@rabbitmail/vault";
+import { writeVaultObject, type VaultObjectHeader } from "@rabbitmail/vault";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -28,10 +28,17 @@ export class EncryptedMessageStore {
 		return vaultObjectBlobKey(ownerId, descriptor);
 	}
 
-	async put(ownerId: string, registration: VaultRegistration, descriptor: VaultObjectDescriptor, plaintext: Uint8Array): Promise<EncryptedVaultObject> {
-		const encrypted = await encryptVaultObject(registration, descriptor, plaintext);
-		await this.putEncrypted(ownerId, encrypted);
-		return encrypted;
+	async put(ownerId: string, registration: VaultRegistration, descriptor: VaultObjectDescriptor, plaintext: Uint8Array): Promise<VaultObjectHeader> {
+		const writer = await this.#blobs.writer(await this.#key(ownerId, descriptor));
+
+		try {
+			const header = await writeVaultObject(registration, descriptor, plaintext, (bytes) => writer.write(bytes));
+			await writer.commit();
+			return header;
+		} catch (error) {
+			await writer.abort().catch(() => undefined);
+			throw error;
+		}
 	}
 
 	async putEncrypted(ownerId: string, value: unknown): Promise<EncryptedVaultObject> {

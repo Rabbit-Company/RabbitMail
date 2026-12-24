@@ -230,8 +230,8 @@ export function registerTransportSecurityRoutes(app: Web, config: TransportSecur
 			return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 		}
 
-		const mode = await services.mtaStsSettings.mode(domain.id);
-		const policy = mtaStsPolicyText(mode, mailExchangeHosts(domainMailHost(domain, config.mailHostname), services.edgeManager?.hostnames() ?? []));
+		const hosts = mailExchangeHosts(domainMailHost(domain, config.mailHostname), services.edgeManager?.hostnames() ?? []);
+		const policy = mtaStsPolicyText(await services.mtaStsSettings.mode(domain.id, hosts), hosts);
 		return new Response(policy, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "max-age=300" } });
 	});
 

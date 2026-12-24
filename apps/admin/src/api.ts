@@ -227,14 +227,18 @@ export interface AdminDomain {
 		ownershipVerified: boolean;
 		nativeMailAvailable: boolean;
 		mtaStsMode: MtaStsMode;
+		mtaStsAutomatic: boolean;
+		mtaStsDetail: string | null;
 		records: DomainDnsRecord[];
 	};
 	tlsReports: TlsReportSummary | null;
+	dmarcReports: DmarcSummary | null;
 	catchAll: string | null;
 	alternatives: Array<{ name: string; verifiedAt: string | null; records: DomainDnsRecord[] }>;
 }
 
 export type MtaStsMode = "testing" | "enforce" | "none";
+export type MtaStsSetting = MtaStsMode | "automatic";
 
 export interface TlsReport {
 	organization: string;
@@ -246,6 +250,36 @@ export interface TlsReport {
 	failed: number;
 	failures: { resultType: string; sendingMtaIp: string; receivingMxHostname: string; failedSessions: number; reason: string }[];
 	receivedAt: string;
+}
+
+export interface DmarcDay {
+	day: string;
+	passed: number;
+	failed: number;
+}
+
+export interface DmarcSource {
+	sourceIp: string;
+	headerFrom: string;
+	messages: number;
+	passed: number;
+	failed: number;
+	dkimPassed: number;
+	spfPassed: number;
+	dkimDomains: string[];
+	reporters: string[];
+	lastSeen: string;
+}
+
+export interface DmarcSummary {
+	address: string;
+	reports: number;
+	messages: number;
+	passed: number;
+	failed: number;
+	policy: string | null;
+	days: DmarcDay[];
+	sources: DmarcSource[];
 }
 
 export interface TlsReportSummary {
@@ -644,7 +678,7 @@ export async function addDomain(
 	return response.domain;
 }
 
-export async function setMtaStsMode(serverUrl: string, id: string, mode: MtaStsMode): Promise<void> {
+export async function setMtaStsMode(serverUrl: string, id: string, mode: MtaStsSetting): Promise<void> {
 	await request(serverUrl, `/api/v1/admin/domains/${encodeURIComponent(id)}/mta-sts`, { method: "PUT", body: JSON.stringify({ mode }) });
 }
 

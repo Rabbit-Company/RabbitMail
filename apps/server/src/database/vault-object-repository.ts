@@ -137,7 +137,12 @@ export class VaultObjectRepository {
 		this.#database = database;
 	}
 
-	async save(ownerId: string, object: EncryptedVaultObject, now = new Date(), summary?: EncryptedVaultObject): Promise<VaultObjectRecord> {
+	async save(
+		ownerId: string,
+		object: Pick<EncryptedVaultObject, "descriptor" | "keyId"> & { payload: { plaintextSize: number } },
+		now = new Date(),
+		summary?: EncryptedVaultObject,
+	): Promise<VaultObjectRecord> {
 		const id = await recordId(object.descriptor);
 		const existing = await this.find(ownerId, id);
 		const updatedAt = now.toISOString();

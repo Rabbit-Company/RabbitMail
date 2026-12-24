@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/client",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "RabbitMail web client for mail, calendars and contacts",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

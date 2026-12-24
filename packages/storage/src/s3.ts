@@ -1,4 +1,4 @@
-import { BlobNotFoundError, validateBlobKey, type BlobStore } from "./blob-store.ts";
+import { BlobNotFoundError, validateBlobKey, type BlobStore, type BlobWriter } from "./blob-store.ts";
 
 export interface S3BlobStoreOptions {
 	accessKeyId?: string;
@@ -20,6 +20,23 @@ export class S3BlobStore implements BlobStore {
 		await this.#client.write(validateBlobKey(key), value, {
 			type: "application/octet-stream",
 		});
+	}
+
+	async writer(key: string): Promise<BlobWriter> {
+		const normalizedKey = validateBlobKey(key);
+		const sink = this.#client.file(normalizedKey).writer({ type: "application/octet-stream", partSize: 8 * 1024 * 1024, retry: 3 });
+		return {
+			write: async (chunk) => {
+				await sink.write(chunk);
+			},
+			commit: async () => {
+				await sink.end();
+			},
+			abort: async () => {
+				await Promise.resolve(sink.end(new Error("Upload was abandoned"))).catch(() => undefined);
+				await this.#client.delete(normalizedKey).catch(() => undefined);
+			},
+		};
 	}
 
 	async get(key: string): Promise<Uint8Array> {

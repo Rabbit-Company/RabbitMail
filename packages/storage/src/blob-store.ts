@@ -1,5 +1,12 @@
+export interface BlobWriter {
+	write(chunk: Uint8Array): Promise<void>;
+	commit(): Promise<void>;
+	abort(): Promise<void>;
+}
+
 export interface BlobStore {
 	put(key: string, value: Uint8Array): Promise<void>;
+	writer(key: string): Promise<BlobWriter>;
 	get(key: string): Promise<Uint8Array>;
 	exists(key: string): Promise<boolean>;
 	delete(key: string): Promise<void>;

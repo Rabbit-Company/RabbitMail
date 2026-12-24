@@ -719,6 +719,38 @@ export async function createApiKey(serverUrl: string, label: string): Promise<Cr
 	return response.apiKey;
 }
 
+export interface Webhook {
+	id: string;
+	url: string;
+	createdAt: string;
+	lastAttemptAt: string | null;
+	lastResult: string | null;
+}
+
+export interface CreatedWebhook extends Webhook {
+	secret: string;
+}
+
+export async function listWebhooks(serverUrl: string): Promise<Webhook[]> {
+	const response = await request<{ webhooks: Webhook[] }>(serverUrl, "/api/v1/webhooks");
+	return response.webhooks;
+}
+
+export async function createWebhook(serverUrl: string, url: string): Promise<CreatedWebhook> {
+	const response = await request<{ webhook: CreatedWebhook }>(serverUrl, "/api/v1/webhooks", { method: "POST", body: JSON.stringify({ url }) });
+	return response.webhook;
+}
+
+export async function testWebhook(serverUrl: string, id: string): Promise<{ ok: boolean; result: string }> {
+	return request<{ ok: boolean; result: string }>(serverUrl, `/api/v1/webhooks/${encodeURIComponent(id)}/test`, { method: "POST" });
+}
+
+export async function deleteWebhook(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/webhooks/${encodeURIComponent(id)}`, {
+		method: "DELETE",
+	});
+}
+
 export async function deleteApiKey(serverUrl: string, id: string): Promise<void> {
 	await request(serverUrl, `/api/v1/api-keys/${encodeURIComponent(id)}`, {
 		method: "DELETE",

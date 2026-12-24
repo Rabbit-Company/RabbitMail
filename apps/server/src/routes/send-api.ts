@@ -4,6 +4,7 @@ import { sha256Hex, type ApiKeyIdentity, type ApiKeyRepository } from "../databa
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
 import { htmlText } from "../mail/message-content.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage, type OutgoingMailMessage } from "../mail/types.ts";
+import { overallStatus, type DeliveryTracking } from "../services/delivery-tracking.ts";
 import { sendNativeMessage } from "../services/native-send.ts";
 import type { NativeMailSubmitter } from "../services/outbound-mail.ts";
 import type { SendQuotaPolicy } from "../services/quota-service.ts";
@@ -20,12 +21,13 @@ export interface SendApiServices {
 	mailQuota?: SendQuotaPolicy;
 	maxMessageBytes?: () => number;
 	scheduledMail?: ScheduledMailService;
+	deliveryTracking?: DeliveryTracking;
 }
 
 const FIELDS = ["from", "to", "cc", "bcc", "replyTo", "subject", "text", "html", "headers", "attachments", "scheduledAt"];
 const ATTACHMENT_FIELDS = ["filename", "content", "contentType"];
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/u;
-const SCHEDULED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const NO_STORE = { "Cache-Control": "no-store" };
 
 class RequestError extends Error {
@@ -207,7 +209,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 			}
 
 			try {
-				const summary = await services.scheduledMail.schedule(account, message, sendAt);
+				const summary = await services.scheduledMail.schedule(account, message, sendAt, new Date(), { tracked: Boolean(services.deliveryTracking) });
 				return { status: 201, body: { id: summary.id, status: "scheduled", scheduledAt: summary.sendAt } };
 			} catch (error) {
 				if (error instanceof ScheduleError) {
@@ -218,17 +220,23 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 			}
 		}
 
-		const outcome = await sendNativeMessage(account, message, {
-			outboundMail: services.outboundMail!,
-			...(services.sentMessages && { sentMessages: services.sentMessages }),
-			...(services.mailUsage && { mailUsage: services.mailUsage }),
-			...(services.mailQuota && { mailQuota: services.mailQuota }),
-		});
+		const trackingId = crypto.randomUUID();
+		const outcome = await sendNativeMessage(
+			account,
+			message,
+			{
+				outboundMail: services.outboundMail!,
+				...(services.sentMessages && { sentMessages: services.sentMessages }),
+				...(services.mailUsage && { mailUsage: services.mailUsage }),
+				...(services.mailQuota && { mailQuota: services.mailQuota }),
+			},
+			{ trackingId },
+		);
 
 		return outcome.ok
 			? {
 					status: 202,
-					body: { id: outcome.result.messageId.replace(/^<|>$/gu, ""), status: "queued", accepted: outcome.result.accepted, rejected: outcome.result.rejected },
+					body: { id: trackingId, messageId: outcome.result.messageId, status: "queued", accepted: outcome.result.accepted, rejected: outcome.result.rejected },
 				}
 			: { status: outcome.status, body: { error: outcome.error } };
 	};
@@ -318,6 +326,21 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 		return context.json(result.body, result.status as 200, NO_STORE);
 	});
 
+	const sentView = async (accountId: string, id: string) => {
+		const tracked = await services.deliveryTracking?.find(accountId, id);
+		return tracked
+			? { id: tracked.id, status: overallStatus(tracked), messageId: tracked.messageId, createdAt: tracked.createdAt, recipients: tracked.recipients }
+			: null;
+	};
+
+	const changeFailure = async (context: Context, accountId: string, id: string, error: unknown): Promise<Response> => {
+		if (error instanceof ScheduleError && error.status === 404 && (await sentView(accountId, id))) {
+			return context.json({ error: "This message was already sent and can no longer be changed" }, 409, NO_STORE);
+		}
+
+		return scheduleFailure(context, error);
+	};
+
 	app.get("/api/v1/emails/:id", async (context) => {
 		const access = await authenticate(context);
 
@@ -325,23 +348,24 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 			return access;
 		}
 
-		const service = scheduled(context);
-
-		if (service instanceof Response) {
-			return service;
-		}
-
 		const id = context.params.id ?? "";
 
-		if (!SCHEDULED_ID.test(id)) {
-			return context.json({ error: "Only scheduled messages can be looked up, by the id that scheduling returned" }, 404, NO_STORE);
+		if (!MESSAGE_ID.test(id)) {
+			return context.json({ error: "The message was not found" }, 404, NO_STORE);
 		}
 
-		try {
-			return context.json(scheduledView((await service.message(access.account.id, id)).summary), 200, NO_STORE);
-		} catch (error) {
-			return scheduleFailure(context, error);
+		if (services.scheduledMail) {
+			try {
+				return context.json(scheduledView((await services.scheduledMail.message(access.account.id, id)).summary), 200, NO_STORE);
+			} catch (error) {
+				if (!(error instanceof ScheduleError && error.status === 404)) {
+					return scheduleFailure(context, error);
+				}
+			}
 		}
+
+		const sent = await sentView(access.account.id, id);
+		return sent ? context.json(sent, 200, NO_STORE) : context.json({ error: "The message was not found" }, 404, NO_STORE);
 	});
 
 	app.patch("/api/v1/emails/:id", async (context) => {
@@ -365,7 +389,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 			return context.json({ error: "Send only scheduledAt to move a scheduled message" }, 400, NO_STORE);
 		}
 
-		if (!SCHEDULED_ID.test(id)) {
+		if (!MESSAGE_ID.test(id)) {
 			return context.json({ error: "The scheduled message was not found" }, 404, NO_STORE);
 		}
 
@@ -382,7 +406,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 				return context.json({ error: error.message }, error.status, NO_STORE);
 			}
 
-			return scheduleFailure(context, error);
+			return changeFailure(context, access.account.id, id, error);
 		}
 	});
 
@@ -401,7 +425,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 
 		const id = context.params.id ?? "";
 
-		if (!SCHEDULED_ID.test(id)) {
+		if (!MESSAGE_ID.test(id)) {
 			return context.json({ error: "The scheduled message was not found" }, 404, NO_STORE);
 		}
 
@@ -409,7 +433,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 			await service.cancel(access.account.id, id);
 			return new Response(null, { status: 204 });
 		} catch (error) {
-			return scheduleFailure(context, error);
+			return changeFailure(context, access.account.id, id, error);
 		}
 	});
 }

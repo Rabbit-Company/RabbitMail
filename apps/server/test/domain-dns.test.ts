@@ -30,7 +30,7 @@ describe("domain DNS guide", () => {
 			"TXT _rabbitmail-challenge.example.com verification-token",
 			"MX example.com mail.provider.example",
 			"TXT example.com v=spf1 mx -all",
-			"TXT _dmarc.example.com v=DMARC1; p=quarantine; adkim=s; aspf=s",
+			"TXT _dmarc.example.com v=DMARC1; p=reject; adkim=s; aspf=s",
 			"TXT default._domainkey.example.com v=DKIM1; k=rsa; p=PUBLICKEY",
 			"TXT rm202610._domainkey.example.com v=DKIM1; k=rsa; p=PUBLICKEY",
 		]);

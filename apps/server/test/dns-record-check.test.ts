@@ -99,4 +99,25 @@ describe("domain DNS record checks", () => {
 		const checked = await checkDnsRecord(record("TXT", "burrowgate.org", "v=spf1 mx -all"), dns);
 		expect(checked.status).toBe("missing");
 	});
+
+	test("compares DMARC by its tags and asks for the report address", async () => {
+		const suggested = record("TXT", "_dmarc.example.org", "v=DMARC1; p=reject; adkim=s; aspf=s; rua=mailto:dmarc-reports@example.org");
+		const check = (published: string) => checkDnsRecord(suggested, resolver({ resolveTxt: async () => [[published]] }));
+
+		expect((await check("v=DMARC1; p=reject; adkim=s; aspf=s; rua=mailto:dmarc-reports@example.org")).status).toBe("match");
+		expect(await check("v=DMARC1; p=quarantine; adkim=s; aspf=s; rua=mailto:dmarc-reports@example.org")).toMatchObject({
+			status: "mismatch",
+			detail: expect.stringContaining("Change it to p=reject"),
+		});
+		expect(await check("v=DMARC1;p=reject;aspf=s;adkim=s;rua=mailto:other@example.net,mailto:DMARC-reports@example.org!10m")).toMatchObject({
+			status: "match",
+			detail: "Published policy rejects forged mail",
+		});
+
+		const withoutReports = await check("v=DMARC1; p=reject; adkim=s; aspf=s");
+		expect(withoutReports.status).toBe("mismatch");
+		expect(withoutReports.detail).toContain("Add mailto:dmarc-reports@example.org to rua");
+		expect((await check("v=DMARC1; p=none; adkim=s; aspf=s; rua=mailto:dmarc-reports@example.org")).detail).toContain("must be p=reject");
+		expect((await check("v=DMARC1; p=reject; rua=mailto:dmarc-reports@example.org")).detail).toContain("adkim=s");
+	});
 });

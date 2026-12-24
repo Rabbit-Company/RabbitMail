@@ -1153,6 +1153,110 @@ async function addSendApiKeys(database: SQL): Promise<void> {
   `;
 }
 
+async function addDeliveryTracking(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_tracked_messages (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      outbound_id VARCHAR(64) NOT NULL,
+      header_message_id VARCHAR(998) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      expires_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_tracked_messages_outbound
+    ON rabbitmail_tracked_messages (outbound_id)
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_tracked_messages_expiry
+    ON rabbitmail_tracked_messages (expires_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_tracked_recipients (
+      tracked_id VARCHAR(64) NOT NULL,
+      recipient VARCHAR(320) NOT NULL,
+      status VARCHAR(16) NOT NULL,
+      attempts INTEGER NOT NULL,
+      detail VARCHAR(500),
+      updated_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (tracked_id, recipient),
+      FOREIGN KEY (tracked_id) REFERENCES rabbitmail_tracked_messages(id) ON DELETE CASCADE
+    )
+  `;
+	await database`ALTER TABLE rabbitmail_scheduled_messages ADD COLUMN tracked INTEGER NOT NULL DEFAULT 0`;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_webhooks (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      url VARCHAR(2048) NOT NULL,
+      secret_envelope TEXT NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      last_attempt_at VARCHAR(32),
+      last_result VARCHAR(500),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_webhooks_account
+    ON rabbitmail_webhooks (account_id)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_webhook_events (
+      id VARCHAR(64) PRIMARY KEY,
+      webhook_id VARCHAR(64) NOT NULL,
+      payload TEXT NOT NULL,
+      attempts INTEGER NOT NULL,
+      next_attempt_at VARCHAR(32) NOT NULL,
+      lease_until VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (webhook_id) REFERENCES rabbitmail_webhooks(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_webhook_events_due
+    ON rabbitmail_webhook_events (next_attempt_at)
+  `;
+}
+
+async function addDmarcReports(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_dmarc_reports (
+      id VARCHAR(64) PRIMARY KEY,
+      domain_id VARCHAR(64) NOT NULL,
+      organization VARCHAR(200) NOT NULL,
+      report_id VARCHAR(200) NOT NULL,
+      policy VARCHAR(16) NOT NULL,
+      begin_at VARCHAR(32) NOT NULL,
+      end_at VARCHAR(32) NOT NULL,
+      received_at VARCHAR(32) NOT NULL,
+      UNIQUE (domain_id, organization, report_id),
+      FOREIGN KEY (domain_id) REFERENCES rabbitmail_domains(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_dmarc_reports_domain_end
+    ON rabbitmail_dmarc_reports (domain_id, end_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_dmarc_records (
+      report_id VARCHAR(64) NOT NULL,
+      position INTEGER NOT NULL,
+      source_ip VARCHAR(45) NOT NULL,
+      message_count BIGINT NOT NULL,
+      disposition VARCHAR(16) NOT NULL,
+      dkim VARCHAR(8) NOT NULL,
+      spf VARCHAR(8) NOT NULL,
+      header_from VARCHAR(253) NOT NULL,
+      dkim_domains VARCHAR(1300) NOT NULL,
+      spf_domain VARCHAR(253) NOT NULL,
+      PRIMARY KEY (report_id, position),
+      FOREIGN KEY (report_id) REFERENCES rabbitmail_dmarc_reports(id) ON DELETE CASCADE
+    )
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1181,6 +1285,8 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 25, name: "private aliases", apply: addPrivateAliases },
 	{ version: 26, name: "protected messages", apply: addProtectedMessages },
 	{ version: 27, name: "send API keys", apply: addSendApiKeys },
+	{ version: 28, name: "delivery tracking and webhooks", apply: addDeliveryTracking },
+	{ version: 29, name: "DMARC reports", apply: addDmarcReports },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

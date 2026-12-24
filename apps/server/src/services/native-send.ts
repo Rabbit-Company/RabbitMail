@@ -22,7 +22,12 @@ export interface NativeSendResult {
 
 export type NativeSendOutcome = { ok: true; result: NativeSendResult } | { ok: false; status: 403 | 429 | 500; error: string };
 
-export async function sendNativeMessage(owner: Account, outgoing: OutgoingMailMessage, services: NativeSendServices): Promise<NativeSendOutcome> {
+export async function sendNativeMessage(
+	owner: Account,
+	outgoing: OutgoingMailMessage,
+	services: NativeSendServices,
+	options: { trackingId?: string } = {},
+): Promise<NativeSendOutcome> {
 	try {
 		if (!(await services.outboundMail.senderFor(owner.id, outgoing.from))) {
 			return { ok: false, status: 403, error: outgoing.from ? "You cannot send from this address" : new NativeSenderUnavailableError().message };
@@ -45,7 +50,7 @@ export async function sendNativeMessage(owner: Account, outgoing: OutgoingMailMe
 		let submission;
 
 		try {
-			submission = await services.outboundMail.submit(owner.id, outgoing);
+			submission = await services.outboundMail.submit(owner.id, outgoing, new Date(), options);
 		} catch (error) {
 			await quotaReservation?.cancel().catch(() => undefined);
 

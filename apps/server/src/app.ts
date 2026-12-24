@@ -15,6 +15,8 @@ import { registerNativeMailRoutes, type NativeMailServices } from "./routes/nati
 import { registerAppPasswordRoutes, type AppPasswordServices } from "./routes/app-passwords.ts";
 import { registerApiKeyRoutes, type ApiKeyServices } from "./routes/api-keys.ts";
 import { registerSendApiRoutes } from "./routes/send-api.ts";
+import { registerWebhookRoutes, type WebhookServices } from "./routes/webhooks.ts";
+import type { DeliveryTracking } from "./services/delivery-tracking.ts";
 import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
 import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
 import { registerMailboxRoutes, type MailboxServices } from "./routes/mailbox.ts";
@@ -79,7 +81,7 @@ export function createServerApp(
 				NativeMailServices &
 				AppPasswordServices &
 				ApiKeyServices &
-				MailboxServices &
+				WebhookServices & { deliveryTracking: DeliveryTracking } & MailboxServices &
 				TransportSecurityServices &
 				MailRoutingServices &
 				SenderIconServices &
@@ -453,6 +455,18 @@ export function createServerApp(
 				{ ...services, apiKeys: services.apiKeys },
 			);
 			registerSendApiRoutes(app, { ...services, apiKeys: services.apiKeys });
+		}
+
+		if (services.webhooks) {
+			registerWebhookRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{ ...services, webhooks: services.webhooks },
+			);
 		}
 
 		if (services.domainAccess && services.licenses && services.domains && services.domainDns) {

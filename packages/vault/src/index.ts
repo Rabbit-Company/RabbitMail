@@ -1,5 +1,6 @@
 export { VaultAuthenticationError, VaultIntegrityError } from "./errors.ts";
-export { decryptVaultObject, encryptVaultObject } from "./object.ts";
+export { decryptVaultObject, encryptVaultObject, writeVaultObject } from "./object.ts";
+export type { VaultObjectHeader } from "./object.ts";
 export {
 	addPasskey,
 	answerKeyChallenge,

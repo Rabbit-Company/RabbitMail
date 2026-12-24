@@ -64,6 +64,53 @@ function spfDetail(expected: string, published: string): string | null {
 	return extra.length ? `Published SPF has extra sending rules (${extra.join(", ")}). Keep them only if those sources send mail for this domain` : null;
 }
 
+function dmarcTags(value: string): Map<string, string> {
+	return new Map(
+		value
+			.split(";")
+			.map((part) => part.trim())
+			.filter(Boolean)
+			.map((part) => {
+				const equals = part.indexOf("=");
+				return [part.slice(0, equals).trim().toLowerCase(), part.slice(equals + 1).trim()] as const;
+			}),
+	);
+}
+
+function dmarcCheck(expected: string, published: string): DnsRecordCheck {
+	const suggested = dmarcTags(expected);
+	const actual = dmarcTags(published);
+	const policy = (actual.get("p") ?? "").toLowerCase();
+
+	if (policy !== "quarantine" && policy !== "reject") {
+		return result("mismatch", "The policy must be p=reject, or receivers will accept forged mail from this domain", [published]);
+	}
+
+	if (policy === "quarantine" && (suggested.get("p") ?? "").toLowerCase() === "reject") {
+		return result("mismatch", "Published p=quarantine only moves forged mail to spam. Change it to p=reject so receivers refuse it", [published]);
+	}
+
+	for (const tag of ["adkim", "aspf"]) {
+		const wanted = suggested.get(tag);
+
+		if (wanted && (actual.get(tag) ?? "r").toLowerCase() !== wanted.toLowerCase()) {
+			return result("mismatch", `Published ${tag} differs from the suggested ${tag}=${wanted}`, [published]);
+		}
+	}
+
+	const wantedReports = suggested.get("rua");
+	const reports = (actual.get("rua") ?? "")
+		.split(",")
+		.map((entry) => entry.trim().toLowerCase().replace(/!.*$/u, ""))
+		.filter(Boolean);
+
+	if (wantedReports && !reports.includes(wantedReports.toLowerCase())) {
+		return result("mismatch", `Add ${wantedReports} to rua so RabbitMail receives the daily DMARC reports for this domain`, [published]);
+	}
+
+	return result("match", policy === "reject" ? "Published policy rejects forged mail" : "Published value matches", [published]);
+}
+
 export async function checkDnsRecord(record: DomainDnsRecord, resolver: DnsRecordResolver = DEFAULT_RESOLVER): Promise<DnsRecordCheck> {
 	try {
 		switch (record.type) {
@@ -83,6 +130,7 @@ export async function checkDnsRecord(record: DomainDnsRecord, resolver: DnsRecor
 				if (prefix && relevant.length > 1) {
 					return result("mismatch", "More than one policy record is published at this name", values);
 				}
+				if (prefix?.toLowerCase() === "v=dmarc1") return dmarcCheck(record.value, relevant[0]!);
 				const checked = compare(relevant, record.value);
 				if (checked.status !== "mismatch") return checked;
 				if (prefix?.toLowerCase() === "v=spf1") {

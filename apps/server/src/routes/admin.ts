@@ -1,5 +1,7 @@
 import { MailRoutingError, type AliasRepository, type CatchAllRepository } from "../database/mail-routing-repository.ts";
 import type { MtaStsSettingsRepository, TlsReportRepository } from "../database/transport-security-repository.ts";
+import type { DmarcReportRepository } from "../database/dmarc-report-repository.ts";
+import { dmarcReportAddress } from "../services/dmarc-reports.ts";
 import type { Context, Web } from "@rabbit-company/web";
 import { createStandardVault } from "@rabbitmail/vault";
 import { EMPTY_DOMAIN_USAGE, type ActivityScope, type AdminRepository, type DomainUsage } from "../database/admin-repository.ts";
@@ -73,6 +75,7 @@ export interface AdminServices {
 	dkimKeys?: DkimKeyProvider;
 	mtaStsSettings?: MtaStsSettingsRepository;
 	tlsReports?: TlsReportRepository;
+	dmarcReports?: DmarcReportRepository;
 	aliases?: AliasRepository;
 	catchAll?: CatchAllRepository;
 	alternativeDomains?: AlternativeDomainRepository;
@@ -201,6 +204,9 @@ async function domainView(domain: HostedDomain, config: AdminRouteConfig, servic
 		monthlySendLimit: domain.monthlySendLimit,
 		dns,
 		tlsReports: services.tlsReports ? await services.tlsReports.summary(domain.id, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)) : null,
+		dmarcReports: services.dmarcReports
+			? { address: dmarcReportAddress(domain.name), ...(await services.dmarcReports.summary(domain.id, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000))) }
+			: null,
 		catchAll: services.catchAll ? ((await services.catchAll.get(domain.id))?.accountId ?? null) : null,
 		alternatives,
 	};
@@ -1181,8 +1187,8 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			return context.json({ error: "Domain not found" }, 404);
 		}
 
-		if (!services.mtaStsSettings || !body || (body.mode !== "testing" && body.mode !== "enforce" && body.mode !== "none")) {
-			return context.json({ error: "Mode must be testing, enforce or none" }, 400);
+		if (!services.mtaStsSettings || !body || (body.mode !== "automatic" && body.mode !== "testing" && body.mode !== "enforce" && body.mode !== "none")) {
+			return context.json({ error: "Mode must be automatic, testing, enforce or none" }, 400);
 		}
 
 		await services.mtaStsSettings.setMode(domain.id, body.mode);

@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/native",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "RabbitMail native app for Linux, Windows, macOS and Android",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

@@ -14,6 +14,9 @@ import type { OutgoingMailMessage } from "../src/mail/types.ts";
 import { parseApiMessage } from "../src/routes/send-api.ts";
 import { NativeSenderUnavailableError, type NativeMailSender, type NativeMailSubmission, type NativeMailSubmitter } from "../src/services/outbound-mail.ts";
 import { ScheduledMailService } from "../src/services/scheduled-mail.ts";
+import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
+import { DeliveryTracking } from "../src/services/delivery-tracking.ts";
+import type { SubmitOptions } from "../src/services/outbound-mail.ts";
 
 const origin = "https://mail.example.com";
 
@@ -21,6 +24,8 @@ class TestSubmitter implements NativeMailSubmitter {
 	hosted = new Set<string>();
 	submitted: Array<{ accountId: string; message: OutgoingMailMessage }> = [];
 	failNext = false;
+	tracking: DeliveryTracking | undefined;
+	outbound = new Map<string, string>();
 
 	async senderFor(accountId: string, from?: string): Promise<NativeMailSender | null> {
 		if (!this.hosted.has(accountId) || (from !== undefined && from !== "info@example.com")) {
@@ -30,7 +35,7 @@ class TestSubmitter implements NativeMailSubmitter {
 		return { id: accountId, email: "info@example.com" };
 	}
 
-	async submit(accountId: string, message: OutgoingMailMessage): Promise<NativeMailSubmission> {
+	async submit(accountId: string, message: OutgoingMailMessage, now = new Date(), options: SubmitOptions = {}): Promise<NativeMailSubmission> {
 		if (!this.hosted.has(accountId)) {
 			throw new NativeSenderUnavailableError();
 		}
@@ -41,9 +46,18 @@ class TestSubmitter implements NativeMailSubmitter {
 		}
 
 		this.submitted.push({ accountId, message });
+		const messageId = `<${crypto.randomUUID()}@example.com>`;
+		const queued = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])];
+
+		if (options.trackingId && this.tracking) {
+			const outboundId = crypto.randomUUID();
+			this.outbound.set(options.trackingId, outboundId);
+			await this.tracking.attach({ trackingId: options.trackingId, accountId, outboundId, headerMessageId: messageId, recipients: queued }, now);
+		}
+
 		return {
-			messageId: `<${crypto.randomUUID()}@example.com>`,
-			queued: [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])],
+			messageId,
+			queued,
 			raw: Buffer.from(`Subject: ${message.subject}\r\n\r\n${message.text}`),
 			sentAt: new Date().toISOString(),
 		};
@@ -57,6 +71,7 @@ describe("HTTP send API", () => {
 	let apiKeys: ApiKeyRepository;
 	let submitter: TestSubmitter;
 	let scheduled: ScheduledMailService;
+	let tracking: DeliveryTracking;
 	let app: ReturnType<typeof createServerApp>;
 
 	beforeEach(async () => {
@@ -66,6 +81,8 @@ describe("HTTP send API", () => {
 		sessions = new SessionRepository(database);
 		apiKeys = new ApiKeyRepository(database);
 		submitter = new TestSubmitter();
+		tracking = new DeliveryTracking(new DeliveryTrackingRepository(database));
+		submitter.tracking = tracking;
 		scheduled = new ScheduledMailService({
 			repository: new ScheduledMessageRepository(database),
 			blobs: new MemoryBlobStore(),
@@ -76,7 +93,7 @@ describe("HTTP send API", () => {
 		});
 		app = createServerApp(
 			{ allowedOrigins: [origin] },
-			{ accounts, sessions, apiKeys, outboundMail: submitter, scheduledMail: scheduled, maxMessageBytes: () => 2 * 1024 * 1024 },
+			{ accounts, sessions, apiKeys, outboundMail: submitter, scheduledMail: scheduled, deliveryTracking: tracking, maxMessageBytes: () => 2 * 1024 * 1024 },
 		);
 	});
 
@@ -130,7 +147,8 @@ describe("HTTP send API", () => {
 		expect(response.status).toBe(202);
 		const body = (await response.json()) as { id: string; status: string; accepted: string[] };
 		expect(body.status).toBe("queued");
-		expect(body.id).toMatch(/^[0-9a-f-]{36}@example\.com$/u);
+		expect(body.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+		expect((body as unknown as { messageId: string }).messageId).toMatch(/^<[0-9a-f-]{36}@example\.com>$/u);
 		expect(body.accepted).toEqual(["customer@remote.example", "audit@remote.example"]);
 
 		const message = submitter.submitted[0]?.message;
@@ -160,7 +178,7 @@ describe("HTTP send API", () => {
 		);
 		expect(missing.status).toBe(401);
 		expect(missing.headers.get("WWW-Authenticate")).toContain("Bearer");
-		expect((await send(`${key.slice(0, -1)}A`, "POST", "/api/v1/emails", body)).status).toBe(401);
+		expect((await send(`${key.slice(0, -1)}${key.endsWith("A") ? "B" : "A"}`, "POST", "/api/v1/emails", body)).status).toBe(401);
 		expect((await send("rma_not-an-api-key", "POST", "/api/v1/emails", body)).status).toBe(401);
 		expect(submitter.submitted).toHaveLength(0);
 	});
@@ -295,6 +313,61 @@ describe("HTTP send API", () => {
 			replyTo: ["help@example.com"],
 			headers: { "X-Campaign": "reminders" },
 		});
+	});
+
+	test("reports the delivery status of a sent message", async () => {
+		const { key } = await createUser("dana@example.com");
+		const { key: other } = await createUser("lena@example.com");
+		const sent = await send(key, "POST", "/api/v1/emails", { to: ["a@remote.example", "b@remote.example"], subject: "Status", text: "Hi" });
+		const { id, messageId } = (await sent.json()) as { id: string; messageId: string };
+
+		const queued = (await (await send(key, "GET", `/api/v1/emails/${id}`)).json()) as {
+			status: string;
+			messageId: string;
+			recipients: Array<{ email: string; status: string }>;
+		};
+		expect(queued.status).toBe("queued");
+		expect(queued.messageId).toBe(messageId);
+		expect(queued.recipients.map((recipient) => [recipient.email, recipient.status])).toEqual([
+			["a@remote.example", "queued"],
+			["b@remote.example", "queued"],
+		]);
+
+		const outboundId = submitter.outbound.get(id)!;
+		await tracking.record(outboundId, "a@remote.example", "delivered", 1, "250 OK");
+		await tracking.record(outboundId, "b@remote.example", "bounced", 1, "550 5.1.1 No such user");
+		const finished = (await (await send(key, "GET", `/api/v1/emails/${id}`)).json()) as { status: string; recipients: Array<{ detail: string | null }> };
+		expect(finished.status).toBe("partially_delivered");
+		expect(finished.recipients[1]?.detail).toBe("550 5.1.1 No such user");
+
+		expect((await send(key, "PATCH", `/api/v1/emails/${id}`, { scheduledAt: later(60) })).status).toBe(409);
+		expect((await send(key, "DELETE", `/api/v1/emails/${id}`)).status).toBe(409);
+		expect((await send(other, "GET", `/api/v1/emails/${id}`)).status).toBe(404);
+		expect((await send(key, "GET", `/api/v1/emails/${crypto.randomUUID()}`)).status).toBe(404);
+	});
+
+	test("keeps the same id when a scheduled message is sent", async () => {
+		const { key } = await createUser("dana@example.com");
+		const { id } = (await (
+			await send(key, "POST", "/api/v1/emails", { to: "a@remote.example", subject: "Later", text: "Hi", scheduledAt: later(10) })
+		).json()) as {
+			id: string;
+		};
+
+		expect(await scheduled.runOnce(new Date(Date.now() + 15 * 60_000))).toBe(1);
+		expect(submitter.outbound.has(id)).toBe(true);
+		const shown = (await (await send(key, "GET", `/api/v1/emails/${id}`)).json()) as { id: string; status: string };
+		expect(shown).toMatchObject({ id, status: "queued" });
+		expect((await send(key, "DELETE", `/api/v1/emails/${id}`)).status).toBe(409);
+	});
+
+	test("does not track mail scheduled in the web client", async () => {
+		const { account } = await createUser("dana@example.com");
+		const summary = await scheduled.schedule(account, { to: ["a@remote.example"], subject: "Web", text: "Hi" }, new Date(Date.now() + 10 * 60_000));
+
+		expect(await scheduled.runOnce(new Date(Date.now() + 15 * 60_000))).toBe(1);
+		expect(submitter.outbound.has(summary.id)).toBe(false);
+		expect(await database`SELECT * FROM rabbitmail_tracked_messages`).toHaveLength(0);
 	});
 
 	test("keeps another account's scheduled messages private", async () => {

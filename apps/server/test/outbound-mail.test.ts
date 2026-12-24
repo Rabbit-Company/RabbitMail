@@ -29,6 +29,8 @@ import { NativeSenderUnavailableError, OutboundMailService } from "../src/servic
 import { MAX_OUTGOING_RECIPIENTS } from "../src/mail/types.ts";
 import { QuotaService } from "../src/services/quota-service.ts";
 import { SenderRewriter } from "../src/mail/srs.ts";
+import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
+import { DeliveryTracking, overallStatus } from "../src/services/delivery-tracking.ts";
 
 const MASTER_PASSWORD = "outbound mailbox master password";
 
@@ -384,6 +386,58 @@ describe("native outbound mail", () => {
 		expect(delivered[0]).toContain("Stays on this server");
 		expect(delivered[0]).toContain("Return-Path: <info@example.com>");
 		expect(bounce).toContain("<nobody@example.com>: Mailbox does not exist");
+	});
+
+	test("records delivery status and webhook events only for tracked messages", async () => {
+		const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+		const tracking = new DeliveryTracking(new DeliveryTrackingRepository(database), {
+			emit: async (_accountId, type, data) => {
+				events.push({ type, data });
+			},
+		});
+		const outbound = new OutboundMailService(queue, blobs, cipher, mailboxes, dkimKeys, transport, local, { serverName: "mail.example.com", srs, tracking });
+		transport.respond = (recipient) => (recipient === "gone@remote.example" ? "failed" : recipient === "slow@remote.example" ? "retry" : "delivered");
+		const trackingId = crypto.randomUUID();
+		const start = new Date();
+
+		const submission = await outbound.submit(
+			sender.id,
+			{ to: ["Friend@remote.example", "gone@remote.example", "slow@remote.example"], subject: "Tracked", text: "hello" },
+			start,
+			{ trackingId },
+		);
+		await outbound.submit(sender.id, { to: ["other@remote.example"], subject: "Not tracked", text: "hello" }, start);
+		await outbound.runOnce(start);
+
+		const tracked = await tracking.find(sender.id, trackingId);
+		expect(tracked?.messageId).toBe(submission.messageId);
+		expect(tracked?.recipients.map((recipient) => [recipient.email, recipient.status, recipient.attempts])).toEqual([
+			["friend@remote.example", "delivered", 1],
+			["gone@remote.example", "bounced", 1],
+			["slow@remote.example", "deferred", 1],
+		]);
+		expect(overallStatus(tracked!)).toBe("deferred");
+		expect(events.map((event) => [event.type, event.data.to]).sort()).toEqual([
+			["email.bounced", "gone@remote.example"],
+			["email.delivered", "friend@remote.example"],
+			["email.delivery_delayed", "slow@remote.example"],
+		]);
+		expect(events.find((event) => event.type === "email.delivered")?.data).toMatchObject({ id: trackingId, messageId: submission.messageId });
+		expect(events.find((event) => event.type === "email.bounced")?.data.detail).toContain("550 5.1.1");
+		expect(await tracking.find(colleague.id, trackingId)).toBeNull();
+
+		await outbound.runOnce(new Date(start.valueOf() + 6 * 60_000));
+		expect(events).toHaveLength(3);
+		expect((await tracking.find(sender.id, trackingId))?.recipients[2]?.attempts).toBe(2);
+
+		transport.respond = () => "delivered";
+		await outbound.runOnce(new Date(start.valueOf() + 30 * 60_000));
+		expect(overallStatus((await tracking.find(sender.id, trackingId))!)).toBe("partially_delivered");
+		expect(events.at(-1)?.type).toBe("email.delivered");
+		expect((await database<Array<{ amount: number }>>`SELECT COUNT(*) AS amount FROM rabbitmail_tracked_messages`)[0]?.amount).toBe(1);
+
+		await tracking.prune(new Date(start.valueOf() + 31 * 24 * 60 * 60 * 1000));
+		expect(await tracking.find(sender.id, trackingId)).toBeNull();
 	});
 
 	test("refuses accounts that cannot send for a verified hosted domain", async () => {

@@ -170,9 +170,56 @@ curl https://mail.example.com/api/v1/emails \
 | `attachments` | A list of `{ "filename", "content", "contentType" }`. `content` is Base64. Without `contentType` it is guessed from the file name.                 |
 | `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                    |
 
-A message sent right away returns `202` with `{ "id", "status": "queued", "accepted", "rejected" }`. A scheduled message returns `201` with `{ "id", "status": "scheduled", "scheduledAt" }`. Errors return a status code and `{ "error" }`. Unknown fields are refused so a typo does not go unnoticed.
+A message sent right away returns `202` with `{ "id", "messageId", "status": "queued", "accepted", "rejected" }`. `messageId` is the `Message-ID` header of the message. A scheduled message returns `201` with `{ "id", "status": "scheduled", "scheduledAt" }`. Errors return a status code and `{ "error" }`. Unknown fields are refused so a typo does not go unnoticed.
 
-The id of a scheduled message works with three more requests. `GET /api/v1/emails/{id}` shows its status, recipients and subject. `PATCH /api/v1/emails/{id}` with `{ "scheduledAt" }` moves it. `DELETE /api/v1/emails/{id}` cancels it. Scheduled messages sent through the API also appear in the web client.
+`GET /api/v1/emails/{id}` shows where a message is. While it waits for its time, the answer has `status: "scheduled"`, the recipients and the subject. `PATCH /api/v1/emails/{id}` with `{ "scheduledAt" }` moves it and `DELETE /api/v1/emails/{id}` cancels it. Scheduled messages sent through the API also appear in the web client.
+
+Once a message is sent, scheduled or not, the same id shows its delivery for 30 days:
+
+```json
+{
+	"id": "7c0e8c8e-3f5a-4a39-9f0e-2b1d1c0a9e11",
+	"status": "partially_delivered",
+	"messageId": "<5b1f...@example.com>",
+	"createdAt": "2027-01-15T09:30:00.000Z",
+	"recipients": [
+		{ "email": "customer@example.org", "status": "delivered", "attempts": 1, "detail": "250 2.0.0 OK", "updatedAt": "2027-01-15T09:30:04.000Z" },
+		{ "email": "old@example.net", "status": "bounced", "attempts": 1, "detail": "550 5.1.1 No such user", "updatedAt": "2027-01-15T09:30:05.000Z" }
+	]
+}
+```
+
+A recipient is `queued` until the first attempt, `deferred` while the receiving server asks RabbitMail to try again later, then `delivered` or `bounced`. A deferred message is retried for up to three days. The message status is `queued` or `deferred` while any recipient still is, then `delivered`, `bounced` or `partially_delivered`. A sent message can no longer be moved or cancelled, so `PATCH` and `DELETE` return `409`.
+
+### Webhooks
+
+Instead of asking for the status, a program can be told. Add the address of your endpoint under Settings, Apps, Sending API, Webhooks, and copy the signing secret that is shown once. A mailbox can have five webhooks. Test sends a `webhook.test` event right away and shows the answer.
+
+RabbitMail sends a `POST` with a JSON body for each recipient of a message sent through the API:
+
+| Event                    | Sent when                                                              |
+| ------------------------ | ---------------------------------------------------------------------- |
+| `email.delivered`        | The receiving server accepted the message                              |
+| `email.delivery_delayed` | The first attempt was deferred. RabbitMail keeps trying for three days |
+| `email.bounced`          | The message was refused, or every attempt failed                       |
+
+```json
+{
+	"type": "email.bounced",
+	"timestamp": "2027-01-15T09:30:05.000Z",
+	"data": {
+		"id": "7c0e8c8e-3f5a-4a39-9f0e-2b1d1c0a9e11",
+		"messageId": "<5b1f...@example.com>",
+		"to": "old@example.net",
+		"attempts": 1,
+		"detail": "550 5.1.1 No such user"
+	}
+}
+```
+
+Requests are signed the [Standard Webhooks](https://www.standardwebhooks.com) way, so its libraries for Node.js, Python, Go, PHP and other languages verify them with the secret. To check by hand, compute an HMAC-SHA256 with the Base64-decoded part of the secret after `whsec_` over `{webhook-id}.{webhook-timestamp}.{body}`, encode it as Base64, and compare it with the value after `v1,` in the `webhook-signature` header. Refuse requests whose `webhook-timestamp` is more than five minutes old, and use `webhook-id` to ignore an event you already handled.
+
+Answer with any `2xx` status within ten seconds. Other answers, redirects and timeouts are retried after 1, 5, 30, 120, 360 and 720 minutes, about 20 hours in total, and the event is then dropped. The settings show the result of the last call for each webhook. The address must use `https` with a valid certificate and must not point to a private network.
 
 Send an `Idempotency-Key` header of up to 256 characters to make retries safe. For 24 hours, the same key with the same body returns the first response without sending again, and the same key with a different body returns `422`. A request that failed can be retried with the same key.
 

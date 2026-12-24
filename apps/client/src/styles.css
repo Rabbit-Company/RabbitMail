@@ -2946,7 +2946,7 @@ button {
 
 .invitation-secret code {
 	min-width: 0;
-	flex: 1;
+	flex: 1 1 200px;
 	padding: 9px;
 	overflow: hidden;
 	border-radius: 8px;
@@ -4696,6 +4696,21 @@ button {
 .api-example .connection-copy:hover {
 	background: var(--paint-eef3fd);
 	color: inherit;
+}
+
+.send-api-subheading {
+	margin: 24px 0 0;
+	font-size: 14px;
+}
+
+.webhook-url {
+	overflow-wrap: anywhere;
+}
+
+.table-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 6px;
 }
 
 .message-loading {

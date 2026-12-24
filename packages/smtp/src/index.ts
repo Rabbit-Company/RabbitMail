@@ -13,3 +13,4 @@ export * from "./dane.ts";
 export * from "./tlsa-publisher.ts";
 export * from "./dane-rotation.ts";
 export * from "./memory-budget.ts";
+export * from "./certificate-probe.ts";

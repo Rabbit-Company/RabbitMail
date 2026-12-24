@@ -3,7 +3,7 @@ import type { SQL } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryBlobStore } from "@rabbitmail/storage";
+import { MemoryBlobStore, type BlobWriter } from "@rabbitmail/storage";
 import { createStandardVault } from "@rabbitmail/vault";
 import { createServerApp } from "../src/app.ts";
 import { AdministratorTwoFactorRepository } from "../src/database/two-factor-repository.ts";
@@ -41,6 +41,17 @@ class CountingBlobStore extends MemoryBlobStore {
 	override async put(key: string, value: Uint8Array): Promise<void> {
 		this.keys.add(key);
 		await super.put(key, value);
+	}
+
+	override async writer(key: string): Promise<BlobWriter> {
+		const writer = await super.writer(key);
+		return {
+			...writer,
+			commit: async () => {
+				await writer.commit();
+				this.keys.add(key);
+			},
+		};
 	}
 
 	override async delete(key: string): Promise<void> {

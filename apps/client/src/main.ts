@@ -185,6 +185,12 @@ import {
 	deleteApiKey,
 	type ApiKey,
 	type CreatedApiKey,
+	listWebhooks,
+	createWebhook,
+	testWebhook,
+	deleteWebhook,
+	type Webhook,
+	type CreatedWebhook,
 	fetchVaultKey,
 	nativeMailStatus,
 	sendNativeMail,
@@ -707,7 +713,11 @@ const sendApi = {
 	items: [] as ApiKey[],
 	label: "",
 	created: null as CreatedApiKey | null,
+	webhooks: [] as Webhook[],
+	webhookUrl: "",
+	createdWebhook: null as CreatedWebhook | null,
 	busy: false,
+	message: "",
 	error: "",
 };
 
@@ -4764,12 +4774,107 @@ function sendApiSection(): string {
       </form>
       ${sendApi.created ? `<div class="invitation-secret"><div><strong>Copy this API key now</strong><span>It is shown only once, for ${escape(sendApi.created.label)}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">Copy</button></div>` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>API key</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+      ${webhooksPart()}
     </section>`;
+}
+
+function webhooksPart(): string {
+	const rows = sendApi.webhooks
+		.map(
+			(item) => `
+    <tr>
+      <td><strong class="webhook-url">${escape(item.url)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td>${item.lastAttemptAt ? `${escape(item.lastResult ?? "")}<small>${escape(displayDate(new Date(item.lastAttemptAt), {}))}</small>` : "Nothing sent yet"}</td>
+      <td><div class="table-actions"><button type="button" class="table-action" data-action="test-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Test</button><button type="button" class="table-action" data-action="delete-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></div></td>
+    </tr>`,
+		)
+		.join("");
+
+	return `
+      <h4 class="send-api-subheading">Webhooks</h4>
+      <p class="domain-help">RabbitMail calls these addresses when a message sent through the API is delivered, delayed or bounced. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.</p>
+      <form class="license-redeem-form" data-form="webhook">
+        <label for="webhook-url"><span>Address that receives events</span><input id="webhook-url" name="webhook-url" data-input="webhook-url" type="url" value="${escape(sendApi.webhookUrl)}" placeholder="https://example.com/rabbitmail-events" maxlength="2048" required></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Add</button>
+      </form>
+      ${sendApi.createdWebhook ? `<div class="invitation-secret"><div><strong>Copy this signing secret now</strong><span>It is shown only once</span></div><code>${escape(sendApi.createdWebhook.secret)}</code><button type="button" data-action="copy-webhook-secret">Copy</button></div>` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Webhook</th><th>Last call</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
+}
+
+async function submitWebhook(): Promise<void> {
+	if (sendApi.busy) {
+		return;
+	}
+
+	sendApi.busy = true;
+	sendApi.error = "";
+	render();
+
+	try {
+		sendApi.createdWebhook = await createWebhook(state.auth.serverUrl, sendApi.webhookUrl.trim());
+		sendApi.webhookUrl = "";
+		sendApi.webhooks = await listWebhooks(state.auth.serverUrl);
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : "The webhook could not be added";
+	} finally {
+		sendApi.busy = false;
+		render();
+	}
+}
+
+async function runWebhookTest(id: string): Promise<void> {
+	if (sendApi.busy) {
+		return;
+	}
+
+	sendApi.busy = true;
+	render();
+
+	try {
+		const result = await testWebhook(state.auth.serverUrl, id);
+
+		if (result.ok) {
+			sendApi.message = `Test event sent. ${result.result}`;
+		} else {
+			sendApi.error = `Test event failed. ${result.result}`;
+		}
+
+		sendApi.webhooks = await listWebhooks(state.auth.serverUrl);
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : "The test event could not be sent";
+	} finally {
+		sendApi.busy = false;
+		render();
+	}
+}
+
+async function removeWebhook(id: string): Promise<void> {
+	if (sendApi.busy) {
+		return;
+	}
+
+	sendApi.busy = true;
+	sendApi.error = "";
+	render();
+
+	try {
+		await deleteWebhook(state.auth.serverUrl, id);
+		sendApi.webhooks = sendApi.webhooks.filter((item) => item.id !== id);
+
+		if (sendApi.createdWebhook?.id === id) {
+			sendApi.createdWebhook = null;
+		}
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : "The webhook could not be removed";
+	} finally {
+		sendApi.busy = false;
+		render();
+	}
 }
 
 async function loadSendApi(): Promise<void> {
 	try {
-		sendApi.items = await listApiKeys(state.auth.serverUrl);
+		[sendApi.items, sendApi.webhooks] = await Promise.all([listApiKeys(state.auth.serverUrl), listWebhooks(state.auth.serverUrl)]);
 		sendApi.error = "";
 	} catch (error) {
 		sendApi.error = error instanceof Error ? error.message : "API keys could not be loaded";
@@ -8484,6 +8589,9 @@ function resetDomainManagement(): void {
 	sendApi.items = [];
 	sendApi.created = null;
 	sendApi.label = "";
+	sendApi.webhooks = [];
+	sendApi.webhookUrl = "";
+	sendApi.createdWebhook = null;
 	sendApi.error = "";
 	state.domainManagement.open = false;
 	state.domainManagement.loading = false;
@@ -9358,6 +9466,14 @@ root.addEventListener("click", (event) => {
 		return;
 	} else if (action === "copy-api-key" && sendApi.created) {
 		void navigator.clipboard.writeText(sendApi.created.secret);
+	} else if (action === "copy-webhook-secret" && sendApi.createdWebhook) {
+		void navigator.clipboard.writeText(sendApi.createdWebhook.secret);
+	} else if (action === "test-webhook" && actionable.dataset.webhook) {
+		void runWebhookTest(actionable.dataset.webhook);
+		return;
+	} else if (action === "delete-webhook" && actionable.dataset.webhook) {
+		void removeWebhook(actionable.dataset.webhook);
+		return;
 	} else if (action === "copy-send-example") {
 		void navigator.clipboard.writeText(sendApiExample()).then(
 			() => toast("Copied", "success"),
@@ -9851,6 +9967,8 @@ root.addEventListener("input", (event) => {
 		mailApps.label = input.value;
 	} else if (name === "api-key-label") {
 		sendApi.label = input.value;
+	} else if (name === "webhook-url") {
+		sendApi.webhookUrl = input.value;
 	} else if (name === "domain-license-key") {
 		state.domainManagement.licenseKey = input.value;
 	} else if (name === "domain-manager-invitation") {
@@ -9950,6 +10068,8 @@ root.addEventListener("submit", (event) => {
 		void submitAppPassword();
 	} else if (form.dataset.form === "api-key") {
 		void submitApiKey();
+	} else if (form.dataset.form === "webhook") {
+		void submitWebhook();
 	} else if (form.dataset.form === "license") {
 		void submitDomainLicense();
 	} else if (form.dataset.form === "domain-manager-invitation") {

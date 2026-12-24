@@ -2,7 +2,17 @@ import type { SQL } from "bun";
 import type { CachedMtaStsPolicy, MtaStsMode, MtaStsPolicyStore } from "@rabbitmail/smtp";
 
 export const MTA_STS_MODES: readonly MtaStsMode[] = ["testing", "enforce", "none"];
-const DEFAULT_MODE: MtaStsMode = "testing";
+export type MtaStsSetting = MtaStsMode | "automatic";
+
+export interface MtaStsDecision {
+	mode: MtaStsMode;
+	automatic: boolean;
+	detail: string | null;
+}
+
+export interface MxCertificateCheck {
+	check(hosts: string[]): Promise<{ valid: boolean; detail: string | null }>;
+}
 const REPORT_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 const MAX_FAILURES_PER_REPORT = 20;
 
@@ -67,21 +77,47 @@ function isMode(value: unknown): value is MtaStsMode {
 
 export class MtaStsSettingsRepository {
 	readonly #database: SQL;
+	readonly #certificates: MxCertificateCheck | undefined;
 
-	constructor(database: SQL) {
+	constructor(database: SQL, certificates?: MxCertificateCheck) {
 		this.#database = database;
+		this.#certificates = certificates;
 	}
 
-	async mode(domainId: string): Promise<MtaStsMode> {
+	async setting(domainId: string): Promise<MtaStsSetting> {
 		const [row] = await this.#database<{ mode: string }[]>`
       SELECT mode FROM rabbitmail_domain_mta_sts WHERE domain_id = ${domainId}
     `;
-		return isMode(row?.mode) ? row.mode : DEFAULT_MODE;
+		return isMode(row?.mode) ? row.mode : "automatic";
 	}
 
-	async setMode(domainId: string, mode: MtaStsMode, now = new Date()): Promise<void> {
+	async decide(domainId: string, hosts: string[]): Promise<MtaStsDecision> {
+		const setting = await this.setting(domainId);
+
+		if (setting !== "automatic") {
+			return { mode: setting, automatic: false, detail: null };
+		}
+
+		if (!this.#certificates || hosts.length === 0) {
+			return { mode: "testing", automatic: true, detail: "The certificates of the MX hosts are not checked on this server" };
+		}
+
+		const result = await this.#certificates.check(hosts);
+		return { mode: result.valid ? "enforce" : "testing", automatic: true, detail: result.detail };
+	}
+
+	async mode(domainId: string, hosts: string[]): Promise<MtaStsMode> {
+		return (await this.decide(domainId, hosts)).mode;
+	}
+
+	async setMode(domainId: string, mode: MtaStsSetting, now = new Date()): Promise<void> {
+		if (mode === "automatic") {
+			await this.#database`DELETE FROM rabbitmail_domain_mta_sts WHERE domain_id = ${domainId}`;
+			return;
+		}
+
 		if (!isMode(mode)) {
-			throw new TypeError("MTA-STS mode must be testing, enforce or none");
+			throw new TypeError("MTA-STS mode must be automatic, testing, enforce or none");
 		}
 
 		await this.#database.begin(async (transaction) => {

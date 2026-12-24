@@ -14,6 +14,46 @@ afterEach(async () => {
 });
 
 describe("blob stores", () => {
+	test("memory storage keeps a streamed blob only after commit", async () => {
+		const store = new MemoryBlobStore();
+		const writer = await store.writer("streamed/one");
+		await writer.write(new Uint8Array([1, 2]));
+		await writer.write(new Uint8Array([3]));
+		expect(await store.exists("streamed/one")).toBe(false);
+		await writer.commit();
+		expect(await store.get("streamed/one")).toEqual(new Uint8Array([1, 2, 3]));
+
+		const abandoned = await store.writer("streamed/two");
+		await abandoned.write(new Uint8Array([9]));
+		await abandoned.abort();
+		expect(await store.exists("streamed/two")).toBe(false);
+	});
+
+	test("filesystem storage streams into a pending file and leaves nothing behind on abort", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "rabbitmail-storage-"));
+		temporaryDirectories.push(directory);
+		const store = new FilesystemBlobStore(directory);
+		const writer = await store.writer("vault/one.json");
+		const large = crypto.getRandomValues(new Uint8Array(65_536));
+
+		for (let index = 0; index < 20; index += 1) {
+			await writer.write(large);
+		}
+
+		expect(await store.exists("vault/one.json")).toBe(false);
+		await writer.commit();
+		const stored = await store.get("vault/one.json");
+		expect(stored.byteLength).toBe(20 * large.byteLength);
+		expect(stored.subarray(19 * large.byteLength)).toEqual(large);
+		expect((await stat(join(directory, "vault/one.json"))).mode & 0o777).toBe(0o600);
+
+		const abandoned = await store.writer("vault/two.json");
+		await abandoned.write(large);
+		await abandoned.abort();
+		expect(await store.exists("vault/two.json")).toBe(false);
+		expect(await Array.fromAsync(new Bun.Glob("vault/*").scan({ cwd: directory }))).toEqual(["vault/one.json"]);
+	});
+
 	test("memory storage copies values", async () => {
 		const store = new MemoryBlobStore();
 		const value = new Uint8Array([1, 2, 3]);

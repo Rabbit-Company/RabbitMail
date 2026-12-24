@@ -60,7 +60,9 @@ import { DomainSetupRepository } from "./database/domain-setup-repository.ts";
 import { QuotaService } from "./services/quota-service.ts";
 import { HostedMailboxRepository } from "./database/hosted-mailbox-repository.ts";
 import { EncryptedInboundMailDelivery } from "./services/inbound-mail-delivery.ts";
-import { startSmtpListener, type SmtpTlsMaterial } from "@rabbitmail/smtp";
+import { probeMxCertificate, startSmtpListener, type SmtpTlsMaterial } from "@rabbitmail/smtp";
+import { MxCertificateStatus } from "./services/mx-certificates.ts";
+import { mailExchangeHosts } from "./services/transport-security.ts";
 import { SecretCipher } from "./auth/secret-cipher.ts";
 import { AccountTwoFactorRepository, AdministratorTwoFactorRepository } from "./database/two-factor-repository.ts";
 import { RspamdMailFilter } from "./mail/mail-filter.ts";
@@ -68,6 +70,12 @@ import { addressMatcher } from "@rabbitmail/smtp";
 import { VaultKeyRepository } from "./database/vault-key-repository.ts";
 import { AppPasswordRepository } from "./database/app-password-repository.ts";
 import { ApiKeyRepository } from "./database/api-key-repository.ts";
+import { DeliveryTrackingRepository } from "./database/delivery-tracking-repository.ts";
+import { WebhookRepository } from "./database/webhook-repository.ts";
+import { DeliveryTracking } from "./services/delivery-tracking.ts";
+import { WebhookService } from "./services/webhooks.ts";
+import { DmarcReportRepository } from "./database/dmarc-report-repository.ts";
+import { DmarcReportCollector } from "./services/dmarc-reports.ts";
 import { MailSubmissionService } from "./services/mail-submission.ts";
 import { StandardMailboxAccess, startImapListener } from "./imap/listener.ts";
 import { ImapMailboxStore } from "./imap/mailbox-store.ts";
@@ -191,6 +199,13 @@ setInterval(() => {
 const senderRewriter = new SenderRewriter(credentialKey);
 const appPasswords = new AppPasswordRepository(database);
 const apiKeys = new ApiKeyRepository(database);
+const webhooks = new WebhookService(new WebhookRepository(database), new SecretCipher(credentialKey), {
+	allowPrivateHosts: config.allowPrivateMailServers,
+	log: (message) => console.warn(message),
+});
+const deliveryTracking = new DeliveryTracking(new DeliveryTrackingRepository(database), webhooks);
+const dmarcReports = new DmarcReportRepository(database);
+const dmarcCollector = new DmarcReportCollector(database, dmarcReports, (message) => console.warn(message));
 const mailUsage = new MailUsageRepository(database);
 const dkimKeys = new DkimKeyRepository(database, new SecretCipher(credentialKey));
 const inboundDelivery = new EncryptedInboundMailDelivery(
@@ -209,6 +224,12 @@ setInterval(
 		});
 		void apiKeys.pruneIdempotency().catch((error: unknown) => {
 			console.error("Expired idempotency keys could not be removed", error);
+		});
+		void deliveryTracking.prune().catch((error: unknown) => {
+			console.error("Old delivery statuses could not be removed", error);
+		});
+		void dmarcReports.prune().catch((error: unknown) => {
+			console.error("Old DMARC reports could not be removed", error);
 		});
 	},
 	60 * 60 * 1000,
@@ -236,6 +257,7 @@ const inbound = new LocalInbound(
 		: undefined,
 	mailAnalyzer,
 );
+inbound.useReportCollector(dmarcCollector);
 
 const hostedMailboxes = new HostedMailboxRepository(database);
 const edges = new EdgeRepository(database, new SecretCipher(credentialKey));
@@ -243,9 +265,19 @@ const edgeManager = new EdgeManager(edges, inbound, {
 	serverName: config.smtpHostname,
 	maxMessageBytes: () => live.maxMessageBytes,
 	maxRecipients: config.smtpMaxRecipients,
-	addresses: () => hostedMailboxes.deliverableAddresses(),
+	addresses: async () => [...(await hostedMailboxes.deliverableAddresses()), ...(await dmarcCollector.addresses())],
 });
 await edgeManager.start();
+const { promise: startup, resolve: listenersReady } = Promise.withResolvers<void>();
+const mxCertificates = new MxCertificateStatus(
+	(host) =>
+		probeMxCertificate(host, {
+			heloName: config.smtpHostname,
+			port: config.smtpOutboundPort,
+			allowPrivateHosts: config.allowPrivateMailServers,
+		}),
+	{ ready: Promise.race([startup, Bun.sleep(60_000)]) },
+);
 if (config.daneDns && !config.dnssecResolver) throw new Error("RABBITMAIL_DNSSEC_RESOLVER is required for automatic DANE DNS updates");
 const directDaneRotation = config.daneDns && config.dnssecResolver ? createDaneRotation(config.smtpHostname, config.dnssecResolver, config.daneDns) : null;
 mailApps = new MailApps({
@@ -282,7 +314,7 @@ const outboundMail = config.smtpOutboundEnabled
 			dkimKeys,
 			outboundRelay,
 			inboundDelivery,
-			{ serverName: config.smtpHostname, srs: senderRewriter },
+			{ serverName: config.smtpHostname, srs: senderRewriter, tracking: deliveryTracking },
 		)
 	: undefined;
 const accounts = new AccountRepository(database);
@@ -450,13 +482,14 @@ const app = createServerApp(config, {
 	administratorSessions: new AdministratorSessionRepository(database),
 	administratorTwoFactor: new AdministratorTwoFactorRepository(database, new SecretCipher(credentialKey)),
 	accountTwoFactor: new AccountTwoFactorRepository(database, new SecretCipher(credentialKey)),
-	mtaStsSettings: new MtaStsSettingsRepository(database),
+	mtaStsSettings: new MtaStsSettingsRepository(database, mxCertificates),
 	aliases,
 	catchAll,
 	alternativeDomains,
 	forwarding,
 	autoReplies,
 	tlsReports: new TlsReportRepository(database),
+	dmarcReports,
 	serverSettings,
 	domainAccess,
 	licenses,
@@ -488,6 +521,8 @@ const app = createServerApp(config, {
 	mailUsage,
 	appPasswords,
 	apiKeys,
+	webhooks,
+	deliveryTracking,
 	admin: new AdminRepository(database),
 	mailboxes: new MailboxRepository(database),
 	domains: new DomainRepository(database),
@@ -536,6 +571,7 @@ console.log(`RabbitMail Server listening on http://${server.hostname}:${server.p
 if (outboundMail) {
 	outboundMail.start();
 	scheduledMail.start();
+	webhooks.start();
 	console.log(`RabbitMail outbound SMTP delivering as ${config.smtpHostname}`);
 	console.log(
 		config.dnssecResolver
@@ -666,6 +702,11 @@ if (config.imapEnabled) {
 }
 
 mailApps.usePorts(mailAppPorts);
+listenersReady();
+
+if (config.smtpHostname !== "localhost" || edgeManager.hostnames().length > 0) {
+	void mxCertificates.check(mailExchangeHosts(config.smtpHostname, edgeManager.hostnames()));
+}
 
 let stopping = false;
 
@@ -688,6 +729,7 @@ async function shutdown(signal: string): Promise<void> {
 	}
 
 	mailApps?.stop();
+	webhooks.stop();
 	remoteChanges.stop();
 	await edgeManager.stop().catch(() => undefined);
 	await database.close({ timeout: 5 }).catch(() => undefined);

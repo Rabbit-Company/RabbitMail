@@ -15,7 +15,10 @@ import {
 	type DomainDnsRecord,
 	type DomainDnsCheck,
 	type MtaStsMode,
+	type MtaStsSetting,
+	type DmarcDay,
 } from "../api.ts";
+import { renderChart, type ChartSpec } from "../chart.ts";
 import { bytesToGib, escapeHtml, formatBytes, formatCount, formatDate, gibToBytes, usageBar } from "../format.ts";
 import { errorMessage, notify, rerender, run, state } from "../state.ts";
 import { bindActivity, bindCommon, breadcrumb, chartCard, emptyState, onSubmit, pageHeader, periodFilter, statTile } from "../ui.ts";
@@ -229,9 +232,17 @@ const MODE_LABELS: Record<MtaStsMode, string> = {
 	none: "Off",
 };
 
+const SETTING_LABELS: Record<MtaStsSetting, string> = {
+	automatic: "Automatic",
+	enforce: "Enforce",
+	testing: "Testing",
+	none: "Off",
+};
+
 function transportSecurity(domain: AdminDomain): string {
 	const reports = domain.tlsReports;
 	const mode = domain.dns.mtaStsMode;
+	const setting: MtaStsSetting = domain.dns.mtaStsAutomatic ? "automatic" : mode;
 	const total = reports ? reports.successful + reports.failed : 0;
 	const rows = (reports?.reports ?? [])
 		.map((report) => {
@@ -255,17 +266,18 @@ function transportSecurity(domain: AdminDomain): string {
     <section class="card">
       <div class="card-heading">
         <h2>Transport security</h2>
-        <span class="status ${mode === "enforce" ? "status-good" : "status-paused"}">MTA-STS ${escapeHtml(MODE_LABELS[mode])}</span>
+        <span class="status ${mode === "enforce" ? "status-good" : "status-paused"}">MTA-STS ${escapeHtml(MODE_LABELS[mode])}${setting === "automatic" ? " (automatic)" : ""}</span>
       </div>
       <form id="mta-sts-form" class="inline-grid mode-form">
         <label>MTA-STS policy
           <select name="mode">
-            ${(Object.keys(MODE_LABELS) as MtaStsMode[]).map((value) => `<option value="${value}" ${value === mode ? "selected" : ""}>${MODE_LABELS[value]}</option>`).join("")}
+            ${(Object.keys(SETTING_LABELS) as MtaStsSetting[]).map((value) => `<option value="${value}" ${value === setting ? "selected" : ""}>${SETTING_LABELS[value]}</option>`).join("")}
           </select>
         </label>
         <button class="secondary-button" type="submit">Save</button>
       </form>
-      <p class="muted">Testing asks other servers to report TLS problems without refusing delivery. Enforce makes them deliver only over TLS with a valid certificate for the MX host, which stops anyone on the path from reading or redirecting mail. Switch to Enforce once the reports below show no failures for a week. After any change, publish the new _mta-sts id from the DNS records above.</p>
+      <p class="muted">Enforce makes other servers deliver only over TLS with a valid certificate for the MX host, which stops anyone on the path from reading or redirecting mail. Testing only asks them to report TLS problems. Automatic enforces while every MX host offers a trusted certificate that stays valid for at least 14 more days, checked every few hours, and falls back to Testing otherwise. After any change, publish the new _mta-sts id from the DNS records above.</p>
+      ${setting === "automatic" && domain.dns.mtaStsDetail ? `<p class="muted">${escapeHtml(mode === "enforce" ? domain.dns.mtaStsDetail : `Testing for now: ${domain.dns.mtaStsDetail}`)}.</p>` : ""}
       ${
 				reports && reports.reports.length > 0
 					? `
@@ -277,6 +289,77 @@ function transportSecurity(domain: AdminDomain): string {
         </table>
       </div>`
 					: emptyState("No TLS reports yet", "Large providers send a report about once a day after the _smtp._tls record is published.")
+			}
+    </section>
+  `;
+}
+
+const DMARC_CHART: ChartSpec<DmarcDay> = {
+	description: "Messages using this domain as sender, as reported by receiving servers",
+	lines: [
+		{ key: "passed", label: "Passed", color: "var(--series-1)" },
+		{ key: "failed", label: "Failed", color: "var(--series-2)" },
+	],
+	extras: [],
+};
+
+function dmarcDays(days: DmarcDay[]): DmarcDay[] {
+	const known = new Map(days.map((day) => [day.day, day]));
+	const today = new Date();
+	return Array.from({ length: 30 }, (_unused, index) => {
+		const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 29 + index)).toISOString().slice(0, 10);
+		return known.get(day) ?? { day, passed: 0, failed: 0 };
+	});
+}
+
+function percent(part: number, total: number): string {
+	return total > 0 ? `${Math.round((part / total) * 100)}%` : "0%";
+}
+
+function dmarcCard(domain: AdminDomain): string {
+	const reports = domain.dmarcReports;
+
+	if (!reports) {
+		return "";
+	}
+
+	const policy = reports.policy;
+	const rows = reports.sources
+		.map(
+			(source) => `
+          <tr>
+            <td><strong>${escapeHtml(source.sourceIp)}</strong><small>${escapeHtml(source.dkimDomains.length > 0 ? `Signed by ${source.dkimDomains.join(", ")}` : "No valid DKIM signature")}</small></td>
+            <td>${escapeHtml(source.headerFrom || domain.name)}<small>${escapeHtml(source.reporters.join(", "))}</small></td>
+            <td class="numeric">${formatCount(source.messages)}</td>
+            <td class="numeric">${source.failed > 0 ? `<span class="status status-warning">${formatCount(source.failed)}</span>` : "0"}</td>
+            <td class="numeric">${percent(source.dkimPassed, source.messages)}</td>
+            <td class="numeric">${percent(source.spfPassed, source.messages)}</td>
+          </tr>`,
+		)
+		.join("");
+
+	return `
+    <section class="card">
+      <div class="card-heading">
+        <h2>DMARC reports</h2>
+        ${policy ? `<span class="status ${policy === "reject" ? "status-good" : policy === "quarantine" ? "status-paused" : "status-warning"}">Policy ${escapeHtml(policy)}</span>` : ""}
+      </div>
+      <p class="muted">Mail providers send a daily report about every message that used ${escapeHtml(domain.name)} as its sender, to ${escapeHtml(reports.address)}. Passed messages were signed with DKIM or sent from an address in SPF. Failed ones came from servers that are not yours, which receivers refuse under p=reject, or from a service you use that does not sign with the domain's DKIM key yet and whose mail is refused too until it does.</p>
+      ${
+				reports.reports > 0
+					? `
+      <p>${formatCount(reports.messages)} messages in ${formatCount(reports.reports)} reports over the last 30 days. ${formatCount(reports.failed)} failed.</p>
+      <div class="activity-chart" data-dmarc-chart></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Sending server</th><th>Sender domain and reporters</th><th class="numeric">Messages</th><th class="numeric">Failed</th><th class="numeric">DKIM</th><th class="numeric">SPF</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`
+					: emptyState(
+							"No DMARC reports yet",
+							`Add rua=mailto:${reports.address} to the DMARC record above. Large providers send the first report within a day.`,
+						)
 			}
     </section>
   `;
@@ -402,6 +485,7 @@ export function domainPage(id: string): string {
     ${setupSteps(domain)}
 		${daneCard(domain)}
     ${domain.tlsReports ? transportSecurity(domain) : ""}
+    ${dmarcCard(domain)}
     ${members.length > 0 ? `${periodFilter()}${chartCard("Activity")}` : ""}
     <section class="card flush">
       <div class="card-heading">
@@ -457,6 +541,12 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 	}
 
 	bindActivity(root, { kind: "domain", id });
+	const dmarcChart = root.querySelector<HTMLElement>("[data-dmarc-chart]");
+
+	if (dmarcChart && domain?.dmarcReports) {
+		renderChart(dmarcChart, DMARC_CHART, dmarcDays(domain.dmarcReports.days));
+	}
+
 	const checkDns = async (button: HTMLButtonElement, scope?: string, index?: number): Promise<void> => {
 		button.disabled = true;
 		button.textContent = "Checking...";
@@ -567,10 +657,10 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 	}
 
 	onSubmit(root, "#mta-sts-form", async (data) => {
-		const mode = String(data.get("mode")) as MtaStsMode;
+		const mode = String(data.get("mode")) as MtaStsSetting;
 		await run(async () => {
 			await setMtaStsMode(state.serverUrl, id, mode);
-			return `MTA-STS is set to ${MODE_LABELS[mode]}. Publish the new _mta-sts record`;
+			return `MTA-STS is set to ${SETTING_LABELS[mode]}. Publish the new _mta-sts record if its id changed`;
 		});
 	});
 	root.querySelector("[data-delete-domain]")?.addEventListener("click", () =>

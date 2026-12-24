@@ -8,6 +8,7 @@ import { mailLog } from "@rabbitmail/smtp";
 import { composeRawMail, signRawMail } from "../mail/smtp-sender.ts";
 import { isSrsAddress, type SenderRewriter } from "../mail/srs.ts";
 import { outgoingRecipients, type OutgoingMailMessage } from "../mail/types.ts";
+import type { DeliveryTracker } from "./delivery-tracking.ts";
 import type { InboundMailDelivery } from "./inbound-mail-delivery.ts";
 
 export interface NativeMailSender {
@@ -24,7 +25,11 @@ export interface NativeMailSubmission {
 
 export interface NativeMailSubmitter {
 	senderFor(accountId: string, from?: string): Promise<NativeMailSender | null>;
-	submit(accountId: string, message: OutgoingMailMessage): Promise<NativeMailSubmission>;
+	submit(accountId: string, message: OutgoingMailMessage, now?: Date, options?: SubmitOptions): Promise<NativeMailSubmission>;
+}
+
+export interface SubmitOptions {
+	trackingId?: string;
 }
 
 export class NativeSenderUnavailableError extends Error {
@@ -41,6 +46,7 @@ export interface OutboundMailOptions {
 	batchSize?: number;
 	concurrency?: number;
 	srs?: SenderRewriter;
+	tracking?: DeliveryTracker;
 }
 
 const RETRY_DELAYS_MS = [5, 15, 30, 60, 120, 240, 480, 720].map((minutes) => minutes * 60 * 1000);
@@ -157,7 +163,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 		return sender ? { id: sender.id, email: sender.email } : null;
 	}
 
-	async submit(accountId: string, message: OutgoingMailMessage, now = new Date()): Promise<NativeMailSubmission> {
+	async submit(accountId: string, message: OutgoingMailMessage, now = new Date(), options: SubmitOptions = {}): Promise<NativeMailSubmission> {
 		const sender = await this.#mailboxes.findSender(accountId, message.from);
 
 		if (!sender) {
@@ -178,7 +184,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 		});
 
 		try {
-			await this.#enqueue(sender, composed.messageId, outgoingRecipients(message), composed.raw, now);
+			await this.#enqueue(sender, composed.messageId, outgoingRecipients(message), composed.raw, now, sender.email, options.trackingId);
 		} catch (error) {
 			composed.raw.fill(0);
 			throw error;
@@ -241,10 +247,19 @@ export class OutboundMailService implements NativeMailSubmitter {
 		raw: Uint8Array,
 		now: Date,
 		envelopeFrom = sender.email,
+		trackingId?: string,
 	): Promise<string> {
 		const id = crypto.randomUUID();
 		const encrypted = await this.#cipher.encrypt(`outbound:${id}`, raw);
 		await this.#blobs.put(outboundBlobKey(id), encrypted);
+		const tracking = trackingId ? this.#options.tracking : undefined;
+
+		try {
+			await tracking?.attach({ trackingId: trackingId!, accountId: sender.id, outboundId: id, headerMessageId, recipients }, now);
+		} catch (error) {
+			await this.#blobs.delete(outboundBlobKey(id)).catch(() => undefined);
+			throw error;
+		}
 
 		try {
 			await this.#queue.enqueue(
@@ -261,6 +276,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 			);
 		} catch (error) {
 			await this.#blobs.delete(outboundBlobKey(id)).catch(() => undefined);
+			await tracking?.forget(trackingId!).catch(() => undefined);
 			throw error;
 		}
 
@@ -364,7 +380,12 @@ export class OutboundMailService implements NativeMailSubmitter {
 			raw = await this.#cipher.decrypt(`outbound:${first.messageId}`, await this.#blobs.get(outboundBlobKey(first.messageId)));
 		} catch (error) {
 			console.error("Queued outbound message is unreadable", error);
-			await Promise.all(deliveries.map((delivery) => this.#queue.markFailed(delivery, "Queued message could not be read", now)));
+			await Promise.all(
+				deliveries.map(async (delivery) => {
+					await this.#queue.markFailed(delivery, "Queued message could not be read", now);
+					await this.#track(delivery, "bounced", "Queued message could not be read", now);
+				}),
+			);
 			await this.#finishMessage(first.messageId);
 			return;
 		}
@@ -393,6 +414,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 
 				if (outcome.status === "delivered") {
 					await this.#queue.markDelivered(outcome.delivery, now);
+					await this.#track(outcome.delivery, "delivered", outcome.detail, now);
 					mailLog("outbound.delivered", entry);
 					continue;
 				}
@@ -402,6 +424,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 
 				if (outcome.status === "retry" && !expired) {
 					await this.#queue.reschedule(outcome.delivery, nextAttempt, outcome.detail, now);
+					await this.#track(outcome.delivery, "deferred", outcome.detail, now);
 					mailLog("outbound.deferred", { ...entry, next: nextAttempt.toISOString() });
 					continue;
 				}
@@ -409,6 +432,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 				const reason =
 					outcome.status === "retry" ? `Delivery was abandoned after ${outcome.delivery.attempts + 1} attempts: ${outcome.detail}` : outcome.detail;
 				await this.#queue.markFailed(outcome.delivery, reason, now);
+				await this.#track(outcome.delivery, "bounced", reason, now);
 				mailLog("outbound.bounced", { ...entry, detail: reason });
 				failures.push({ recipient: outcome.delivery.recipient, detail: reason });
 			}
@@ -421,6 +445,12 @@ export class OutboundMailService implements NativeMailSubmitter {
 		}
 
 		await this.#finishMessage(first.messageId);
+	}
+
+	async #track(delivery: ClaimedOutboundDelivery, status: "delivered" | "deferred" | "bounced", detail: string, now: Date): Promise<void> {
+		await this.#options.tracking?.record(delivery.messageId, delivery.recipient, status, delivery.attempts + 1, detail, now).catch((error: unknown) => {
+			console.error("Delivery status could not be recorded", error);
+		});
 	}
 
 	async #finishMessage(messageId: string): Promise<void> {
