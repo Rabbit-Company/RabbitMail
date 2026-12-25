@@ -41,7 +41,7 @@ function certificateText(view: MailAppsView): string {
 	}
 
 	if (certificate.state === "ready") {
-		return `The certificate for <code>${escapeHtml(certificate.hostname)}</code> is valid until ${escapeHtml(formatDate(certificate.notAfter ?? ""))}. RabbitMail renews it a month earlier.`;
+		return `The certificate for <code>${escapeHtml(certificate.hostname)}</code> is valid until ${escapeHtml(formatDate(certificate.notAfter ?? ""))}. RabbitMail renews it well before then, when Let's Encrypt suggests.`;
 	}
 
 	if (certificate.state === "failed") {

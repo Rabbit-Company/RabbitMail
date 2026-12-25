@@ -95,9 +95,11 @@ describe("mail apps", () => {
 		expect(rows).toHaveLength(1);
 		expect(Buffer.from(rows[0]!.envelope, "base64").toString("latin1")).not.toContain("PRIVATE KEY");
 
+		const unavailableCa = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("Not found", { status: 404 }) });
+		stops.push(() => unavailableCa.stop(true));
 		const mailApps = new MailApps({
 			defaultHost: "mail.example.com",
-			directoryUrl: "http://127.0.0.1:1/directory",
+			directoryUrl: `http://127.0.0.1:${unavailableCa.port}/directory`,
 			store,
 			edges: { setMailAppPorts: () => undefined, publishChallenge: async () => undefined },
 		});

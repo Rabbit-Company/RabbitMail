@@ -93,6 +93,7 @@ export class MailApps {
 			...(email && { email }),
 			...(this.#options.ca && { ca: this.#options.ca }),
 			...(this.#options.log && { log: this.#options.log }),
+			...(!this.#options.daneRotation && { reuseKeyOnRenewal: true }),
 			...(this.#options.daneRotation && {
 				beforeActivate: (current: CertificateMaterial | null, next: CertificateMaterial) => this.#options.daneRotation!.beforeActivate(current, next),
 				afterActivate: (current: CertificateMaterial | null, next: CertificateMaterial) => this.#options.daneRotation!.afterActivate(current, next),

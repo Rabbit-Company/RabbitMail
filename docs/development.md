@@ -18,7 +18,7 @@
 
 `packages/edge-link` contains both ends of the link between a server and its edge servers.
 
-`packages/acme` is a small ACME client on WebCrypto with no dependencies, which edge servers use to get their certificates. Its tests also issue real certificates from Pebble, the Let's Encrypt test server, when `RABBITMAIL_PEBBLE_DIR` points to a Pebble checkout with its binaries.
+`packages/acme` connects edge servers and the mail app certificate to [@rabbit-company/acme](https://github.com/Rabbit-Company/ACME-JS), our ACME client on Web Crypto. It keeps RabbitMail's stored certificate and account format and the DANE hooks. The client and its tests against Pebble, the Let's Encrypt test server, live in that repository.
 
 `packages/storage` contains filesystem, NFS-compatible filesystem, memory, and S3-compatible blob storage adapters.
 

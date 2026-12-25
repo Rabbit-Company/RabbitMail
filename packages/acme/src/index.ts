@@ -1,4 +1,6 @@
-export * from "./client.ts";
-export * from "./certificate.ts";
-export { createCsr } from "./csr.ts";
+import { directories } from "@rabbit-company/acme";
+
+export { certificateInfo, type CertificateInfo } from "@rabbit-company/acme";
 export * from "./manager.ts";
+
+export const LETS_ENCRYPT_DIRECTORY: string = directories.letsEncrypt.production;

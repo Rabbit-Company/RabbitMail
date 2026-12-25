@@ -11,5 +11,8 @@
 	},
 	"scripts": {
 		"check": "bun check --no-script"
+	},
+	"dependencies": {
+		"@rabbit-company/acme": "^1.0.1"
 	}
 }
