@@ -15,6 +15,11 @@
 	--deep: #1d3f8f;
 	--good: #2f6b55;
 	--partial: #9a6200;
+	--mark-yes: #15a34a;
+	--mark-yes-ink: #ffffff;
+	--mark-part: #f0a20b;
+	--mark-part-ink: #ffffff;
+	--mark-no: #dc2626;
 	--shadow: 0 1px 2px rgba(17, 24, 39, 0.06), 0 12px 32px rgba(17, 24, 39, 0.08);
 	--shadow-big: 0 2px 6px rgba(17, 24, 39, 0.06), 0 30px 80px rgba(29, 63, 143, 0.18);
 	--radius: 16px;
@@ -48,6 +53,11 @@
 		--deep: #8cb6ff;
 		--good: #7cc4a4;
 		--partial: #e9b45a;
+		--mark-yes: #34d17a;
+		--mark-yes-ink: #06281a;
+		--mark-part: #fbbf24;
+		--mark-part-ink: #2e1d00;
+		--mark-no: #f87171;
 		--shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.3);
 		--shadow-big: 0 2px 6px rgba(0, 0, 0, 0.4), 0 30px 80px rgba(0, 0, 0, 0.5);
 	}
@@ -979,6 +989,7 @@ code {
 	border-bottom: 1px solid var(--line);
 	font-size: 0.95rem;
 	line-height: 1.25;
+	vertical-align: bottom;
 }
 
 .matrix thead th small {
@@ -1053,8 +1064,8 @@ code {
 .mark {
 	position: relative;
 	display: inline-block;
-	width: 22px;
-	height: 22px;
+	width: 26px;
+	height: 26px;
 	flex: none;
 	border-radius: 50%;
 	vertical-align: middle;
@@ -1068,31 +1079,74 @@ code {
 }
 
 .mark-yes {
-	background: color-mix(in srgb, var(--good) 16%, transparent);
-	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='black' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+	background: var(--mark-yes);
+	box-shadow: 0 2px 6px color-mix(in srgb, var(--mark-yes) 35%, transparent);
+	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='black' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .mark-yes::after {
-	background: var(--good);
+	background: var(--mark-yes-ink);
 }
 
 .mark-part {
-	background: color-mix(in srgb, var(--partial) 16%, transparent);
-	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='black' stroke-width='3'/%3E%3Cpath d='M12 3a9 9 0 0 1 0 18z' fill='black'/%3E%3C/svg%3E");
+	background: var(--mark-part);
+	box-shadow: 0 2px 6px color-mix(in srgb, var(--mark-part) 35%, transparent);
+	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8.5' fill='none' stroke='black' stroke-width='3'/%3E%3Cpath d='M12 3.5a8.5 8.5 0 0 1 0 17z' fill='black'/%3E%3C/svg%3E");
 }
 
 .mark-part::after {
-	background: var(--partial);
+	background: var(--mark-part-ink);
 }
 
 .mark-no {
-	background: color-mix(in srgb, var(--muted) 12%, transparent);
-	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 7l10 10M17 7 7 17' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E");
+	background: color-mix(in srgb, var(--mark-no) 13%, transparent);
+	box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mark-no) 45%, transparent);
+	--mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 7l10 10M17 7 7 17' fill='none' stroke='black' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E");
 }
 
 .mark-no::after {
-	inset: 6px;
-	background: var(--muted);
+	inset: 6.5px;
+	background: var(--mark-no);
+}
+
+.matrix-score {
+	display: grid;
+	justify-items: center;
+	gap: 5px;
+	margin-top: 10px;
+}
+
+.matrix-score-bar {
+	display: flex;
+	width: min(100%, 104px);
+	height: 7px;
+	overflow: hidden;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--mark-no) 18%, transparent);
+}
+
+.matrix-score-bar i {
+	display: block;
+	height: 100%;
+}
+
+.matrix-score-bar .score-yes {
+	background: var(--mark-yes);
+}
+
+.matrix-score-bar .score-part {
+	background: var(--mark-part);
+}
+
+.matrix-score-text {
+	color: var(--ink);
+	font-size: 0.78rem;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+}
+
+.matrix thead .ours .matrix-score-text {
+	color: var(--accent);
 }
 
 .matrix-notes {

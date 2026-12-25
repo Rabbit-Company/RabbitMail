@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/client",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"description": "RabbitMail web client for mail, calendars and contacts",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
@@ -8,6 +8,7 @@
 	"type": "module",
 	"dependencies": {
 		"@rabbit-company/qrcode": "^1.3.0",
+		"@rabbit-company/webauthn": "^1.1.0",
 		"@rabbitmail/openpgp": "workspace:*",
 		"@rabbitmail/protocol": "workspace:*",
 		"@rabbitmail/vault": "workspace:*",

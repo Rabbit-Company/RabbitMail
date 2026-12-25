@@ -1,15 +1,17 @@
 {
 	"name": "@rabbitmail/server",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"description": "RabbitMail Server: SMTP, IMAP, CalDAV, the web API and the admin console backend",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
 	"license": "EUPL-1.2",
 	"dependencies": {
 		"@anthropic-ai/sdk": "^1.25.0",
+		"@rabbit-company/openmetrics-client": "^2.0.1",
 		"@rabbit-company/totp": "^1.0.1",
 		"@rabbit-company/web": "^0.22.2",
 		"@rabbit-company/web-middleware": "^0.22.2",
+		"@rabbit-company/webauthn": "^1.1.0",
 		"@rabbitmail/acme": "workspace:*",
 		"@rabbitmail/edge-link": "workspace:*",
 		"@rabbitmail/openpgp": "workspace:*",

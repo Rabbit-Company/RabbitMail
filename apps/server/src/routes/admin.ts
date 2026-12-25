@@ -25,6 +25,13 @@ import type { OutboundRelay } from "../services/outbound-relay.ts";
 import { registerEdgeRoutes } from "./edges.ts";
 import { registerRelayRoutes } from "./relay.ts";
 import { registerSpamRoutes } from "./spam.ts";
+import { registerMetricsAdminRoutes } from "./metrics.ts";
+import { registerPasskeyRoutes } from "./passkeys.ts";
+import type { PasskeyService } from "../services/passkeys.ts";
+import { adminTokenView, bearerToken, type AdminTokenService } from "../services/admin-tokens.ts";
+import type { AdminToken } from "../database/admin-token-repository.ts";
+import { registerAdminTokenRoutes } from "./admin-tokens.ts";
+import type { MetricsService } from "../services/metrics.ts";
 import { registerMailAppsRoutes } from "./mail-apps.ts";
 import type { MailApps } from "../services/mail-apps.ts";
 import type { SpamSettingsRepository } from "../database/spam-settings-repository.ts";
@@ -111,6 +118,9 @@ export interface AdminServices {
 	mailTrace?: MailTrace;
 	outboundQueue?: Pick<OutboundMailService, "queue" | "retry" | "remove">;
 	blocklists?: BlocklistMonitor;
+	metrics?: MetricsService;
+	passkeys?: PasskeyService;
+	adminTokens?: AdminTokenService;
 }
 
 const QUEUE_DOMAIN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u;
@@ -140,7 +150,8 @@ export function queueSelection(body: unknown, allowAll: boolean): QueueSelection
 	return allowAll && record.all === true ? { all: true } : null;
 }
 
-export type AdminAuthorization = { administrator: Administrator; response?: never } | { administrator?: never; response: Response };
+export type AdminAuthorization =
+	{ administrator: Administrator; token?: AdminToken; response?: never } | { administrator?: never; token?: never; response: Response };
 
 function cookieValue(request: Request): string | null {
 	const header = request.headers.get("cookie");
@@ -195,7 +206,30 @@ export async function signedInAdministrator(
 	return administratorId ? services.administrators.findById(administratorId) : null;
 }
 
+async function authorizeToken(context: Context, services: AdminServices): Promise<AdminAuthorization> {
+	const unauthorized = (status: 401 | 403 | 429, error: string) => ({
+		response: context.json({ error }, status, status === 401 ? { "WWW-Authenticate": 'Bearer realm="rabbitmail-admin"' } : {}),
+	});
+
+	if (!services.adminTokens) {
+		return unauthorized(401, "API tokens are not available");
+	}
+
+	const check = await services.adminTokens.authorize(context.req, getClientIp(context) ?? "");
+
+	if (!check.ok) {
+		return unauthorized(check.status, check.error);
+	}
+
+	const administrator = await services.administrators.findById(check.token.administratorId);
+	return administrator ? { administrator, token: check.token } : unauthorized(401, "The API token is invalid or has expired");
+}
+
 async function authorizeAdmin(context: Context, config: AdminRouteConfig, services: AdminServices): Promise<AdminAuthorization> {
+	if (bearerToken(context.req) !== null) {
+		return authorizeToken(context, services);
+	}
+
 	const token = cookieValue(context.req);
 
 	if (!token) {
@@ -359,6 +393,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 					id: authorization.administrator.id,
 					email: authorization.administrator.email,
 				},
+				...(authorization.token && { token: adminTokenView(authorization.token) }),
 			},
 			200,
 			{ "Cache-Control": "no-store" },
@@ -750,7 +785,11 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			"/api/v1/admin/shared-mailboxes",
 			async (context) => {
 				const authorization = await authorizeAdmin(context, config, services);
-				return authorization.response ? { response: authorization.response } : { actor: authorization.administrator.email };
+				if (authorization.response) {
+					return { response: authorization.response };
+				}
+
+				return { actor: authorization.token ? `API token ${authorization.token.name}` : authorization.administrator.email };
 			},
 			async () => undefined,
 		);
@@ -911,6 +950,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			const password = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64url");
 			await services.accounts?.setPassword(accountId, password);
 			await services.sessions?.deleteForAccount(accountId);
+			await services.passkeys?.repository.removeAll({ kind: "account", id: accountId });
 			return context.json({ password }, 200, { "Cache-Control": "no-store" });
 		}),
 	);
@@ -1707,6 +1747,89 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			authorizeMutation: authorizedMutation,
 			settings: services.spamSettings,
 			filterConnected: services.spamFilterConnected ?? false,
+		});
+	}
+
+	if (services.passkeys) {
+		const gate = (authorization: AdminAuthorization) =>
+			authorization.response ? { response: authorization.response } : { owner: authorization.administrator };
+
+		registerPasskeyRoutes<Administrator>(app, {
+			prefix: "/api/v1/admin/passkeys",
+			kind: "administrator",
+			passkeys: services.passkeys,
+			signedIn: async (context) => gate(await authorizeAdmin(context, config, services)),
+			signedInMutation: async (context, json) => gate(await authorizedMutation(context, json)),
+			ownerOf: (administrator) => ({ kind: "administrator", id: administrator.id }),
+			names: (administrator) => ({ name: administrator.email, displayName: `${administrator.email} (console)` }),
+			confirmIdentity: async (context, administrator) =>
+				confirmIdentity(context, administrator.id, (await services.administratorTwoFactor.enabled(administrator.id)) ? ["password", "code"] : ["password"]),
+			preflight: (context) => {
+				if (!originAllowed(context, config)) {
+					return context.json({ error: "Origin is not allowed" }, 403);
+				}
+
+				return jsonRequest(context) ? null : context.json({ error: "Content-Type must be application/json" }, 415);
+			},
+			resolve: async (passkey) => (passkey.owner.kind === "administrator" ? await services.administrators.findById(passkey.owner.id) : null),
+			completeSignIn: async (context, administrator) => {
+				const session = await services.administratorSessions.create(administrator.id);
+				await services.securityLog?.audit({
+					actorKind: "administrator",
+					actor: administrator.email,
+					action: "Signed in with a passkey",
+					address: getClientIp(context) ?? "",
+				});
+				return context.json({ administrator, sessionExpiresAt: session.expiresAt }, 200, {
+					"Cache-Control": "no-store",
+					"Set-Cookie": sessionCookie(session.token, config),
+				});
+			},
+			failedSignIn: async (context, administrator) => {
+				services.securityLog?.adminFailure(getClientIp(context));
+				await services.securityLog?.audit({
+					actorKind: "administrator",
+					actor: administrator.email,
+					action: "Used a passkey that could not be verified",
+					address: getClientIp(context) ?? "",
+				});
+			},
+		});
+	}
+
+	if (services.adminTokens) {
+		registerAdminTokenRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			tokens: services.adminTokens,
+			confirmIdentity: async (administratorId, password, code) => {
+				if (!(await services.administrators.checkPassword(administratorId, password))) {
+					return { status: 401, error: "Password is incorrect" };
+				}
+
+				if (!(await services.administratorTwoFactor.enabled(administratorId))) {
+					return null;
+				}
+
+				if (typeof code !== "string" || code.trim() === "") {
+					return { status: 401, error: "Enter the code from your authenticator app", twoFactorRequired: true };
+				}
+
+				const check = await services.administratorTwoFactor.verify(administratorId, code);
+				return check === "accepted"
+					? null
+					: check === "locked"
+						? { status: 429, error: "Too many incorrect codes, try again in 15 minutes", twoFactorRequired: true }
+						: { status: 401, error: "The code is incorrect", twoFactorRequired: true };
+			},
+		});
+	}
+
+	if (services.metrics) {
+		registerMetricsAdminRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			metrics: services.metrics,
 		});
 	}
 }

@@ -6,7 +6,7 @@ const usage = `Usage: bun src/admin-cli.ts <command>
 
 Commands:
   list            Show the administrator accounts
-  reset [email]   Set a new password, turn two-factor sign-in off and sign out everywhere`;
+  reset [email]   Set a new password, turn two-factor sign-in off, remove passkeys and API tokens, and sign out everywhere`;
 
 const [command, email] = Bun.argv.slice(2);
 const config = loadServerConfig();
@@ -33,7 +33,7 @@ try {
 				console.error(`No administrator uses ${target}`);
 				process.exitCode = 1;
 			} else {
-				console.log("Administrator reset. Two-factor sign-in is off and every session has ended.");
+				console.log("Administrator reset. Two-factor sign-in is off, passkeys and API tokens are removed and every session has ended.");
 				console.log(`Email: ${reset.administrator.email}`);
 				console.log(`Password: ${reset.password}`);
 			}

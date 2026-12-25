@@ -366,7 +366,7 @@ export function mailboxPage(id: string): string {
           </div>
           <div>
             <strong>Reset password</strong>
-            <p>Creates a new sign-in password and signs the owner out everywhere. App passwords keep working.</p>
+            <p>Creates a new sign-in password, removes the passkeys that sign in to the mailbox and signs the owner out everywhere. App passwords keep working.</p>
             <button class="secondary-button" type="button" data-reset-password>Reset password</button>
           </div>
           ${
@@ -438,7 +438,7 @@ export function bindMailboxPage(root: HTMLElement, id: string): void {
 					value: password,
 				};
 			},
-			{ confirm: `Reset the password of ${mailbox.email}? The owner is signed out everywhere.` },
+			{ confirm: `Reset the password of ${mailbox.email}? The owner is signed out everywhere and their passkeys stop signing in.` },
 		),
 	);
 	root.querySelector("[data-disable-two-factor]")?.addEventListener("click", () =>

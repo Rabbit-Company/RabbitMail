@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/openpgp",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"description": "OpenPGP for RabbitMail with Curve25519, X448, ML-KEM and ML-DSA",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

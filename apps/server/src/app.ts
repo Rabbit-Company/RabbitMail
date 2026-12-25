@@ -11,6 +11,7 @@ import { registerVaultObjectRoutes, type VaultSyncServices } from "./routes/vaul
 import { registerMailAccountRoutes, type MailAccountServices } from "./routes/mail-accounts.ts";
 import { registerUnsubscribeRoutes, type UnsubscribeServices } from "./routes/unsubscribe.ts";
 import { registerAdminRoutes, type AdminServices } from "./routes/admin.ts";
+import { registerMetricsEndpoint } from "./routes/metrics.ts";
 import { registerDomainPortalRoutes, type DomainPortalServices } from "./routes/domains.ts";
 import { registerNativeMailRoutes, type NativeMailServices } from "./routes/native-mail.ts";
 import { registerAppPasswordRoutes, type AppPasswordServices } from "./routes/app-passwords.ts";
@@ -41,6 +42,8 @@ import { handleCardDav } from "./routes/carddav.ts";
 import { registerContactRoutes, type ContactServices } from "./routes/contacts.ts";
 import { staticSiteResponse } from "./static-site.ts";
 import { isTurnstileAction, turnstilePage } from "./services/turnstile.ts";
+import { bearerToken } from "./services/admin-tokens.ts";
+import { registerOpenApiRoute } from "./routes/openapi.ts";
 
 type AppConfig = Pick<ServerConfig, "allowedOrigins"> &
 	Partial<
@@ -108,7 +111,7 @@ export function createServerApp(
 	app.use(
 		logger({
 			preset: "standard",
-			excludePaths: ["/health"],
+			excludePaths: ["/health", "/metrics"],
 			logRequestBody: false,
 			logResponseBody: false,
 			metadata: {
@@ -161,8 +164,37 @@ export function createServerApp(
 		"/api/v1/auth/account",
 		"/api/v1/admin/login",
 		"/api/v1/admin/two-factor/*",
+		"/api/v1/auth/passkeys/options",
+		"/api/v1/auth/passkeys/sign-in",
+		"/api/v1/admin/passkeys/options",
+		"/api/v1/admin/passkeys/sign-in",
+		"/api/v1/admin/api-tokens",
 	]) {
 		app.use(path, credentialLimit);
+	}
+
+	app.use(
+		"/api/v1/admin/*",
+		rateLimit({
+			windowMs: 60_000,
+			max: 300,
+			message: "Too many requests with this API token. Please slow down.",
+			headers: true,
+			keyGenerator: (context) => new Bun.CryptoHasher("sha256").update(bearerToken(context.req) ?? "").digest("hex"),
+			endpointGenerator: () => "admin-token",
+			skip: (context) => bearerToken(context.req) === null,
+		}),
+	);
+
+	for (const path of ["/api/v1/auth/passkeys/sign-in/options", "/api/v1/admin/passkeys/sign-in/options"]) {
+		app.use(
+			path,
+			rateLimit({
+				windowMs: 60_000,
+				max: 30,
+				headers: true,
+			}),
+		);
 	}
 
 	for (const path of ["/api/v1/tls-reports", "/api/v1/mail-rules/forwarding", "/api/v1/mail-rules/forwarding/confirm", "/autodiscover/*", "/Autodiscover/*"]) {
@@ -193,6 +225,14 @@ export function createServerApp(
 			}),
 		);
 	}
+	app.use(
+		"/metrics",
+		rateLimit({
+			windowMs: 60_000,
+			max: 60,
+			headers: true,
+		}),
+	);
 	app.use(
 		"/api/v1/sender-icons",
 		rateLimit({
@@ -231,6 +271,10 @@ export function createServerApp(
 			...(services?.inboundRateLimited && { inboundRateLimited: services.inboundRateLimited() }),
 		}),
 	);
+
+	if (services?.metrics) {
+		registerMetricsEndpoint(app, services.metrics);
+	}
 
 	app.get("/turnstile", (context) => {
 		const turnstile = services?.turnstile;
@@ -540,6 +584,10 @@ export function createServerApp(
 			services.licenses &&
 			services.domainSetups
 		) {
+			if (services.adminTokens) {
+				registerOpenApiRoute(app, packageJson.version);
+			}
+
 			registerAdminRoutes(
 				app,
 				{

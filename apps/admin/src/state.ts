@@ -9,10 +9,15 @@ import {
 	mailboxes,
 	overview,
 	relaySettings,
+	metricsSettings,
 	serverSettings,
 	spamSettings,
 	serverVersion,
 	twoFactorStatus,
+	adminPasskeys,
+	adminTokens,
+	type AdminPasskey,
+	type AdminTokensView,
 	type AccountInvitation,
 	type AdminDomain,
 	type AdminMailbox,
@@ -23,6 +28,7 @@ import {
 	type EdgeServer,
 	type MailAppsView,
 	type RelayView,
+	type MetricsView,
 	type RuntimeServerSettings,
 	type SpamTestResult,
 	type SpamView,
@@ -50,11 +56,14 @@ export const state = {
 	edges: [] as EdgeServer[],
 	edgeSettings: { outboundAvailable: false, sendThroughEdges: false, holdMail: false } as EdgeSettings,
 	relay: null as RelayView | null,
+	metrics: null as MetricsView | null,
 	invitations: [] as AccountInvitation[],
 	settings: null as RuntimeServerSettings | null,
 	period: PERIODS.find((value) => String(value) === localStorage.getItem(PERIOD_KEY)) ?? 30,
 	secret: null as Secret | null,
 	twoFactor: null as TwoFactorStatus | null,
+	passkeys: [] as AdminPasskey[],
+	apiTokens: null as AdminTokensView | null,
 	enrollment: null as TwoFactorEnrollment | null,
 	recoveryCodes: null as string[] | null,
 	mailApps: null as MailAppsView | null,
@@ -125,6 +134,9 @@ export async function reload(): Promise<void> {
 		nextVersion,
 		nextRelay,
 		nextBlocklists,
+		nextMetrics,
+		nextPasskeys,
+		nextApiTokens,
 	] = await Promise.all([
 		overview(url),
 		domains(url),
@@ -138,6 +150,9 @@ export async function reload(): Promise<void> {
 		serverVersion(url),
 		relaySettings(url),
 		blocklists(url).catch(() => null),
+		metricsSettings(url).catch(() => null),
+		adminPasskeys(url).catch(() => []),
+		adminTokens(url).catch(() => null),
 	]);
 	state.serverVersion = nextVersion;
 	state.blocklists = nextBlocklists;
@@ -152,6 +167,9 @@ export async function reload(): Promise<void> {
 	state.spam = nextSpam;
 	state.mailApps = nextMailApps;
 	state.relay = nextRelay;
+	state.metrics = nextMetrics;
+	state.passkeys = nextPasskeys;
+	state.apiTokens = nextApiTokens;
 }
 
 export async function run(action: () => Promise<string | void>, options: { confirm?: string; navigate?: string | (() => string) } = {}): Promise<void> {

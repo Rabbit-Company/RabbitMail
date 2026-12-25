@@ -1,3 +1,4 @@
+import type { AuthenticationResponseJSON, CreationOptionsJSON, RegistrationResponseJSON, RequestOptionsJSON } from "@rabbit-company/webauthn";
 import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
 
 export class ApiError extends Error {
@@ -76,6 +77,22 @@ export interface RelaySettings {
 export interface RelayView {
 	relay: RelaySettings;
 	outboundAvailable: boolean;
+}
+
+export type MetricGroup = "received" | "sent" | "signins" | "queue" | "edges" | "health" | "process" | "storage";
+
+export interface MetricsSettings {
+	enabled: boolean;
+	requireToken: boolean;
+	groups: MetricGroup[];
+	hasToken: boolean;
+	tokenCreatedAt: string | null;
+}
+
+export interface MetricsView {
+	metrics: MetricsSettings;
+	groups: MetricGroup[];
+	token?: string;
 }
 
 export interface RelayInput {
@@ -567,6 +584,88 @@ export async function login(serverUrl: string, email: string, password: string, 
 	);
 }
 
+export interface AdminPasskey {
+	id: string;
+	label: string;
+	rpId: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export async function adminPasskeys(serverUrl: string): Promise<AdminPasskey[]> {
+	return (await request<{ passkeys: AdminPasskey[] }>(serverUrl, "/api/v1/admin/passkeys")).passkeys;
+}
+
+export async function adminPasskeyOptions(serverUrl: string, password: string, code?: string): Promise<CreationOptionsJSON> {
+	const body = code === undefined ? { password } : { password, code };
+	return (await request<{ options: CreationOptionsJSON }>(serverUrl, "/api/v1/admin/passkeys/options", { method: "POST", body: JSON.stringify(body) })).options;
+}
+
+export async function addAdminPasskey(serverUrl: string, label: string, credential: RegistrationResponseJSON): Promise<AdminPasskey[]> {
+	return (await request<{ passkeys: AdminPasskey[] }>(serverUrl, "/api/v1/admin/passkeys", { method: "POST", body: JSON.stringify({ label, credential }) }))
+		.passkeys;
+}
+
+export async function removeAdminPasskey(serverUrl: string, id: string): Promise<AdminPasskey[]> {
+	return (await request<{ passkeys: AdminPasskey[] }>(serverUrl, `/api/v1/admin/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" })).passkeys;
+}
+
+export async function passkeySignInOptions(serverUrl: string): Promise<RequestOptionsJSON> {
+	return (await request<{ options: RequestOptionsJSON }>(serverUrl, "/api/v1/admin/passkeys/sign-in/options", { method: "POST", body: "{}" })).options;
+}
+
+export async function passkeySignIn(serverUrl: string, credential: AuthenticationResponseJSON): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/passkeys/sign-in", { method: "POST", body: JSON.stringify({ credential }) });
+}
+
+export interface AdminTokenArea {
+	id: string;
+	label: string;
+	description: string;
+}
+
+export interface AdminApiToken {
+	id: string;
+	name: string;
+	prefix: string;
+	scopes: string[];
+	allowedAddresses: string[];
+	createdAt: string;
+	expiresAt: string | null;
+	lastUsedAt: string | null;
+	lastUsedAddress: string | null;
+	expired: boolean;
+}
+
+export interface AdminTokensView {
+	tokens: AdminApiToken[];
+	areas: AdminTokenArea[];
+	expiryDays: number[];
+	maxTokens: number;
+	maxAllowedAddresses: number;
+}
+
+export interface AdminTokenInput {
+	name: string;
+	scopes: string[];
+	expiresInDays: number | null;
+	allowedAddresses: string[];
+	password: string;
+	code?: string;
+}
+
+export async function adminTokens(serverUrl: string): Promise<AdminTokensView> {
+	return await request<AdminTokensView>(serverUrl, "/api/v1/admin/api-tokens");
+}
+
+export async function createAdminToken(serverUrl: string, input: AdminTokenInput): Promise<{ token: AdminApiToken; secret: string }> {
+	return await request<{ token: AdminApiToken; secret: string }>(serverUrl, "/api/v1/admin/api-tokens", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function revokeAdminToken(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/api-tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function twoFactorStatus(serverUrl: string): Promise<TwoFactorStatus> {
 	return await request<TwoFactorStatus>(serverUrl, "/api/v1/admin/two-factor");
 }
@@ -996,6 +1095,21 @@ export async function relaySettings(serverUrl: string): Promise<RelayView> {
 
 export async function updateRelaySettings(serverUrl: string, input: RelayInput): Promise<RelayView> {
 	return await request<RelayView>(serverUrl, "/api/v1/admin/relay", { method: "PUT", body: JSON.stringify(input) });
+}
+
+export async function metricsSettings(serverUrl: string): Promise<MetricsView> {
+	return await request<MetricsView>(serverUrl, "/api/v1/admin/metrics");
+}
+
+export async function updateMetricsSettings(
+	serverUrl: string,
+	input: { enabled: boolean; requireToken: boolean; groups: MetricGroup[] },
+): Promise<MetricsView> {
+	return await request<MetricsView>(serverUrl, "/api/v1/admin/metrics", { method: "PUT", body: JSON.stringify(input) });
+}
+
+export async function createMetricsToken(serverUrl: string): Promise<MetricsView> {
+	return await request<MetricsView>(serverUrl, "/api/v1/admin/metrics/token", { method: "POST" });
 }
 
 export async function testRelay(serverUrl: string, input: RelayInput): Promise<string> {

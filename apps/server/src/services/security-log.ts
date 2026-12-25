@@ -323,53 +323,85 @@ export class SecurityLog {
 		}
 	}
 
-	async #alert(account: SignInAccount, kind: "device" | "two-factor" | "unfinished", label: string, address: string, at: Date): Promise<void> {
+	async passkeyAdded(
+		account: SignInAccount,
+		passkey: string,
+		input: { userAgent?: string | null | undefined; address?: string | null | undefined },
+	): Promise<void> {
+		try {
+			if ((await this.settings()).signInAlerts) {
+				await this.#alert(account, "passkey", deviceLabel(input.userAgent ?? ""), plainAddress(input.address), this.#now(), passkey);
+			}
+		} catch (error) {
+			this.#log(`Passkey alert could not be delivered: ${String(error)}`);
+		}
+	}
+
+	async #alert(
+		account: SignInAccount,
+		kind: "device" | "two-factor" | "unfinished" | "passkey",
+		label: string,
+		address: string,
+		at: Date,
+		passkey = "",
+	): Promise<void> {
 		const key = `${account.id}\n${kind}`;
 		const last = this.#alerted.get(key) ?? 0;
 
-		if (!this.#deliver || at.valueOf() - last < ALERT_INTERVAL_MS) {
+		if (!this.#deliver || (kind !== "passkey" && at.valueOf() - last < ALERT_INTERVAL_MS)) {
 			return;
 		}
 
 		this.#alerted.set(key, at.valueOf());
 		const details = [`Device: ${label}`, `Address: ${address || "unknown"}`, `Time: ${alertTime(at)}`, ""];
 		const lines =
-			kind === "device"
+			kind === "passkey"
 				? [
-						`Someone signed in to ${account.email} from a browser or app that was not used before.`,
+						`A passkey named ${JSON.stringify(passkey)} was added to ${account.email}. It can sign in without the password.`,
 						"",
 						...details,
 						"If this was you, there is nothing to do.",
 						"",
-						"If it was not you, change your password in Settings, Security right away. That signs out every other device. Then turn on two-factor sign-in if it is still off.",
+						"If it was not you, remove the passkey in Settings, Security right away and change your password. That signs out every other device.",
 					]
-				: kind === "unfinished"
+				: kind === "device"
 					? [
-							`Someone entered the correct password for ${account.email}, but did not finish signing in with the two-factor code.`,
+							`Someone signed in to ${account.email} from a browser or app that was not used before.`,
 							"",
 							...details,
 							"If this was you, there is nothing to do.",
 							"",
-							"If it was not you, your password is known to someone else. Change it in Settings, Security right away. Two-factor sign-in kept them out.",
+							"If it was not you, change your password in Settings, Security right away. That signs out every other device. Then turn on two-factor sign-in if it is still off.",
 						]
-					: [
-							`Someone entered the correct password for ${account.email}, but a wrong two-factor code.`,
-							"",
-							...details,
-							"If this was you, there is nothing to do.",
-							"",
-							"If it was not you, your password is known to someone else. Change it in Settings, Security right away. Two-factor sign-in kept them out.",
-						];
+					: kind === "unfinished"
+						? [
+								`Someone entered the correct password for ${account.email}, but did not finish signing in with the two-factor code.`,
+								"",
+								...details,
+								"If this was you, there is nothing to do.",
+								"",
+								"If it was not you, your password is known to someone else. Change it in Settings, Security right away. Two-factor sign-in kept them out.",
+							]
+						: [
+								`Someone entered the correct password for ${account.email}, but a wrong two-factor code.`,
+								"",
+								...details,
+								"If this was you, there is nothing to do.",
+								"",
+								"If it was not you, your password is known to someone else. Change it in Settings, Security right away. Two-factor sign-in kept them out.",
+							];
 		const composed = await composeRawMail(
 			{ email: `postmaster@${this.#serverName}`, displayName: "RabbitMail" },
 			{
 				to: [account.email],
 				subject:
-					kind === "device"
-						? "New sign-in to your account"
-						: kind === "unfinished"
-							? "Unfinished sign-in to your account"
-							: "Wrong two-factor code for your account",
+					kind === "passkey"
+						? "A passkey was added to your account"
+						: kind === "device"
+							? "New sign-in to your account"
+							: kind === "unfinished"
+								? "Unfinished sign-in to your account"
+								: "Wrong two-factor code for your account",
 				headers: { "Auto-Submitted": "auto-generated" },
 				text: [...lines, "", "Recent sign-ins are listed in Settings, Security."].join("\n"),
 			},

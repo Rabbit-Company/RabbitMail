@@ -115,10 +115,11 @@ import {
 	unlockVaultWithPasskey,
 	type UnlockedVault,
 } from "@rabbitmail/vault";
-import { createUnlockPasskey, evaluatePasskey, passkeysSupported } from "./passkeys.ts";
+import { createSignInPasskey, evaluatePasskey, passkeySignInSalt, passkeySignInSupported, passkeysSupported, useSignInPasskey } from "./passkeys.ts";
 import { hasRemoteContent, mailFrameDocument, resolveInlineMailImages, sanitizeMailHtml } from "./html-mail.ts";
 import PostalMime, { type Address, type Attachment, type Email, type Mailbox } from "postal-mime";
 import { toSVG } from "@rabbit-company/qrcode";
+import { addSignInPasskey, passkeySignIn, passkeySignInOptions, removeSignInPasskey, signInPasskeyOptions, signInPasskeys, type SignInPasskey } from "./api.ts";
 import {
 	ApiError,
 	beginTwoFactor,
@@ -806,10 +807,29 @@ const accountProfile = {
 const passkeyForm = {
 	label: "",
 	master: "",
+	password: "",
+	code: "",
 	busy: false,
 	message: "",
 	error: "",
+	signIn: null as SignInPasskey[] | null,
+	loadError: "",
 };
+
+async function loadPasskeys(): Promise<void> {
+	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	try {
+		passkeyForm.signIn = await signInPasskeys(state.auth.serverUrl);
+		passkeyForm.loadError = "";
+	} catch (error) {
+		passkeyForm.loadError = error instanceof Error ? error.message : "Passkeys could not be loaded";
+	}
+
+	render();
+}
 
 const keyRotation = {
 	open: false,
@@ -3029,76 +3049,117 @@ function encryptionKeySection(): string {
 function passkeySection(): string {
 	const account = state.auth.account;
 
-	if (account?.mode !== "zero-access") {
+	if (!account) {
 		return "";
 	}
 
-	const passkeys = account.vaultRegistration.passkeys ?? [];
-	const list =
-		passkeys.length > 0
-			? `<ul class="passkey-list">${passkeys
-					.map(
-						(passkey) =>
-							`<li><span><strong>${escape(passkey.label)}</strong><small>Added ${escape(displayDate(new Date(passkey.createdAt)))}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(passkey.id)}" ${passkeyForm.busy ? "disabled" : ""}>Remove</button></li>`,
-					)
-					.join("")}</ul>`
-			: "";
-	const form = passkeysSupported()
+	const zeroAccess = account.mode === "zero-access";
+	const unlocking = zeroAccess ? (account.vaultRegistration.passkeys ?? []) : [];
+	const signingIn = passkeyForm.signIn ?? [];
+	const disabled = passkeyForm.busy ? "disabled" : "";
+	const used = (passkey: SignInPasskey) => (passkey.lastUsedAt ? `, last used ${escape(displayDate(new Date(passkey.lastUsedAt)))}` : "");
+	const items = [
+		...signingIn.map((passkey) => {
+			const unlocks = unlocking.some((entry) => entry.credentialId === passkey.credentialId);
+			const role = !zeroAccess ? "Signs in" : unlocks ? "Signs in and unlocks" : "Signs in, unlock with the master password";
+			return `<li><span><strong>${escape(passkey.label)}</strong><small>${role}</small><small>Added ${escape(displayDate(new Date(passkey.createdAt)))}${used(passkey)}</small></span><button type="button" class="text-button" data-action="sign-in-passkey-remove" data-passkey="${escape(passkey.id)}" ${disabled}>Remove</button></li>`;
+		}),
+		...unlocking
+			.filter((entry) => !signingIn.some((passkey) => passkey.credentialId === entry.credentialId))
+			.map(
+				(entry) =>
+					`<li><span><strong>${escape(entry.label)}</strong><small>Unlocks only. Add it again to also sign in with it</small><small>Added ${escape(displayDate(new Date(entry.createdAt)))}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(entry.id)}" ${disabled}>Remove</button></li>`,
+			),
+	];
+	const field = (label: string, name: string, value: string, type: string, autocomplete: string, placeholder = "") =>
+		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" ${placeholder ? `placeholder="${placeholder}"` : ""} spellcheck="false" autocapitalize="off" ${name === "passkey-label" ? 'maxlength="64"' : ""} required></label>`;
+	const form = passkeySignInSupported()
 		? `
       <form class="license-redeem-form security-form" data-form="add-passkey">
-        <label for="passkey-label"><span>Name of this device</span><input id="passkey-label" name="passkey-label" data-input="passkey-label" value="${escape(passkeyForm.label)}" maxlength="64" placeholder="Work laptop" required></label>
-        <label for="passkey-master"><span>Master password</span><input id="passkey-master" name="passkey-master" data-input="passkey-master" type="password" value="${escape(passkeyForm.master)}" autocomplete="current-password" required></label>
-        <button class="secondary-button" type="submit" ${passkeyForm.busy ? "disabled" : ""}>${passkeyForm.busy ? "Waiting for the passkey" : "Add passkey"}</button>
+        ${field("Name of this passkey", "passkey-label", passkeyForm.label, "text", "off", "Work laptop")}
+        ${field("Your password", "passkey-password", passkeyForm.password, "password", "current-password")}
+        ${twoFactor.status?.enabled ? field("Code or recovery code", "passkey-code", passkeyForm.code, "text", "one-time-code") : ""}
+        ${zeroAccess ? field("Master password", "passkey-master", passkeyForm.master, "password", "current-password") : ""}
+        <button class="secondary-button" type="submit" ${disabled}>${passkeyForm.busy ? "Waiting for the passkey" : "Add passkey"}</button>
       </form>`
-		: `<p class="domain-help">This browser or app cannot use passkeys, so it unlocks with the master password only.</p>`;
+		: `<p class="domain-help">${passkeysSupported() ? "The RabbitMail app cannot sign in with passkeys. Add and use them in a browser at this address." : "This browser cannot use passkeys."}</p>`;
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Unlock</span><h3>Passkeys</h3></div></div>
-      <p class="domain-help">Unlock this mailbox with a passkey on devices you trust instead of typing the master password. The passkey keeps a secret that only comes out after your fingerprint, face or PIN, and that secret opens your vault key. It needs a passkey provider with the PRF extension, such as a recent Chrome, Safari, Windows Hello or a security key. Each passkey works on this address of RabbitMail only. Replacing the encryption key removes all passkeys.</p>
-      ${list}
+      <div class="domain-section-heading"><div><span class="eyebrow">Sign in</span><h3>Passkeys</h3></div></div>
+      <p class="domain-help">${
+				zeroAccess
+					? "Sign in and unlock this mailbox with your fingerprint, face or PIN instead of typing your passwords. Unlocking needs a passkey provider with the PRF extension, such as a recent Chrome, Safari, Windows Hello or a security key. Replacing the encryption key keeps passkeys for sign-in, and they unlock again after you remove them and add them again."
+					: "Sign in with your fingerprint, face or PIN instead of typing your password."
+			} A passkey cannot be phished and counts as two factors, so it skips the code from your authenticator app. Each passkey works only at the address it was added on. Mail apps keep using app passwords. Adding one asks for your password${twoFactor.status?.enabled ? " and a code" : ""} and sends you an email.</p>
+      ${passkeyForm.loadError ? `<p class="domain-help">${escape(passkeyForm.loadError)}</p>` : ""}
+      ${items.length > 0 ? `<ul class="passkey-list">${items.join("")}</ul>` : ""}
       ${form}
     </section>`;
 }
 
 async function submitAddPasskey(): Promise<void> {
 	const account = state.auth.account;
-	const label = passkeyForm.label.trim();
+	const label = passkeyForm.label.replace(/\s+/gu, " ").trim();
 	passkeyForm.error = "";
 	passkeyForm.message = "";
 
-	if (!account || account.mode !== "zero-access") {
+	if (!account) {
 		return;
 	}
 
 	if (!label || label.length > 64) {
-		passkeyForm.error = "Name the device in up to 64 characters";
+		passkeyForm.error = "Name the passkey in up to 64 characters";
 		render();
 		return;
 	}
 
+	const zeroAccess = account.mode === "zero-access";
 	passkeyForm.busy = true;
 	render();
 
 	try {
-		try {
-			await unlockVault(account.vaultRegistration, passkeyForm.master);
-		} catch {
-			throw new Error("The master password is incorrect");
+		if (zeroAccess) {
+			try {
+				await unlockVault(account.vaultRegistration, passkeyForm.master);
+			} catch {
+				throw new Error("The master password is incorrect");
+			}
 		}
 
-		const enrollment = await createUnlockPasskey(account.email, label);
+		const options = await signInPasskeyOptions(state.auth.serverUrl, passkeyForm.password, twoFactor.status?.enabled ? passkeyForm.code : "");
+		const created = await createSignInPasskey(options);
 
-		try {
-			const registration = await addPasskey(account.vaultRegistration, passkeyForm.master, enrollment);
-			state.auth.account = await updateVaultRegistration(state.auth.serverUrl, registration);
-		} finally {
-			enrollment.prfOutput.fill(0);
+		if (zeroAccess && !created.prfEnabled) {
+			throw new Error(
+				"This passkey cannot unlock RabbitMail because it does not support the PRF extension. Try a different passkey provider, and delete the new passkey from this device.",
+			);
+		}
+
+		const added = await addSignInPasskey(state.auth.serverUrl, label, created.response);
+		passkeyForm.signIn = added.passkeys;
+
+		if (zeroAccess) {
+			const credentialId = created.response.rawId;
+			let prfOutput = created.prfOutput;
+
+			try {
+				prfOutput ??= (await evaluatePasskey([{ credentialId, salt: created.salt }])).prfOutput;
+				const registration = await addPasskey(account.vaultRegistration, passkeyForm.master, { label, credentialId, salt: created.salt, prfOutput });
+				state.auth.account = await updateVaultRegistration(state.auth.serverUrl, registration);
+			} catch (error) {
+				passkeyForm.signIn = await removeSignInPasskey(state.auth.serverUrl, added.passkey.id).catch(() => passkeyForm.signIn);
+				throw error;
+			} finally {
+				prfOutput?.fill(0);
+			}
 		}
 
 		passkeyForm.label = "";
 		passkeyForm.master = "";
-		passkeyForm.message = `${label} can now unlock this mailbox`;
+		passkeyForm.password = "";
+		passkeyForm.code = "";
+		passkeyForm.message = zeroAccess ? `${label} can now sign in and unlock this mailbox` : `${label} can now sign in to this mailbox`;
 	} catch (error) {
 		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be added";
 	} finally {
@@ -3126,6 +3187,91 @@ async function deletePasskey(id: string): Promise<void> {
 		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be removed";
 	} finally {
 		passkeyForm.busy = false;
+		render();
+	}
+}
+
+async function deleteSignInPasskey(id: string): Promise<void> {
+	const account = state.auth.account;
+	const passkey = passkeyForm.signIn?.find((candidate) => candidate.id === id);
+
+	if (!account || !passkey || !confirm(`Remove the passkey ${passkey.label}? It stops signing in at once.`)) {
+		return;
+	}
+
+	passkeyForm.busy = true;
+	passkeyForm.error = "";
+	passkeyForm.message = "";
+	render();
+
+	try {
+		passkeyForm.signIn = await removeSignInPasskey(state.auth.serverUrl, id);
+		const entry = account.vaultRegistration.passkeys?.find((candidate) => candidate.credentialId === passkey.credentialId);
+
+		if (account.mode === "zero-access" && entry) {
+			state.auth.account = await updateVaultRegistration(state.auth.serverUrl, removePasskey(account.vaultRegistration, entry.id));
+		}
+
+		passkeyForm.message = "The passkey was removed. You can also delete it from the device's passkey list.";
+	} catch (error) {
+		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be removed";
+	} finally {
+		passkeyForm.busy = false;
+		render();
+	}
+}
+
+async function submitPasskeySignIn(): Promise<void> {
+	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+	let prfOutput: Uint8Array | null = null;
+
+	try {
+		localStorage.setItem("rabbitmail.serverUrl", state.auth.serverUrl);
+		const used = await useSignInPasskey(await passkeySignInOptions(state.auth.serverUrl));
+		prfOutput = used.prfOutput;
+		const account = await passkeySignIn(state.auth.serverUrl, used.response);
+		rememberActiveMailbox(account);
+		state.auth.account = account;
+		state.auth.stage = "unlock";
+		state.auth.authenticationPassword = "";
+		state.auth.twoFactorRequired = false;
+		state.auth.twoFactorCode = "";
+
+		if (account.mode === "standard") {
+			state.auth.masterPassword = "";
+			await openStandardVault(account);
+			return;
+		}
+
+		const entry = account.vaultRegistration.passkeys?.find((candidate) => candidate.credentialId === used.response.rawId);
+
+		if (entry && prfOutput && entry.salt === (await passkeySignInSalt())) {
+			unlockedVault = await unlockVaultWithPasskey(account.vaultRegistration, entry.credentialId, prfOutput);
+		} else if (state.auth.masterPassword) {
+			unlockedVault = await unlockVault(account.vaultRegistration, state.auth.masterPassword);
+		} else {
+			return;
+		}
+
+		state.auth.masterPassword = "";
+		state.messages = [];
+		state.sync.storage = null;
+		state.selectedId = "";
+		state.auth.stage = "ready";
+		void synchronizeVaultIndex();
+	} catch (error) {
+		state.auth.error =
+			state.auth.stage === "unlock"
+				? "Signed in, but the vault did not unlock. Enter the master password."
+				: error instanceof Error
+					? error.message
+					: "Signing in with a passkey failed";
+	} finally {
+		prfOutput?.fill(0);
+		state.auth.busy = false;
 		render();
 	}
 }
@@ -5460,6 +5606,7 @@ function authScreen(): string {
         ${authField("RabbitMail Server", "server-url", "url", auth.serverUrl, "url")}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
+        ${passkeySignInSupported() ? `<button class="auth-secondary" type="button" data-action="sign-in-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${auth.twoFactorRequired ? "Use a passkey instead of the code" : "Sign in with a passkey"}</button>` : ""}
       </form>
       <div class="auth-options"><button data-action="show-register">Create an account</button>${
 				adding
@@ -10291,6 +10438,7 @@ root.addEventListener("click", (event) => {
 		if (state.mailAccounts.protectedMessages) void loadProtectedLinks(state.auth.serverUrl, render);
 		void loadOpenPgp();
 		void loadTwoFactor();
+		void loadPasskeys();
 		void loadSignIns();
 		void loadMailRules();
 		void loadImport();
@@ -10564,6 +10712,12 @@ root.addEventListener("click", (event) => {
 	} else if (action === "passkey-remove" && actionable.dataset.passkey) {
 		void deletePasskey(actionable.dataset.passkey);
 		return;
+	} else if (action === "sign-in-passkey-remove" && actionable.dataset.passkey) {
+		void deleteSignInPasskey(actionable.dataset.passkey);
+		return;
+	} else if (action === "sign-in-passkey") {
+		void submitPasskeySignIn();
+		return;
 	} else if (action === "unlock-passkey") {
 		void unlockWithPasskey();
 		return;
@@ -10658,6 +10812,10 @@ root.addEventListener("input", (event) => {
 		passkeyForm.label = input.value;
 	} else if (name === "passkey-master") {
 		passkeyForm.master = input.value;
+	} else if (name === "passkey-password") {
+		passkeyForm.password = input.value;
+	} else if (name === "passkey-code") {
+		passkeyForm.code = input.value;
 	} else if (name === "key-current-master") {
 		keyRotation.currentMaster = input.value;
 	} else if (name === "key-new-master") {

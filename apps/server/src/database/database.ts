@@ -1438,6 +1438,64 @@ async function addMailTrace(database: SQL): Promise<void> {
   `;
 }
 
+async function addMetricsSettings(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_metrics_settings (
+      id VARCHAR(16) PRIMARY KEY,
+      enabled INTEGER NOT NULL,
+      require_token INTEGER NOT NULL,
+      groups_json VARCHAR(500) NOT NULL,
+      token_hash VARCHAR(64),
+      token_created_at VARCHAR(32),
+      updated_at VARCHAR(32) NOT NULL
+    )
+  `;
+}
+
+async function addPasskeys(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_passkeys (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64),
+      administrator_id VARCHAR(64),
+      credential_id VARCHAR(255) NOT NULL UNIQUE,
+      public_key VARCHAR(2048) NOT NULL,
+      algorithm INTEGER NOT NULL,
+      sign_count BIGINT NOT NULL,
+      transports VARCHAR(100) NOT NULL,
+      rp_id VARCHAR(255) NOT NULL,
+      label VARCHAR(64) NOT NULL,
+      backed_up INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      last_used_at VARCHAR(32),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (administrator_id) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+	await database`CREATE INDEX IF NOT EXISTS rabbitmail_passkeys_account ON rabbitmail_passkeys (account_id)`;
+	await database`CREATE INDEX IF NOT EXISTS rabbitmail_passkeys_administrator ON rabbitmail_passkeys (administrator_id)`;
+}
+
+async function addAdminTokens(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_admin_tokens (
+      id VARCHAR(64) PRIMARY KEY,
+      administrator_id VARCHAR(64) NOT NULL,
+      name VARCHAR(64) NOT NULL,
+      token_hash VARCHAR(64) NOT NULL UNIQUE,
+      prefix VARCHAR(16) NOT NULL,
+      scopes VARCHAR(255) NOT NULL,
+      allowed_addresses VARCHAR(1024) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      expires_at VARCHAR(32),
+      last_used_at VARCHAR(32),
+      last_used_address VARCHAR(64),
+      FOREIGN KEY (administrator_id) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+	await database`CREATE INDEX IF NOT EXISTS rabbitmail_admin_tokens_administrator ON rabbitmail_admin_tokens (administrator_id)`;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1474,6 +1532,9 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 33, name: "shared mailboxes", apply: addSharedMailboxes },
 	{ version: 34, name: "delegated session parents", apply: addDelegatedSessionParents },
 	{ version: 35, name: "mail trace", apply: addMailTrace },
+	{ version: 36, name: "metrics", apply: addMetricsSettings },
+	{ version: 37, name: "passkeys", apply: addPasskeys },
+	{ version: 38, name: "admin API tokens", apply: addAdminTokens },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

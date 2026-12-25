@@ -22,7 +22,7 @@
 
 `packages/storage` contains filesystem, NFS-compatible filesystem, memory, and S3-compatible blob storage adapters.
 
-`packages/vault` contains client-controlled vault encryption, recovery, master password changes, key replacement and passkey unlock.
+`packages/vault` contains client-controlled vault encryption, recovery, master password changes, key replacement and passkey unlock. Passkey sign-in is checked on the server with `@rabbit-company/webauthn` in `apps/server/src/services/passkeys.ts`.
 
 ## Local commands
 

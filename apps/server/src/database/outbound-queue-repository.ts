@@ -24,6 +24,22 @@ interface MessageIdRow {
 	id: string;
 }
 
+interface QueueStatsRow {
+	recipients: number | bigint | string | null;
+	messages: number | bigint | string | null;
+	retrying: number | bigint | string | null;
+	sending: number | bigint | string | null;
+	oldest: string | null;
+}
+
+export interface QueueStats {
+	recipients: number;
+	messages: number;
+	retrying: number;
+	sending: number;
+	oldestAt: string | null;
+}
+
 interface QueueRow {
 	id: string;
 	message_id: string;
@@ -285,6 +301,28 @@ export class OutboundQueueRepository {
       WHERE status = 'queued'
     `;
 		return Number(rows[0]?.amount ?? 0);
+	}
+
+	async stats(now = new Date()): Promise<QueueStats> {
+		const current = now.toISOString();
+		const rows = await this.#database<QueueStatsRow[]>`
+      SELECT COUNT(*) AS recipients,
+             COUNT(DISTINCT recipient.message_id) AS messages,
+             SUM(CASE WHEN recipient.attempts > 0 THEN 1 ELSE 0 END) AS retrying,
+             SUM(CASE WHEN recipient.lease_until IS NOT NULL AND recipient.lease_until > ${current} THEN 1 ELSE 0 END) AS sending,
+             MIN(message.created_at) AS oldest
+      FROM rabbitmail_outbound_recipients recipient
+      JOIN rabbitmail_outbound_messages message ON message.id = recipient.message_id
+      WHERE recipient.status = 'queued'
+    `;
+		const row = rows[0];
+		return {
+			recipients: Number(row?.recipients ?? 0),
+			messages: Number(row?.messages ?? 0),
+			retrying: Number(row?.retrying ?? 0),
+			sending: Number(row?.sending ?? 0),
+			oldestAt: row?.oldest ?? null,
+		};
 	}
 
 	async list(search: string, limit: number, now = new Date()): Promise<QueueEntry[]> {

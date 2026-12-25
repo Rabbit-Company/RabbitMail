@@ -1,16 +1,26 @@
 import { toSVG } from "@rabbit-company/qrcode";
+import { isSupported as passkeysSupported, register as createPasskey } from "@rabbit-company/webauthn/browser";
 import {
+	addAdminPasskey,
+	adminPasskeyOptions,
 	beginTwoFactor,
 	confirmTwoFactor,
+	createAdminToken,
+	createMetricsToken,
+	revokeAdminToken,
+	removeAdminPasskey,
 	disableTwoFactor,
 	regenerateRecoveryCodes,
 	testRelay,
 	updateCredentials,
+	updateMetricsSettings,
 	updateRelaySettings,
 	updateServerSettings,
+	type MetricGroup,
+	type MetricsView,
 	type RelayInput,
 } from "../api.ts";
-import { bytesToGib, escapeHtml, formatCount, gibToBytes } from "../format.ts";
+import { bytesToGib, escapeHtml, formatCount, formatDate, gibToBytes } from "../format.ts";
 import { errorMessage, notify, reload, rerender, run, state } from "../state.ts";
 import { bindCommon, onSubmit, pageHeader } from "../ui.ts";
 import { setThemePreference, themePreference, type ThemePreference } from "../theme.ts";
@@ -76,8 +86,11 @@ export function settingsPage(): string {
       </section>
     </div>
     ${relayCard()}
+    ${metricsCard()}
     ${privacyCard()}
     ${twoFactorInProgress() ? "" : twoFactorCard()}
+    ${twoFactorInProgress() ? "" : passkeyCard()}
+    ${twoFactorInProgress() ? "" : apiTokenCard()}
     ${appearanceCard()}
   `;
 }
@@ -131,6 +144,93 @@ function relayCard(): string {
         </div>
       </form>
     </section>`;
+}
+
+const METRIC_GROUP_TEXT: Record<MetricGroup, [string, string]> = {
+	received: ["Received mail", "Messages by result, edge and TLS, spam ratings, refused recipients and throttling"],
+	sent: ["Sent mail", "Queued messages, recipients and bytes, deliveries, bounces, submissions, forwards and auto-replies"],
+	signins: ["Mail app sign-ins", "Failed IMAP and SMTP sign-ins"],
+	queue: ["Outgoing queue", "Waiting and retrying deliveries and the age of the oldest one. One database query per scrape"],
+	edges: ["Edge servers", "Connection, round trip time, mail app connections and the last SMTP connection of each edge"],
+	health: ["Blocklists and certificate", "Listings on each blocklist and when the certificate for mail apps expires"],
+	process: ["Server process", "Memory and processor time"],
+	storage: ["Mailboxes and storage", "Mailboxes, domains and the size of stored mail. Read at most every 5 minutes, slow with a lot of mail"],
+};
+
+function metricsEndpoint(): string {
+	return `${state.serverUrl.replace(/\/+$/u, "")}/metrics`;
+}
+
+function metricsCard(): string {
+	const view = state.metrics;
+
+	if (!view) {
+		return "";
+	}
+
+	const settings = view.metrics;
+	const endpoint = new URL(metricsEndpoint());
+	const tokenStatus = settings.hasToken && settings.tokenCreatedAt ? `Token created ${escapeHtml(formatDate(settings.tokenCreatedAt))}.` : "No token yet.";
+	const example = [
+		"scrape_configs:",
+		"  - job_name: rabbitmail",
+		"    scrape_interval: 30s",
+		`    scheme: ${endpoint.protocol.replace(":", "")}`,
+		...(settings.requireToken ? ["    authorization:", "      credentials_file: /etc/prometheus/rabbitmail-token"] : []),
+		"    static_configs:",
+		`      - targets: ["${endpoint.host}"]`,
+	].join("\n");
+	return `
+    <section class="card">
+      <h2>Metrics <span class="status ${settings.enabled ? "status-good" : "status-warning"}">${settings.enabled ? "On" : "Off"}</span></h2>
+      <p class="muted">Serve OpenMetrics for Prometheus, Grafana Alloy, VictoriaMetrics and other collectors at <code>${escapeHtml(endpoint.href)}</code>. Each address can read it 60 times a minute, and the result is reused for 5 seconds.</p>
+      <form id="metrics-form" class="form-stack">
+        <label class="checkbox-field">
+          <input name="enabled" type="checkbox" ${settings.enabled ? "checked" : ""} />
+          <span>Serve metrics</span>
+        </label>
+        <label class="checkbox-field">
+          <input name="requireToken" type="checkbox" ${settings.requireToken ? "checked" : ""} />
+          <span>Require a bearer token</span>
+        </label>
+        ${
+					settings.requireToken
+						? `<p class="hint">${tokenStatus} Collectors send it in the <code>Authorization: Bearer</code> header.</p>`
+						: `<p class="hint">Without a token anyone who can reach this server can read the metrics, including names of edge servers and how much mail it handles. Turn it off only when a firewall or proxy keeps <code>/metrics</code> private.</p>`
+				}
+        <fieldset class="metric-groups">
+          <legend>What to collect</legend>
+          ${view.groups
+						.map(
+							(group) => `
+          <label class="checkbox-field">
+            <input name="groups" type="checkbox" value="${group}" ${settings.groups.includes(group) ? "checked" : ""} />
+            <span>${escapeHtml(METRIC_GROUP_TEXT[group][0])}<small>${escapeHtml(METRIC_GROUP_TEXT[group][1])}</small></span>
+          </label>`,
+						)
+						.join("")}
+        </fieldset>
+        <p class="hint">Groups that are off cost nothing. Mail is counted from the moment metrics are on and counters start again from zero when the server restarts.</p>
+        <details>
+          <summary>Prometheus example</summary>
+          <pre class="config-example"><code>${escapeHtml(example)}</code></pre>
+        </details>
+        <div class="button-row">
+          ${settings.requireToken ? `<button class="secondary-button" type="button" data-metrics-token>${settings.hasToken ? "Replace token" : "Create token"}</button>` : ""}
+          <button class="primary-button" type="submit">Save metrics</button>
+        </div>
+      </form>
+    </section>`;
+}
+
+function showMetricsToken(view: MetricsView): void {
+	if (view.token) {
+		state.secret = {
+			title: "Metrics token",
+			detail: "Copy it now. It is shown only once. Collectors send it as a bearer token.",
+			value: view.token,
+		};
+	}
 }
 
 function relayInput(data: FormData): RelayInput {
@@ -200,6 +300,141 @@ const passwordField = `
   <label>Your password
     <input name="password" type="password" autocomplete="current-password" required />
   </label>`;
+
+function passkeyCard(): string {
+	const passkeys = state.passkeys;
+	const rows = passkeys
+		.map(
+			(passkey) => `
+          <tr>
+            <td><strong>${escapeHtml(passkey.label)}</strong><br /><span class="muted">${escapeHtml(passkey.rpId)}</span></td>
+            <td>${escapeHtml(formatDate(passkey.createdAt))}</td>
+            <td>${passkey.lastUsedAt ? escapeHtml(formatDate(passkey.lastUsedAt)) : "Not yet"}</td>
+            <td class="row-actions"><button class="text-button" type="button" data-remove-passkey="${escapeHtml(passkey.id)}" data-passkey-label="${escapeHtml(passkey.label)}">Remove</button></td>
+          </tr>`,
+		)
+		.join("");
+	return `
+    <section class="card">
+      <h2>Passkeys <span class="status ${passkeys.length > 0 ? "status-good" : "status-warning"}">${passkeys.length > 0 ? formatCount(passkeys.length) : "None"}</span></h2>
+      <p class="muted">Sign in to this console with your fingerprint, face, PIN or a security key instead of the password. A passkey cannot be phished and counts as two factors, so it skips the code from your authenticator app. It works only at the address it was added on.</p>
+      ${
+				rows
+					? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: ""
+			}
+      ${
+				passkeysSupported() && window.isSecureContext
+					? `<details class="manage-section" ${passkeys.length === 0 ? "open" : ""}>
+        <summary>Add a passkey</summary>
+        <form id="passkey-form" class="form-stack narrow-form">
+          <label>Name of this passkey
+            <input name="label" type="text" maxlength="64" placeholder="Work laptop" required />
+          </label>
+          ${passwordField}
+          ${state.twoFactor?.enabled ? codeField : ""}
+          <button class="primary-button" type="submit">Add passkey</button>
+        </form>
+      </details>`
+					: `<p class="hint">This browser cannot use passkeys here. Open the console at an https address in a browser that supports them.</p>`
+			}
+    </section>`;
+}
+
+function tokenAccess(scopes: string[]): string {
+	const areas = state.apiTokens?.areas ?? [];
+	return scopes
+		.map((scope) => {
+			const [area, level] = scope.split(":");
+			const label = areas.find((candidate) => candidate.id === area)?.label ?? area ?? "";
+			return `${label} ${level === "write" ? "read and write" : "read"}`;
+		})
+		.join(", ");
+}
+
+function tokenExpiry(token: { expiresAt: string | null; expired: boolean }): string {
+	if (token.expired) {
+		return `<span class="status status-critical">Expired</span>`;
+	}
+
+	return token.expiresAt ? escapeHtml(formatDate(token.expiresAt)) : "Never";
+}
+
+function expiryLabel(days: number): string {
+	return days === 365 ? "1 year" : `${days} days`;
+}
+
+function apiTokenCard(): string {
+	const view = state.apiTokens;
+
+	if (!view) {
+		return "";
+	}
+
+	const rows = view.tokens
+		.map(
+			(token) => `
+          <tr>
+            <td><strong>${escapeHtml(token.name)}</strong><br /><code class="muted">${escapeHtml(token.prefix)}</code></td>
+            <td>${escapeHtml(tokenAccess(token.scopes))}${token.allowedAddresses.length > 0 ? `<br /><span class="muted">Only from ${escapeHtml(token.allowedAddresses.join(", "))}</span>` : ""}</td>
+            <td>${tokenExpiry(token)}</td>
+            <td>${token.lastUsedAt ? `${escapeHtml(formatDate(token.lastUsedAt))}${token.lastUsedAddress ? `<br /><span class="muted">${escapeHtml(token.lastUsedAddress)}</span>` : ""}` : "Not yet"}</td>
+            <td class="row-actions"><button class="text-button" type="button" data-revoke-token="${escapeHtml(token.id)}" data-token-name="${escapeHtml(token.name)}">Revoke</button></td>
+          </tr>`,
+		)
+		.join("");
+	const full = view.tokens.length >= view.maxTokens;
+	return `
+    <section class="card">
+      <h2>API tokens <span class="status ${view.tokens.length > 0 ? "status-good" : "status-paused"}">${view.tokens.length > 0 ? formatCount(view.tokens.length) : "None"}</span></h2>
+      <p class="muted">Let scripts, provisioning tools and hosting panels manage this server through the same API the console uses. They send the token in the <code>Authorization: Bearer</code> header. A token reaches only the parts you allow, every change it makes is written to the audit log with its name, and it can never manage tokens, your sign-in, passkeys, edge servers or licenses, or change the spam filter or the relay. Every endpoint and the scope it needs are described in OpenAPI at <code>${escapeHtml(new URL("/api/v1/admin/openapi.json", state.serverUrl || location.origin).href)}</code>.</p>
+      ${
+				rows
+					? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Access</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: ""
+			}
+      ${
+				full
+					? `<p class="hint">You have ${formatCount(view.maxTokens)} tokens, the most there can be. Revoke one to create another.</p>`
+					: `<details class="manage-section">
+        <summary>Create a token</summary>
+        <form id="api-token-form" class="form-stack">
+          <label>Name
+            <input name="name" type="text" maxlength="64" placeholder="Provisioning script" required />
+          </label>
+          <fieldset class="metric-groups">
+            <legend>Access</legend>
+            ${view.areas
+							.map(
+								(area) => `
+            <label>${escapeHtml(area.label)}<small>${escapeHtml(area.description)}</small>
+              <select name="scope-${escapeHtml(area.id)}">
+                <option value="">No access</option>
+                <option value="read">Read</option>
+                <option value="write">Read and write</option>
+              </select>
+            </label>`,
+							)
+							.join("")}
+          </fieldset>
+          <label>Expires after
+            <select name="expiresInDays">
+              ${view.expiryDays.map((days) => `<option value="${days}" ${days === 90 ? "selected" : ""}>${expiryLabel(days)}</option>`).join("")}
+              <option value="never">Never</option>
+            </select>
+          </label>
+          <label>Allowed addresses, optional
+            <textarea name="allowedAddresses" rows="3" spellcheck="false" placeholder="203.0.113.7&#10;2001:db8::/32"></textarea>
+          </label>
+          <p class="hint">One IP address or network per line, at most ${formatCount(view.maxAllowedAddresses)}. Leave it empty to accept the token from anywhere. Choose read access where it is enough.</p>
+          ${passwordField}
+          ${state.twoFactor?.enabled ? codeField : ""}
+          <button class="primary-button" type="submit">Create token</button>
+        </form>
+      </details>`
+			}
+    </section>`;
+}
 
 function twoFactorInProgress(): boolean {
 	return Boolean(state.recoveryCodes || state.enrollment);
@@ -362,6 +597,87 @@ export function bindSettingsPage(root: HTMLElement): void {
 		),
 	);
 
+	onSubmit(root, "#passkey-form", (data) =>
+		run(async () => {
+			const label = String(data.get("label") ?? "").trim();
+			const options = await adminPasskeyOptions(
+				state.serverUrl,
+				String(data.get("password") ?? ""),
+				state.twoFactor?.enabled ? String(data.get("code") ?? "").trim() : undefined,
+			);
+			let credential;
+
+			try {
+				credential = await createPasskey(options);
+			} catch {
+				throw new Error("The passkey request was cancelled or timed out");
+			}
+
+			state.passkeys = await addAdminPasskey(state.serverUrl, label, credential);
+			return `${label} can now sign in to this console`;
+		}),
+	);
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-passkey]")) {
+		button.addEventListener("click", () =>
+			run(
+				async () => {
+					state.passkeys = await removeAdminPasskey(state.serverUrl, button.dataset.removePasskey ?? "");
+					return "Passkey removed";
+				},
+				{ confirm: `Remove the passkey ${button.dataset.passkeyLabel ?? ""}? It stops signing in at once.` },
+			),
+		);
+	}
+
+	onSubmit(root, "#api-token-form", (data) =>
+		run(async () => {
+			const scopes = (state.apiTokens?.areas ?? []).flatMap((area) => {
+				const level = String(data.get(`scope-${area.id}`) ?? "");
+				return level === "read" || level === "write" ? [`${area.id}:${level}`] : [];
+			});
+
+			if (scopes.length === 0) {
+				throw new Error("Give the token access to at least one part");
+			}
+
+			const expiry = String(data.get("expiresInDays") ?? "");
+			const name = String(data.get("name") ?? "").trim();
+			const created = await createAdminToken(state.serverUrl, {
+				name,
+				scopes,
+				expiresInDays: expiry === "never" ? null : Number(expiry),
+				allowedAddresses: String(data.get("allowedAddresses") ?? "")
+					.split(/[\s,]+/u)
+					.map((line) => line.trim())
+					.filter((line) => line.length > 0),
+				password: String(data.get("password") ?? ""),
+				...(state.twoFactor?.enabled && { code: String(data.get("code") ?? "").trim() }),
+			});
+			state.secret = {
+				title: `API token ${created.token.name}`,
+				detail: "Copy it now. It is shown only once. Send it in the Authorization: Bearer header.",
+				value: created.secret,
+			};
+			await reload();
+			scrollTo({ top: 0 });
+			return `${name} was created`;
+		}),
+	);
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-revoke-token]")) {
+		button.addEventListener("click", () =>
+			run(
+				async () => {
+					await revokeAdminToken(state.serverUrl, button.dataset.revokeToken ?? "");
+					await reload();
+					return "API token revoked";
+				},
+				{ confirm: `Revoke the API token ${button.dataset.tokenName ?? ""}? Anything that uses it stops working at once.` },
+			),
+		);
+	}
+
 	onSubmit(root, "#policy-form", (data) =>
 		run(async () => {
 			await updateServerSettings(state.serverUrl, {
@@ -405,6 +721,28 @@ export function bindSettingsPage(root: HTMLElement): void {
 				? `Relay saved. Mail from mailboxes now goes out through ${saved.relay.host}.`
 				: "Relay saved. Outgoing mail goes out directly or through the edge servers.";
 		}),
+	);
+
+	onSubmit(root, "#metrics-form", (data) =>
+		run(async () => {
+			const saved = await updateMetricsSettings(state.serverUrl, {
+				enabled: data.get("enabled") === "on",
+				requireToken: data.get("requireToken") === "on",
+				groups: data.getAll("groups").map(String) as MetricGroup[],
+			});
+			showMetricsToken(saved);
+			return saved.metrics.enabled ? "Metrics saved and served" : "Metrics saved and turned off";
+		}),
+	);
+
+	root.querySelector<HTMLButtonElement>("[data-metrics-token]")?.addEventListener("click", () =>
+		run(
+			async () => {
+				showMetricsToken(await createMetricsToken(state.serverUrl));
+				return "New metrics token created";
+			},
+			state.metrics?.metrics.hasToken ? { confirm: "Replace the metrics token? Collectors that use the old one stop working." } : {},
+		),
 	);
 
 	onSubmit(root, "#privacy-form", (data) =>

@@ -562,6 +562,39 @@ legend {
 	font-size: 14px;
 }
 
+.metric-groups {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 10px 18px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.metric-groups legend {
+	margin-bottom: 8px;
+	font-weight: 600;
+}
+
+.metric-groups .checkbox-field {
+	align-items: flex-start;
+}
+
+.metric-groups small {
+	display: block;
+	color: var(--ink-muted);
+	font-size: 13px;
+}
+
+.config-example {
+	margin: 0;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--surface-muted);
+	overflow: auto;
+}
+
 .secret-banner code {
 	display: block;
 	padding: 12px;

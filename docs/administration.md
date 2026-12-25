@@ -4,7 +4,7 @@
 
 On the first server start, RabbitMail creates a dedicated `admin@example.com` administrator and prints a random initial password once. Sign in to the administration console and immediately replace both values from Settings. Administrator credentials are independent of mailbox accounts, and changing them invalidates every active administration session. Settings also turns on two-factor sign-in with any authenticator app, and shows ten one-time recovery codes for a lost phone.
 
-If the administrator password and every recovery code are lost, reset the administrator from the server itself. It prints a new password, turns two-factor sign-in off and signs out every session:
+If the administrator password and every recovery code are lost, reset the administrator from the server itself. It prints a new password, turns two-factor sign-in off, removes the console passkeys and every API token, and signs out every session:
 
 ```sh
 docker compose exec rabbitmail bun run admin reset
@@ -96,11 +96,13 @@ The Docker Compose setup described in [Deployment](deployment.md) runs rspamd al
 
 ## Accounts and passwords
 
-Users change their account password in the settings dialog of the client. Changing it signs out every other session, and app passwords keep working. The same dialog turns on two-factor sign-in with any authenticator app such as Aegis, 2FAS or 1Password. After that, signing in to the client also asks for the six-digit code, and ten one-time recovery codes cover a lost phone. Mail apps keep signing in with app passwords, which never ask for a code. New passwords must be at least 10 characters. Users of zero-access mailboxes can also change their master password there. If they forget it, the unlock screen accepts the recovery code shown at registration and lets them set a new one. The stored mail is not re-encrypted in either case. On devices they trust they can add a passkey in the same dialog and then unlock with a fingerprint, face or PIN instead of the master password. Each passkey can be removed on its own. This needs a passkey provider with the WebAuthn PRF extension, such as a recent Chrome, Safari, Windows Hello or a hardware security key, and the client must be served over HTTPS.
+Users change their account password in the settings dialog of the client. Changing it signs out every other session, and app passwords keep working. The same dialog turns on two-factor sign-in with any authenticator app such as Aegis, 2FAS or 1Password. After that, signing in to the client also asks for the six-digit code, and ten one-time recovery codes cover a lost phone. Mail apps keep signing in with app passwords, which never ask for a code. New passwords must be at least 10 characters. Users of zero-access mailboxes can also change their master password there. If they forget it, the unlock screen accepts the recovery code shown at registration and lets them set a new one. The stored mail is not re-encrypted in either case. Under Settings, Security they can add passkeys and then sign in with a fingerprint, face, PIN or security key instead of the password. A passkey counts as two factors and skips the authenticator code, and on a zero-access mailbox the same touch also unlocks the vault. Adding one asks for the password, and the code when two-factor sign-in is on, and emails the owner. Each passkey can be removed on its own. Passkeys need the client to be opened at an https address in a browser, and unlocking also needs a passkey provider with the WebAuthn PRF extension, such as a recent Chrome, Safari, Windows Hello or a hardware security key. The RabbitMail apps keep signing in with the password.
 
-The administration console can suspend and restore an account, reset its password, turn off its two-factor sign-in, and delete it. Suspending signs the account out and stops mail delivery to it. A reset shows a temporary password once and signs the account out. Deleting removes the account together with its mail, keys, app passwords, and index entries, and cannot be undone. The API also lets users delete their own account with their password, although the client has no button for it yet.
+The administration console can suspend and restore an account, reset its password, turn off its two-factor sign-in, and delete it. Suspending signs the account out, stops its passkeys from signing in and stops mail delivery to it. A reset shows a temporary password once, removes the passkeys that sign in to the account and signs the account out. Deleting removes the account together with its mail, keys, app passwords, and index entries, and cannot be undone. The API also lets users delete their own account with their password, although the client has no button for it yet.
 
 Resetting the password of a zero-access mailbox does not give access to its mail, which still needs the master password or recovery code. For a standard mailbox the account password is all that protects the mail, so a reset gives whoever holds the temporary password full access.
+
+Administrators can add passkeys for the console under Settings, Passkeys, with their password and the code when two-factor sign-in is on. The sign-in page then offers Sign in with a passkey, and the two-factor step offers a passkey instead of the code.
 
 ## Sign-in history and audit log
 
@@ -123,6 +125,44 @@ The Mail trace page lists recent mail, newest first: every message received, jun
 To find a missing message, search for the recipient address. A refused or rejected entry says why the message was turned away. A deferred entry means the sender retries on its own, often for several days. No entry at all means the sending server never reached this server or its edge servers. The cause is then on the sending side, which usually tells the sender with a delay notice, or in the domain's DNS records. Gmail, for example, waits longer between attempts to a domain after it failed once, so mail can arrive hours late after the server or an edge was down. On the Edge servers page, the last SMTP connection of each edge shows whether anything reaches port 25 at all. Other mail servers and bots connect all day, so an edge that stays quiet for an hour usually has port 25 blocked by a firewall in front of it.
 
 The page also sets how long the trace is kept. The default is 7 days and at most 100,000 entries. Setting the days to 0 turns the trace off and deletes what it holds within an hour. The trace never contains subjects or message content and is left out of backups.
+
+## Metrics
+
+The server can serve metrics in the OpenMetrics format at `/metrics`, for Prometheus, Grafana Alloy, VictoriaMetrics and other collectors. They are off until you turn them on under Settings, Metrics in the console. While they are off, `/metrics` answers 404 and the server counts nothing.
+
+A bearer token is required by default. The first save with metrics on creates a token that starts with `rmo_` and shows it once. Collectors send it in the `Authorization: Bearer` header. The server keeps only a hash of it, and Replace token makes a new one and stops the old one at once. Turn the token off only when a firewall or a proxy keeps `/metrics` private, because the metrics show the names of edge servers and how much mail the server handles. Each network address can read `/metrics` 60 times a minute, and the server reuses the result for 5 seconds, so a scrape every 15 or 30 seconds is plenty.
+
+Choose what to collect to keep the work small. Groups that are off cost nothing.
+
+| Group                      | Metrics                                                                                                                                                                     |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Received mail              | `rabbitmail_received_messages_total` by result, edge and TLS, stored bytes, spam ratings, AI reviews, refused recipients and `rabbitmail_receive_throttled_total` by reason |
+| Sent mail                  | queued messages, recipients and bytes, `rabbitmail_deliveries_total` by delivered, deferred, bounced and removed, submissions from mail apps, forwards and auto-replies     |
+| Mail app sign-ins          | `rabbitmail_mail_app_sign_in_failures_total` for IMAP and SMTP                                                                                                              |
+| Outgoing queue             | waiting, retrying and sending deliveries, waiting messages and `rabbitmail_queue_oldest_age_seconds`, read with one database query per scrape                               |
+| Edge servers               | `rabbitmail_edge_up`, round trip time, mail app connections and the time of the last SMTP connection of each edge, and the number of edges that send mail                   |
+| Blocklists and certificate | listings and working state of each blocklist, the time of the last check and `rabbitmail_mail_certificate_expiry_timestamp_seconds`                                         |
+| Server process             | resident memory, heap, processor time and start time                                                                                                                        |
+| Mailboxes and storage      | mailboxes, domains, verified domains and the size of stored mail. Off by default, because adding up stored mail is slow on a large server. Read at most every 5 minutes     |
+
+`rabbitmail_build_info` always carries the version, and `rabbitmail_metrics_group_up` shows 0 for a group that could not be read. Counters count only while metrics are on and start again from zero when the server restarts, which `rate()` and `increase()` handle on their own. A Prometheus job looks like this:
+
+```yaml
+scrape_configs:
+  - job_name: rabbitmail
+    scrape_interval: 30s
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/rabbitmail-token
+    static_configs:
+      - targets: ["mail.example.com"]
+```
+
+Useful alerts are `rabbitmail_queue_oldest_age_seconds > 3600`, `rabbitmail_edge_up == 0`, `sum(rabbitmail_blocklist_listings) > 0` and `rabbitmail_mail_certificate_expiry_timestamp_seconds - time() < 7 * 86400`. Changes to the metrics settings and new tokens are written to the audit log.
+
+## Administration API
+
+Scripts, provisioning tools and hosting panels can manage the server with API tokens instead of the administrator password. Create them under Settings, API tokens. Each token reaches only the parts you choose, expires after 90 days unless you pick another time, can be limited to some addresses, and writes every change it makes to the audit log under its own name. Tokens never manage tokens, the administrator sign-in, passkeys, edge servers or licenses, and never change the spam filter or the outgoing relay. The [Administration API](api.md) guide lists every endpoint and the scope it needs.
 
 ## Shared mailboxes
 

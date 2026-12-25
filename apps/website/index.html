@@ -296,7 +296,8 @@
 							<p>
 								Manage domains, mailboxes, limits and spam settings, with charts of mail received and sent per day for the server, each domain and each mailbox,
 								a mail trace that shows what happened to any recent message, an outgoing queue you can retry or clear, blocklist checks for your sending
-								addresses and domains, and an audit log of every change.
+								addresses and domains, an audit log of every change, optional OpenMetrics for Prometheus and Grafana, and an API with scoped tokens for scripts
+								and hosting panels.
 							</p>
 						</article>
 						<article class="feature">
@@ -335,7 +336,10 @@
 						<article class="feature">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v3M7 8a5 5 0 0 1 10 0v3H7zM5 11h14v10H5z" /></svg>
 							<h3>Passkeys and two-factor</h3>
-							<p>Unlock a zero-access mailbox with a passkey on devices you trust, and protect every account with two-factor sign-in.</p>
+							<p>
+								Sign in to any mailbox or the console with a passkey, unlock a zero-access mailbox with the same touch, and protect every account with
+								two-factor sign-in.
+							</p>
 						</article>
 						<article class="feature">
 							<svg viewBox="0 0 24 24" aria-hidden="true">
@@ -541,7 +545,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.9</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.10</small></th>
 									<th scope="col">Mailu<small>2024.06</small></th>
 									<th scope="col">Stalwart<small>1.3</small></th>
 									<th scope="col">mailcow<small>2026-12</small></th>
@@ -917,8 +921,8 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Passkeys</th>
 									<td class="ours">
-										<span class="mark mark-part"><span class="sr-only">Partly</span></span
-										><small>Unlock zero-access mailboxes</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Sign-in, console and vault unlock</small>
 									</td>
 									<td>
 										<span class="mark mark-no"><span class="sr-only">No</span></span>
@@ -1220,28 +1224,44 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Server-side filters</th>
 									<td class="ours">
-										<span class="mark mark-part"><span class="sr-only">Partly</span></span
-										><small>Own rules, no Sieve</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Own rules, set in the web client</small>
 									</td>
 									<td>
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
-										><small>Sieve</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
 									</td>
 									<td>
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
-										><small>Sieve</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
 									</td>
 									<td>
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
-										><small>Sieve</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
 									</td>
 									<td>
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
-										><small>Sieve</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
 									</td>
 									<td>
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
-										><small>Sieve</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Sieve scripts</th>
+									<td class="ours">
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
 									</td>
 								</tr>
 								<tr>
@@ -1777,7 +1797,8 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Administration API</th>
 									<td class="ours">
-										<span class="mark mark-no"><span class="sr-only">No</span></span>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Scoped tokens, every change audited</small>
 									</td>
 									<td>
 										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
@@ -1799,7 +1820,8 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Prometheus metrics</th>
 									<td class="ours">
-										<span class="mark mark-no"><span class="sr-only">No</span></span>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>OpenMetrics, token protected</small>
 									</td>
 									<td>
 										<span class="mark mark-no"><span class="sr-only">No</span></span>

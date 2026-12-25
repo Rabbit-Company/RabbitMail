@@ -6,6 +6,7 @@ import type { DomainRepository } from "../database/domain-repository.ts";
 import type { SessionRepository } from "../database/session-repository.ts";
 import type { AuditActorKind } from "../database/security-log-repository.ts";
 import type { SecurityLog } from "../services/security-log.ts";
+import { bearerToken, type AdminTokenService } from "../services/admin-tokens.ts";
 import { signedInAdministrator } from "./admin.ts";
 import { currentAccount } from "./auth.ts";
 
@@ -16,6 +17,7 @@ export interface AuditServices {
 	administrators?: AdministratorRepository;
 	administratorSessions?: AdministratorSessionRepository;
 	domains?: DomainRepository;
+	adminTokens?: AdminTokenService;
 }
 
 type Lookup = { mailbox(id: string): Promise<string>; domain(id: string): Promise<string> };
@@ -123,6 +125,12 @@ const ADMIN_RULES: AuditRule[] = [
 	rule("PUT", "/api/v1/admin/spam", "Changed spam settings"),
 	rule("POST", "/api/v1/admin/mail-apps/certificate", "Requested a certificate for mail apps"),
 	rule("PUT", "/api/v1/admin/relay", "Changed the outgoing mail relay"),
+	rule("PUT", "/api/v1/admin/metrics", "Changed metrics settings"),
+	rule("POST", "/api/v1/admin/passkeys", "Added a passkey for the console"),
+	rule("DELETE", "/api/v1/admin/passkeys/:id", "Removed a passkey for the console"),
+	rule("POST", "/api/v1/admin/metrics/token", "Created a new metrics token"),
+	rule("POST", "/api/v1/admin/api-tokens", "Created an API token", { created: inside("token", "name") }),
+	rule("DELETE", "/api/v1/admin/api-tokens/:id", "Revoked an API token", { created: inside("token", "name") }),
 	rule("POST", "/api/v1/admin/queue/retry", "Retried queued mail", { target: queued }),
 	rule("POST", "/api/v1/admin/queue/remove", "Removed mail from the queue", { target: queued }),
 	...sharedRules("/api/v1/admin/shared-mailboxes", 0),
@@ -138,6 +146,8 @@ const ACCOUNT_RULES: AuditRule[] = [
 	rule("POST", "/api/v1/licenses/redeem", "Redeemed a license"),
 	rule("POST", "/api/v1/domain-manager-invitations/redeem", "Became a domain manager"),
 	rule("POST", "/api/v1/api-keys", "Created an API key", { created: inside("apiKey", "label") }),
+	rule("POST", "/api/v1/auth/passkeys", "Added a passkey", { created: inside("passkey", "label") }),
+	rule("DELETE", "/api/v1/auth/passkeys/:id", "Removed a passkey"),
 	rule("DELETE", "/api/v1/api-keys/:id", "Removed an API key"),
 	...sharedRules("/api/v1/domains/:id/shared-mailboxes", 1),
 ];
@@ -152,6 +162,10 @@ function matching(rules: AuditRule[], method: string, path: string): { rule: Aud
 	}
 
 	return null;
+}
+
+export function adminAuditAction(method: string, path: string): string | null {
+	return matching(ADMIN_RULES, method.toUpperCase(), path)?.rule.action ?? null;
 }
 
 async function createdTarget(response: Response, created: Created | undefined): Promise<string> {
@@ -201,22 +215,33 @@ export function registerAuditTrail(app: Web, services: AuditServices): void {
 			return response;
 		};
 
-	const { administrators, administratorSessions } = services;
+	const { administrators, administratorSessions, adminTokens } = services;
 
 	if (administrators && administratorSessions) {
 		app.use(
 			"/api/v1/admin/*",
-			trail(
-				ADMIN_RULES,
-				"administrator",
-				async (context) => (await signedInAdministrator(context.req, { administrators, administratorSessions }))?.email ?? null,
-			),
+			trail(ADMIN_RULES, "administrator", async (context) => {
+				if (bearerToken(context.req) !== null) {
+					const check = adminTokens ? await adminTokens.authorize(context.req, getClientIp(context) ?? "") : null;
+					return check?.ok ? `API token ${check.token.name}` : null;
+				}
+
+				return (await signedInAdministrator(context.req, { administrators, administratorSessions }))?.email ?? null;
+			}),
 		);
 	}
 
 	const accountActor = async (context: Context) => (await currentAccount(context, services))?.email ?? null;
 
-	for (const path of ["/api/v1/domains/*", "/api/v1/licenses/*", "/api/v1/domain-manager-invitations/*", "/api/v1/api-keys", "/api/v1/api-keys/*"]) {
+	for (const path of [
+		"/api/v1/domains/*",
+		"/api/v1/licenses/*",
+		"/api/v1/domain-manager-invitations/*",
+		"/api/v1/api-keys",
+		"/api/v1/api-keys/*",
+		"/api/v1/auth/passkeys",
+		"/api/v1/auth/passkeys/*",
+	]) {
 		app.use(path, trail(ACCOUNT_RULES, "account", accountActor));
 	}
 }

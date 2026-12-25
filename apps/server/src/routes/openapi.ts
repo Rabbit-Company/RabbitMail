@@ -1,0 +1,855 @@
+import type { Web } from "@rabbit-company/web";
+import { ADMIN_TOKEN_AREAS, ADMIN_TOKEN_ROUTES } from "../services/admin-tokens.ts";
+
+type Schema = Record<string, unknown>;
+
+interface Operation {
+	summary: string;
+	description?: string;
+	query?: Array<{ name: string; schema: Schema; description: string }>;
+	body?: Schema;
+	status?: number;
+	response?: Schema | null;
+	conflict?: string;
+	unprocessable?: string;
+}
+
+const string = (extra: Schema = {}): Schema => ({ type: "string", ...extra });
+const integer = (extra: Schema = {}): Schema => ({ type: "integer", ...extra });
+const boolean: Schema = { type: "boolean" };
+const time: Schema = { type: "string", format: "date-time" };
+const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+const array = (items: Schema, extra: Schema = {}): Schema => ({ type: "array", items, ...extra });
+
+function nullable(schema: Schema): Schema {
+	if ("$ref" in schema || "oneOf" in schema || "allOf" in schema) {
+		return { anyOf: [schema, { type: "null" }] };
+	}
+
+	return { ...schema, type: [schema.type, "null"], ...(Array.isArray(schema.enum) && { enum: [...schema.enum, null] }) };
+}
+
+function object(properties: Record<string, Schema>, optional: string[] = []): Schema {
+	return { type: "object", properties, required: Object.keys(properties).filter((key) => !optional.includes(key)) };
+}
+
+function input(properties: Record<string, Schema>, optional: string[] = []): Schema {
+	return { ...object(properties, optional), additionalProperties: false };
+}
+
+const id = string({ format: "uuid" });
+const email = string({ format: "email", maxLength: 320 });
+const bytes = integer({ minimum: 0, description: "Bytes" });
+const success = object({ success: { const: true } });
+const limitValue = (description: string) => nullable(integer({ minimum: 0, description: `${description}. null uses the default` }));
+const domainPolicy = {
+	maxAccounts: integer({ minimum: 0, description: "Most mailboxes the domain can have" }),
+	storageLimitBytes: integer({ minimum: 0, description: "Storage shared by every mailbox of the domain" }),
+	monthlySendLimit: integer({ minimum: 0, description: "Messages the domain can send each month" }),
+};
+const dnsRecord = object(
+	{
+		type: string({ enum: ["A", "AAAA", "MX", "TXT", "CNAME", "SRV", "TLSA"] }),
+		host: string(),
+		value: string(),
+		priority: integer(),
+		purpose: string(),
+		phase: string({ enum: ["verification", "native-mail", "extras"] }),
+	},
+	["priority"],
+);
+const edgeTraffic = {
+	connections: integer(),
+	accepted: integer(),
+	refused: integer(),
+	deferred: integer(),
+	recipientsRefused: integer(),
+	bytes,
+	sent: integer(),
+	sendDeferred: integer(),
+	sendFailed: integer(),
+	held: integer(),
+};
+const spamAi = object({
+	enabled: boolean,
+	provider: string({ enum: ["anthropic", "openai"] }),
+	baseUrl: string(),
+	model: string(),
+	scope: string({ enum: ["uncertain", "all"] }),
+	uncertainScore: { type: "number" },
+	includeZeroAccess: boolean,
+	maxCharacters: integer(),
+	timeoutSeconds: integer(),
+	maxPerMinute: integer(),
+	junkThreshold: { type: "number" },
+});
+
+const schemas: Record<string, Schema> = {
+	Error: object({ error: string({ description: "What went wrong, written for people" }), twoFactorRequired: boolean }, ["twoFactorRequired"]),
+	Success: success,
+	MailboxLimits: input({
+		storageLimitBytes: limitValue("Storage in bytes"),
+		monthlySendLimit: limitValue("Messages each month"),
+		hourlySendLimit: limitValue("Messages each hour"),
+	}),
+	Mailbox: object({
+		id,
+		email,
+		createdAt: time,
+		enabled: boolean,
+		mode: string({ enum: ["standard", "zero-access"] }),
+		domainId: nullable(id),
+		domainName: nullable(string()),
+		limits: ref("MailboxLimits"),
+		effectiveLimits: object({ storageLimitBytes: bytes, monthlySendLimit: integer(), hourlySendLimit: integer() }),
+		storageUsedBytes: bytes,
+		sentThisMonth: integer(),
+		receivedThisMonth: integer(),
+		twoFactor: boolean,
+		aliases: array(email, { description: "Aliases added by an administrator" }),
+		privateAliases: integer({ description: "How many private aliases the mailbox made for itself" }),
+	}),
+	Invitation: object({
+		id,
+		email,
+		expiresAt: time,
+		limits: ref("MailboxLimits"),
+		usedBy: nullable(string()),
+		usedAt: nullable(time),
+		createdAt: time,
+	}),
+	CreatedInvitation: {
+		allOf: [ref("Invitation"), object({ secret: string({ description: "Shown once. The person needs it to create the mailbox" }) })],
+	},
+	SharedMailbox: object({
+		id,
+		email,
+		displayName: string(),
+		showMemberName: boolean,
+		createdBy: string(),
+		createdAt: time,
+		members: array(object({ id, email, displayName: string(), role: string({ enum: ["read", "reply", "manage"] }), addedBy: string(), createdAt: time })),
+	}),
+	DnsRecord: dnsRecord,
+	DnsCheck: object({
+		scope: string(),
+		index: integer(),
+		expected: string(),
+		check: object({
+			status: string({ enum: ["match", "missing", "mismatch", "proxy", "error"] }),
+			detail: string(),
+			observed: array(string()),
+		}),
+	}),
+	Dane: object({
+		hostname: string(),
+		enabled: boolean,
+		automated: boolean,
+		dnsConfigured: boolean,
+		phase: string({ enum: ["idle", "publishing", "waiting", "cleaning", "error"] }),
+		record: nullable(object({ type: { const: "TLSA" }, host: string(), value: string() })),
+		status: string({
+			enum: [
+				"off",
+				"no-certificate",
+				"resolver-required",
+				"mx-insecure",
+				"mx-mismatch",
+				"tlsa-missing",
+				"tlsa-insecure",
+				"tlsa-unusable",
+				"tlsa-mismatch",
+				"ready",
+				"dns-error",
+			],
+		}),
+	}),
+	EndpointCheck: object({
+		checkedAt: time,
+		results: array(
+			object({
+				name: string({ enum: ["mta-sts", "autoconfig", "openpgpkey", "autodiscover"] }),
+				host: string(),
+				status: string({ enum: ["ok", "unpublished", "warning", "failed"] }),
+				detail: string(),
+			}),
+		),
+	}),
+	TlsReportSummary: object({
+		successful: integer(),
+		failed: integer(),
+		reports: array(
+			object({
+				organization: string(),
+				reportId: string(),
+				startAt: time,
+				endAt: time,
+				policyType: string(),
+				successful: integer(),
+				failed: integer(),
+				failures: array(object({ resultType: string(), sendingMtaIp: string(), receivingMxHostname: string(), failedSessions: integer(), reason: string() })),
+				receivedAt: time,
+			}),
+		),
+	}),
+	DmarcSummary: object({
+		address: email,
+		reports: integer(),
+		messages: integer(),
+		passed: integer(),
+		failed: integer(),
+		policy: nullable(string()),
+		days: array(object({ day: string({ format: "date" }), passed: integer(), failed: integer() })),
+		sources: array(
+			object({
+				sourceIp: string(),
+				headerFrom: string(),
+				messages: integer(),
+				passed: integer(),
+				failed: integer(),
+				dkimPassed: integer(),
+				spfPassed: integer(),
+				dkimDomains: array(string()),
+				reporters: array(string()),
+				lastSeen: time,
+			}),
+		),
+	}),
+	Domain: object({
+		id,
+		name: string(),
+		verifiedAt: nullable(time),
+		createdAt: time,
+		...domainPolicy,
+		usage: object({ mailboxes: integer(), storageUsedBytes: bytes, sentThisMonth: integer(), receivedThisMonth: integer() }),
+		dane: array(ref("Dane")),
+		dns: object({
+			ownershipVerified: boolean,
+			nativeMailAvailable: boolean,
+			mtaStsMode: string({ enum: ["testing", "enforce", "none"] }),
+			mtaStsAutomatic: boolean,
+			mtaStsDetail: nullable(string()),
+			records: array(ref("DnsRecord"), { description: "The records to publish for this domain" }),
+		}),
+		tlsReports: nullable(ref("TlsReportSummary")),
+		dmarcReports: nullable(ref("DmarcSummary")),
+		publicEndpoints: nullable(ref("EndpointCheck")),
+		catchAll: nullable(id),
+		alternatives: array(object({ name: string(), verifiedAt: nullable(time), records: array(ref("DnsRecord")) })),
+	}),
+	DomainSetup: object({
+		id,
+		label: string(),
+		...domainPolicy,
+		expiresAt: nullable(time),
+		usedBy: nullable(string()),
+		usedDomainId: nullable(id),
+		usedAt: nullable(time),
+		revokedAt: nullable(time),
+		createdAt: time,
+	}),
+	CreatedDomainSetup: { allOf: [ref("DomainSetup"), object({ secret: string({ description: "Shown once" }) })] },
+	DomainManagerInvitation: object({
+		id,
+		domainId: id,
+		label: string(),
+		expiresAt: nullable(time),
+		redeemedBy: nullable(string()),
+		redeemedAt: nullable(time),
+		revokedAt: nullable(time),
+		createdAt: time,
+	}),
+	CreatedDomainManagerInvitation: { allOf: [ref("DomainManagerInvitation"), object({ key: string({ description: "Shown once" }) })] },
+	Overview: object({
+		mailboxes: integer(),
+		domains: integer(),
+		verifiedDomains: integer(),
+		storageUsedBytes: bytes,
+		sentThisMonth: integer(),
+		receivedThisMonth: integer(),
+		queuedDeliveries: integer(),
+	}),
+	ActivityDay: object({ day: string({ format: "date" }), received: integer(), junk: integer(), sent: integer() }),
+	AuditEntry: object({
+		id,
+		createdAt: time,
+		actorKind: string({ enum: ["administrator", "account", "system"] }),
+		actor: string({ description: "Email of the administrator or mailbox, or API token followed by the token name" }),
+		action: string(),
+		target: string(),
+		address: string({ description: "IP address of the client" }),
+	}),
+	MailTraceEntry: object({
+		id,
+		createdAt: time,
+		direction: string({ enum: ["in", "out"] }),
+		result: string(),
+		sender: string(),
+		recipients: array(string()),
+		remote: string(),
+		helo: string(),
+		tls: nullable(boolean),
+		via: string(),
+		messageId: string(),
+		bytes: nullable(bytes),
+		rating: string(),
+		attempt: nullable(integer()),
+		detail: string(),
+	}),
+	QueueView: object({
+		available: boolean,
+		entries: array(
+			object({
+				id,
+				messageId: string(),
+				recipient: string(),
+				sender: string(),
+				headerMessageId: string(),
+				sizeBytes: bytes,
+				attempts: integer(),
+				createdAt: time,
+				nextAttemptAt: time,
+				expiresAt: time,
+				lastError: string(),
+				sending: boolean,
+			}),
+		),
+		summary: nullable(
+			object({
+				recipients: integer(),
+				messages: integer(),
+				oldestAt: nullable(time),
+				destinations: array(object({ domain: string(), recipients: integer(), oldestAt: time, lastError: string() })),
+				counted: integer(),
+			}),
+		),
+	}),
+	BlocklistReport: object({
+		enabled: boolean,
+		checking: boolean,
+		checkedAt: nullable(time),
+		route: string({ enum: ["direct", "edges", "relay", "off"] }),
+		relayForMailboxes: boolean,
+		spamhausKey: boolean,
+		lists: array(
+			object({ id: string(), name: string(), kind: string({ enum: ["address", "domain"] }), working: boolean, detail: string(), lookupUrl: string() }),
+		),
+		targets: array(
+			object({
+				kind: string({ enum: ["address", "domain"] }),
+				value: string(),
+				sources: array(string()),
+				results: array(
+					object({ list: string(), name: string(), state: string({ enum: ["clear", "listed", "unavailable"] }), detail: string(), lookupUrl: string() }),
+				),
+			}),
+		),
+		listed: integer(),
+		notes: array(string()),
+	}),
+	Edge: object({
+		id,
+		name: string(),
+		address: string(),
+		hostname: string(),
+		createdAt: time,
+		status: object({
+			state: string({ enum: ["connecting", "online", "offline"] }),
+			hostname: nullable(string()),
+			version: nullable(string()),
+			sendsMail: boolean,
+			relaysMailApps: boolean,
+			mailAppConnections: integer(),
+			connectedAt: nullable(time),
+			lastSeenAt: nullable(time),
+			latencyMs: nullable(integer()),
+			error: nullable(string()),
+		}),
+		lastConnectionAt: nullable(time),
+		trafficThisMonth: object(edgeTraffic),
+	}),
+	EdgeSettings: object({ outboundAvailable: boolean, sendThroughEdges: boolean, holdMail: boolean }),
+	EdgeTrafficDay: object({ day: string({ format: "date" }), ...edgeTraffic }),
+	Settings: input(
+		{
+			defaultStorageLimitBytes: integer({ minimum: 1_048_576, description: "Storage of a mailbox outside a domain" }),
+			freeMonthlySendLimit: integer({ minimum: 0, description: "Messages each month for a mailbox outside a domain" }),
+			registrationRequiresInvite: boolean,
+			hourlySendLimit: integer({ minimum: 0, maximum: 1_000_000, description: "0 turns the hourly limit off" }),
+			maxMessageBytes: integer({ minimum: 1_048_576, maximum: 157_286_400 }),
+			imapSearchDays: integer({ minimum: 0, maximum: 36_500 }),
+			scheduledMessageLimit: integer({ minimum: 0, maximum: 10_000 }),
+			senderIcons: boolean,
+			mailAppHost: string(),
+			mailAppsThroughEdges: boolean,
+			automaticCertificate: boolean,
+			certificateEmail: string({ maxLength: 320 }),
+			signInHistoryDays: integer({ minimum: 1, maximum: 365 }),
+			signInHistoryRows: integer({ minimum: 5, maximum: 500 }),
+			signInAlerts: boolean,
+			auditLogDays: integer({ minimum: 1, maximum: 3650 }),
+			auditLogRows: integer({ minimum: 100, maximum: 1_000_000 }),
+			mailTraceDays: integer({ minimum: 0, maximum: 90 }),
+			mailTraceRows: integer({ minimum: 1000, maximum: 1_000_000 }),
+		},
+		[
+			"hourlySendLimit",
+			"maxMessageBytes",
+			"imapSearchDays",
+			"scheduledMessageLimit",
+			"senderIcons",
+			"mailAppHost",
+			"mailAppsThroughEdges",
+			"automaticCertificate",
+			"certificateEmail",
+			"signInHistoryDays",
+			"signInHistoryRows",
+			"signInAlerts",
+			"auditLogDays",
+			"auditLogRows",
+			"mailTraceDays",
+			"mailTraceRows",
+		],
+	),
+	SpamSettings: object({
+		junkScore: { type: "number" },
+		rejectScore: { type: "number" },
+		blockedExtensions: array(string()),
+		attachmentAction: string({ enum: ["reject", "junk", "warn"] }),
+		injectionAction: string({ enum: ["junk", "warn"] }),
+		allowedSenders: array(string()),
+		blockedSenders: array(string()),
+		blockedAction: string({ enum: ["reject", "junk"] }),
+		ai: spamAi,
+	}),
+	SpamView: object({
+		settings: ref("SpamSettings"),
+		hasApiKey: boolean,
+		filterConnected: boolean,
+		defaults: object({ settings: ref("SpamSettings"), baseUrls: object({ anthropic: string(), openai: string() }) }),
+	}),
+	RelayView: object({
+		relay: object({
+			enabled: boolean,
+			host: string(),
+			port: integer(),
+			security: string({ enum: ["tls", "starttls"] }),
+			username: string(),
+			hasPassword: boolean,
+			relayForwarded: boolean,
+		}),
+		outboundAvailable: boolean,
+	}),
+	MailApps: object({
+		host: string(),
+		defaultHost: string(),
+		certificate: nullable(
+			object({
+				hostname: string(),
+				state: string({ enum: ["working", "ready", "failed"] }),
+				notAfter: nullable(time),
+				error: nullable(string()),
+				nextAttemptAt: nullable(time),
+			}),
+		),
+		ownCertificateExpiresAt: nullable(time),
+	}),
+	MetricsView: object(
+		{
+			metrics: object({
+				enabled: boolean,
+				requireToken: boolean,
+				groups: array(ref("MetricGroup")),
+				hasToken: boolean,
+				tokenCreatedAt: nullable(time),
+			}),
+			groups: array(ref("MetricGroup")),
+			token: string({ description: "Only when turning on the token created one. Shown once" }),
+		},
+		["token"],
+	),
+	MetricGroup: string({ enum: ["received", "sent", "signins", "queue", "edges", "health", "process", "storage"] }),
+	Token: object({
+		id,
+		name: string(),
+		prefix: string(),
+		scopes: array(string()),
+		allowedAddresses: array(string()),
+		createdAt: time,
+		expiresAt: nullable(time),
+		lastUsedAt: nullable(time),
+		lastUsedAddress: nullable(string()),
+		expired: boolean,
+	}),
+};
+
+const domain = object({ domain: ref("Domain") });
+const sharedMailbox = object({ sharedMailbox: ref("SharedMailbox") });
+const queueIds = input({ ids: array(id, { minItems: 1, maxItems: 500 }) });
+const queueDomain = input({ domain: string({ description: "Every delivery waiting for this domain" }) });
+const days = (values: number[], fallback: number) => integer({ enum: values, default: fallback });
+
+const OPERATIONS: Record<string, Operation> = {
+	"GET /api/v1/admin/session": {
+		summary: "Who is signed in",
+		description: "Works with every token. Tells which token is in use, what it can reach and when it expires.",
+		response: object({ admin: object({ id, email }), token: ref("Token") }, ["token"]),
+	},
+
+	"GET /api/v1/admin/overview": { summary: "Server totals", response: object({ overview: ref("Overview") }) },
+	"GET /api/v1/admin/activity": {
+		summary: "Mail received, junked and sent per day",
+		query: [
+			{ name: "scope", schema: string({ enum: ["server", "domain", "mailbox"], default: "server" }), description: "What to count" },
+			{ name: "id", schema: id, description: "Domain or mailbox id when scope is domain or mailbox" },
+			{ name: "days", schema: days([7, 30, 90, 365], 30), description: "How many days back" },
+		],
+		response: object({ activity: array(ref("ActivityDay")) }),
+	},
+	"GET /api/v1/admin/audit-log": {
+		summary: "Changes made by administrators, tokens and domain managers",
+		query: [
+			{ name: "limit", schema: integer({ minimum: 1, maximum: 500, default: 100 }), description: "Most entries to return" },
+			{ name: "before", schema: time, description: "createdAt of the last entry of the previous page" },
+		],
+		response: object({
+			entries: array(ref("AuditEntry")),
+			settings: object({ signInHistoryDays: integer(), signInHistoryRows: integer(), signInAlerts: boolean, auditLogDays: integer(), auditLogRows: integer() }),
+		}),
+	},
+	"GET /api/v1/admin/edges": {
+		summary: "Edge servers with their status and traffic",
+		response: object({ edges: array(ref("Edge")), settings: ref("EdgeSettings") }),
+	},
+	"GET /api/v1/admin/edges/:id/activity": {
+		summary: "Traffic of an edge server per day",
+		query: [{ name: "days", schema: days([7, 30, 90, 365], 30), description: "How many days back" }],
+		response: object({ activity: array(ref("EdgeTrafficDay")) }),
+	},
+
+	"GET /api/v1/admin/queue": {
+		summary: "Mail waiting to be sent",
+		query: [
+			{ name: "search", schema: string({ maxLength: 320 }), description: "Matches senders, recipients and Message-ID headers" },
+			{ name: "limit", schema: integer({ minimum: 1, maximum: 500, default: 200 }), description: "Most deliveries to return" },
+		],
+		response: ref("QueueView"),
+	},
+	"GET /api/v1/admin/mail-trace": {
+		summary: "What happened to recent mail",
+		query: [
+			{ name: "search", schema: string(), description: "Matches addresses, domains, server names, network addresses and message IDs" },
+			{ name: "direction", schema: string({ enum: ["in", "out"] }), description: "Only incoming or only outgoing mail" },
+			{ name: "problems", schema: string({ enum: ["1"] }), description: "Only refused, rejected, deferred and bounced mail" },
+			{ name: "limit", schema: integer({ minimum: 1, maximum: 500, default: 100 }), description: "Most entries to return" },
+			{ name: "before", schema: time, description: "createdAt of the last entry of the previous page" },
+		],
+		response: object({ entries: array(ref("MailTraceEntry")), settings: object({ mailTraceDays: integer(), mailTraceRows: integer() }) }),
+	},
+	"GET /api/v1/admin/blocklists": {
+		summary: "Blocklist listings of the sending addresses and domains",
+		response: object({ blocklists: ref("BlocklistReport") }),
+	},
+	"POST /api/v1/admin/queue/retry": {
+		summary: "Send queued mail now",
+		body: { oneOf: [queueIds, queueDomain, input({ all: { const: true } })] },
+		response: object({ changed: integer({ description: "How many deliveries will be tried now" }) }),
+	},
+	"POST /api/v1/admin/queue/remove": {
+		summary: "Remove queued mail without sending it",
+		description: "The sender is not told. Meant for stuck mail and spam from a hacked mailbox.",
+		body: { oneOf: [queueIds, queueDomain] },
+		response: object({ changed: integer({ description: "How many deliveries were removed" }) }),
+	},
+	"POST /api/v1/admin/blocklists/check": { summary: "Check the blocklists now", response: object({ blocklists: ref("BlocklistReport") }) },
+
+	"GET /api/v1/admin/mailboxes": { summary: "Every mailbox", response: object({ mailboxes: array(ref("Mailbox")) }) },
+	"GET /api/v1/admin/invitations": { summary: "Invitations for zero-access mailboxes", response: object({ invitations: array(ref("Invitation")) }) },
+	"GET /api/v1/admin/shared-mailboxes": { summary: "Shared mailboxes and their members", response: object({ sharedMailboxes: array(ref("SharedMailbox")) }) },
+	"POST /api/v1/admin/mailboxes": {
+		summary: "Add a standard mailbox or invite someone to a zero-access mailbox",
+		description:
+			"A standard mailbox is created right away on a hosted domain. A zero-access mailbox cannot be created for someone, because only they may know the password that protects their mail, so the response holds a one-time invitation secret instead.",
+		body: {
+			oneOf: [
+				input({ email, mode: { const: "standard" }, password: string({ minLength: 10 }), limits: ref("MailboxLimits") }),
+				input({ email, mode: { const: "zero-access" }, validDays: integer({ minimum: 1, maximum: 30 }), limits: ref("MailboxLimits") }),
+			],
+		},
+		status: 201,
+		response: {
+			oneOf: [object({ mailbox: object({ id, email, mode: { const: "standard" } }) }), object({ invitation: ref("CreatedInvitation") })],
+		},
+		conflict: "A mailbox with this address already exists, or the domain has no mailboxes left",
+	},
+	"PUT /api/v1/admin/mailboxes/:id/limits": {
+		summary: "Change the limits of a mailbox",
+		body: ref("MailboxLimits"),
+		response: object({ limits: ref("MailboxLimits") }),
+	},
+	"PUT /api/v1/admin/mailboxes/:id/status": {
+		summary: "Turn a mailbox on or off",
+		description: "A mailbox that is off cannot sign in or receive mail.",
+		body: input({ enabled: boolean }),
+		response: ref("Success"),
+	},
+	"POST /api/v1/admin/mailboxes/:id/password": {
+		summary: "Give a mailbox a new random password",
+		description: "Signs the mailbox out everywhere and removes its passkeys. Not possible for shared mailboxes.",
+		response: object({ password: string() }),
+		conflict: "Shared mailboxes have no password",
+	},
+	"POST /api/v1/admin/mailboxes/:id/aliases": {
+		summary: "Add an alias",
+		body: input({ address: email }),
+		status: 201,
+		response: object({ aliases: array(email) }),
+		conflict: "The address is taken",
+	},
+	"DELETE /api/v1/admin/mailboxes/:id/aliases/:address": { summary: "Remove an alias", response: object({ aliases: array(email) }) },
+	"POST /api/v1/admin/mailboxes/:id/two-factor/disable": {
+		summary: "Turn off two-factor sign-in of a mailbox",
+		description: "For an owner who lost both the phone and the recovery codes. Ends every session of the mailbox.",
+		response: ref("Success"),
+	},
+	"DELETE /api/v1/admin/mailboxes/:id": { summary: "Delete a mailbox and all its mail", status: 204, response: null },
+	"DELETE /api/v1/admin/invitations/:id": { summary: "Revoke an unused invitation", status: 204, response: null },
+	"POST /api/v1/admin/shared-mailboxes": {
+		summary: "Add a shared mailbox",
+		body: input({ email, displayName: string({ maxLength: 200 }) }),
+		status: 201,
+		response: sharedMailbox,
+		conflict: "A mailbox with this address already exists",
+	},
+	"PUT /api/v1/admin/shared-mailboxes/:id": {
+		summary: "Choose whether replies show the member's name",
+		body: input({ showMemberName: boolean }),
+		response: sharedMailbox,
+	},
+	"POST /api/v1/admin/shared-mailboxes/:id/members": {
+		summary: "Add a member or change their role",
+		body: input({ email, role: string({ enum: ["read", "reply", "manage"] }) }),
+		response: sharedMailbox,
+	},
+	"DELETE /api/v1/admin/shared-mailboxes/:id/members/:member": { summary: "Remove a member", response: sharedMailbox },
+
+	"GET /api/v1/admin/domains": { summary: "Domains with their DNS records, reports and usage", response: object({ domains: array(ref("Domain")) }) },
+	"GET /api/v1/admin/domains/:id/dns-check": {
+		summary: "Look up the domain's DNS records now",
+		query: [
+			{ name: "scope", schema: string(), description: "Check one record only, together with index" },
+			{ name: "index", schema: integer({ minimum: 0 }), description: "Position of the record within scope" },
+		],
+		response: object({ checks: array(ref("DnsCheck")) }),
+	},
+	"GET /api/v1/admin/domains/:id/dane": { summary: "DANE status of the mail hosts", response: object({ dane: array(ref("Dane")) }) },
+	"GET /api/v1/admin/domain-setups": { summary: "Invitations to add a domain", response: object({ invitations: array(ref("DomainSetup")) }) },
+	"GET /api/v1/admin/domain-manager-invitations": {
+		summary: "Invitations to manage a domain",
+		response: object({ licenses: array(ref("DomainManagerInvitation")) }),
+	},
+	"POST /api/v1/admin/domains": {
+		summary: "Add a domain",
+		description: "The domain is verified later with the ownership TXT record listed in dns.records.",
+		body: input({ name: string(), ...domainPolicy }),
+		status: 201,
+		response: domain,
+		conflict: "The domain is already on the server",
+	},
+	"PUT /api/v1/admin/domains/:id": { summary: "Change the limits of a domain", body: input(domainPolicy), response: domain },
+	"DELETE /api/v1/admin/domains/:id": {
+		summary: "Delete a domain",
+		status: 204,
+		response: null,
+		conflict: "The domain still has mailboxes",
+	},
+	"POST /api/v1/admin/domains/:id/verify": {
+		summary: "Check the ownership TXT record and verify the domain",
+		response: domain,
+		unprocessable: "The ownership TXT record was not found",
+	},
+	"POST /api/v1/admin/domains/:id/endpoint-check": {
+		summary: "Check the domain's public addresses from the internet",
+		response: domain,
+		conflict: "The domain is not verified yet",
+	},
+	"PUT /api/v1/admin/domains/:id/catch-all": {
+		summary: "Choose the mailbox that gets mail for unknown addresses",
+		body: input({ accountId: nullable(id) }),
+		response: domain,
+	},
+	"PUT /api/v1/admin/domains/:id/mta-sts": {
+		summary: "Change the MTA-STS mode",
+		body: input({ mode: string({ enum: ["automatic", "testing", "enforce", "none"] }) }),
+		response: domain,
+	},
+	"PUT /api/v1/admin/domains/:id/dane/:hostname": { summary: "Turn DANE on or off for a mail host", body: input({ enabled: boolean }), response: domain },
+	"POST /api/v1/admin/domains/:id/alternatives": {
+		summary: "Add an alternative domain",
+		body: input({ name: string() }),
+		response: domain,
+		conflict: "The domain is already on the server",
+	},
+	"POST /api/v1/admin/domains/:id/alternatives/:name/verify": { summary: "Verify an alternative domain", response: domain },
+	"DELETE /api/v1/admin/domains/:id/alternatives/:name": { summary: "Remove an alternative domain", response: domain },
+	"POST /api/v1/admin/domains/:id/manager-invitations": {
+		summary: "Invite someone to manage a domain",
+		body: input({ label: string(), validDays: nullable(integer({ minimum: 1, maximum: 3650 })) }),
+		status: 201,
+		response: object({ license: ref("CreatedDomainManagerInvitation") }),
+	},
+	"DELETE /api/v1/admin/domain-manager-invitations/:id": { summary: "Revoke a domain manager invitation", response: ref("Success") },
+	"POST /api/v1/admin/domain-setups": {
+		summary: "Invite someone to add a domain",
+		body: input({ label: string(), ...domainPolicy, validDays: nullable(integer({ minimum: 1, maximum: 3650 })) }),
+		status: 201,
+		response: object({ invitation: ref("CreatedDomainSetup") }),
+	},
+	"DELETE /api/v1/admin/domain-setups/:id": { summary: "Revoke a domain setup invitation", response: ref("Success") },
+
+	"GET /api/v1/admin/settings": { summary: "Server settings", response: object({ settings: ref("Settings") }) },
+	"GET /api/v1/admin/spam": { summary: "Spam filter settings", response: ref("SpamView") },
+	"GET /api/v1/admin/relay": { summary: "Outgoing mail relay. The password is never returned", response: ref("RelayView") },
+	"GET /api/v1/admin/mail-apps": { summary: "Host name and certificate for IMAP and SMTP", response: object({ mailApps: ref("MailApps") }) },
+	"GET /api/v1/admin/metrics": { summary: "Metrics settings", response: ref("MetricsView") },
+	"PUT /api/v1/admin/settings": {
+		summary: "Replace the server settings",
+		description: "Send the whole settings object from GET with your changes. Optional fields that are left out go back to their defaults.",
+		body: ref("Settings"),
+		response: object({ settings: ref("Settings") }),
+	},
+	"POST /api/v1/admin/mail-apps/certificate": {
+		summary: "Ask for a new certificate for mail apps now",
+		status: 202,
+		response: object({ mailApps: ref("MailApps") }),
+		conflict: "Automatic certificates are turned off",
+	},
+	"PUT /api/v1/admin/metrics": {
+		summary: "Change the metrics settings",
+		body: input({ enabled: boolean, requireToken: boolean, groups: array(ref("MetricGroup")) }),
+		response: ref("MetricsView"),
+	},
+};
+
+export function adminOperationKeys(): string[] {
+	return Object.keys(OPERATIONS);
+}
+
+function errorResponse(description: string): Schema {
+	return { description, content: { "application/json": { schema: ref("Error") } } };
+}
+
+function pathParameters(path: string): Schema[] {
+	return [...path.matchAll(/:([a-zA-Z]+)/gu)].map(([, name]) => ({
+		name,
+		in: "path",
+		required: true,
+		schema: name === "address" ? email : name === "hostname" || name === "name" ? string() : id,
+	}));
+}
+
+function operationObject(method: string, path: string, scope: string | null, operation: Operation): Schema {
+	const status = operation.status ?? 200;
+	const parameters = [
+		...pathParameters(path),
+		...(operation.query ?? []).map((parameter) => ({
+			name: parameter.name,
+			in: "query",
+			required: false,
+			schema: parameter.schema,
+			description: parameter.description,
+		})),
+	];
+	const responses: Record<string, Schema> = {
+		[String(status)]:
+			operation.response === null
+				? { description: "Done" }
+				: { description: "Done", content: { "application/json": { schema: operation.response ?? ref("Success") } } },
+		...((operation.body || operation.query) && { "400": errorResponse("The request is invalid") }),
+		"401": { $ref: "#/components/responses/Unauthorized" },
+		"403": { $ref: "#/components/responses/Forbidden" },
+		...(path.includes(":") && { "404": errorResponse("Not found") }),
+		...(operation.conflict && { "409": errorResponse(operation.conflict) }),
+		...(operation.body && { "415": errorResponse("Content-Type is not application/json") }),
+		...(operation.unprocessable && { "422": errorResponse(operation.unprocessable) }),
+		"429": { $ref: "#/components/responses/TooManyRequests" },
+	};
+	const area = scope?.split(":")[0];
+	return {
+		operationId: `${method.toLowerCase()}${path
+			.replace("/api/v1/admin", "")
+			.split(/[/-]/u)
+			.filter(Boolean)
+			.map((part) => (part.startsWith(":") ? `By${part.slice(1, 2).toUpperCase()}${part.slice(2)}` : `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`))
+			.join("")}`,
+		summary: operation.summary,
+		description: [operation.description, scope ? `Needs the \`${scope}\` scope.` : "Works with every token."].filter(Boolean).join("\n\n"),
+		tags: [area ? (ADMIN_TOKEN_AREAS.find((candidate) => candidate.id === area)?.label ?? area) : "Session"],
+		security: [{ adminToken: scope ? [scope] : [] }],
+		...(parameters.length > 0 && { parameters }),
+		...(operation.body && { requestBody: { required: true, content: { "application/json": { schema: operation.body } } } }),
+		responses,
+	};
+}
+
+export function adminOpenApi(version: string): Schema {
+	const paths: Record<string, Record<string, Schema>> = {};
+
+	for (const route of ADMIN_TOKEN_ROUTES) {
+		const key = `${route.method} ${route.path}`;
+		const operation = OPERATIONS[key];
+
+		if (!operation) {
+			throw new Error(`The OpenAPI document has no entry for ${key}`);
+		}
+
+		const path = route.path.replace(/:([a-zA-Z]+)/gu, "{$1}");
+		paths[path] = { ...paths[path], [route.method.toLowerCase()]: operationObject(route.method, route.path, route.scope, operation) };
+	}
+
+	return {
+		openapi: "3.1.0",
+		info: {
+			title: "RabbitMail administration API",
+			version,
+			description:
+				"Manage a RabbitMail server with API tokens. Create a token in the administration console under Settings, API tokens, and send it in the Authorization header as a bearer token. Each operation names the scope it needs. Every change made with a token is written to the audit log with the token's name. Each token can make 300 requests a minute.",
+			license: { name: "EUPL-1.2", identifier: "EUPL-1.2" },
+		},
+		externalDocs: { description: "Administration API guide", url: "https://github.com/Rabbit-Company/RabbitMail/blob/main/docs/api.md" },
+		servers: [{ url: "/", description: "The server that served this document" }],
+		tags: [{ name: "Session", description: "The token in use" }, ...ADMIN_TOKEN_AREAS.map((area) => ({ name: area.label, description: area.description }))],
+		paths,
+		components: {
+			securitySchemes: {
+				adminToken: {
+					type: "http",
+					scheme: "bearer",
+					bearerFormat: "rma_ followed by 43 base64url characters",
+					description: "An API token from Settings, API tokens",
+				},
+			},
+			responses: {
+				Unauthorized: {
+					description: "The token is missing, unknown, revoked or expired",
+					headers: { "WWW-Authenticate": { schema: string() } },
+					content: { "application/json": { schema: ref("Error") } },
+				},
+				Forbidden: errorResponse("The token lacks the scope, is used from an address it does not allow, or the endpoint is only for the console"),
+				TooManyRequests: errorResponse("Too many requests with this token, or too many failed token attempts from this address"),
+			},
+			schemas,
+		},
+	};
+}
+
+export function registerOpenApiRoute(app: Web, version: string): void {
+	let document: string | undefined;
+
+	app.get("/api/v1/admin/openapi.json", () => {
+		document ??= JSON.stringify(adminOpenApi(version));
+		return new Response(document, {
+			headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" },
+		});
+	});
+}

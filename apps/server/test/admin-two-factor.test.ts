@@ -15,6 +15,8 @@ import { ServerSettingsRepository } from "../src/database/server-settings-reposi
 import { DomainAccessRepository } from "../src/database/domain-access-repository.ts";
 import { LicenseRepository } from "../src/database/license-repository.ts";
 import { DomainSetupRepository } from "../src/database/domain-setup-repository.ts";
+import { PasskeyRepository } from "../src/database/passkey-repository.ts";
+import { AdminTokenRepository } from "../src/database/admin-token-repository.ts";
 
 const origin = "https://admin.example.com";
 
@@ -209,16 +211,25 @@ describe("administrator two-factor sign-in", () => {
 		expect((await signIn()).response.status).toBe(200);
 	});
 
-	test("a reset from the command line clears two-factor sign-in and sessions", async () => {
+	test("a reset from the command line clears two-factor sign-in, sessions, passkeys and API tokens", async () => {
 		const now = new Date();
 		const { secret } = await twoFactor.begin(administratorId, "admin@example.com", now);
 		await twoFactor.confirm(administratorId, await codeAt(secret, now), now);
 		const session = await sessions.create(administratorId);
+		const passkeys = new PasskeyRepository(database);
+		const tokens = new AdminTokenRepository(database);
+		await passkeys.add(
+			{ kind: "administrator", id: administratorId },
+			{ credentialId: "credential", publicKey: "key", algorithm: -7, signCount: 0, transports: [], rpId: "mail.example.com", label: "Laptop", backedUp: false },
+		);
+		await tokens.create(administratorId, "0".repeat(64), { name: "Bot", prefix: "rma_test", scopes: ["settings:read"], allowedAddresses: [], expiresAt: null });
 
 		const reset = await administrators.resetPassword("ADMIN@example.com");
 		expect(reset?.password).not.toBe(password);
 		expect(await twoFactor.enabled(administratorId)).toBe(false);
 		expect(await sessions.resolve(session.token)).toBeNull();
+		expect(await passkeys.list({ kind: "administrator", id: administratorId })).toEqual([]);
+		expect(await tokens.list(administratorId)).toEqual([]);
 
 		password = reset!.password;
 		expect((await signIn()).response.status).toBe(200);

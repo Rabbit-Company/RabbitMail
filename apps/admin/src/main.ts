@@ -1,6 +1,7 @@
 import { icon } from "./icons.ts";
 import "./styles.css";
-import { ApiError, adminSession, login, logout } from "./api.ts";
+import { ApiError, adminSession, login, logout, passkeySignIn, passkeySignInOptions } from "./api.ts";
+import { authenticate, isSupported as passkeysSupported } from "@rabbit-company/webauthn/browser";
 import { escapeHtml } from "./format.ts";
 import { auditPage, bindAuditPage } from "./pages/audit.ts";
 import { bindTracePage, tracePage } from "./pages/trace.ts";
@@ -88,6 +89,10 @@ function rabbitMark(): string {
 
 let pendingLogin: { email: string; password: string } | null = null;
 
+function passkeyButton(label: string): string {
+	return passkeysSupported() && window.isSecureContext ? `<button class="secondary-button" type="button" data-passkey-sign-in>${label}</button>` : "";
+}
+
 function loginForm(): string {
 	if (pendingLogin) {
 		return `
@@ -97,6 +102,7 @@ function loginForm(): string {
         </label>
         <p class="hint">Lost your phone? Enter one of your recovery codes instead.</p>
         <button class="primary-button" type="submit">Verify</button>
+        ${passkeyButton("Use a passkey instead")}
         <button class="text-button" type="button" data-restart-login>Use a different account</button>
       </form>
     `;
@@ -115,6 +121,7 @@ function loginForm(): string {
         <input name="serverUrl" type="url" value="${escapeHtml(state.serverUrl)}" required aria-label="Server address" />
       </details>
       <button class="primary-button" type="submit">Sign in</button>
+      ${passkeyButton("Sign in with a passkey")}
     </form>
   `;
 }
@@ -134,6 +141,40 @@ function renderLogin(): void {
       </section>
     </main>
   `;
+
+	root.querySelector<HTMLButtonElement>("[data-passkey-sign-in]")?.addEventListener("click", async (event) => {
+		const button = event.currentTarget as HTMLButtonElement;
+		const serverUrl = root.querySelector<HTMLInputElement>("input[name=serverUrl]")?.value;
+		button.disabled = true;
+
+		try {
+			if (serverUrl) {
+				rememberServerUrl(serverUrl);
+			}
+
+			const options = await passkeySignInOptions(state.serverUrl);
+			let credential;
+
+			try {
+				credential = await authenticate(options);
+			} catch {
+				throw new Error("The passkey request was cancelled or timed out");
+			}
+
+			await passkeySignIn(state.serverUrl, credential);
+			pendingLogin = null;
+			state.session = await adminSession(state.serverUrl);
+			await reload();
+		} catch (error) {
+			if (state.session) {
+				loadError = errorMessage(error);
+			} else {
+				notify("error", errorMessage(error));
+			}
+		}
+
+		render();
+	});
 
 	root.querySelector<HTMLButtonElement>("[data-restart-login]")?.addEventListener("click", () => {
 		pendingLogin = null;

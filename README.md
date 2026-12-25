@@ -13,6 +13,7 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - Keep an address book in the clients and use it on phones and in other apps through CardDAV.
 - Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
 - Send outgoing mail through an SMTP relay when port 25 is blocked or the server address has no sending reputation.
+- Sign in to mailboxes and the administration console with a passkey, which also unlocks a zero-access mailbox in the same touch, or use two-factor codes.
 - See recent sign-ins and failed attempts, get an email when a new browser signs in, and give administrators an audit log, all kept only as long as the administrator sets.
 - Share addresses like support@ between several people on standard mailboxes, with shared read status and drafts, three levels of access and a note of who replied.
 - Snooze messages until a set time, and get a sent message back at the top of the Inbox when nobody replies by a date.
@@ -20,6 +21,7 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - See which servers send mail as your domain in daily DMARC reports, collected by the server and charted in the administration console.
 - Find out what happened to a missing message in the mail trace, which lists recent mail received, refused, deferred and sent without storing its content.
 - See the outgoing queue by destination, retry or remove stuck mail, and get warned when a sending address or domain lands on a blocklist such as Spamhaus or SpamCop.
+- Watch the server in Prometheus or Grafana through OpenMetrics at `/metrics`, off by default, protected by a bearer token and limited to the groups you choose.
 
 Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types](docs/mailboxes.md#mailbox-types) and the [security model](docs/security.md) before choosing one.
 
@@ -56,6 +58,7 @@ The database, stored mail, and `credential.key` live in the `rabbitmail-data` Do
 | [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, and operation             |
 | [Configuration](docs/configuration.md)       | Environment variables and settings                                                  |
 | [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding                           |
+| [Administration API](docs/api.md)            | API tokens, scopes, and every endpoint scripts and hosting panels can use           |
 | [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP and SMTP clients, the sending API, imports, and client behavior |
 | [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations                         |
 | [Contacts and CardDAV](docs/contacts.md)     | The address book and contacts apps                                                  |

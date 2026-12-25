@@ -20,6 +20,8 @@ import type { SecurityLog } from "../services/security-log.ts";
 import type { SharedRole } from "../database/session-repository.ts";
 import type { SharedMailboxService } from "../services/shared-mailboxes.ts";
 import type { TurnstileAction, TurnstileVerifier } from "../services/turnstile.ts";
+import type { PasskeyService } from "../services/passkeys.ts";
+import { registerPasskeyRoutes } from "./passkeys.ts";
 import {
 	TwoFactorAlreadyEnabledError,
 	TwoFactorNotPendingError,
@@ -51,6 +53,7 @@ export interface AuthServices {
 	sharedMailboxes?: SharedMailboxService;
 	accountTwoFactor?: AccountTwoFactorRepository;
 	securityLog?: SecurityLog;
+	passkeys?: PasskeyService;
 }
 
 export interface AuthRouteConfig {
@@ -403,6 +406,66 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 		return account ? { account } : { response: context.json({ error: "Authentication required" }, 401) };
 	};
 
+	const completeSignIn = async (context: Context, account: Account): Promise<Response> => {
+		const session = await services.sessions.create(account.id);
+		const device = await signedInDevice(context, services, account);
+
+		return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session), ...(device && { device }) }, 200, {
+			"Cache-Control": "no-store",
+			"Set-Cookie": sessionCookie(session.token, config, context.req),
+		});
+	};
+
+	if (services.passkeys) {
+		registerPasskeyRoutes<Account>(app, {
+			prefix: "/api/v1/auth/passkeys",
+			kind: "account",
+			passkeys: services.passkeys,
+			signedIn: async (context) => {
+				const account = await currentAccount(context, services);
+				return account ? { owner: account } : { response: context.json({ error: "Authentication required" }, 401) };
+			},
+			signedInMutation: async (context, json) => {
+				if (!originAllowed(context, config)) {
+					return { response: context.json({ error: "Origin is not allowed" }, 403) };
+				}
+
+				if (json && !jsonRequest(context)) {
+					return { response: context.json({ error: "Content-Type must be application/json" }, 415) };
+				}
+
+				const account = await currentAccount(context, services);
+				return account ? { owner: account } : { response: context.json({ error: "Authentication required" }, 401) };
+			},
+			ownerOf: (account) => ({ kind: "account", id: account.id }),
+			names: (account) => ({ name: account.email, displayName: account.displayName || account.email }),
+			confirmIdentity: async (context, account) =>
+				confirmIdentity(context, account.id, (await twoFactorEnabled(account.id)) ? ["password", "code"] : ["password"]),
+			preflight: (context) => {
+				if (!originAllowed(context, config)) {
+					return context.json({ error: "Origin is not allowed" }, 403);
+				}
+
+				return jsonRequest(context) ? null : context.json({ error: "Content-Type must be application/json" }, 415);
+			},
+			resolve: async (passkey) => {
+				if (
+					passkey.owner.kind !== "account" ||
+					!(await services.accounts.isEnabled(passkey.owner.id)) ||
+					(await services.sharedMailboxes?.isShared(passkey.owner.id))
+				) {
+					return null;
+				}
+
+				return await services.accounts.findById(passkey.owner.id);
+			},
+			completeSignIn,
+			failedSignIn: (context, account) => services.securityLog?.failure(account.email, "web", getClientIp(context)),
+			added: async (context, account, passkey) =>
+				services.securityLog?.passkeyAdded(account, passkey.label, { userAgent: context.req.headers.get("user-agent"), address: getClientIp(context) }),
+		});
+	}
+
 	if (services.accountTwoFactor) {
 		const twoFactor = services.accountTwoFactor;
 
@@ -719,13 +782,7 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 			}
 		}
 
-		const session = await services.sessions.create(account.id);
-		const device = await signedInDevice(context, services, account);
-
-		return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session), ...(device && { device }) }, 200, {
-			"Cache-Control": "no-store",
-			"Set-Cookie": sessionCookie(session.token, config, context.req),
-		});
+		return await completeSignIn(context, account);
 	});
 
 	app.post("/api/v1/auth/logout", async (context) => {

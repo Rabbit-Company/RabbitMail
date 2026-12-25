@@ -1,3 +1,4 @@
+import type { AuthenticationResponseJSON, CreationOptionsJSON, RegistrationResponseJSON, RequestOptionsJSON } from "@rabbit-company/webauthn";
 import type { CalendarOccurrence, EncryptedVaultObject, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
 import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
 import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders, sessionSlot } from "./native.ts";
@@ -937,6 +938,53 @@ export async function changePassword(serverUrl: string, currentPassword: string,
 		method: "PUT",
 		body: JSON.stringify({ currentPassword, newPassword }),
 	});
+}
+
+export interface SignInPasskey {
+	id: string;
+	credentialId: string;
+	label: string;
+	rpId: string;
+	backedUp: boolean;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export async function signInPasskeys(serverUrl: string): Promise<SignInPasskey[]> {
+	return (await request<{ passkeys: SignInPasskey[] }>(serverUrl, "/api/v1/auth/passkeys")).passkeys;
+}
+
+export async function signInPasskeyOptions(serverUrl: string, password: string, code: string): Promise<CreationOptionsJSON> {
+	const body = code.trim() ? { password, code: code.trim() } : { password };
+	return (await request<{ options: CreationOptionsJSON }>(serverUrl, "/api/v1/auth/passkeys/options", { method: "POST", body: JSON.stringify(body) })).options;
+}
+
+export async function addSignInPasskey(
+	serverUrl: string,
+	label: string,
+	credential: RegistrationResponseJSON,
+): Promise<{ passkey: SignInPasskey; passkeys: SignInPasskey[] }> {
+	return await request<{ passkey: SignInPasskey; passkeys: SignInPasskey[] }>(serverUrl, "/api/v1/auth/passkeys", {
+		method: "POST",
+		body: JSON.stringify({ label, credential }),
+	});
+}
+
+export async function removeSignInPasskey(serverUrl: string, id: string): Promise<SignInPasskey[]> {
+	return (await request<{ passkeys: SignInPasskey[] }>(serverUrl, `/api/v1/auth/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" })).passkeys;
+}
+
+export async function passkeySignInOptions(serverUrl: string): Promise<RequestOptionsJSON> {
+	return (await request<{ options: RequestOptionsJSON }>(serverUrl, "/api/v1/auth/passkeys/sign-in/options", { method: "POST", body: "{}" })).options;
+}
+
+export async function passkeySignIn(serverUrl: string, credential: AuthenticationResponseJSON): Promise<ServerAccount> {
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/passkeys/sign-in", {
+		method: "POST",
+		headers: deviceHeaders(serverUrl),
+		body: JSON.stringify({ credential }),
+	});
+	return response.account;
 }
 
 export async function updateVaultRegistration(serverUrl: string, vaultRegistration: VaultRegistration): Promise<ServerAccount> {

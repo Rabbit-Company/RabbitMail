@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/protocol",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"description": "Shared RabbitMail protocol types and validation",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

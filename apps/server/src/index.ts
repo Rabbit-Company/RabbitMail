@@ -120,6 +120,13 @@ import { certificateInfo } from "@rabbitmail/acme";
 import type { MailAppService } from "@rabbitmail/edge-link";
 import { CertificateRepository } from "./database/certificate-repository.ts";
 import { MailApps } from "./services/mail-apps.ts";
+import { MetricsService } from "./services/metrics.ts";
+import { MetricsSettingsRepository } from "./database/metrics-settings-repository.ts";
+import { PasskeyRepository } from "./database/passkey-repository.ts";
+import { AdminTokenService } from "./services/admin-tokens.ts";
+import { AdminTokenRepository } from "./database/admin-token-repository.ts";
+import { PasskeyService } from "./services/passkeys.ts";
+import packageJson from "../package.json";
 import { syncExternalCalendar } from "./routes/calendars.ts";
 
 const config = loadServerConfig();
@@ -420,6 +427,24 @@ const blocklists = new BlocklistMonitor({
 });
 blocklists.start();
 
+const metricsQueue = new OutboundQueueRepository(database);
+const metricsAdmin = new AdminRepository(database);
+const metrics = new MetricsService(new MetricsSettingsRepository(database), {
+	version: packageJson.version,
+	queue: () => metricsQueue.stats(),
+	edges: {
+		list: () => edges.list(),
+		status: (id) => edgeManager.status(id),
+		lastConnectionAt: (id) => edgeManager.lastConnectionAt(id),
+		sendingEdges: () => edgeManager.sendingEdges(),
+	},
+	blocklists: () => blocklists.report(),
+	certificateExpiresAt: () => mailApps?.certificateStatus()?.notAfter ?? (smtpTls ? certificateInfo(smtpTls.cert).notAfter.toISOString() : null),
+	storage: () => metricsAdmin.overview(),
+	inboundRejections: () => inboundRateLimit.rejections,
+});
+await metrics.start();
+
 const securityLog = new SecurityLog({
 	repository: new SecurityLogRepository(database),
 	settings: () => serverSettings.get(settingDefaults),
@@ -631,7 +656,10 @@ const app = createServerApp(config, {
 	apiKeys,
 	webhooks,
 	deliveryTracking,
-	admin: new AdminRepository(database),
+	admin: metricsAdmin,
+	metrics,
+	passkeys: new PasskeyService(new PasskeyRepository(database)),
+	adminTokens: new AdminTokenService(new AdminTokenRepository(database), { onFailure: (address) => securityLog.adminFailure(address) }),
 	mailboxes,
 	domains: hostedDomains,
 	domainDns: new SystemDomainDnsVerifier(),
@@ -845,6 +873,7 @@ async function shutdown(signal: string): Promise<void> {
 			reminders.drain(),
 			securityLog.stop(),
 			mailTrace.stop(),
+			Promise.resolve(metrics.stop()),
 			Promise.resolve(blocklists.stop()),
 			sharedMailboxes.stop(),
 			Bun.sleep(3000),
