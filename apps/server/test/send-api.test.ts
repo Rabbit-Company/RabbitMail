@@ -12,6 +12,7 @@ import { SessionRepository } from "../src/database/session-repository.ts";
 import { composeRawMail } from "../src/mail/smtp-sender.ts";
 import type { OutgoingMailMessage } from "../src/mail/types.ts";
 import { parseApiMessage } from "../src/routes/send-api.ts";
+import { resendTime } from "../src/routes/resend-api.ts";
 import { NativeSenderUnavailableError, type NativeMailSender, type NativeMailSubmission, type NativeMailSubmitter } from "../src/services/outbound-mail.ts";
 import { ScheduledMailService } from "../src/services/scheduled-mail.ts";
 import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
@@ -457,5 +458,230 @@ describe("HTTP send API", () => {
 		expect(raw).toMatch(/^Reply-To: help@example\.com\r$/mu);
 		expect(raw).toMatch(/^From: Billing <info@example\.com>\r$/mu);
 		expect(raw).toMatch(/^X-Invoice: 7\r$/mu);
+	});
+
+	describe("Resend compatible API", () => {
+		type ResendError = { statusCode: number; name: string; message: string };
+		const png = Buffer.from("fake png").toString("base64");
+
+		test("sends a message written for Resend", async () => {
+			const { key } = await createUser("dana@example.com");
+			const response = await send(key, "POST", "/api/resend/emails", {
+				from: "Acme <info@example.com>",
+				to: ["customer@remote.example"],
+				cc: null,
+				reply_to: "help@example.com",
+				subject: "Welcome",
+				html: '<p>Hello <img src="cid:logo" /></p>',
+				text: "",
+				headers: { "X-Entity-Ref-ID": "42" },
+				tags: [{ name: "category", value: "welcome_email" }],
+				attachments: [
+					{ filename: "logo.png", content: png, content_id: "logo" },
+					{ filename: "terms.txt", content: { type: "Buffer", data: [...Buffer.from("terms")] }, content_type: "text/plain" },
+				],
+			});
+
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as Record<string, unknown>;
+			expect(Object.keys(body)).toEqual(["id"]);
+			const message = submitter.submitted[0]!.message;
+			expect(message).toMatchObject({ from: "info@example.com", fromName: "Acme", replyTo: ["help@example.com"], headers: { "X-Entity-Ref-ID": "42" } });
+			expect(message.text).toContain("Hello");
+			expect(message.attachments?.map((attachment) => [attachment.filename, attachment.contentType, attachment.contentId])).toEqual([
+				["logo.png", "image/png", "logo"],
+				["terms.txt", "text/plain", undefined],
+			]);
+			expect(message.attachments![1]!.content.byteLength).toBe(5);
+		});
+
+		test("answers with Resend errors", async () => {
+			const { key } = await createUser("dana@example.com");
+			const error = async (response: Response) => [response.status, ((await response.json()) as ResendError).name];
+
+			expect(await error(await send("", "POST", "/api/resend/emails", { to: "a@remote.example", subject: "x", text: "x" }))).toEqual([401, "missing_api_key"]);
+			expect(await error(await send("rmk_wrong", "POST", "/api/resend/emails", { to: "a@remote.example", subject: "x", text: "x" }))).toEqual([
+				401,
+				"validation_error",
+			]);
+			expect(await error(await send(key, "POST", "/api/resend/emails", { subject: "x", text: "x" }))).toEqual([422, "missing_required_field"]);
+			expect(await error(await send(key, "POST", "/api/resend/emails", { to: "a@remote.example", subject: "x", template: { id: "welcome" } }))).toEqual([
+				422,
+				"validation_error",
+			]);
+			const remote = await send(key, "POST", "/api/resend/emails", {
+				to: "a@remote.example",
+				subject: "x",
+				text: "x",
+				attachments: [{ filename: "a.pdf", path: "https://files.example/a.pdf" }],
+			});
+			expect(((await remote.json()) as ResendError).message).toContain("does not download");
+			expect(
+				await error(await send(key, "POST", "/api/resend/emails", { from: "other@example.com", to: "a@remote.example", subject: "x", text: "x" })),
+			).toEqual([403, "validation_error"]);
+			expect(await error(await send(key, "GET", "/api/resend/domains"))).toEqual([404, "not_found"]);
+			expect(await error(await send(key, "GET", "/api/resend/emails"))).toEqual([405, "method_not_allowed"]);
+			expect(await error(await send(key, "GET", "/api/resend/emails/not-a-uuid"))).toEqual([422, "invalid_parameter"]);
+			expect(submitter.submitted).toHaveLength(0);
+		});
+
+		test("schedules, shows, moves and cancels an email", async () => {
+			const { key } = await createUser("dana@example.com");
+			const created = await send(key, "POST", "/api/resend/emails", {
+				from: "Acme <info@example.com>",
+				to: "a@remote.example",
+				subject: "Later",
+				html: "<p>Later</p>",
+				scheduled_at: "in 10 min",
+			});
+			expect(created.status).toBe(200);
+			const { id } = (await created.json()) as { id: string };
+
+			const shown = (await (await send(key, "GET", `/api/resend/emails/${id}`)).json()) as Record<string, unknown>;
+			expect(shown).toMatchObject({
+				object: "email",
+				id,
+				from: "Acme <info@example.com>",
+				to: ["a@remote.example"],
+				subject: "Later",
+				html: null,
+				text: null,
+				last_event: "scheduled",
+			});
+			expect(Math.abs(Date.parse(shown.scheduled_at as string) - (Date.now() + 10 * 60_000))).toBeLessThan(60_000);
+
+			const moved = await send(key, "PATCH", `/api/resend/emails/${id}`, { scheduled_at: later(30) });
+			expect(await moved.json()).toEqual({ object: "email", id });
+			const cancelled = await send(key, "POST", `/api/resend/emails/${id}/cancel`);
+			expect(await cancelled.json()).toEqual({ object: "email", id });
+			expect((await send(key, "GET", `/api/resend/emails/${id}`)).status).toBe(404);
+		});
+
+		test("shows the last event of a sent email", async () => {
+			const { key } = await createUser("dana@example.com");
+			const { key: other } = await createUser("lena@example.com");
+			const { id } = (await (
+				await send(key, "POST", "/api/resend/emails", { to: ["a@remote.example", "b@remote.example"], subject: "Status", text: "Hi" })
+			).json()) as {
+				id: string;
+			};
+			const event = async () => ((await (await send(key, "GET", `/api/resend/emails/${id}`)).json()) as { last_event: string }).last_event;
+
+			expect(await event()).toBe("sent");
+			const outboundId = submitter.outbound.get(id)!;
+			await tracking.record(outboundId, "a@remote.example", "deferred", 1, "451 busy", new Date(Date.now() + 1000));
+			expect(await event()).toBe("delivery_delayed");
+			await tracking.record(outboundId, "a@remote.example", "delivered", 2, "250 OK", new Date(Date.now() + 2000));
+			expect(await event()).toBe("delivered");
+			const shown = (await (await send(key, "GET", `/api/resend/emails/${id}`)).json()) as Record<string, unknown>;
+			expect(shown).toMatchObject({ object: "email", id, to: ["a@remote.example", "b@remote.example"] });
+			expect(shown.message_id).toMatch(/^<.+@example\.com>$/u);
+
+			const changed = await send(key, "PATCH", `/api/resend/emails/${id}`, { scheduled_at: later(60) });
+			expect(changed.status).toBe(422);
+			expect((await send(other, "GET", `/api/resend/emails/${id}`)).status).toBe(404);
+		});
+
+		test("sends batches in strict and permissive mode", async () => {
+			const { key } = await createUser("dana@example.com");
+			const good = (to: string) => ({ from: "info@example.com", to, subject: "Batch", text: "Hi" });
+
+			const refused = await send(key, "POST", "/api/resend/emails/batch", [good("a@remote.example"), { to: "b@remote.example", text: "no subject" }]);
+			expect(refused.status).toBe(422);
+			expect(((await refused.json()) as ResendError).message).toStartWith("emails[1]: ");
+			expect(submitter.submitted).toHaveLength(0);
+
+			const sent = (await (await send(key, "POST", "/api/resend/emails/batch", [good("a@remote.example"), good("b@remote.example")])).json()) as {
+				data: Array<{ id: string }>;
+				errors?: unknown;
+			};
+			expect(sent.data).toHaveLength(2);
+			expect(sent.errors).toBeUndefined();
+			expect(submitter.submitted.map((entry) => entry.message.to[0])).toEqual(["a@remote.example", "b@remote.example"]);
+
+			const permissive = (await (
+				await send(key, "POST", "/api/resend/emails/batch", [good("c@remote.example"), { to: "d@remote.example" }], { "x-batch-validation": "permissive" })
+			).json()) as { data: Array<{ id: string }>; errors: Array<{ index: number; message: string }> };
+			expect(permissive.data).toHaveLength(1);
+			expect(permissive.errors.map((entry) => entry.index)).toEqual([1]);
+
+			submitter.failNext = false;
+			const original = submitter.submit.bind(submitter);
+			let calls = 0;
+			submitter.submit = async (...args) => {
+				calls += 1;
+
+				if (calls === 2) {
+					throw new Error("queue is down");
+				}
+
+				return original(...args);
+			};
+			const partial = (await (
+				await send(key, "POST", "/api/resend/emails/batch", [good("e@remote.example"), good("f@remote.example"), good("g@remote.example")])
+			).json()) as {
+				data: Array<{ id: string }>;
+				errors: Array<{ index: number }>;
+			};
+			expect(partial.data).toHaveLength(1);
+			expect(partial.errors.map((entry) => entry.index)).toEqual([1, 2]);
+			expect(calls).toBe(2);
+
+			const tooMany = await send(
+				key,
+				"POST",
+				"/api/resend/emails/batch",
+				Array.from({ length: 101 }, () => good("a@remote.example")),
+			);
+			expect(tooMany.status).toBe(422);
+		});
+
+		test("sends once per idempotency key", async () => {
+			const { key } = await createUser("dana@example.com");
+			const body = { to: "a@remote.example", subject: "Once", text: "Hi" };
+			const first = await send(key, "POST", "/api/resend/emails", body, { "Idempotency-Key": "welcome/1" });
+			const again = await send(key, "POST", "/api/resend/emails", body, { "Idempotency-Key": "welcome/1" });
+
+			expect(await again.json()).toEqual(await first.json());
+			expect(again.headers.get("Idempotent-Replayed")).toBe("true");
+			expect(submitter.submitted).toHaveLength(1);
+
+			const changed = await send(key, "POST", "/api/resend/emails", { ...body, text: "Changed" }, { "Idempotency-Key": "welcome/1" });
+			expect([changed.status, ((await changed.json()) as ResendError).name]).toEqual([409, "invalid_idempotent_request"]);
+			expect((await send(key, "POST", "/api/v1/emails", body, { "Idempotency-Key": "welcome/1" })).status).toBe(422);
+			const invalid = await send(key, "POST", "/api/resend/emails", body, { "Idempotency-Key": "x".repeat(257) });
+			expect(((await invalid.json()) as ResendError).name).toBe("invalid_idempotency_key");
+			expect(submitter.submitted).toHaveLength(1);
+		});
+
+		test("reads scheduled_at as ISO 8601 or a short phrase", () => {
+			const now = new Date("2027-01-15T09:00:00Z");
+
+			expect(resendTime("in 1 min", now)).toBe("2027-01-15T09:01:00.000Z");
+			expect(resendTime("in an hour", now)).toBe("2027-01-15T10:00:00.000Z");
+			expect(resendTime("in 2 days", now)).toBe("2027-01-17T09:00:00.000Z");
+			expect(resendTime("2027-08-05T11:52:01.858Z", now)).toBe("2027-08-05T11:52:01.858Z");
+			expect(resendTime("2027-04-03 22:13:42.674981+00", now)).toBe("2027-04-03T22:13:42.674981+00:00");
+			expect(resendTime(null, now)).toBeUndefined();
+			expect(() => resendTime("next tuesday", now)).toThrow();
+			expect(() => resendTime("2027-08-05T11:52:01", now)).toThrow();
+		});
+
+		test("embeds attachments with a content id as inline images", async () => {
+			const composed = await composeRawMail(
+				{ email: "info@example.com", displayName: "Acme" },
+				{
+					to: ["a@remote.example"],
+					subject: "Logo",
+					text: "Logo",
+					html: '<img src="cid:logo">',
+					attachments: [{ filename: "logo.png", contentType: "image/png", content: new Uint8Array(Buffer.from("png")), contentId: "logo" }],
+				},
+				new Date(),
+			);
+			const raw = Buffer.from(composed.raw).toString();
+			expect(raw).toMatch(/^Content-ID: <logo>\r$/mu);
+			expect(raw).toMatch(/^Content-Disposition: inline; filename=logo\.png\r$/mu);
+		});
 	});
 });

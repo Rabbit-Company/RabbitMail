@@ -3,6 +3,8 @@ import "./styles.css";
 import { ApiError, adminSession, login, logout } from "./api.ts";
 import { escapeHtml } from "./format.ts";
 import { auditPage, bindAuditPage } from "./pages/audit.ts";
+import { bindTracePage, tracePage } from "./pages/trace.ts";
+import { bindOutgoingPage, outgoingPage } from "./pages/outgoing.ts";
 import { bindSharedPage, sharedPage } from "./pages/shared.ts";
 import { bindDashboardPage, dashboardPage } from "./pages/dashboard.ts";
 import { bindDomainPage, bindDomainsPage, domainPage, domainsPage } from "./pages/domains.ts";
@@ -37,6 +39,8 @@ const NAVIGATION = [
 	{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes", icon: "inbox" },
 	{ section: "shared", href: "#/shared", label: "Shared mailboxes", icon: "users" },
 	{ section: "edges", href: "#/edges", label: "Edge servers", icon: "server" },
+	{ section: "outgoing", href: "#/outgoing", label: "Outgoing mail", icon: "send" },
+	{ section: "trace", href: "#/trace", label: "Mail trace", icon: "route" },
 	{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps", icon: "phone" },
 	{ section: "spam", href: "#/spam", label: "Spam and security", icon: "shield" },
 	{ section: "hosting", href: "#/hosting", label: "Hosting", icon: "key" },
@@ -65,6 +69,10 @@ function route(): Route {
 			return { section, view: spamPage, bind: bindSpamPage };
 		case "hosting":
 			return { section, view: hostingPage, bind: bindHostingPage };
+		case "outgoing":
+			return { section, view: outgoingPage, bind: bindOutgoingPage };
+		case "trace":
+			return { section, view: tracePage, bind: bindTracePage };
 		case "audit":
 			return { section, view: auditPage, bind: bindAuditPage };
 		case "settings":
@@ -156,6 +164,8 @@ function renderLogin(): void {
 		} catch (error) {
 			if (error instanceof ApiError && error.twoFactorRequired && !pendingLogin) {
 				pendingLogin = attempt;
+			} else if (state.session) {
+				loadError = errorMessage(error);
 			} else {
 				notify("error", errorMessage(error));
 			}
@@ -165,9 +175,44 @@ function renderLogin(): void {
 	});
 }
 
+let loadError = "";
+
+function renderLoadError(): void {
+	root.innerHTML = `
+    <main class="login-page">
+      <section class="login-card">
+        <div class="brand-lockup">${rabbitMark()}<span>RabbitMail Server</span></div>
+        <h1>The console could not load</h1>
+        <p class="muted">You are still signed in as ${escapeHtml(state.session?.email ?? "")}. ${escapeHtml(loadError || "The server did not answer.")}</p>
+        <div class="button-row">
+          <button class="primary-button" type="button" data-retry-load>Try again</button>
+          <button class="secondary-button" type="button" data-load-sign-out>Sign out</button>
+        </div>
+      </section>
+    </main>
+  `;
+
+	root.querySelector<HTMLButtonElement>("[data-retry-load]")?.addEventListener("click", (event) => {
+		(event.currentTarget as HTMLButtonElement).disabled = true;
+		void start();
+	});
+	root.querySelector("[data-load-sign-out]")?.addEventListener("click", async () => {
+		await logout(state.serverUrl).catch(() => undefined);
+		state.session = null;
+		state.overview = null;
+		loadError = "";
+		render();
+	});
+}
+
 function render(): void {
-	if (!state.session || !state.overview) {
+	if (!state.session) {
 		renderLogin();
+		return;
+	}
+
+	if (!state.overview) {
+		renderLoadError();
 		return;
 	}
 
@@ -227,11 +272,17 @@ window.addEventListener("hashchange", () => {
 });
 
 async function start(): Promise<void> {
+	loadError = "";
+
 	try {
 		state.session = await adminSession(state.serverUrl);
 		await reload();
 	} catch (error) {
-		if (!(error instanceof ApiError && error.status === 401)) {
+		if (error instanceof ApiError && error.status === 401) {
+			state.session = null;
+		} else if (state.session) {
+			loadError = errorMessage(error);
+		} else {
 			notify("error", errorMessage(error));
 		}
 	}

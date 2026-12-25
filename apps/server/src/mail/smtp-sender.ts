@@ -85,7 +85,7 @@ export async function composeRawMail(
 				attachments: message.attachments.map((attachment) => ({
 					filename: attachment.filename,
 					contentType: attachment.contentType,
-					contentDisposition: "attachment" as const,
+					...(attachment.contentId ? { cid: attachment.contentId, contentDisposition: "inline" as const } : { contentDisposition: "attachment" as const }),
 					content: Buffer.from(attachment.content.buffer, attachment.content.byteOffset, attachment.content.byteLength),
 				})),
 			}),

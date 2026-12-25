@@ -5113,6 +5113,7 @@ function sendApiSection(): string {
       <div class="domain-section-heading"><div><span class="eyebrow">Sending API</span><h3>Send mail from your own programs</h3></div></div>
       <p class="domain-help">Scripts, websites and servers can send mail from this mailbox with one HTTPS request, without an SMTP library. An API key can only send and manage scheduled messages. It cannot read your mail. Add scheduledAt with an ISO 8601 time to send later. Messages count toward your sending limits and a copy is saved in Sent.</p>
       <div class="api-example"><pre>${escape(sendApiExample())}</pre><button type="button" class="connection-copy" data-action="copy-send-example" aria-label="Copy example" title="Copy">${icon("copy", 14)}</button></div>
+      <p class="domain-help">Apps made for Resend work too. Give them an API key from here and set the Resend API address to <code>${escape(new URL("/api/resend", state.auth.serverUrl).href)}</code>, for example with RESEND_BASE_URL.</p>
       <form class="license-redeem-form" data-form="api-key">
         <label for="api-key-label"><span>Name of the program</span><input id="api-key-label" name="api-key-label" data-input="api-key-label" value="${escape(sendApi.label)}" placeholder="Website contact form" maxlength="100" required></label>
         <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Create</button>

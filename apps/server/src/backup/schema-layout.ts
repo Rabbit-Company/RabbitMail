@@ -19,6 +19,7 @@ const SKIPPED_TABLES = new Set([
 	"rabbitmail_sign_ins",
 	"rabbitmail_sign_in_failures",
 	"rabbitmail_shared_activity",
+	"rabbitmail_mail_trace",
 ]);
 
 export function latestSchemaVersion(): number {

@@ -72,6 +72,7 @@ function serialize(message: OutgoingMailMessage): Uint8Array {
 					filename: attachment.filename,
 					contentType: attachment.contentType,
 					content: Buffer.from(attachment.content).toString("base64"),
+					...(attachment.contentId && { contentId: attachment.contentId }),
 				})),
 			}),
 		}),

@@ -34,6 +34,7 @@ export interface OutgoingAttachment {
 	filename: string;
 	contentType: string;
 	content: Uint8Array;
+	contentId?: string;
 }
 
 export interface OutgoingMailMessage {
@@ -86,7 +87,7 @@ export function outgoingRecipients(message: OutgoingMailMessage): string[] {
 
 type RecordValue = Record<string, unknown>;
 
-function record(value: unknown, keys: readonly string[], path: string): RecordValue {
+function record(value: unknown, keys: readonly string[], path: string, optional: readonly string[] = []): RecordValue {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		throw new TypeError(`${path} must be an object`);
 	}
@@ -94,7 +95,7 @@ function record(value: unknown, keys: readonly string[], path: string): RecordVa
 	const result = value as RecordValue;
 	const actual = Object.keys(result);
 
-	if (actual.some((key) => !keys.includes(key)) || keys.some((key) => !Object.hasOwn(result, key))) {
+	if (actual.some((key) => !keys.includes(key) && !optional.includes(key)) || keys.some((key) => !Object.hasOwn(result, key))) {
 		throw new TypeError(`${path} has invalid properties`);
 	}
 
@@ -377,17 +378,28 @@ function attachmentContent(value: unknown, path: string): Uint8Array {
 	return new Uint8Array(Buffer.from(value, "base64"));
 }
 
+function attachmentContentId(value: unknown, path: string): string {
+	const result = typeof value === "string" ? value.trim().replace(/^<(.*)>$/u, "$1") : "";
+
+	if (!/^[\x21-\x3b\x3d\x3f-\x7e]{1,255}$/u.test(result)) {
+		throw new TypeError(`${path} must be 1 to 255 visible characters without < or >`);
+	}
+
+	return result;
+}
+
 function attachmentList(value: unknown, path: string): OutgoingAttachment[] {
 	if (!Array.isArray(value) || value.length > MAX_OUTGOING_ATTACHMENTS) {
 		throw new TypeError(`${path} must contain at most ${MAX_OUTGOING_ATTACHMENTS} files`);
 	}
 
 	return value.map((item, index) => {
-		const source = record(item, ["filename", "contentType", "content"], `${path}[${index}]`);
+		const source = record(item, ["filename", "contentType", "content"], `${path}[${index}]`, ["contentId"]);
 		return {
 			filename: attachmentName(source.filename, `${path}[${index}].filename`),
 			contentType: attachmentType(source.contentType, `${path}[${index}].contentType`),
 			content: attachmentContent(source.content, `${path}[${index}].content`),
+			...(source.contentId !== undefined && { contentId: attachmentContentId(source.contentId, `${path}[${index}].contentId`) }),
 		};
 	});
 }

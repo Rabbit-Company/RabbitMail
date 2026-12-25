@@ -1,6 +1,7 @@
 import { toast } from "./toast.ts";
 import {
 	ApiError,
+	blocklists,
 	domains,
 	edges,
 	invitations,
@@ -17,6 +18,7 @@ import {
 	type AdminMailbox,
 	type AdminOverview,
 	type AdminSession,
+	type BlocklistReport,
 	type EdgeSettings,
 	type EdgeServer,
 	type MailAppsView,
@@ -59,6 +61,7 @@ export const state = {
 	spam: null as SpamView | null,
 	spamTest: null as SpamTestResult | { error: string } | null,
 	serverVersion: null as string | null,
+	blocklists: null as BlocklistReport | null,
 };
 
 let renderer: () => void = () => undefined;
@@ -109,21 +112,35 @@ export function notify(kind: "error" | "success", message: string): void {
 
 export async function reload(): Promise<void> {
 	const url = state.serverUrl;
-	const [nextOverview, nextDomains, nextMailboxes, nextInvitations, nextSettings, nextTwoFactor, nextEdges, nextSpam, nextMailApps, nextVersion, nextRelay] =
-		await Promise.all([
-			overview(url),
-			domains(url),
-			mailboxes(url),
-			invitations(url),
-			serverSettings(url),
-			twoFactorStatus(url),
-			edges(url),
-			spamSettings(url),
-			mailApps(url),
-			serverVersion(url),
-			relaySettings(url),
-		]);
+	const [
+		nextOverview,
+		nextDomains,
+		nextMailboxes,
+		nextInvitations,
+		nextSettings,
+		nextTwoFactor,
+		nextEdges,
+		nextSpam,
+		nextMailApps,
+		nextVersion,
+		nextRelay,
+		nextBlocklists,
+	] = await Promise.all([
+		overview(url),
+		domains(url),
+		mailboxes(url),
+		invitations(url),
+		serverSettings(url),
+		twoFactorStatus(url),
+		edges(url),
+		spamSettings(url),
+		mailApps(url),
+		serverVersion(url),
+		relaySettings(url),
+		blocklists(url).catch(() => null),
+	]);
 	state.serverVersion = nextVersion;
+	state.blocklists = nextBlocklists;
 	state.overview = nextOverview;
 	state.domains = nextDomains;
 	state.mailboxes = nextMailboxes;

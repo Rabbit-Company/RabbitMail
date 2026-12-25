@@ -17,7 +17,7 @@ import { OutboundQueueRepository } from "../src/database/outbound-queue-reposito
 import { ServerSettingsRepository } from "../src/database/server-settings-repository.ts";
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
 import { MtaStsResolver, PermanentRoutingError, SmtpOutboundTransport, type OutboundRecipientResult, type OutboundTransport } from "@rabbitmail/smtp";
-import { startSmtpListener } from "@rabbitmail/smtp";
+import { onMailLog, startSmtpListener } from "@rabbitmail/smtp";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
 import {
 	EncryptedInboundMailDelivery,
@@ -25,7 +25,7 @@ import {
 	type InboundEnvelope,
 	type InboundMailDelivery,
 } from "../src/services/inbound-mail-delivery.ts";
-import { NativeSenderUnavailableError, OutboundMailService } from "../src/services/outbound-mail.ts";
+import { NativeSenderUnavailableError, OutboundMailService, QUEUE_REMOVED_DETAIL } from "../src/services/outbound-mail.ts";
 import { MAX_OUTGOING_RECIPIENTS } from "../src/mail/types.ts";
 import { QuotaService } from "../src/services/quota-service.ts";
 import { SenderRewriter } from "../src/mail/srs.ts";
@@ -489,6 +489,102 @@ describe("native outbound mail", () => {
 
 		await tracking.prune(new Date(start.valueOf() + 31 * 24 * 60 * 60 * 1000));
 		expect(await tracking.find(sender.id, trackingId)).toBeNull();
+	});
+
+	test("lets an administrator list, retry and remove queued mail", async () => {
+		const tracking = new DeliveryTracking(new DeliveryTrackingRepository(database), { emit: async () => undefined });
+		const outbound = new OutboundMailService(queue, blobs, cipher, mailboxes, dkimKeys, transport, local, { serverName: "mail.example.com", srs, tracking });
+		const removedEvents: Array<Record<string, unknown>> = [];
+		const stop = onMailLog((event, fields) => {
+			if (event === "outbound.removed") removedEvents.push({ ...fields });
+		});
+		transport.respond = () => "retry";
+		const start = new Date();
+		const trackingId = crypto.randomUUID();
+
+		try {
+			await outbound.submit(sender.id, { to: ["a@slow.example", "B@Slow.example", "c@other.example"], subject: "First", text: "one" }, start, { trackingId });
+			await outbound.submit(sender.id, { to: ["d@slow.example"], subject: "Second", text: "two" }, new Date(start.valueOf() + 1000));
+			await outbound.runOnce(new Date(start.valueOf() + 2000));
+
+			const listed = await outbound.queue("", 100);
+			expect(
+				listed.entries
+					.map((entry) => entry.recipient)
+					.slice(0, 3)
+					.sort(),
+			).toEqual(["B@Slow.example", "a@slow.example", "c@other.example"]);
+			expect(listed.entries[3]?.recipient).toBe("d@slow.example");
+			expect(listed.entries.every((entry) => entry.attempts === 1 && !entry.sending && entry.lastError.includes("550"))).toBe(true);
+			expect(listed.entries[3]?.sender).toBe("info@example.com");
+			expect(listed.summary).toMatchObject({ recipients: 4, messages: 2, oldestAt: start.toISOString() });
+			expect(listed.summary.destinations.map((destination) => [destination.domain, destination.recipients])).toEqual([
+				["slow.example", 3],
+				["other.example", 1],
+			]);
+			expect((await outbound.queue("OTHER.example", 100)).entries.map((entry) => entry.recipient)).toEqual(["c@other.example"]);
+			expect((await outbound.queue("100%", 100)).entries).toEqual([]);
+
+			transport.respond = () => "delivered";
+			const other = listed.entries.find((entry) => entry.recipient === "c@other.example")!;
+			expect(await outbound.retry({ ids: [other.id] })).toBe(1);
+			await outbound.runOnce();
+			expect(transport.calls.at(-1)?.recipients).toEqual(["c@other.example"]);
+			expect(await queue.pendingRecipients()).toBe(3);
+
+			const first = listed.entries.find((entry) => entry.recipient === "a@slow.example")!;
+			expect(await outbound.remove({ ids: [first.id] })).toBe(1);
+			expect(await queue.messageIds()).toHaveLength(2);
+			expect(await outbound.remove({ domain: "SLOW.example" })).toBe(2);
+			expect(await queue.pendingRecipients()).toBe(0);
+			expect(await queue.messageIds()).toEqual([]);
+			for (const messageId of new Set(listed.entries.map((entry) => entry.messageId))) {
+				expect(await blobs.exists(`outbound/m-${messageId}.bin`)).toBe(false);
+			}
+			expect(await inbox(sender)).toEqual([]);
+			expect(removedEvents.map((event) => (event.to as string[])[0]).sort()).toEqual(["B@Slow.example", "a@slow.example", "d@slow.example"]);
+			expect(removedEvents[0]?.detail).toBe(QUEUE_REMOVED_DETAIL);
+			expect((await tracking.find(sender.id, trackingId))?.recipients.map((recipient) => [recipient.email, recipient.status]).sort()).toEqual([
+				["a@slow.example", "bounced"],
+				["b@slow.example", "bounced"],
+				["c@other.example", "delivered"],
+			]);
+			expect(await outbound.retry({ all: true })).toBe(0);
+			expect(await outbound.remove({ ids: [first.id] })).toBe(0);
+		} finally {
+			stop();
+		}
+	});
+
+	test("retrying everything skips deliveries that are being sent right now", async () => {
+		const outbound = service();
+		transport.respond = () => "retry";
+		const start = new Date();
+		await outbound.submit(sender.id, { to: ["a@slow.example", "b@slow.example"], subject: "Retry", text: "x" }, start);
+		await outbound.runOnce(start);
+		const [leased] = await queue.claimDue(1, 60_000, new Date(start.valueOf() + 10 * 60_000));
+		expect(leased).toBeDefined();
+		expect((await outbound.queue("", 10, new Date(start.valueOf() + 10 * 60_000))).entries.filter((entry) => entry.sending)).toHaveLength(1);
+		expect(await queue.retry({ all: true }, start)).toBe(1);
+		expect(await queue.retry({ domain: "slow.example" }, start)).toBe(0);
+	});
+
+	test("removing leaves deliveries that are being sent right now and counts each one once", async () => {
+		const outbound = service();
+		transport.respond = () => "retry";
+		const start = new Date();
+		await outbound.submit(sender.id, { to: ["a@slow.example", "b@slow.example", "c@slow.example"], subject: "Remove", text: "x" }, start);
+		await outbound.runOnce(start);
+		const later = new Date(start.valueOf() + 10 * 60_000);
+		const [leased] = await queue.claimDue(1, 60_000, later);
+		expect(leased).toBeDefined();
+		const waiting = (await outbound.queue("", 10, later)).entries.filter((entry) => !entry.sending);
+		expect(waiting).toHaveLength(2);
+
+		expect(await outbound.remove({ ids: [leased!.id] }, later)).toBe(0);
+		expect(await outbound.remove({ ids: [waiting[0]!.id, waiting[0]!.id] }, later)).toBe(1);
+		expect(await outbound.remove({ domain: "slow.example" }, later)).toBe(1);
+		expect((await outbound.queue("", 10, later)).entries.map((entry) => entry.id)).toEqual([leased!.id]);
 	});
 
 	test("refuses accounts that cannot send for a verified hosted domain", async () => {

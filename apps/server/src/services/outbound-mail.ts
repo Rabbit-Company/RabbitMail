@@ -2,7 +2,7 @@ import type { BlobStore } from "@rabbitmail/storage";
 import type { SecretCipher } from "../auth/secret-cipher.ts";
 import type { DkimKeyProvider } from "../database/dkim-key-repository.ts";
 import type { HostedMailboxRepository } from "../database/hosted-mailbox-repository.ts";
-import type { ClaimedOutboundDelivery, OutboundQueueRepository } from "../database/outbound-queue-repository.ts";
+import type { ClaimedOutboundDelivery, OutboundQueueRepository, QueueEntry, QueueSelection, QueueSummary } from "../database/outbound-queue-repository.ts";
 import type { OutboundTransport } from "@rabbitmail/smtp";
 import { mailLog } from "@rabbitmail/smtp";
 import { composeRawMail, signRawMail } from "../mail/smtp-sender.ts";
@@ -50,6 +50,8 @@ export interface OutboundMailOptions {
 	tracking?: DeliveryTracker;
 	autocrypt?: AutocryptHeaderSource;
 }
+
+export const QUEUE_REMOVED_DETAIL = "Removed from the queue by an administrator";
 
 const RETRY_DELAYS_MS = [5, 15, 30, 60, 120, 240, 480, 720].map((minutes) => minutes * 60 * 1000);
 const DEFAULT_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -306,6 +308,50 @@ export class OutboundMailService implements NativeMailSubmitter {
 		}
 
 		return id;
+	}
+
+	async queue(search: string, limit: number, now = new Date()): Promise<{ entries: QueueEntry[]; summary: QueueSummary }> {
+		const [entries, summary] = await Promise.all([this.#queue.list(search, limit, now), this.#queue.summary()]);
+		return { entries, summary };
+	}
+
+	async retry(selection: QueueSelection, now = new Date()): Promise<number> {
+		const changed = await this.#queue.retry(selection, now);
+
+		if (changed > 0) {
+			void this.runOnce().catch((error) => {
+				console.error("Outbound mail delivery failed", error);
+			});
+		}
+
+		return changed;
+	}
+
+	async remove(selection: { ids: string[] } | { domain: string }, now = new Date()): Promise<number> {
+		const removed = await this.#queue.remove(selection, now);
+		const messages = new Set<string>();
+
+		for (const delivery of removed) {
+			messages.add(delivery.messageId);
+			await this.#options.tracking
+				?.record(delivery.messageId, delivery.recipient, "bounced", delivery.attempts, QUEUE_REMOVED_DETAIL, now)
+				.catch((error: unknown) => {
+					console.error("Delivery status could not be recorded", error);
+				});
+			mailLog("outbound.removed", {
+				id: delivery.messageId,
+				from: delivery.envelopeFrom,
+				to: [delivery.recipient],
+				attempt: delivery.attempts,
+				detail: QUEUE_REMOVED_DETAIL,
+			});
+		}
+
+		for (const messageId of messages) {
+			await this.#finishMessage(messageId);
+		}
+
+		return removed.length;
 	}
 
 	async drain(): Promise<void> {

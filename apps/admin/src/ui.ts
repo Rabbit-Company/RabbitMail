@@ -19,14 +19,12 @@ export function breadcrumb(parentHref: string, parentLabel: string): string {
 	return `<a class="breadcrumb" href="${parentHref}">${escapeHtml(parentLabel)}</a>`;
 }
 
-export function statTile(label: string, value: string, detail = ""): string {
-	return `
-    <article class="stat-tile">
+export function statTile(label: string, value: string, detail = "", href = ""): string {
+	const body = `
       <span>${escapeHtml(label)}</span>
       <strong>${escapeHtml(value)}</strong>
-      ${detail ? `<small>${escapeHtml(detail)}</small>` : ""}
-    </article>
-  `;
+      ${detail ? `<small>${escapeHtml(detail)}</small>` : ""}`;
+	return href ? `<a class="stat-tile stat-link" href="${escapeHtml(href)}">${body}</a>` : `<article class="stat-tile">${body}</article>`;
 }
 
 export function periodFilter(): string {

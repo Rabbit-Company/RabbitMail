@@ -63,6 +63,43 @@ function unreachable(): string {
   `;
 }
 
+function blocklisted(): string {
+	const report = state.blocklists;
+
+	if (!report || report.listed === 0) {
+		return "";
+	}
+
+	const listed = report.targets.filter((target) => target.results.some((result) => result.state === "listed"));
+
+	return `
+    <section class="card flush">
+      <div class="card-heading"><h2>On a blocklist</h2><span class="status status-critical">${report.listed === 1 ? "1 listing" : `${formatCount(report.listed)} listings`}</span></div>
+      <p class="muted card-intro">Receiving servers may refuse or junk mail from these. Open Outgoing mail to see why and where to ask for removal.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Address or domain</th><th>Listed on</th></tr></thead>
+          <tbody>${listed
+						.map(
+							(target) => `
+            <tr>
+              <td><a class="row-link" href="#/outgoing">${escapeHtml(target.value)}</a></td>
+              <td>${escapeHtml(
+								target.results
+									.filter((result) => result.state === "listed")
+									.map((result) => result.name)
+									.join(", "),
+							)}</td>
+            </tr>`,
+						)
+						.join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
 function busiest(): string {
 	const list = [...state.mailboxes]
 		.sort((left, right) => right.receivedThisMonth + right.sentThisMonth - (left.receivedThisMonth + left.sentThisMonth))
@@ -106,6 +143,7 @@ export function dashboardPage(): string {
 	return `
     ${pageHeader("Dashboard", "Everything on this server at a glance")}
     ${checklist()}
+    ${blocklisted()}
     ${unreachable()}
     <div class="stat-grid">
       ${statTile("Mailboxes", formatCount(overview.mailboxes))}
@@ -113,7 +151,7 @@ export function dashboardPage(): string {
       ${statTile("Storage used", formatBytes(overview.storageUsedBytes))}
       ${statTile("Received this month", formatCount(overview.receivedThisMonth))}
       ${statTile("Sent this month", formatCount(overview.sentThisMonth))}
-      ${statTile("Waiting to be delivered", formatCount(overview.queuedDeliveries), "Outgoing messages in the queue")}
+      ${statTile("Waiting to be delivered", formatCount(overview.queuedDeliveries), "Outgoing messages in the queue", "#/outgoing")}
     </div>
     ${periodFilter()}
     ${chartCard("Mail on this server")}

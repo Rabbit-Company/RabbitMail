@@ -100,6 +100,7 @@ export interface EdgeServer {
 	hostname: string;
 	createdAt: string;
 	status: EdgeStatus;
+	lastConnectionAt: string | null;
 	trafficThisMonth: EdgeTraffic;
 }
 
@@ -333,6 +334,8 @@ export interface RuntimeServerSettings {
 	signInAlerts?: boolean;
 	auditLogDays?: number;
 	auditLogRows?: number;
+	mailTraceDays?: number;
+	mailTraceRows?: number;
 }
 
 export interface AuditEntry {
@@ -343,6 +346,112 @@ export interface AuditEntry {
 	action: string;
 	target: string;
 	address: string;
+}
+
+export interface MailTraceEntry {
+	id: string;
+	createdAt: string;
+	direction: "in" | "out";
+	result: string;
+	sender: string;
+	recipients: string[];
+	remote: string;
+	helo: string;
+	tls: boolean | null;
+	via: string;
+	messageId: string;
+	bytes: number | null;
+	rating: string;
+	attempt: number | null;
+	detail: string;
+}
+
+export interface MailTraceFilter {
+	search: string;
+	direction: "" | "in" | "out";
+	problems: boolean;
+}
+
+export interface MailTraceSettings {
+	mailTraceDays: number;
+	mailTraceRows: number;
+}
+
+export interface QueueEntry {
+	id: string;
+	messageId: string;
+	recipient: string;
+	sender: string;
+	headerMessageId: string;
+	sizeBytes: number;
+	attempts: number;
+	createdAt: string;
+	nextAttemptAt: string;
+	expiresAt: string;
+	lastError: string;
+	sending: boolean;
+}
+
+export interface QueueDestination {
+	domain: string;
+	recipients: number;
+	oldestAt: string;
+	lastError: string;
+}
+
+export interface QueueSummary {
+	recipients: number;
+	messages: number;
+	oldestAt: string | null;
+	destinations: QueueDestination[];
+	counted: number;
+}
+
+export interface QueueView {
+	available: boolean;
+	entries: QueueEntry[];
+	summary: QueueSummary | null;
+}
+
+export type QueueSelection = { ids: string[] } | { domain: string } | { all: true };
+
+export type BlocklistState = "clear" | "listed" | "unavailable";
+
+export interface BlocklistResult {
+	list: string;
+	name: string;
+	state: BlocklistState;
+	detail: string;
+	lookupUrl: string;
+}
+
+export interface BlocklistTarget {
+	kind: "address" | "domain";
+	value: string;
+	sources: string[];
+	results: BlocklistResult[];
+}
+
+export interface BlocklistListStatus {
+	id: string;
+	name: string;
+	kind: "address" | "domain";
+	working: boolean;
+	detail: string;
+	lookupUrl: string;
+}
+
+export interface BlocklistReport {
+	enabled: boolean;
+	checking: boolean;
+	checkedAt: string | null;
+	route: "direct" | "edges" | "relay" | "off";
+	relayForMailboxes: boolean;
+	spamhausKey: boolean;
+	lists: BlocklistListStatus[];
+	targets: BlocklistTarget[];
+	listed: number;
+	notes: string[];
 }
 
 export interface MailAppsView {
@@ -575,6 +684,42 @@ export async function auditLog(serverUrl: string, before?: string): Promise<Audi
 	const query = new URLSearchParams({ limit: "100", ...(before && { before }) });
 	const response = await request<{ entries: AuditEntry[] }>(serverUrl, `/api/v1/admin/audit-log?${query}`);
 	return response.entries;
+}
+
+export async function mailTrace(
+	serverUrl: string,
+	filter: MailTraceFilter,
+	before?: string,
+): Promise<{ entries: MailTraceEntry[]; settings: MailTraceSettings }> {
+	const query = new URLSearchParams({
+		limit: "100",
+		...(filter.search.trim() && { search: filter.search.trim() }),
+		...(filter.direction && { direction: filter.direction }),
+		...(filter.problems && { problems: "1" }),
+		...(before && { before }),
+	});
+	return request<{ entries: MailTraceEntry[]; settings: MailTraceSettings }>(serverUrl, `/api/v1/admin/mail-trace?${query}`);
+}
+
+export async function outgoingQueue(serverUrl: string, search: string): Promise<QueueView> {
+	const query = new URLSearchParams({ limit: "200", ...(search.trim() && { search: search.trim() }) });
+	return request<QueueView>(serverUrl, `/api/v1/admin/queue?${query}`);
+}
+
+export async function retryQueued(serverUrl: string, selection: QueueSelection): Promise<number> {
+	return (await request<{ changed: number }>(serverUrl, "/api/v1/admin/queue/retry", { method: "POST", body: JSON.stringify(selection) })).changed;
+}
+
+export async function removeQueued(serverUrl: string, selection: Exclude<QueueSelection, { all: true }>): Promise<number> {
+	return (await request<{ changed: number }>(serverUrl, "/api/v1/admin/queue/remove", { method: "POST", body: JSON.stringify(selection) })).changed;
+}
+
+export async function blocklists(serverUrl: string): Promise<BlocklistReport> {
+	return (await request<{ blocklists: BlocklistReport }>(serverUrl, "/api/v1/admin/blocklists")).blocklists;
+}
+
+export async function checkBlocklists(serverUrl: string): Promise<BlocklistReport> {
+	return (await request<{ blocklists: BlocklistReport }>(serverUrl, "/api/v1/admin/blocklists/check", { method: "POST" })).blocklists;
 }
 
 export async function mailApps(serverUrl: string): Promise<MailAppsView> {

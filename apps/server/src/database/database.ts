@@ -1412,6 +1412,32 @@ async function addDelegatedSessionParents(database: SQL): Promise<void> {
   `;
 }
 
+async function addMailTrace(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_mail_trace (
+      id VARCHAR(36) PRIMARY KEY,
+      created_at VARCHAR(32) NOT NULL,
+      direction VARCHAR(8) NOT NULL,
+      result VARCHAR(16) NOT NULL,
+      sender VARCHAR(320) NOT NULL,
+      recipients VARCHAR(2000) NOT NULL,
+      remote VARCHAR(64) NOT NULL,
+      helo VARCHAR(255) NOT NULL,
+      tls INTEGER,
+      via VARCHAR(255) NOT NULL,
+      message_id VARCHAR(64) NOT NULL,
+      bytes INTEGER,
+      rating VARCHAR(16) NOT NULL,
+      attempt INTEGER,
+      detail VARCHAR(500) NOT NULL
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_mail_trace_created
+    ON rabbitmail_mail_trace (created_at)
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1447,6 +1473,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 32, name: "sign-in history and audit log", apply: addSecurityLog },
 	{ version: 33, name: "shared mailboxes", apply: addSharedMailboxes },
 	{ version: 34, name: "delegated session parents", apply: addDelegatedSessionParents },
+	{ version: 35, name: "mail trace", apply: addMailTrace },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

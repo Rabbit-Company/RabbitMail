@@ -37,6 +37,8 @@ export interface ServerConfig {
 	registrationRequiresInvite: boolean;
 	mailPublicIpv4: string | undefined;
 	mailPublicIpv6: string | undefined;
+	blocklistChecks: boolean;
+	spamhausDqsKey: string | null;
 	smtpEnabled: boolean;
 	smtpHost: string;
 	smtpPort: number;
@@ -153,6 +155,20 @@ function booleanSetting(name: string, fallback: boolean): boolean {
 	throw new Error(`${name} must be true or false`);
 }
 
+function spamhausDqsKey(): string | null {
+	const value = optional("RABBITMAIL_SPAMHAUS_DQS_KEY");
+
+	if (value === undefined) {
+		return null;
+	}
+
+	if (!/^[a-z0-9]{26}$/iu.test(value)) {
+		throw new Error("RABBITMAIL_SPAMHAUS_DQS_KEY must be the 26 character key from Spamhaus");
+	}
+
+	return value.toLowerCase();
+}
+
 function integerSetting(name: string, fallback: number, minimum: number, maximum: number): number {
 	const value = Number(optional(name) ?? fallback);
 
@@ -223,6 +239,8 @@ function baseConfig() {
 		registrationRequiresInvite: true,
 		mailPublicIpv4: optional("RABBITMAIL_MAIL_PUBLIC_IPV4"),
 		mailPublicIpv6: optional("RABBITMAIL_MAIL_PUBLIC_IPV6"),
+		blocklistChecks: booleanSetting("RABBITMAIL_BLOCKLIST_CHECKS", true),
+		spamhausDqsKey: spamhausDqsKey(),
 		smtpEnabled: booleanSetting("RABBITMAIL_SMTP_ENABLED", false),
 		smtpHost: optional("RABBITMAIL_SMTP_HOST") ?? "0.0.0.0",
 		smtpPort: integerSetting("RABBITMAIL_SMTP_PORT", 2525, 1, 65535),

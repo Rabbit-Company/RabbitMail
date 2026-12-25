@@ -38,6 +38,7 @@ export function registerEdgeRoutes(app: Web, services: EdgeRouteServices): void 
 		const edges = (await services.edges.list()).map((edge) => ({
 			...edge,
 			status: services.manager.status(edge.id),
+			lastConnectionAt: services.manager.lastConnectionAt(edge.id),
 			trafficThisMonth: traffic.get(edge.id) ?? EMPTY_EDGE_TRAFFIC,
 		}));
 		return context.json({ edges, settings: settingsView() }, 200, { "Cache-Control": "no-store" });

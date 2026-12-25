@@ -25,15 +25,15 @@ export interface SendApiServices {
 }
 
 const FIELDS = ["from", "to", "cc", "bcc", "replyTo", "subject", "text", "html", "headers", "attachments", "scheduledAt"];
-const ATTACHMENT_FIELDS = ["filename", "content", "contentType"];
-const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/u;
-const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-const NO_STORE = { "Cache-Control": "no-store" };
+const ATTACHMENT_FIELDS = ["filename", "content", "contentType", "contentId"];
+export const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/u;
+export const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+export const NO_STORE = { "Cache-Control": "no-store" };
 
-class RequestError extends Error {
+export class RequestError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 413 = 400,
+		readonly status: 400 | 413 | 422 = 400,
 	) {
 		super(message);
 		this.name = "RequestError";
@@ -88,11 +88,16 @@ function attachments(value: unknown): unknown {
 
 	return value.map((item, index) => {
 		if (typeof item !== "object" || item === null || Array.isArray(item) || Object.keys(item).some((key) => !ATTACHMENT_FIELDS.includes(key))) {
-			return badField(`attachments[${index}]`, "must have filename, content and optionally contentType");
+			return badField(`attachments[${index}]`, "must have filename, content and optionally contentType and contentId");
 		}
 
 		const source = item as Record<string, unknown>;
-		return { filename: source.filename, contentType: contentType(source.contentType, source.filename), content: source.content };
+		return {
+			filename: source.filename,
+			contentType: contentType(source.contentType, source.filename),
+			content: source.content,
+			...(source.contentId !== undefined && { contentId: source.contentId }),
+		};
 	});
 }
 
@@ -177,19 +182,68 @@ function scheduledView(summary: ScheduledMessageSummary) {
 	};
 }
 
-export function registerSendApiRoutes(app: Web, services: SendApiServices): void {
-	const authenticate = async (context: Context): Promise<{ identity: ApiKeyIdentity; account: Account } | Response> => {
-		const header = context.req.headers.get("authorization") ?? "";
-		const secret = /^Bearer\s+(\S+)$/iu.exec(header)?.[1] ?? "";
-		const identity = secret ? await services.apiKeys.authenticate(secret) : null;
-		const account = identity ? await services.accounts.findById(identity.accountId) : null;
+export function bearerSecret(context: Context): string {
+	return /^Bearer\s+(\S+)$/iu.exec(context.req.headers.get("authorization") ?? "")?.[1] ?? "";
+}
 
-		if (!identity || !account) {
-			return context.json({ error: "Send an API key as Authorization: Bearer rmk_..." }, 401, { ...NO_STORE, "WWW-Authenticate": 'Bearer realm="RabbitMail"' });
+export async function apiKeyAccess(services: SendApiServices, secret: string): Promise<{ identity: ApiKeyIdentity; account: Account } | null> {
+	const identity = secret ? await services.apiKeys.authenticate(secret) : null;
+	const account = identity ? await services.accounts.findById(identity.accountId) : null;
+	return identity && account ? { identity, account } : null;
+}
+
+export function validIdempotencyKey(key: string): boolean {
+	return key.length >= 1 && key.length <= 256 && !/[^\x21-\x7e]/u.test(key);
+}
+
+export async function deliverApiMessage(
+	services: SendApiServices,
+	account: Account,
+	message: OutgoingMailMessage,
+	sendAt: Date | undefined,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+	if (sendAt) {
+		if (!services.scheduledMail) {
+			return { status: 503, body: { error: "Scheduled sending is unavailable on this server" } };
 		}
 
-		return { identity, account };
-	};
+		try {
+			const summary = await services.scheduledMail.schedule(account, message, sendAt, new Date(), { tracked: Boolean(services.deliveryTracking) });
+			return { status: 201, body: { id: summary.id, status: "scheduled", scheduledAt: summary.sendAt } };
+		} catch (error) {
+			if (error instanceof ScheduleError) {
+				return { status: error.status, body: { error: error.message } };
+			}
+
+			throw error;
+		}
+	}
+
+	const trackingId = crypto.randomUUID();
+	const outcome = await sendNativeMessage(
+		account,
+		message,
+		{
+			outboundMail: services.outboundMail!,
+			...(services.sentMessages && { sentMessages: services.sentMessages }),
+			...(services.mailUsage && { mailUsage: services.mailUsage }),
+			...(services.mailQuota && { mailQuota: services.mailQuota }),
+		},
+		{ trackingId },
+	);
+
+	return outcome.ok
+		? {
+				status: 202,
+				body: { id: trackingId, messageId: outcome.result.messageId, status: "queued", accepted: outcome.result.accepted, rejected: outcome.result.rejected },
+			}
+		: { status: outcome.status, body: { error: outcome.error } };
+}
+
+export function registerSendApiRoutes(app: Web, services: SendApiServices): void {
+	const authenticate = async (context: Context): Promise<{ identity: ApiKeyIdentity; account: Account } | Response> =>
+		(await apiKeyAccess(services, bearerSecret(context))) ??
+		context.json({ error: "Send an API key as Authorization: Bearer rmk_..." }, 401, { ...NO_STORE, "WWW-Authenticate": 'Bearer realm="RabbitMail"' });
 
 	const scheduled = (context: Context): ScheduledMailService | Response =>
 		services.scheduledMail ?? context.json({ error: "Scheduled sending is unavailable on this server" }, 503, NO_STORE);
@@ -200,45 +254,6 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 		}
 
 		throw error;
-	};
-
-	const deliver = async (account: Account, message: OutgoingMailMessage, sendAt: Date | undefined): Promise<{ status: number; body: unknown }> => {
-		if (sendAt) {
-			if (!services.scheduledMail) {
-				return { status: 503, body: { error: "Scheduled sending is unavailable on this server" } };
-			}
-
-			try {
-				const summary = await services.scheduledMail.schedule(account, message, sendAt, new Date(), { tracked: Boolean(services.deliveryTracking) });
-				return { status: 201, body: { id: summary.id, status: "scheduled", scheduledAt: summary.sendAt } };
-			} catch (error) {
-				if (error instanceof ScheduleError) {
-					return { status: error.status, body: { error: error.message } };
-				}
-
-				throw error;
-			}
-		}
-
-		const trackingId = crypto.randomUUID();
-		const outcome = await sendNativeMessage(
-			account,
-			message,
-			{
-				outboundMail: services.outboundMail!,
-				...(services.sentMessages && { sentMessages: services.sentMessages }),
-				...(services.mailUsage && { mailUsage: services.mailUsage }),
-				...(services.mailQuota && { mailQuota: services.mailQuota }),
-			},
-			{ trackingId },
-		);
-
-		return outcome.ok
-			? {
-					status: 202,
-					body: { id: trackingId, messageId: outcome.result.messageId, status: "queued", accepted: outcome.result.accepted, rejected: outcome.result.rejected },
-				}
-			: { status: outcome.status, body: { error: outcome.error } };
 	};
 
 	app.post("/api/v1/emails", async (context) => {
@@ -269,7 +284,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 
 		const idempotencyKey = context.req.headers.get("idempotency-key");
 
-		if (idempotencyKey !== null && (idempotencyKey.length < 1 || idempotencyKey.length > 256 || /[^\x21-\x7e]/u.test(idempotencyKey))) {
+		if (idempotencyKey !== null && !validIdempotencyKey(idempotencyKey)) {
 			return context.json({ error: "Idempotency-Key must be 1 to 256 visible ASCII characters" }, 400, NO_STORE);
 		}
 
@@ -308,7 +323,7 @@ export function registerSendApiRoutes(app: Web, services: SendApiServices): void
 		let result: { status: number; body: unknown };
 
 		try {
-			result = await deliver(access.account, parsed.message, parsed.sendAt);
+			result = await deliverApiMessage(services, access.account, parsed.message, parsed.sendAt);
 		} catch (error) {
 			if (idempotent) {
 				await services.apiKeys.releaseIdempotent(access.identity.keyId, idempotent).catch(() => undefined);

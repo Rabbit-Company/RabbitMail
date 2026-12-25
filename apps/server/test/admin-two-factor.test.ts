@@ -87,6 +87,46 @@ describe("administrator two-factor sign-in", () => {
 		await database.close({ timeout: 0 });
 	});
 
+	test("loading the two-factor status does not use up sign-in attempts", async () => {
+		const limited = createServerApp(
+			{ allowedOrigins: [origin], credentialRateLimit: 3 },
+			{
+				accounts: new AccountRepository(database),
+				sessions: new SessionRepository(database),
+				admin: new AdminRepository(database),
+				domains: new DomainRepository(database),
+				domainDns: { verifyOwnership: async () => false },
+				invitations: new InvitationRepository(database),
+				administrators,
+				administratorSessions: sessions,
+				administratorTwoFactor: twoFactor,
+				serverSettings: new ServerSettingsRepository(database),
+				domainAccess: new DomainAccessRepository(database),
+				licenses: new LicenseRepository(database),
+				domainSetups: new DomainSetupRepository(database),
+			},
+		);
+		const cookie = `rabbitmail_admin_session=${(await sessions.create(administratorId)).token}`;
+
+		for (let attempt = 0; attempt < 10; attempt += 1) {
+			const status = await limited.handle(new Request("http://localhost/api/v1/admin/two-factor", { headers: { Origin: origin, Cookie: cookie } }));
+			expect(status.status).toBe(200);
+		}
+
+		const signIn = () =>
+			limited.handle(
+				new Request("http://localhost/api/v1/admin/login", {
+					method: "POST",
+					headers: { Origin: origin, "Content-Type": "application/json" },
+					body: JSON.stringify({ email: "admin@example.com", password: "wrong password" }),
+				}),
+			);
+		expect((await signIn()).status).toBe(401);
+		expect((await signIn()).status).toBe(401);
+		expect((await signIn()).status).toBe(401);
+		expect((await signIn()).status).toBe(429);
+	});
+
 	test("accepts each authenticator code once and tolerates one step of drift", async () => {
 		const now = new Date("2026-12-09T12:00:10Z");
 		const { secret } = await twoFactor.begin(administratorId, "admin@example.com", now);

@@ -42,6 +42,7 @@ export class EdgeManager implements OutboundTransport {
 	readonly #clients = new Map<string, EdgeLinkClient>();
 	readonly #hostnames = new Map<string, string>();
 	#pending = new Map<string, EdgeTraffic>();
+	readonly #lastConnection = new Map<string, string>();
 	#flushing: Promise<void> = Promise.resolve();
 	#timer: Timer | null = null;
 	#sendThroughEdges = false;
@@ -174,10 +175,15 @@ export class EdgeManager implements OutboundTransport {
 		this.#clients.delete(id);
 		this.#hostnames.delete(id);
 		this.#pending.delete(id);
+		this.#lastConnection.delete(id);
 	}
 
 	status(id: string): EdgeStatus {
 		return this.#clients.get(id)?.status ?? OFFLINE;
+	}
+
+	lastConnectionAt(id: string): string | null {
+		return this.#lastConnection.get(id) ?? null;
 	}
 
 	sendingEdges(): number {
@@ -256,6 +262,10 @@ export class EdgeManager implements OutboundTransport {
 		const delta = { ...(this.#pending.get(edgeId) ?? EMPTY_EDGE_TRAFFIC) };
 
 		if (event.kind === "counters") {
+			if (event.counters.connections > 0) {
+				this.#lastConnection.set(edgeId, new Date().toISOString());
+			}
+
 			delta.connections += event.counters.connections;
 			delta.deferred += event.counters.deferredOffline;
 			delta.held += event.counters.held;

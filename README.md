@@ -16,8 +16,10 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - See recent sign-ins and failed attempts, get an email when a new browser signs in, and give administrators an audit log, all kept only as long as the administrator sets.
 - Share addresses like support@ between several people on standard mailboxes, with shared read status and drafts, three levels of access and a note of who replied.
 - Snooze messages until a set time, and get a sent message back at the top of the Inbox when nobody replies by a date.
-- Send mail from scripts, websites, and servers with one HTTPS request and an API key, now or at a scheduled time, and follow delivery through the API or signed webhooks.
+- Send mail from scripts, websites, and servers with one HTTPS request and an API key, now or at a scheduled time, and follow delivery through the API or signed webhooks. Apps written for Resend can send through it by changing the API address.
 - See which servers send mail as your domain in daily DMARC reports, collected by the server and charted in the administration console.
+- Find out what happened to a missing message in the mail trace, which lists recent mail received, refused, deferred and sent without storing its content.
+- See the outgoing queue by destination, retry or remove stuck mail, and get warned when a sending address or domain lands on a blocklist such as Spamhaus or SpamCop.
 
 Standard and zero-access mailboxes have different tradeoffs. Read [Mailbox types](docs/mailboxes.md#mailbox-types) and the [security model](docs/security.md) before choosing one.
 

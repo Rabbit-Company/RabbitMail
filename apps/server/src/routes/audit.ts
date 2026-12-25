@@ -46,6 +46,23 @@ const sharedAdded: Target = async ([shared], lookup, request) => {
 			: "";
 	return `${await lookup.mailbox(shared ?? "")} ${email}`.trim();
 };
+const queued: Target = async (_params, _lookup, request) => {
+	const body: unknown = await request
+		.clone()
+		.json()
+		.catch(() => null);
+	const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+
+	if (typeof record.domain === "string") {
+		return `All to ${record.domain.slice(0, 253)}`;
+	}
+
+	if (Array.isArray(record.ids)) {
+		return record.ids.length === 1 ? "1 delivery" : `${record.ids.length} deliveries`;
+	}
+
+	return record.all === true ? "Everything waiting" : "";
+};
 const sharedRules = (prefix: string, offset: number): AuditRule[] => {
 	const shift =
 		(target: Target): Target =>
@@ -106,6 +123,8 @@ const ADMIN_RULES: AuditRule[] = [
 	rule("PUT", "/api/v1/admin/spam", "Changed spam settings"),
 	rule("POST", "/api/v1/admin/mail-apps/certificate", "Requested a certificate for mail apps"),
 	rule("PUT", "/api/v1/admin/relay", "Changed the outgoing mail relay"),
+	rule("POST", "/api/v1/admin/queue/retry", "Retried queued mail", { target: queued }),
+	rule("POST", "/api/v1/admin/queue/remove", "Removed mail from the queue", { target: queued }),
 	...sharedRules("/api/v1/admin/shared-mailboxes", 0),
 ];
 

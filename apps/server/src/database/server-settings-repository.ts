@@ -23,6 +23,8 @@ export interface RuntimeServerSettings {
 	signInAlerts?: boolean;
 	auditLogDays?: number;
 	auditLogRows?: number;
+	mailTraceDays?: number;
+	mailTraceRows?: number;
 }
 
 export const SECURITY_LOG_DEFAULTS = {
@@ -38,6 +40,16 @@ export const SECURITY_LOG_LIMITS = {
 	signInHistoryRows: [5, 500],
 	auditLogDays: [1, 3650],
 	auditLogRows: [100, 1_000_000],
+} as const;
+
+export const MAIL_TRACE_DEFAULTS = {
+	mailTraceDays: 7,
+	mailTraceRows: 100_000,
+} as const;
+
+export const MAIL_TRACE_LIMITS = {
+	mailTraceDays: [0, 90],
+	mailTraceRows: [1000, 1_000_000],
 } as const;
 
 export type OptionalServerSettings = Pick<RuntimeServerSettings, "hourlySendLimit" | "maxMessageBytes" | "imapSearchDays" | "senderIcons">;
@@ -64,6 +76,8 @@ const KNOWN_SETTINGS = [
 	"signInAlerts",
 	"auditLogDays",
 	"auditLogRows",
+	"mailTraceDays",
+	"mailTraceRows",
 ];
 
 function optionalBoolean(value: unknown): boolean {
@@ -95,6 +109,8 @@ function validSettings(value: unknown): value is RuntimeServerSettings {
 		integerWithin(record.signInHistoryRows, ...SECURITY_LOG_LIMITS.signInHistoryRows) &&
 		integerWithin(record.auditLogDays, ...SECURITY_LOG_LIMITS.auditLogDays) &&
 		integerWithin(record.auditLogRows, ...SECURITY_LOG_LIMITS.auditLogRows) &&
+		integerWithin(record.mailTraceDays, ...MAIL_TRACE_LIMITS.mailTraceDays) &&
+		integerWithin(record.mailTraceRows, ...MAIL_TRACE_LIMITS.mailTraceRows) &&
 		optionalBoolean(record.signInAlerts) &&
 		optionalBoolean(record.senderIcons) &&
 		optionalBoolean(record.mailAppsThroughEdges) &&

@@ -47,6 +47,10 @@ import type { PublicEndpointMonitor } from "../services/public-endpoints.ts";
 import { AlternativeDomainLimitError, type AlternativeDomainRepository } from "../database/alternative-domain-repository.ts";
 import { exactRecord, jsonRequest, originAllowed, requestBody, turnstileRejection, withoutTurnstileToken, type AuthRouteConfig } from "./auth.ts";
 import type { TurnstileVerifier } from "../services/turnstile.ts";
+import type { MailTrace } from "../services/mail-trace.ts";
+import type { OutboundMailService } from "../services/outbound-mail.ts";
+import type { BlocklistMonitor } from "../services/blocklists.ts";
+import type { QueueSelection } from "../database/outbound-queue-repository.ts";
 
 const ADMIN_SESSION_COOKIE = "rabbitmail_admin_session";
 const ADMIN_SESSION_MAX_AGE = 12 * 60 * 60;
@@ -104,6 +108,36 @@ export interface AdminServices {
 	ownCertificateExpiresAt?: () => string | null;
 	settingsChanged?: () => Promise<void>;
 	securityLog?: SecurityLog;
+	mailTrace?: MailTrace;
+	outboundQueue?: Pick<OutboundMailService, "queue" | "retry" | "remove">;
+	blocklists?: BlocklistMonitor;
+}
+
+const QUEUE_DOMAIN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u;
+
+export function queueSelection(body: unknown, allowAll: boolean): QueueSelection | null {
+	if (typeof body !== "object" || body === null || Array.isArray(body)) {
+		return null;
+	}
+
+	const record = body as Record<string, unknown>;
+	const keys = Object.keys(record);
+
+	if (keys.length !== 1) {
+		return null;
+	}
+
+	if (Array.isArray(record.ids)) {
+		const ids = record.ids;
+		return ids.length > 0 && ids.length <= 500 && ids.every((id) => typeof id === "string" && /^[0-9a-f-]{1,64}$/iu.test(id)) ? { ids: ids as string[] } : null;
+	}
+
+	if (typeof record.domain === "string") {
+		const domain = record.domain.trim().toLowerCase();
+		return QUEUE_DOMAIN.test(domain) ? { domain } : null;
+	}
+
+	return allowAll && record.all === true ? { all: true } : null;
 }
 
 export type AdminAuthorization = { administrator: Administrator; response?: never } | { administrator?: never; response: Response };
@@ -595,6 +629,117 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 		const limit = Number(query.get("limit") ?? "100");
 		const entries = await services.securityLog.auditLog(Number.isFinite(limit) ? limit : 100, query.get("before") ?? undefined);
 		return context.json({ entries, settings: await services.securityLog.settings() }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.get("/api/v1/admin/mail-trace", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!services.mailTrace) {
+			return context.json({ error: "The mail trace is unavailable" }, 503);
+		}
+
+		const query = new URL(context.req.url).searchParams;
+		const direction = query.get("direction");
+		const entries = await services.mailTrace.list({
+			limit: Number(query.get("limit") ?? "100"),
+			search: query.get("search") ?? "",
+			problems: query.get("problems") === "1",
+			...(query.get("before") && { before: query.get("before")! }),
+			...((direction === "in" || direction === "out") && { direction }),
+		});
+		return context.json({ entries, settings: await services.mailTrace.settings() }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.get("/api/v1/admin/queue", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!services.outboundQueue) {
+			return context.json({ available: false, entries: [], summary: null }, 200, { "Cache-Control": "no-store" });
+		}
+
+		const query = new URL(context.req.url).searchParams;
+		const limit = Math.min(Math.max(Math.trunc(Number(query.get("limit") ?? "200")) || 200, 1), 500);
+		const { entries, summary } = await services.outboundQueue.queue((query.get("search") ?? "").slice(0, 320), limit);
+		return context.json({ available: true, entries, summary }, 200, { "Cache-Control": "no-store" });
+	});
+
+	for (const action of ["retry", "remove"] as const) {
+		app.post(`/api/v1/admin/queue/${action}`, async (context) => {
+			if (!originAllowed(context, config)) {
+				return context.json({ error: "Origin is not allowed" }, 403);
+			}
+
+			if (!jsonRequest(context)) {
+				return context.json({ error: "Content-Type must be application/json" }, 415);
+			}
+
+			const authorization = await authorizeAdmin(context, config, services);
+
+			if (authorization.response) {
+				return authorization.response;
+			}
+
+			if (!services.outboundQueue) {
+				return context.json({ error: "This server does not send mail itself" }, 503);
+			}
+
+			const selection = queueSelection(await requestBody(context), action === "retry");
+
+			if (!selection || (action === "remove" && "all" in selection)) {
+				return context.json({ error: "Request body is invalid" }, 400);
+			}
+
+			const changed =
+				action === "retry"
+					? await services.outboundQueue.retry(selection)
+					: await services.outboundQueue.remove(selection as { ids: string[] } | { domain: string });
+			return context.json({ changed }, 200, { "Cache-Control": "no-store" });
+		});
+	}
+
+	app.get("/api/v1/admin/blocklists", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!services.blocklists) {
+			return context.json({ error: "Blocklist checks are unavailable" }, 503);
+		}
+
+		return context.json({ blocklists: services.blocklists.report() }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/v1/admin/blocklists/check", async (context) => {
+		if (!originAllowed(context, config)) {
+			return context.json({ error: "Origin is not allowed" }, 403);
+		}
+
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		if (!services.blocklists) {
+			return context.json({ error: "Blocklist checks are unavailable" }, 503);
+		}
+
+		try {
+			return context.json({ blocklists: await services.blocklists.checkNow() }, 200, { "Cache-Control": "no-store" });
+		} catch (error) {
+			console.error("Blocklist check failed", error);
+			return context.json({ error: "The blocklist check failed, try again later" }, 502);
+		}
 	});
 
 	if (services.sharedMailboxes) {

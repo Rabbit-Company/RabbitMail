@@ -319,6 +319,7 @@ export function edgePage(id: string): string {
           ${detail("Sends mail", status.state === "online" ? (status.sendsMail ? "Yes" : "No, sending is turned off on the edge") : "Unknown until it connects")}
           ${detail("Mail apps", status.state === "online" ? (status.relaysMailApps ? `${formatCount(status.mailAppConnections)} connected now` : "Not passed on by this edge") : "Unknown until it connects")}
           ${detail("Last heard from", escapeHtml(status.lastSeenAt ? formatDate(status.lastSeenAt) : "Not yet"))}
+          ${detail("Last SMTP connection", lastConnection(edge))}
         </dl>
       </section>
       <section class="card">
@@ -328,6 +329,21 @@ export function edgePage(id: string): string {
       </section>
     </div>
   `;
+}
+
+function lastConnection(edge: EdgeServer): string {
+	const QUIET_MS = 60 * 60 * 1000;
+
+	if (!edge.lastConnectionAt) {
+		return escapeHtml(edge.status.state === "online" ? "None since this server started" : "Unknown until it connects");
+	}
+
+	const quiet = Date.now() - Date.parse(edge.lastConnectionAt) > QUIET_MS;
+	return `${escapeHtml(formatDate(edge.lastConnectionAt))}${
+		quiet
+			? `<small class="muted edge-quiet">Mail servers and bots connect to port 25 all day, so a quiet hour can mean a firewall in front of this edge blocks it.</small>`
+			: ""
+	}`;
 }
 
 function chartDays(data: EdgeTrafficDay[]): EdgeChartDay[] {

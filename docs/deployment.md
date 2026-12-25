@@ -283,7 +283,7 @@ The database schema is versioned. On start the server applies any migrations tha
 
 ## Operation
 
-RabbitMail writes one JSON line to standard output for every mail event: mail received, refused, or filtered on the inbound port, mail submitted by mail apps, each outbound delivery, deferral, and bounce, failed SMTP sign-ins, and IMAP sign-ins. Lines carry the time, the event, the remote address, envelope addresses, sizes, and the reason for a refusal. They never contain subjects or message content.
+RabbitMail writes one JSON line to standard output for every mail event: mail received, refused, or filtered on the inbound port, mail submitted by mail apps, each outbound delivery, deferral, and bounce, failed SMTP sign-ins, and IMAP sign-ins. Lines carry the time, the event, the remote address, envelope addresses, sizes, and the reason for a refusal. They never contain subjects or message content. The same events, except sign-ins, also appear in the console under Mail trace for as long as the administrator sets there.
 
 On `SIGTERM` or `SIGINT` the server stops accepting mail connections, lets the delivery pass in progress finish, closes the remaining connections, and closes the database. Anything not delivered stays in the queue for the next start.
 

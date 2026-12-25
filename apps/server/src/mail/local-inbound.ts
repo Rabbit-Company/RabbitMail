@@ -44,6 +44,16 @@ export class LocalInbound implements InboundHandler {
 	}
 
 	async acceptsRecipient(email: string): Promise<RecipientDecision> {
+		const decision = await this.#recipientDecision(email);
+
+		if (decision === "reject" && this.#source) {
+			mailLog("smtp.recipient", { via: this.#source, result: "refused", to: [email] });
+		}
+
+		return decision;
+	}
+
+	async #recipientDecision(email: string): Promise<RecipientDecision> {
 		if (this.#shared.bounces && isSrsAddress(email)) {
 			return (await this.#shared.bounces.accepts(email)) ? "accept" : "reject";
 		}

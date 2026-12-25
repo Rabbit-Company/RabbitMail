@@ -101,6 +101,9 @@ import { ReminderService } from "./services/reminders.ts";
 import { SharedMailboxRepository } from "./database/shared-mailbox-repository.ts";
 import { sharedMailboxNotifier, SharedMailboxService } from "./services/shared-mailboxes.ts";
 import { SecurityLog } from "./services/security-log.ts";
+import { MailTrace } from "./services/mail-trace.ts";
+import { BlocklistMonitor } from "./services/blocklists.ts";
+import { MailTraceRepository } from "./database/mail-trace-repository.ts";
 import { SecurityLogRepository } from "./database/security-log-repository.ts";
 import { ReminderRepository } from "./database/reminder-repository.ts";
 import { SignatureRepository } from "./database/signature-repository.ts";
@@ -387,6 +390,36 @@ const reminders = new ReminderService({
 });
 inboundDelivery.useReplyWatcher(reminders);
 
+const mailTrace = new MailTrace({
+	repository: new MailTraceRepository(database),
+	settings: () => serverSettings.get(settingDefaults),
+	log: (message) => console.log(message),
+});
+mailTrace.start();
+
+const blocklists = new BlocklistMonitor({
+	enabled: config.blocklistChecks,
+	spamhausKey: config.spamhausDqsKey,
+	sources: async () => {
+		const relay = await outboundRelay.view();
+		const relayAll = outboundRelay.active && relay.relayForwarded;
+		const route = !outboundMail ? "off" : relayAll ? "relay" : edgeManager.sendThroughEdges ? "edges" : "direct";
+		const hosts =
+			route === "edges"
+				? edgeManager.hostnames().map((host) => ({ host, source: `Edge server ${host}` }))
+				: [config.mailPublicIpv4, config.mailPublicIpv6, config.smtpHostname === "localhost" ? undefined : config.smtpHostname]
+						.filter((host): host is string => Boolean(host))
+						.map((host) => ({ host, source: "This server" }));
+		return {
+			route,
+			relayForMailboxes: outboundRelay.active && !relay.relayForwarded,
+			hosts,
+			domains: (await hostedDomains.list()).filter((domain) => domain.verifiedAt).map((domain) => domain.name),
+		};
+	},
+});
+blocklists.start();
+
 const securityLog = new SecurityLog({
 	repository: new SecurityLogRepository(database),
 	settings: () => serverSettings.get(settingDefaults),
@@ -545,6 +578,8 @@ const app = createServerApp(config, {
 	mailboxStore,
 	reminders,
 	securityLog,
+	mailTrace,
+	blocklists,
 	mailSearch: new MailSearch(vaultObjects, mailboxStore),
 	filterRules,
 	sessions,
@@ -602,7 +637,7 @@ const app = createServerApp(config, {
 	domainDns: new SystemDomainDnsVerifier(),
 	dkimKeys,
 	vaultKeys,
-	...(outboundMail && { outboundMail }),
+	...(outboundMail && { outboundMail, outboundQueue: outboundMail }),
 	mailSynchronizer,
 	mailAccountMessages,
 	remoteChanges,
@@ -804,7 +839,16 @@ async function shutdown(signal: string): Promise<void> {
 	}
 
 	await Promise.race([
-		Promise.all([outboundMail?.drain(), scheduledMail.drain(), reminders.drain(), securityLog.stop(), sharedMailboxes.stop(), Bun.sleep(3000)]),
+		Promise.all([
+			outboundMail?.drain(),
+			scheduledMail.drain(),
+			reminders.drain(),
+			securityLog.stop(),
+			mailTrace.stop(),
+			Promise.resolve(blocklists.stop()),
+			sharedMailboxes.stop(),
+			Bun.sleep(3000),
+		]),
 		Bun.sleep(25_000),
 	]);
 

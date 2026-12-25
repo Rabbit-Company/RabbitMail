@@ -126,6 +126,16 @@ The server records who sent or scheduled a message from a shared mailbox, who mo
 
 Changes made in the administration console are recorded with the time, the administrator, what changed, the affected domain or mailbox and the client address. Domain managers adding or changing mailboxes and shared mailbox members, redeeming licenses and API keys being created or removed are recorded the same way. Only successful changes are kept, and nothing from request bodies is stored except the address of an added shared mailbox member, so passwords, keys and invitation codes never reach the log. Administrator sign-ins are recorded, and so are wrong two-factor codes. Wrong administrator passwords are counted and written as one entry per hour at most. By default the log keeps 90 days and at most 10,000 entries, and both limits are set in the console. The log is part of backups.
 
+## Mail trace
+
+The mail trace in the administration console stores the same facts as the mail log on standard output for received, refused, deferred and sent mail: the time, the envelope sender and recipients, the network address and greeting name of the other server, the edge server, whether TLS was used, the spam rating, the size, the local message ID and the reason for a refusal. Subjects, headers and message content are never stored. Failed sign-ins and IMAP sign-ins are left out, since sign-in history covers them. Only administrators can read the trace. By default it keeps 7 days and at most 100,000 entries, both set in the console, and setting the days to 0 stops recording. Older and extra entries are removed every hour. Events are written in batches every two seconds, and if the database falls behind, the server keeps at most 5,000 waiting events and counts the rest in its log instead of using more memory. Backups leave the trace out.
+
+## Outgoing queue and blocklists
+
+Only administrators can list, retry or remove queued mail. The queue view shows envelope addresses, sizes, attempt counts, the Message-ID header and the last answer of the receiving server, never subjects or content, which stay encrypted in storage. Every retry and removal is written to the audit log with the administrator who did it. Removed deliveries are deleted with their encrypted copy once no recipient of the message is left, and tracked API mail reports them as bounced.
+
+The blocklist check sends DNS queries for the sending addresses and the verified domain names through the server's DNS resolver to the list operators, which learn that this server asked about them. A Spamhaus DQS key is part of each query name, as Spamhaus requires. Results stay in memory and are not stored.
+
 ## Server administration
 
 Administration uses a dedicated identity and session that are independent of mailbox accounts. On an empty database the server generates a random 192-bit initial password for `admin@example.com`, hashes it with Bun Argon2id, and prints it once during bootstrap. The administrator can replace both the email and password from the console. A credential change invalidates all administrator sessions.

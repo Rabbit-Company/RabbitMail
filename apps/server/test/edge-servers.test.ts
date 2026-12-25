@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EdgeLinkServer, EdgeQueue, newPairingCode, pairingDigest } from "@rabbitmail/edge-link";
-import { setMailLogSink, startSmtpListener, type InboundEnvelope, type OutboundRecipientResult, type OutboundTransport } from "@rabbitmail/smtp";
+import { onMailLog, setMailLogSink, startSmtpListener, type InboundEnvelope, type OutboundRecipientResult, type OutboundTransport } from "@rabbitmail/smtp";
 import { createServerApp } from "../src/app.ts";
 import { SecretCipher } from "../src/auth/secret-cipher.ts";
 import { AccountRepository } from "../src/database/account-repository.ts";
@@ -206,8 +206,15 @@ describe("edge servers", () => {
 		expect((await call("POST", "edges", { name: "Again", address, pairingCode: code })).status).toBe(409);
 
 		await until(() => edge.linked);
+		const logged: Array<{ event: string; fields: Readonly<Record<string, unknown>> }> = [];
+		const stopLogging = onMailLog((event, fields) => logged.push({ event, fields }));
+		stops.push(stopLogging);
 		expect(await send(smtpPort, "info@example.com")).toContain("250 2.0.0 Queued as stored-1");
 		expect(await send(smtpPort, "nobody@example.com")).toContain("550 5.1.1");
+		stopLogging();
+		expect(logged.filter((entry) => entry.event === "smtp.recipient" && entry.fields.via === "edge:mx1.example.net").map((entry) => entry.fields.to)).toEqual([
+			["nobody@example.com"],
+		]);
 		expect(mailbox.received).toHaveLength(1);
 		expect(mailbox.received[0]).toMatchObject({ sender: "alice@example.org", helo: "sender.example.org" });
 
@@ -217,6 +224,8 @@ describe("edge servers", () => {
 			};
 			return list.edges[0]?.status.state === "online" && list.edges[0].trafficThisMonth.accepted === 1 && list.edges[0].trafficThisMonth.connections === 2;
 		});
+		const listed = (await (await call("GET", "edges")).json()) as { edges: Array<{ lastConnectionAt: string | null }> };
+		expect(Date.now() - Date.parse(listed.edges[0]!.lastConnectionAt ?? "")).toBeLessThan(60_000);
 
 		const activity = (await (await call("GET", `edges/${added.id}/activity?days=7`)).json()) as {
 			activity: Array<{ accepted: number; recipientsRefused: number }>;

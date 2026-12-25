@@ -16,6 +16,7 @@ import { registerNativeMailRoutes, type NativeMailServices } from "./routes/nati
 import { registerAppPasswordRoutes, type AppPasswordServices } from "./routes/app-passwords.ts";
 import { registerApiKeyRoutes, type ApiKeyServices } from "./routes/api-keys.ts";
 import { registerSendApiRoutes } from "./routes/send-api.ts";
+import { registerResendApiRoutes, RESEND_PREFIX, resendNotFound } from "./routes/resend-api.ts";
 import { registerWebhookRoutes, type WebhookServices } from "./routes/webhooks.ts";
 import type { DeliveryTracking } from "./services/delivery-tracking.ts";
 import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
@@ -150,7 +151,7 @@ export function createServerApp(
 		message: "Too many attempts. Please try again later.",
 		headers: true,
 		endpointGenerator: () => "credentials",
-		skip: (context) => context.req.method === "OPTIONS",
+		skip: (context) => ["GET", "HEAD", "OPTIONS"].includes(context.req.method.toUpperCase()),
 	});
 
 	for (const path of [
@@ -182,7 +183,7 @@ export function createServerApp(
 			headers: true,
 		}),
 	);
-	for (const path of ["/api/v1/emails", "/api/v1/emails/*"]) {
+	for (const path of ["/api/v1/emails", "/api/v1/emails/*", `${RESEND_PREFIX}/*`]) {
 		app.use(
 			path,
 			rateLimit({
@@ -210,6 +211,8 @@ export function createServerApp(
 					context.req.method === "POST" &&
 					(path === "/api/v1/mail/send" ||
 						path === "/api/v1/emails" ||
+						path === `${RESEND_PREFIX}/emails` ||
+						path === `${RESEND_PREFIX}/emails/batch` ||
 						path === "/api/v1/mail/drafts" ||
 						path === PROTECTED_CREATE_PATH ||
 						/^\/api\/v1\/mail-accounts\/[^/]+\/send$/u.test(path))
@@ -482,6 +485,7 @@ export function createServerApp(
 				{ ...services, apiKeys: services.apiKeys },
 			);
 			registerSendApiRoutes(app, { ...services, apiKeys: services.apiKeys });
+			registerResendApiRoutes(app, { ...services, apiKeys: services.apiKeys });
 		}
 
 		if (services.webhooks) {
@@ -692,6 +696,10 @@ export function createServerApp(
 	}
 
 	app.onNotFound(async (context) => {
+		if (new URL(context.req.url).pathname.startsWith(`${RESEND_PREFIX}/`)) {
+			return resendNotFound();
+		}
+
 		if (services?.calendars && services.appPasswords) {
 			const caldav = await handleCalDav(
 				context.req,

@@ -185,18 +185,18 @@ curl https://mail.example.com/api/v1/emails \
 
 `POST /api/v1/emails` accepts these fields:
 
-| Field         | Meaning                                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `from`        | `address` or `Name <address>`. The address must be the mailbox or one of its aliases. Without it the mailbox address is used.                      |
-| `to`          | Required. One address or a list.                                                                                                                   |
-| `cc`, `bcc`   | One address or a list.                                                                                                                             |
-| `replyTo`     | One address or a list of up to 10.                                                                                                                 |
-| `subject`     | Required.                                                                                                                                          |
-| `text`        | Plain text body. When only `html` is given, the text is made from it.                                                                              |
-| `html`        | HTML body. Give `text`, `html` or both.                                                                                                            |
-| `headers`     | Up to 20 extra headers. Names must start with `X-` or be `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `Auto-Submitted` or `Precedence`. |
-| `attachments` | A list of `{ "filename", "content", "contentType" }`. `content` is Base64. Without `contentType` it is guessed from the file name.                 |
-| `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                    |
+| Field         | Meaning                                                                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`        | `address` or `Name <address>`. The address must be the mailbox or one of its aliases. Without it the mailbox address is used.                                                                                                                |
+| `to`          | Required. One address or a list.                                                                                                                                                                                                             |
+| `cc`, `bcc`   | One address or a list.                                                                                                                                                                                                                       |
+| `replyTo`     | One address or a list of up to 10.                                                                                                                                                                                                           |
+| `subject`     | Required.                                                                                                                                                                                                                                    |
+| `text`        | Plain text body. When only `html` is given, the text is made from it.                                                                                                                                                                        |
+| `html`        | HTML body. Give `text`, `html` or both.                                                                                                                                                                                                      |
+| `headers`     | Up to 20 extra headers. Names must start with `X-` or be `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `Auto-Submitted` or `Precedence`.                                                                                           |
+| `attachments` | A list of `{ "filename", "content", "contentType", "contentId" }`. `content` is Base64. Without `contentType` it is guessed from the file name. With `contentId` the file is an inline image that the HTML shows with `<img src="cid:...">`. |
+| `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                                                                                                              |
 
 A message sent right away returns `202` with `{ "id", "messageId", "status": "queued", "accepted", "rejected" }`. `messageId` is the `Message-ID` header of the message. A scheduled message returns `201` with `{ "id", "status": "scheduled", "scheduledAt" }`. Errors return a status code and `{ "error" }`. Unknown fields are refused so a typo does not go unnoticed.
 
@@ -218,6 +218,31 @@ Once a message is sent, scheduled or not, the same id shows its delivery for 30 
 ```
 
 A recipient is `queued` until the first attempt, `deferred` while the receiving server asks RabbitMail to try again later, then `delivered` or `bounced`. A deferred message is retried for up to three days. The message status is `queued` or `deferred` while any recipient still is, then `delivered`, `bounced` or `partially_delivered`. A sent message can no longer be moved or cancelled, so `PATCH` and `DELETE` return `409`.
+
+### Resend compatible API
+
+Apps and libraries written for Resend can send through RabbitMail without code changes. Give them a RabbitMail API key in place of the Resend key and point them at `https://mail.example.com/api/resend` in place of `https://api.resend.com`. The official Resend libraries read the address from the `RESEND_BASE_URL` environment variable or a `baseUrl` option:
+
+```js
+import { Resend } from "resend";
+
+const resend = new Resend("rmk_...", { baseUrl: "https://mail.example.com/api/resend" });
+await resend.emails.send({ from: "Acme <info@example.com>", to: "customer@example.org", subject: "Welcome", html: "<p>Hello</p>" });
+```
+
+| Endpoint                              | Does                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| `POST /api/resend/emails`             | Sends or schedules a message and returns `{ "id" }`                     |
+| `POST /api/resend/emails/batch`       | Sends a list of up to 100 messages and returns `{ "data": [{ "id" }] }` |
+| `GET /api/resend/emails/{id}`         | Shows a message with `last_event`, as Resend does                       |
+| `PATCH /api/resend/emails/{id}`       | Moves a scheduled message with `{ "scheduled_at" }`                     |
+| `POST /api/resend/emails/{id}/cancel` | Cancels a scheduled message                                             |
+
+The fields are the ones Resend uses: `from`, `to`, `cc`, `bcc`, `reply_to`, `subject`, `html`, `text`, `headers`, `attachments` with `content`, `filename`, `content_type` and `content_id`, `tags` and `scheduled_at`. `scheduled_at` takes an ISO 8601 time or a phrase such as `in 10 minutes`, `in an hour` or `in 2 days`. Errors come back as `{ "statusCode", "name", "message" }` with Resend's error names, the `Idempotency-Key` header works as it does on Resend, and the `x-batch-validation: permissive` header sends the valid messages of a batch and lists the others in `errors`. In the default strict mode an invalid message refuses the whole batch. If a message fails while the batch is being sent, the ones before it are already on their way, so the answer lists them in `data` and the rest in `errors`.
+
+The rules of this server still apply. `from` must be the mailbox or one of its aliases, headers are limited as above, messages count toward the sending limits, and a copy is saved in Sent. Some parts of Resend have no counterpart here and are refused with a clear error rather than ignored: templates (`template`), topics (`topic_id`) and attachments given as a `path` to download, since the server never fetches files from addresses in a request. Tags are checked and accepted but not stored. Listing messages, domains, contacts and the other Resend endpoints are not available. The `GET` answer never includes `html` or `text`, because an API key cannot read mail, and a message sent right away also has no `from` or `subject`, because the server keeps no readable copy outside Sent. Webhooks keep RabbitMail's own events and signature described below, so code written for Resend webhooks needs changes.
+
+An app that only has a field for the Resend key and always calls `api.resend.com` cannot be pointed at RabbitMail, because no other server can answer for Resend's address. Such apps can usually send through SMTP with an app password instead.
 
 ### Webhooks
 
