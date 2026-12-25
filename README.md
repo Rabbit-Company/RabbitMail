@@ -74,6 +74,10 @@ bun run dev:server
 
 In another terminal, run `bun run dev:client` for the web client or `bun run dev:admin` for the administration console. The desktop app also needs Rust and Tauri's platform libraries. See [Development](docs/development.md) for all commands and output paths.
 
+## Support
+
+RabbitMail is free and stays free. If it saves you time, you can [donate](https://rabbit-company.com/donation) to Rabbit Company, which builds it, or wear the [RabbitMail T-Shirt](https://rabbit-company.com/product?id=4&color=Black%20Heather&size=M).
+
 ## License
 
 RabbitMail is licensed under the [European Union Public Licence 1.2](LICENSE).
