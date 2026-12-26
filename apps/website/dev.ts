@@ -11,8 +11,8 @@ Bun.serve({
 	},
 	routes: {
 		"/": page,
-		"/privacy.html": privacy,
-		"/delete-account.html": deleteAccount,
+		"/privacy": privacy,
+		"/delete-account": deleteAccount,
 		"/robots.txt": Bun.file(new URL("./public/robots.txt", import.meta.url)),
 		"/sitemap.xml": Bun.file(new URL("./public/sitemap.xml", import.meta.url)),
 		"/og-image.png": Bun.file(new URL("./public/og-image.png", import.meta.url)),
