@@ -78,7 +78,7 @@ describe("server webhooks", () => {
 			}),
 		);
 
-	const events = () => posted.map((entry) => entry.body as { type: string; data: Record<string, unknown> });
+	const events = () => posted.map((entry) => entry.body as { type: string; timestamp?: string; data: Record<string, unknown> });
 
 	beforeEach(async () => {
 		database = await createDatabase(":memory:");
@@ -217,7 +217,7 @@ describe("server webhooks", () => {
 		await monitor.check(new Date("2027-01-15T09:20:00Z"));
 		await monitor.webhooks.runOnce(new Date("2027-01-15T09:20:00Z"));
 
-		expect(events()).toEqual([
+		expect(events().toSorted((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)))).toEqual([
 			expect.objectContaining({
 				type: "domain.dns_failing",
 				data: { domain: "example.com", resolved: false, startedAt: "2027-01-15T09:00:00.000Z" },

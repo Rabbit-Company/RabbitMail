@@ -135,7 +135,7 @@ import {
 	createVault,
 	recoverVault,
 	removePasskey,
-	decryptVaultObject,
+	decryptVaultObject as decryptVaultObjectNow,
 	deriveLocalStorageKey,
 	encryptVaultObject,
 	rotateVault,
@@ -288,6 +288,7 @@ import {
 	type MailboxMode,
 } from "./api.ts";
 import { filterRules, inboxUnread, saveFilterRules, searchMailbox, type FilterField, type FilterOperator, type FilterRule } from "./api.ts";
+import { beginMailboxSession, currentSessionOnly } from "./api.ts";
 import { forgetImport, importState, runImport, startImport, stopImport, updateImport, type ImportState } from "./api.ts";
 import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
 import { publishedKeys, publishKey, unpublishKey, type PublishedKey } from "./api.ts";
@@ -639,6 +640,33 @@ function selectedRange(): DateRange {
 	};
 }
 
+const resettable: Array<{ target: Record<string, unknown>; initial: Record<string, unknown> }> = [];
+
+function fresh<T extends object>(value: T): T {
+	resettable.push({ target: value as Record<string, unknown>, initial: structuredClone(value) as Record<string, unknown> });
+	return value;
+}
+
+function restoreFresh(): void {
+	for (const { target, initial } of resettable) {
+		for (const key of Object.keys(target)) {
+			if (!(key in initial)) {
+				delete target[key];
+			}
+		}
+
+		Object.assign(target, structuredClone(initial));
+	}
+}
+
+function decryptVaultObject(...values: Parameters<typeof decryptVaultObjectNow>): ReturnType<typeof decryptVaultObjectNow> {
+	return currentSessionOnly(decryptVaultObjectNow(...values));
+}
+
+function parseMail(...values: Parameters<typeof PostalMime.parse>): ReturnType<typeof PostalMime.parse> {
+	return currentSessionOnly(PostalMime.parse(...values));
+}
+
 let refreshingMail = false;
 let rangeOpen = false;
 let localChanges = 0;
@@ -670,7 +698,7 @@ const details: {
 	query: string;
 	data: MessageDetails | null;
 	raw: Uint8Array<ArrayBuffer> | null;
-} = {
+} = fresh({
 	open: false,
 	messageId: "",
 	tab: "overview",
@@ -679,7 +707,7 @@ const details: {
 	query: "",
 	data: null,
 	raw: null,
-};
+});
 const loadingMessages = new Set<string>();
 const messageErrors = new Map<string, string>();
 const FULL_MESSAGE_CACHE = 40;
@@ -690,7 +718,7 @@ const DRAFT_DELAY = 2500;
 let summaryCache: SummaryCache | undefined;
 const frameHeights = new Map<string, number>();
 
-const state = {
+const state = fresh({
 	view: "mail" as "mail" | "calendar" | "scheduled" | "contacts",
 	customFolders: [] as string[],
 	range: { from: "", to: "" },
@@ -828,7 +856,7 @@ const state = {
 		remind: false,
 		remindDays: 3,
 	} as ComposeState,
-};
+});
 
 let unlockedVault: UnlockedVault | undefined;
 
@@ -920,16 +948,16 @@ function localAccountView(): MailAccount | null {
 	};
 }
 
-const mailApps = {
+const mailApps = fresh({
 	items: [] as AppPassword[],
 	settings: { submission: null, imap: null } as MailAppSettings,
 	label: "",
 	created: null as CreatedAppPassword | null,
 	busy: false,
 	error: "",
-};
+});
 
-const sendApi = {
+const sendApi = fresh({
 	items: [] as ApiKey[],
 	label: "",
 	scopes: ["send"] as ApiKeyScope[],
@@ -943,9 +971,9 @@ const sendApi = {
 	busy: false,
 	message: "",
 	error: "",
-};
+});
 
-const twoFactor = {
+const twoFactor = fresh({
 	status: null as TwoFactorStatus | null,
 	enrollment: null as TwoFactorEnrollment | null,
 	recoveryCodes: null as string[] | null,
@@ -954,9 +982,9 @@ const twoFactor = {
 	busy: false,
 	message: "",
 	error: "",
-};
+});
 
-const signature = {
+const signature = fresh({
 	saved: "",
 	draft: "",
 	htmlMode: false,
@@ -964,9 +992,9 @@ const signature = {
 	busy: false,
 	message: "",
 	error: "",
-};
+});
 
-const rules = {
+const rules = fresh({
 	state: null as MailRules | null,
 	target: "",
 	code: "",
@@ -974,9 +1002,9 @@ const rules = {
 	busy: false,
 	message: "",
 	error: "",
-};
+});
 
-const security = {
+const security = fresh({
 	currentPassword: "",
 	newPassword: "",
 	confirmPassword: "",
@@ -987,23 +1015,23 @@ const security = {
 	busy: false,
 	message: "",
 	error: "",
-};
+});
 
-const accountDeletion = {
+const accountDeletion = fresh({
 	password: "",
 	code: "",
 	busy: false,
 	error: "",
-};
+});
 
-const accountProfile = {
+const accountProfile = fresh({
 	draft: "",
 	busy: false,
 	message: "",
 	error: "",
-};
+});
 
-const passkeyForm = {
+const passkeyForm = fresh({
 	label: "",
 	master: "",
 	password: "",
@@ -1013,7 +1041,7 @@ const passkeyForm = {
 	error: "",
 	signIn: null as SignInPasskey[] | null,
 	loadError: "",
-};
+});
 
 async function loadPasskeys(): Promise<void> {
 	if (serverless()) {
@@ -1030,7 +1058,7 @@ async function loadPasskeys(): Promise<void> {
 	render();
 }
 
-const keyRotation = {
+const keyRotation = fresh({
 	open: false,
 	currentMaster: "",
 	newMaster: "",
@@ -1042,7 +1070,7 @@ const keyRotation = {
 	recoveryCode: "",
 	message: "",
 	error: "",
-};
+});
 
 const rootElement = document.querySelector<HTMLDivElement>("#root");
 
@@ -1144,12 +1172,12 @@ function canWrite(): boolean {
 
 const SHARED_ROLES: Record<SharedRole, string> = { read: "Read and sort", reply: "Read and reply", manage: "Manage" };
 
-const shared = {
+const shared = fresh({
 	memberships: [] as SharedMembership[],
 	activity: [] as SharedActivityEntry[],
 	busy: "",
 	error: "",
-};
+});
 
 function plainMessageId(value: string | undefined): string {
 	return (value ?? "").trim().replace(/^<|>$/gu, "").toLowerCase();
@@ -1234,8 +1262,8 @@ async function openShared(sharedId: string): Promise<void> {
 		const slot = newMailboxSlot();
 		await openSharedMailbox(state.auth.serverUrl, sharedId, slot);
 		rememberMailbox({ slot, serverUrl: state.auth.serverUrl, email: membership.email, accountId: sharedId, shared: true });
-		selectMailbox(slot);
-		location.reload();
+		shared.busy = "";
+		void switchMailbox(slot);
 	} catch (error) {
 		shared.busy = "";
 		toast(error instanceof Error ? error.message : "The shared mailbox could not be opened", "error");
@@ -1711,7 +1739,7 @@ const deepSearch: {
 	scanned: number;
 	error: string;
 	token: number;
-} = { query: "", status: "idle", mode: "server", ids: new Set(), next: null, scanned: 0, error: "", token: 0 };
+} = fresh({ query: "", status: "idle", mode: "server", ids: new Set(), next: null, scanned: 0, error: "", token: 0 });
 const searchRecords = new Map<string, VaultObjectRecord>();
 let rangeRecords: VaultObjectRecord[] = [];
 let extraIds = new Set<string>();
@@ -3289,7 +3317,7 @@ function domainManagementDialog(): string {
 
 type SettingsTab = "account" | "appearance" | "notifications" | "privacy" | "security" | "openpgp" | "mail" | "aliases" | "apps" | "domains" | "about";
 
-const settingsView: { tab: SettingsTab } = { tab: "account" };
+const settingsView: { tab: SettingsTab } = fresh({ tab: "account" });
 
 function settingsTabs(): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
@@ -3878,7 +3906,7 @@ const FILTER_OPERATORS: Array<[FilterOperator, string]> = [
 	["is", "is exactly"],
 ];
 
-const filters: { loaded: boolean; rules: FilterRule[]; draft: FilterRule | null; index: number; busy: boolean; error: string; message: string } = {
+const filters: { loaded: boolean; rules: FilterRule[]; draft: FilterRule | null; index: number; busy: boolean; error: string; message: string } = fresh({
 	loaded: false,
 	rules: [],
 	draft: null,
@@ -3886,7 +3914,7 @@ const filters: { loaded: boolean; rules: FilterRule[]; draft: FilterRule | null;
 	busy: false,
 	error: "",
 	message: "",
-};
+});
 let filtersRevision = 0;
 
 function blockedSenderRuleAddress(rule: FilterRule): string | null {
@@ -4158,7 +4186,7 @@ const mailImport: {
 	includeJunk: boolean;
 	timer: ReturnType<typeof setTimeout> | null;
 	refreshAfter: boolean;
-} = {
+} = fresh({
 	loaded: false,
 	data: null,
 	busy: false,
@@ -4172,7 +4200,7 @@ const mailImport: {
 	includeJunk: false,
 	timer: null,
 	refreshAfter: false,
-};
+});
 
 function importRunning(): boolean {
 	const progress = mailImport.data?.progress;
@@ -4183,14 +4211,14 @@ function importTime(value: string | null): string {
 	return value ? displayDateTime(new Date(value)) : "never";
 }
 
-const mailExport = {
+const mailExport = fresh({
 	format: "zip" as ExportFormat,
 	connected: true,
 	running: false,
 	progress: null as ExportProgress | null,
 	controller: null as AbortController | null,
 	result: "",
-};
+});
 
 function exportSection(): string {
 	const progress = mailExport.progress;
@@ -4614,7 +4642,7 @@ function themeSwitch(): string {
 		.join("")}</div>`;
 }
 
-const pushState = { busy: false };
+const pushState = fresh({ busy: false });
 
 function notificationCheck(name: string, label: string, help: string, checked: boolean, disabled = false): string {
 	return `<label class="mail-rules-check sender-icon-option" for="${name}"><input id="${name}" name="${name}" data-input="${name}" type="checkbox" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}><span><strong>${escape(label)}</strong><small>${escape(help)}</small></span></label>`;
@@ -5236,7 +5264,7 @@ async function submitRecovery(): Promise<void> {
 	}
 }
 
-const pgp = {
+const pgp = fresh({
 	busy: false,
 	message: "",
 	error: "",
@@ -5248,7 +5276,7 @@ const pgp = {
 	exportFor: "",
 	exportPassphrase: "",
 	published: [] as PublishedKey[],
-};
+});
 
 function groupedFingerprint(value: string): string {
 	return (value.match(/.{1,4}/gu) ?? []).join(" ");
@@ -6439,6 +6467,17 @@ function flushFeedback(): void {
 function render(): void {
 	flushFeedback();
 
+	if (switchingTo !== null) {
+		if (!switchSettled()) {
+			holdSwitchingScreen(switchingTo);
+			return;
+		}
+
+		switchingTo = null;
+		clearTimeout(switchHold);
+		mailboxEntering = true;
+	}
+
 	if (state.auth.stage !== "ready" && state.auth.stage !== "local") {
 		root.innerHTML = authScreen();
 		scheduleAppBadge();
@@ -6446,6 +6485,8 @@ function render(): void {
 	}
 
 	scheduleAppBadge();
+	const entering = mailboxEntering;
+	mailboxEntering = false;
 	const listScroll = root.querySelector(".message-list")?.scrollTop ?? 0;
 	const readerScroll = root.querySelector(".message-reader")?.scrollTop ?? 0;
 	const settingsScroll = root.querySelector("[data-settings-panel]")?.scrollTop ?? 0;
@@ -6463,7 +6504,7 @@ function render(): void {
 	}
 
 	root.innerHTML = `
-    <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}"${savedListWidth() ? ` style="--list-width:${savedListWidth()}px"` : ""}>
+    <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}${entering ? " mailbox-entering" : ""}"${savedListWidth() ? ` style="--list-width:${savedListWidth()}px"` : ""}>
       ${profileRail()}
       ${navigation()}
       ${state.view === "calendar" ? calendarScreen() : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen() : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>` : ""}`}
@@ -6704,7 +6745,7 @@ async function openPgpMessage(id: string, raw: Uint8Array, outer: Email): Promis
 
 	if (opened.mime) {
 		try {
-			const inner = await PostalMime.parse(opened.mime, POSTAL_OPTIONS);
+			const inner = await parseMail(opened.mime, POSTAL_OPTIONS);
 			const innerType = opened.state.kind === "decrypted" ? (inner.headers.find((header) => header.key === "content-type")?.value ?? "") : "";
 			const protectedHeaders = /protected-headers\s*=\s*"?v1/iu.test(innerType);
 			return {
@@ -6749,7 +6790,7 @@ async function decryptVaultMail(id: string): Promise<{
 
 	try {
 		const decoded = decodeStoredMailMessage(plaintext);
-		const outer = await PostalMime.parse(decoded.raw, POSTAL_OPTIONS);
+		const outer = await parseMail(decoded.raw, POSTAL_OPTIONS);
 		const email = await openPgpMessage(id, decoded.raw, outer);
 		return {
 			email,
@@ -6829,7 +6870,7 @@ async function openSummaryCache(): Promise<SummaryCache | undefined> {
 	}
 
 	summaryCache?.close();
-	summaryCache = await SummaryCache.open(account.id, unlockedVault.keyId, await deriveLocalStorageKey(unlockedVault, "message summaries"));
+	summaryCache = await currentSessionOnly(SummaryCache.open(account.id, unlockedVault.keyId, await deriveLocalStorageKey(unlockedVault, "message summaries")));
 	return summaryCache;
 }
 
@@ -6995,7 +7036,9 @@ async function loadVaultMessages(records: VaultObjectRecord[], onProgress?: () =
 
 	const cache = await openSummaryCache().catch(() => undefined);
 	const missing = messageRecords.filter((record) => !messageCache.has(record.id));
-	const cached = (await cache?.getMany(missing.map((record) => record.id)).catch(() => undefined)) ?? new Map<string, MailSummary>();
+	const cached =
+		(await currentSessionOnly(cache?.getMany(missing.map((record) => record.id)).catch(() => undefined) ?? Promise.resolve(undefined))) ??
+		new Map<string, MailSummary>();
 
 	for (const record of missing) {
 		const summary = cached.get(record.id);
@@ -7487,8 +7530,7 @@ async function restoreSession(): Promise<void> {
 			await forgetSessionToken(state.auth.serverUrl, slot);
 
 			if (remaining[0]) {
-				selectMailbox(remaining[0].slot);
-				location.reload();
+				void switchMailbox(remaining[0].slot);
 				return;
 			}
 
@@ -7644,13 +7686,14 @@ function openMailbox(slot: string): void {
 		return;
 	}
 
-	if (state.compose.open) {
-		toast("Send or close the message you are writing before opening another mailbox.", "error");
+	const blocked = switchBlocked();
+
+	if (blocked) {
+		toast(blocked, "error");
 		return;
 	}
 
-	selectMailbox(slot);
-	location.reload();
+	void switchMailbox(slot);
 }
 
 function addMailbox(): void {
@@ -7664,14 +7707,20 @@ function addMailbox(): void {
 		return;
 	}
 
+	const blocked = switchBlocked();
+
+	if (blocked) {
+		toast(blocked, "error");
+		return;
+	}
+
 	startAddingMailbox(sessionSlot());
-	location.reload();
+	void switchMailbox(null);
 }
 
 function cancelAddingMailbox(): void {
 	const adding = addingMailbox();
-	selectMailbox(adding?.from ?? "");
-	location.reload();
+	void switchMailbox(adding?.from ?? "");
 }
 
 async function synchronizeVaultIndex(): Promise<void> {
@@ -8624,7 +8673,7 @@ function senderAddressButton(message: MailMessage): string {
 
 type AddressField = "compose-to" | "compose-cc" | "compose-bcc";
 const ADDRESS_FIELDS: Record<AddressField, "to" | "cc" | "bcc"> = { "compose-to": "to", "compose-cc": "cc", "compose-bcc": "bcc" };
-const suggestions: { field: AddressField | ""; items: Contact[]; index: number } = { field: "", items: [], index: 0 };
+const suggestions: { field: AddressField | ""; items: Contact[]; index: number } = fresh({ field: "", items: [], index: 0 });
 let contactIndex: { source: MailMessage[]; own: string; saved: readonly unknown[]; contacts: Map<string, Contact> } | null = null;
 
 function knownContacts(): Map<string, Contact> {
@@ -9486,14 +9535,14 @@ async function dropSentDraft(): Promise<void> {
 
 const REMIND_CHOICES = [1, 2, 3, 7, 14];
 
-const reminderState = {
+const reminderState = fresh({
 	loaded: false,
 	snoozed: new Map<string, { wakeAt: string; wokeAt: string | null; returnMailbox: string }>(),
 	followUps: new Map<string, { remindAt: string; dueAt: string | null }>(),
 	hashes: new Map<string, string>(),
 	panel: null as { kind: "snooze" | "follow-up"; ids: string[]; at: string } | null,
 	busy: false,
-};
+});
 
 function resetReminders(): void {
 	reminderState.loaded = false;
@@ -9868,12 +9917,12 @@ async function clearAnsweredFollowUps(values: string[]): Promise<void> {
 	}
 }
 
-const scheduledState = {
+const scheduledState = fresh({
 	items: [] as ScheduledMessage[],
 	loaded: false,
 	loading: false,
 	busy: "",
-};
+});
 
 function showScheduledNav(): boolean {
 	return !serverless() && (state.mailAccounts.scheduledLimit > 0 || scheduledState.items.length > 0);
@@ -10449,7 +10498,7 @@ async function submitLogin(): Promise<void> {
 }
 
 async function openStandardVault(account: ServerAccount): Promise<void> {
-	unlockedVault = await unlockVaultWithKey(account.vaultRegistration, await fetchVaultKey(state.auth.serverUrl));
+	unlockedVault = await currentSessionOnly(unlockVaultWithKey(account.vaultRegistration, await fetchVaultKey(state.auth.serverUrl)));
 	state.messages = [];
 	state.sync.storage = null;
 	emptyTrashBusy = false;
@@ -10894,6 +10943,166 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 	}
 }
 
+function resetMailboxSession(): void {
+	beginMailboxSession();
+	stopLiveUpdates();
+	clearTimeout(keyCheckTimer);
+	clearTimeout(draftTimer);
+	clearInterval(sendTimer);
+
+	if (mailImport.timer) {
+		clearTimeout(mailImport.timer);
+	}
+
+	mailExport.controller?.abort();
+	local.mailbox?.close();
+	local.mailbox = null;
+	local.dav?.close();
+	local.dav = null;
+	local.extra = new Set();
+	local.countsAt = 0;
+	useBackends(null, null);
+	useLocalLabels(null);
+	unlockedVault = undefined;
+	resetKeyring();
+	summaryCache?.close();
+	summaryCache = undefined;
+	disconnectSenderIcons();
+	closeDetails();
+	clearCompose();
+	resetMailAccountDraft();
+	resetDomainManagement();
+	resetReminders();
+	forgetPages();
+	resetCalendar();
+	resetAddressBook();
+	resetPrivateAliases();
+	resetProtectedLinks();
+
+	for (const collection of [
+		messageCache,
+		vaultMetadata,
+		mailboxEntries,
+		pagedRecords,
+		connectedEntries,
+		folderPages,
+		folderTotals,
+		fullMessages,
+		calendarInviteStatus,
+		loadingMessages,
+		messageErrors,
+		frameHeights,
+		searchRecords,
+		pendingFrames,
+		frameDocuments,
+		quotedShown,
+		quoteCache,
+		pgpStates,
+		unsubscribing,
+		editorSelections,
+		draftQueue,
+	]) {
+		collection.clear();
+	}
+
+	otherAccountRecords = [];
+	starredTotals = null;
+	pageLoading = "";
+	refreshingMail = false;
+	refreshing = false;
+	rangeOpen = false;
+	localChanges = 0;
+	rangeRecords = [];
+	extraIds = local.extra;
+	conversationMemo = null;
+	emptyTrashBusy = false;
+	filtersRevision += 1;
+	connectedServerVersion = null;
+	openingEncrypted = false;
+	contactIndex = null;
+	keyCheckRun += 1;
+	draftPromise = undefined;
+	localRefresh = undefined;
+	localRefreshAgain = false;
+	Object.assign(connect, blankConnect());
+	restoreFresh();
+}
+
+let switchingTo: string | null = null;
+let mailboxEntering = false;
+let switchHold: ReturnType<typeof setTimeout> | undefined;
+
+function switchBlocked(): string {
+	if (state.compose.open || state.compose.countdown > 0) {
+		return "Send or close the message you are writing before opening another mailbox.";
+	}
+
+	if (keyRotation.running) {
+		return "Wait until the new encryption key is applied to every message.";
+	}
+
+	if (mailExport.running) {
+		return "Wait for the export to finish or stop it before opening another mailbox.";
+	}
+
+	return "";
+}
+
+function holdSwitchingScreen(slot: string): void {
+	const screen = root.firstElementChild as HTMLElement | null;
+
+	if (!screen) {
+		return;
+	}
+
+	screen.classList.add("switching");
+	screen.inert = true;
+	screen.setAttribute("aria-busy", "true");
+
+	for (const button of root.querySelectorAll<HTMLElement>('.profile-button[data-action="open-mailbox"]')) {
+		const target = button.dataset.slot === slot;
+		button.classList.toggle("profile-active", target);
+		button.classList.toggle("profile-opening", target);
+	}
+}
+
+function switchSettled(): boolean {
+	const stage = state.auth.stage;
+
+	if (stage === "checking") {
+		return false;
+	}
+
+	if (stage === "ready" || stage === "local") {
+		return (state.sync.status !== "syncing" && state.sync.status !== "idle") || (pageLoading !== state.folder && listConversations().length > 0);
+	}
+
+	return true;
+}
+
+async function switchMailbox(slot: string | null): Promise<void> {
+	if (switchingTo !== null && switchingTo === slot) {
+		return;
+	}
+
+	switchingTo = slot ?? "";
+	holdSwitchingScreen(switchingTo);
+	clearTimeout(switchHold);
+	switchHold = setTimeout(() => {
+		if (switchingTo !== null) {
+			switchingTo = null;
+			render();
+		}
+	}, 4000);
+	resetMailboxSession();
+
+	if (slot !== null) {
+		selectMailbox(slot);
+	}
+
+	await restoreSession();
+}
+
 async function signOut(accountDeleted = false): Promise<void> {
 	if (demoMode) {
 		leaveDemo();
@@ -10920,73 +11129,20 @@ async function signOut(accountDeleted = false): Promise<void> {
 		}
 	}
 
-	unlockedVault = undefined;
-	resetKeyring();
-	pgpStates.clear();
 	const signedOutAccount = state.auth.account?.id;
-	delete state.auth.account;
-	state.auth.masterPassword = "";
-	state.auth.authenticationPassword = "";
-	state.auth.twoFactorRequired = false;
-	state.auth.twoFactorCode = "";
-	Object.assign(twoFactor, { status: null, enrollment: null, recoveryCodes: null, password: "", code: "", busy: false, message: "", error: "" });
-	Object.assign(accountDeletion, { password: "", code: "", busy: false, error: "" });
-	Object.assign(accountProfile, { draft: "", busy: false, message: "", error: "" });
-	Object.assign(rules, { state: null, target: "", code: "", busy: false, message: "", error: "" });
-	Object.assign(signature, { saved: "", draft: "", htmlMode: false, loaded: false, busy: false, message: "", error: "" });
-	Object.assign(filters, { loaded: false, rules: [], draft: null, index: -1, busy: false, error: "", message: "" });
-	filtersRevision += 1;
-	rules.autoReply = { enabled: false, subject: "", body: "", startsOn: "", endsOn: "" };
-	state.mailAccounts.items = [];
-	state.mailAccounts.nativeSending = false;
-	state.mailAccounts.nativeAddresses = [];
-	state.mailAccounts.scheduledLimit = 0;
-	Object.assign(scheduledState, { items: [], loaded: false, loading: false, busy: "" });
-	state.mailAccounts.testingId = "";
-	state.mailAccounts.syncingId = "";
-	state.mailAccounts.message = "";
-	state.mailAccounts.error = "";
-	state.messages = [];
-	state.sync.storage = null;
-	emptyTrashBusy = false;
-	state.selectedId = "";
-	state.customFolders = [];
-	resetReminders();
-	state.range = { from: "", to: "" };
-	rangeOpen = false;
-	messageCache.clear();
-	vaultMetadata.clear();
-	forgetPages();
-	fullMessages.clear();
-	calendarInviteStatus.clear();
-	resetCalendar();
-	resetAddressBook();
-	resetPrivateAliases();
-	resetProtectedLinks();
-	state.view = "mail";
-	messageErrors.clear();
-	frameHeights.clear();
-
-	frameDocuments.clear();
-	disconnectSenderIcons();
-	closeDetails();
-	summaryCache?.close();
-	summaryCache = undefined;
+	const { serverUrl, email, error } = state.auth;
+	resetMailboxSession();
+	Object.assign(state.auth, { serverUrl, email, error });
 
 	if (signedOutAccount) {
 		void SummaryCache.destroy(signedOutAccount);
 	}
 
-	clearCompose();
-	resetMailAccountDraft();
-	resetDomainManagement();
-
 	if (leavingMailbox) {
 		const remaining = forgetMailbox(sessionSlot());
 
 		if (remaining[0]) {
-			selectMailbox(remaining[0].slot);
-			location.reload();
+			void switchMailbox(remaining[0].slot);
 			return;
 		}
 
@@ -11058,15 +11214,15 @@ function refreshLocal(full: boolean): Promise<void> {
 
 		try {
 			if (full || mailbox.map.roles.size === 0) {
-				await mailbox.refreshFolders();
+				await currentSessionOnly(mailbox.refreshFolders());
 			}
 
 			for (const folder of new Set(["inbox", crossFolderView(state.folder) ? "inbox" : state.folder])) {
-				await mailbox.sync(folder);
+				await currentSessionOnly(mailbox.sync(folder));
 			}
 
 			if (full || Date.now() - local.countsAt > 5 * 60_000) {
-				await mailbox.refreshCounts();
+				await currentSessionOnly(mailbox.refreshCounts());
 				local.countsAt = Date.now();
 			}
 
@@ -11173,7 +11329,7 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 	let mailbox: LocalMailbox;
 
 	try {
-		mailbox = await LocalMailbox.open(saved.slot);
+		mailbox = await currentSessionOnly(LocalMailbox.open(saved.slot));
 	} catch (error) {
 		Object.assign(connect, blankConnect(), {
 			slot: saved.slot,
@@ -11188,7 +11344,7 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 
 	local.mailbox = mailbox;
 	useLocalLabels(`local:${mailbox.account.id}`);
-	local.dav = await LocalDav.open(mailbox.account, localDavChanged).catch(() => null);
+	local.dav = await currentSessionOnly(LocalDav.open(mailbox.account, localDavChanged).catch(() => null));
 	useBackends(local.dav, local.dav);
 	setConnectionUser(() => mailbox.account.imap.username || mailbox.account.email);
 	state.auth.stage = "local";
@@ -11319,7 +11475,7 @@ async function openLocalMail(id: string): Promise<{ email: Email; metadata: Stor
 	const raw = await mailbox.raw(id);
 
 	try {
-		const email = await PostalMime.parse(raw, POSTAL_OPTIONS);
+		const email = await parseMail(raw, POSTAL_OPTIONS);
 		const metadata: StoredMailMessageMetadata = {
 			version: 1,
 			source: "imap",
@@ -11522,8 +11678,7 @@ async function leaveLocal(): Promise<void> {
 		localStorage.removeItem("rabbitmail.localBackground");
 	}
 
-	selectMailbox(remaining[0]?.slot ?? "");
-	location.reload();
+	void switchMailbox(remaining[0]?.slot ?? "");
 }
 
 function localAccountSection(): string {
@@ -11552,7 +11707,7 @@ function localAccountSection(): string {
     </section>`;
 }
 
-const localDav = { form: false, busy: false, error: "", address: "", username: "", password: "" };
+const localDav = fresh({ form: false, busy: false, error: "", address: "", username: "", password: "" });
 
 function localNotificationsSection(): string {
 	const help = nativeAndroid
@@ -11735,8 +11890,7 @@ function finishConnect(account: LocalAccount): void {
 	connect.password = "";
 	connect.smtpPassword = "";
 	rememberMailbox({ slot: account.id, serverUrl: "", email: account.email, accountId: account.id, kind: "imap" });
-	selectMailbox(account.id);
-	location.reload();
+	void switchMailbox(account.id);
 }
 
 async function submitConnect(): Promise<void> {

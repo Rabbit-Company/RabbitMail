@@ -543,8 +543,33 @@ function endpoint(serverUrl: string, path: string): string {
 	return `${serverUrl.replace(/\/+$/u, "")}${path}`;
 }
 
+let mailboxSession = 0;
+
+export function beginMailboxSession(): void {
+	mailboxSession += 1;
+}
+
+function never<T>(): Promise<T> {
+	return new Promise<T>(() => undefined);
+}
+
+export async function currentSessionOnly<T>(work: Promise<T>): Promise<T> {
+	const session = mailboxSession;
+
+	try {
+		const result = await work;
+		return session === mailboxSession ? result : never<T>();
+	} catch (error) {
+		if (session !== mailboxSession) {
+			return never<T>();
+		}
+
+		throw error;
+	}
+}
+
 function request<T>(serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
-	return requestIn<T>(sessionSlot(), serverUrl, path, options);
+	return currentSessionOnly(requestIn<T>(sessionSlot(), serverUrl, path, options));
 }
 
 async function requestIn<T>(slot: string, serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
@@ -1224,17 +1249,19 @@ export async function putVaultObject(serverUrl: string, object: EncryptedVaultOb
 
 export async function deleteVaultObject(serverUrl: string, id: string): Promise<void> {
 	const slot = sessionSlot();
-	await loadNativeSession(serverUrl, slot);
-	await fetch(endpoint(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`), {
-		method: "DELETE",
-		credentials: nativeApp ? "omit" : "include",
-		headers: sessionHeaders(serverUrl, slot),
-	}).then(async (response) => {
-		if (!response.ok) {
-			const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-			throw new ApiError(response.status, typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`);
-		}
-	});
+	await currentSessionOnly(loadNativeSession(serverUrl, slot));
+	await currentSessionOnly(
+		fetch(endpoint(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`), {
+			method: "DELETE",
+			credentials: nativeApp ? "omit" : "include",
+			headers: sessionHeaders(serverUrl, slot),
+		}).then(async (response) => {
+			if (!response.ok) {
+				const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+				throw new ApiError(response.status, typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`);
+			}
+		}),
+	);
 }
 
 export async function listMailAccounts(serverUrl: string): Promise<ServerMailAccount[]> {

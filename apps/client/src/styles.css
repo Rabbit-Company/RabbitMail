@@ -509,6 +509,42 @@ button {
 	height: 30px;
 }
 
+.switching {
+	cursor: progress;
+}
+
+.switching > :not(.profile-rail) {
+	opacity: 0.5;
+	transition: opacity 120ms ease;
+}
+
+.profile-opening > span {
+	animation: profile-opening 900ms ease-in-out infinite;
+}
+
+@keyframes profile-opening {
+	50% {
+		transform: scale(0.9);
+	}
+}
+
+.mailbox-entering > :not(.profile-rail) {
+	animation: mailbox-entering 180ms ease-out;
+}
+
+@keyframes mailbox-entering {
+	from {
+		opacity: 0.5;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.profile-opening > span,
+	.mailbox-entering > :not(.profile-rail) {
+		animation: none;
+	}
+}
+
 .profile-active > span {
 	border-color: #6d9af2;
 }
