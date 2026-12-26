@@ -178,7 +178,7 @@ Mail to `postmaster@` and `abuse@` on a verified hosted domain is delivered to t
 
 ## Filter rules
 
-Settings has Filter rules that sort new mail on the server as it arrives, so they work when no app is open, much like Sieve rules in other servers. A rule matches the sender, the `To` and `Cc` addresses, the subject or the mailing list name, with contains, does not contain or is exactly, and needs all or any of up to ten conditions. It can move mail to a folder, which is created if it does not exist, move it to Trash, mark it read and star it. Rules run from top to bottom, and a rule can skip the ones below it. Mail that the spam checks put in Junk is never touched. Each mailbox can have up to 100 rules, and they apply to new mail only.
+Settings has Filter rules that sort new mail on the server as it arrives, so they work when no app is open, much like Sieve rules in other servers. A rule matches the sender, the `To` and `Cc` addresses, the subject or the mailing list name, with contains, does not contain or is exactly, and needs all or any of up to ten conditions. It can move mail to a folder, which is created if it does not exist, move it to Trash, add up to ten labels, mark it read and star it. Rules run from top to bottom, and a rule can skip the ones below it. Mail that the spam checks put in Junk is never touched. Each mailbox can have up to 100 rules, and they apply to new mail only.
 
 ## Aliases, plus addresses, alternative domains, forwarding and auto-reply
 

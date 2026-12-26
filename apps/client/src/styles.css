@@ -3243,13 +3243,15 @@ button {
 .auth-shell {
 	display: grid;
 	grid-template-columns: minmax(330px, 0.85fr) minmax(500px, 1.15fr);
-	min-height: 100vh;
+	grid-template-rows: minmax(0, 1fr);
+	height: 100vh;
+	height: 100dvh;
 	background: var(--paint-f4f6fb);
 }
 
 .auth-brand {
 	display: flex;
-	min-height: 100vh;
+	min-height: 0;
 	flex-direction: column;
 	justify-content: space-between;
 	padding: clamp(32px, 5vw, 72px);
@@ -3311,15 +3313,17 @@ button {
 }
 
 .auth-panel {
-	display: grid;
-	place-items: center;
+	display: flex;
 	min-width: 0;
+	min-height: 0;
 	padding: 38px;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 
 .auth-card {
 	width: min(100%, 440px);
+	margin: auto;
 	padding: 30px 0;
 }
 
@@ -3886,8 +3890,8 @@ button {
 
 	.auth-shell {
 		display: block;
-		min-height: 100vh;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 
 	.auth-brand {
@@ -3904,6 +3908,7 @@ button {
 	.auth-panel {
 		display: block;
 		padding: 30px 22px 50px;
+		overflow: visible;
 	}
 
 	.auth-card {
