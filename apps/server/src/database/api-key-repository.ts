@@ -1,8 +1,13 @@
 import type { SQL } from "bun";
 
+export const API_KEY_SCOPES = ["send", "aliases"] as const;
+
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
 export interface ApiKey {
 	id: string;
 	label: string;
+	scopes: ApiKeyScope[];
 	createdAt: string;
 	lastUsedAt: string | null;
 }
@@ -16,12 +21,15 @@ export interface ApiKeyIdentity {
 	accountId: string;
 }
 
+export type ApiKeyCheck = { status: "ok"; identity: ApiKeyIdentity } | { status: "invalid" } | { status: "scope" };
+
 export type IdempotencyStart =
 	{ state: "new"; keyHash: string } | { state: "replay"; status: number; body: unknown } | { state: "pending" } | { state: "mismatch" };
 
 interface ApiKeyRow {
 	id: string;
 	label: string;
+	scopes: string;
 	created_at: string;
 	last_used_at: string | null;
 }
@@ -47,8 +55,24 @@ export async function sha256Hex(value: string): Promise<string> {
 	return Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))).toString("hex");
 }
 
+export function apiKeyScopes(value: unknown): ApiKeyScope[] | null {
+	if (!Array.isArray(value) || value.length === 0 || value.length > API_KEY_SCOPES.length) {
+		return null;
+	}
+
+	if (!value.every((scope) => typeof scope === "string" && (API_KEY_SCOPES as readonly string[]).includes(scope)) || new Set(value).size !== value.length) {
+		return null;
+	}
+
+	return API_KEY_SCOPES.filter((scope) => value.includes(scope));
+}
+
+function storedScopes(value: string): ApiKeyScope[] {
+	return API_KEY_SCOPES.filter((scope) => value.split(",").includes(scope));
+}
+
 function fromRow(row: ApiKeyRow): ApiKey {
-	return { id: row.id, label: row.label, createdAt: row.created_at, lastUsedAt: row.last_used_at };
+	return { id: row.id, label: row.label, scopes: storedScopes(row.scopes), createdAt: row.created_at, lastUsedAt: row.last_used_at };
 }
 
 export class ApiKeyRepository {
@@ -58,8 +82,13 @@ export class ApiKeyRepository {
 		this.#database = database;
 	}
 
-	async create(accountId: string, labelValue: string, now = new Date()): Promise<CreatedApiKey> {
+	async create(accountId: string, labelValue: string, scopeValue: readonly ApiKeyScope[] = ["send"], now = new Date()): Promise<CreatedApiKey> {
 		const label = labelValue.trim();
+		const scopes = apiKeyScopes(scopeValue);
+
+		if (!scopes) {
+			throw new TypeError("Choose what the API key can do: send, aliases or both");
+		}
 
 		if (label.length < 1 || label.length > 100 || /[\u0000-\u001f\u007f]/u.test(label)) {
 			throw new TypeError("API key name must be from 1 to 100 characters on one line");
@@ -78,15 +107,15 @@ export class ApiKeyRepository {
 		const createdAt = now.toISOString();
 
 		await this.#database`
-      INSERT INTO rabbitmail_api_keys (id, account_id, label, secret_hash, created_at, last_used_at)
-      VALUES (${id}, ${accountId}, ${label}, ${await sha256Hex(secret)}, ${createdAt}, ${null})
+      INSERT INTO rabbitmail_api_keys (id, account_id, label, scopes, secret_hash, created_at, last_used_at)
+      VALUES (${id}, ${accountId}, ${label}, ${scopes.join(",")}, ${await sha256Hex(secret)}, ${createdAt}, ${null})
     `;
-		return { id, label, createdAt, lastUsedAt: null, secret };
+		return { id, label, scopes, createdAt, lastUsedAt: null, secret };
 	}
 
 	async list(accountId: string): Promise<ApiKey[]> {
 		const rows = await this.#database<ApiKeyRow[]>`
-      SELECT id, label, created_at, last_used_at
+      SELECT id, label, scopes, created_at, last_used_at
       FROM rabbitmail_api_keys
       WHERE account_id = ${accountId}
       ORDER BY created_at DESC, id DESC
@@ -109,13 +138,13 @@ export class ApiKeyRepository {
 		return true;
 	}
 
-	async authenticate(secret: string, now = new Date()): Promise<ApiKeyIdentity | null> {
+	async authenticate(secret: string, scope: ApiKeyScope, now = new Date()): Promise<ApiKeyCheck> {
 		if (!SECRET.test(secret)) {
-			return null;
+			return { status: "invalid" };
 		}
 
-		const rows = await this.#database<Array<{ id: string; account_id: string }>>`
-      SELECT api_key.id, account.id AS account_id
+		const rows = await this.#database<Array<{ id: string; account_id: string; scopes: string }>>`
+      SELECT api_key.id, api_key.scopes, account.id AS account_id
       FROM rabbitmail_api_keys api_key
       JOIN rabbitmail_accounts account ON account.id = api_key.account_id
       JOIN rabbitmail_account_status status ON status.account_id = account.id
@@ -126,13 +155,17 @@ export class ApiKeyRepository {
 		const row = rows[0];
 
 		if (!row) {
-			return null;
+			return { status: "invalid" };
+		}
+
+		if (!storedScopes(row.scopes).includes(scope)) {
+			return { status: "scope" };
 		}
 
 		await this.#database`
       UPDATE rabbitmail_api_keys SET last_used_at = ${now.toISOString()} WHERE id = ${row.id}
     `;
-		return { keyId: row.id, accountId: row.account_id };
+		return { status: "ok", identity: { keyId: row.id, accountId: row.account_id } };
 	}
 
 	async #idempotencyRow(keyId: string, keyHash: string): Promise<IdempotencyRow | undefined> {

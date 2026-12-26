@@ -221,7 +221,9 @@ export function seedSettings(account: DemoAccount, supportEmail: string): DemoSe
 			: work
 				? [{ id: crypto.randomUUID(), label: "Phone mail app", createdAt: iso(-60 * DAY), lastUsedAt: iso(-30 * 60_000) }]
 				: [],
-		apiKeys: work ? [{ id: crypto.randomUUID(), label: "Website contact form", createdAt: iso(-40 * DAY), lastUsedAt: iso(-5 * 60 * 60_000) }] : [],
+		apiKeys: work
+			? [{ id: crypto.randomUUID(), label: "Website contact form", scopes: ["send"], createdAt: iso(-40 * DAY), lastUsedAt: iso(-5 * 60 * 60_000) }]
+			: [],
 		webhooks: work
 			? [
 					{
@@ -525,9 +527,13 @@ on("DELETE", "/api/v1/app-passwords/:id", (context) => {
 on("GET", "/api/v1/api-keys", (context) => json({ apiKeys: settings(context).apiKeys }));
 
 on("POST", "/api/v1/api-keys", async (context) => {
-	const label = (await body(context))?.label;
+	const request = await body(context);
+	const label = request?.label;
+	const requested: unknown[] = Array.isArray(request?.scopes) ? request.scopes : ["send"];
+	const scopes = (["send", "aliases"] as const).filter((scope) => requested.includes(scope));
 	if (typeof label !== "string" || !label.trim() || label.length > 100) return failure(400, "Give the API key a name");
-	const created = { id: crypto.randomUUID(), label: label.trim(), createdAt: iso(0), lastUsedAt: null };
+	if (scopes.length === 0 || scopes.length !== requested.length) return failure(400, "Scopes must be send, aliases or both");
+	const created = { id: crypto.randomUUID(), label: label.trim(), scopes, createdAt: iso(0), lastUsedAt: null };
 	settings(context).apiKeys.push(created);
 	return json({ apiKey: { ...created, secret: secretToken("rm") } });
 });

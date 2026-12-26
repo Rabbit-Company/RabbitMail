@@ -280,7 +280,13 @@ export function registerResendApiRoutes(app: Web, services: SendApiServices): vo
 			return reply(context, resendError(401, "Missing API key in the authorization header", "missing_api_key"));
 		}
 
-		return (await apiKeyAccess(services, secret)) ?? reply(context, resendError(401, "API key is invalid"));
+		const access = await apiKeyAccess(services, secret, "send");
+
+		if (access === "scope") {
+			return reply(context, resendError(403, "This API key cannot send mail", "restricted_api_key"));
+		}
+
+		return access ?? reply(context, resendError(401, "API key is invalid"));
 	};
 
 	const readBody = async (context: Context, maxMessageBytes: number): Promise<{ body: unknown } | { failure: ResendResult }> => {

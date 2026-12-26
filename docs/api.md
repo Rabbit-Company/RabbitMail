@@ -4,7 +4,7 @@ Scripts, provisioning tools and hosting panels can manage a RabbitMail server ov
 
 Every server describes its API in an OpenAPI 3.1 document at `/api/v1/admin/openapi.json`. It lists every operation a token can use with its scope, parameters, request body and response, so tools like Postman, Bruno or openapi-generator can import it or build a client from it. The document needs no token and matches the version of the server that serves it.
 
-This page is about managing the server. To send mail from a mailbox, use the [sending API](mailboxes.md#sending-api) instead.
+This page is about managing the server. To send mail from a mailbox or create its private aliases, use the [sending API](mailboxes.md#sending-api) or the [alias API](mailboxes.md#alias-api) instead.
 
 ## Tokens
 

@@ -5,6 +5,7 @@ import { createVault, encryptVaultObject } from "@rabbitmail/vault";
 import { createServerApp } from "../src/app.ts";
 import { AccountRepository } from "../src/database/account-repository.ts";
 import { AdministratorRepository } from "../src/database/administrator-repository.ts";
+import { ApiKeyRepository } from "../src/database/api-key-repository.ts";
 import { createDatabase, initializeDatabase } from "../src/database/database.ts";
 import { DomainRepository } from "../src/database/domain-repository.ts";
 import { AliasRepository } from "../src/database/mail-routing-repository.ts";
@@ -18,6 +19,7 @@ describe("aliases API", () => {
 	let cookie: string;
 	let accountId: string;
 	let registration: VaultRegistration;
+	let apiKeys: ApiKeyRepository;
 
 	const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
 		app.handle(
@@ -44,7 +46,8 @@ describe("aliases API", () => {
 			monthlySendLimit: 100,
 		});
 		await domains.markVerified(domain.id);
-		app = createServerApp({ allowedOrigins: [allowedOrigin] }, { accounts, sessions, aliases: new AliasRepository(database) });
+		apiKeys = new ApiKeyRepository(database);
+		app = createServerApp({ allowedOrigins: [allowedOrigin] }, { accounts, sessions, apiKeys, aliases: new AliasRepository(database) });
 		const vault = await createVault("client-only master password");
 		registration = vault.registration;
 		const account = await accounts.create({
@@ -104,6 +107,33 @@ describe("aliases API", () => {
 		expect((await call("PATCH", "/sales%40example.com", { enabled: false })).status).toBe(400);
 		expect((await call("DELETE", "/sales%40example.com")).status).toBe(400);
 		expect((await call("POST", "", { domain: "elsewhere.example" })).status).toBe(400);
+	});
+
+	test("lets an API key with the aliases scope manage aliases from a script", async () => {
+		const key = (await apiKeys.create(accountId, "Sign-ups", ["aliases"])).secret;
+		const script = (method: string, path: string, body?: unknown) => call(method, path, body, { Authorization: `Bearer ${key}`, Cookie: "", Origin: "" });
+
+		const created = await script("POST", "", { prefix: "news" });
+		expect(created.status).toBe(201);
+		const address = ((await created.json()) as { created: { address: string } }).created.address;
+		expect(address).toMatch(/^news\.[a-z2-9]{6}@example\.com$/u);
+		expect(((await (await script("GET", "")).json()) as { aliases: Array<{ address: string }> }).aliases.map((alias) => alias.address)).toEqual([address]);
+		expect((await script("PATCH", `/${encodeURIComponent(address)}`, { enabled: false })).status).toBe(200);
+		expect((await script("DELETE", `/${encodeURIComponent(address)}`)).status).toBe(200);
+		expect((await script("POST", "", { domain: "elsewhere.example" })).status).toBe(400);
+		expect((await apiKeys.list(accountId))[0]?.lastUsedAt).toBeTruthy();
+
+		const sendOnly = (await apiKeys.create(accountId, "Invoices")).secret;
+		const refused = await call("POST", "", {}, { Authorization: `Bearer ${sendOnly}`, Cookie: "" });
+		expect(refused.status).toBe(403);
+		expect(((await refused.json()) as { error: string }).error).toBe("This API key cannot manage aliases");
+
+		const wrong = await call("GET", "", undefined, { Authorization: `Bearer ${key.slice(0, -1)}${key.endsWith("A") ? "B" : "A"}` });
+		expect(wrong.status).toBe(401);
+		expect(wrong.headers.get("WWW-Authenticate")).toContain("Bearer");
+
+		await database`UPDATE rabbitmail_account_status SET enabled = 0 WHERE account_id = ${accountId}`;
+		expect((await script("GET", "")).status).toBe(401);
 	});
 
 	test("requires a session, an allowed origin and JSON, and limits how fast aliases are made", async () => {

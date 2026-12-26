@@ -1,9 +1,12 @@
 import type { Context, Web } from "@rabbit-company/web";
+import type { ApiKeyRepository } from "../database/api-key-repository.ts";
 import { MailRoutingError, validAliasNote, type AliasRepository, type MailAlias } from "../database/mail-routing-repository.ts";
 import { currentAccount, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import { apiKeyAccess, bearerSecret } from "./send-api.ts";
 
 export interface AliasServices {
 	aliases: AliasRepository;
+	apiKeys?: ApiKeyRepository;
 }
 
 const noStore = { "Cache-Control": "no-store" };
@@ -37,12 +40,27 @@ export function registerAliasRoutes(app: Web, config: AuthRouteConfig, services:
 	const created = new Map<string, number[]>();
 
 	const owner = async (context: Context, mutation: boolean) => {
-		if (mutation && !originAllowed(context, config)) {
+		const secret = bearerSecret(context);
+		const apiKey = secret.startsWith("rmk_");
+
+		if (mutation && !apiKey && !originAllowed(context, config)) {
 			return { response: context.json({ error: "Origin is not allowed" }, 403) };
 		}
 
 		if (mutation && context.req.method !== "DELETE" && !jsonRequest(context)) {
 			return { response: context.json({ error: "Content-Type must be application/json" }, 415) };
+		}
+
+		if (apiKey) {
+			const access = services.apiKeys ? await apiKeyAccess({ apiKeys: services.apiKeys, accounts: services.accounts }, secret, "aliases") : null;
+
+			if (access === "scope") {
+				return { response: context.json({ error: "This API key cannot manage aliases" }, 403, noStore) };
+			}
+
+			return access
+				? { account: access.account }
+				: { response: context.json({ error: "API key is invalid" }, 401, { ...noStore, "WWW-Authenticate": 'Bearer realm="RabbitMail"' }) };
 		}
 
 		const account = await currentAccount(context, services);

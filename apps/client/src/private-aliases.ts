@@ -257,7 +257,7 @@ export function privateAliasesSection(): string {
 	return `
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Private aliases</span><h3>Hide your address</h3></div></div>
-      <p class="domain-help">Give every website its own random address. Mail to it arrives in your Inbox and you can reply from it. When an address starts getting spam, switch it off, and you also know which site gave it away.</p>
+      <p class="domain-help">Give every website its own random address. Mail to it arrives in your Inbox and you can reply from it. When an address starts getting spam, switch it off, and you also know which site gave it away. Your own programs can create aliases too, with an API key from Import and apps.</p>
       <form class="alias-create" data-form="alias-create">
         <label for="alias-note"><span>Note, only you can read it</span><input id="alias-note" data-alias-field="note" value="${escape(book.note)}" maxlength="${NOTE_LIMIT}" placeholder="Online shop" autocomplete="off"></label>
         <label for="alias-prefix"><span>Start of the address (optional)</span><input id="alias-prefix" data-alias-field="prefix" value="${escape(book.prefix)}" maxlength="24" placeholder="shop" autocomplete="off" spellcheck="false"></label>

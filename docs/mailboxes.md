@@ -176,6 +176,8 @@ Switching an alias off refuses its mail during the SMTP session, so the sender g
 
 A mailbox can have 100 aliases in total, counting the ones an administrator added, and a person can create 20 an hour. Aliases an administrator added appear in the same list but can only be changed in the console.
 
+Programs can create and manage private aliases with an API key, see [Alias API](#alias-api).
+
 ### Password-protected messages
 
 Protect in the compose window sends a message to people who use neither RabbitMail nor OpenPGP. Choose a password, an optional hint and how long the message can be opened, from one day to 90 days. Instead of the message, recipients get a short email with a link to a page on your server. The page asks for the password, shows the message and its attachments, and lets them reply. Replies arrive in your Inbox from the recipient's address, in the same conversation as the notification in Sent. Tell them the password another way, for example in person or by phone, never in the same email.
@@ -198,7 +200,9 @@ Conversation view groups a message with its replies, using the `Message-ID`, `In
 
 ## Sending API
 
-Programs can send mail from a hosted mailbox with one HTTPS request instead of speaking SMTP. Create an API key under Settings, Apps, Sending API. The key is shown once. It starts with `rmk_` and works for standard and zero-access mailboxes.
+Programs can send mail from a hosted mailbox with one HTTPS request instead of speaking SMTP. Create an API key under Settings, Import and apps, API keys. The key is shown once. It starts with `rmk_` and works for standard and zero-access mailboxes.
+
+Each key has its own permissions. Send mail lets it use this sending API and the Resend compatible API. Manage private aliases lets it use the [alias API](#alias-api). A key can have one or both, and no key can read mail. Keys made before version 0.11.0 can only send. A key used for something it may not do gets `403`.
 
 ```sh
 curl https://mail.example.com/api/v1/emails \
@@ -276,7 +280,7 @@ An app that only has a field for the Resend key and always calls `api.resend.com
 
 ### Webhooks
 
-Instead of asking for the status, a program can be told. Add the address of your endpoint under Settings, Apps, Sending API, Webhooks, and copy the signing secret that is shown once. A mailbox can have five webhooks. Test sends a `webhook.test` event right away and shows the answer.
+Instead of asking for the status, a program can be told. Add the address of your endpoint under Settings, Import and apps, API keys, Webhooks, and copy the signing secret that is shown once. A mailbox can have five webhooks. Test sends a `webhook.test` event right away and shows the answer.
 
 RabbitMail sends a `POST` with a JSON body for each recipient of a message sent through the API:
 
@@ -307,6 +311,28 @@ Answer with any `2xx` status within ten seconds. Other answers, redirects and ti
 Send an `Idempotency-Key` header of up to 256 characters to make retries safe. For 24 hours, the same key with the same body returns the first response without sending again, and the same key with a different body returns `422`. A request that failed can be retried with the same key.
 
 Mail sent through the API counts toward the mailbox's hourly and monthly sending limits, and a copy is saved in Sent. The endpoint allows 300 requests a minute from one address. Remove a key in the same settings section to stop it working at once.
+
+## Alias API
+
+A program can hand out a fresh private alias for every sign-up form, shop or newsletter, for example from a password manager or a browser extension. Create an API key with Manage private aliases under Settings, Import and apps, API keys, and send it as `Authorization: Bearer rmk_...`.
+
+```sh
+curl https://mail.example.com/api/v1/aliases \
+  -H "Authorization: Bearer rmk_..." \
+  -H "Content-Type: application/json" \
+  -d '{ "prefix": "shop" }'
+```
+
+| Method   | Path                        | Body                                         | Does                                                      |
+| -------- | --------------------------- | -------------------------------------------- | --------------------------------------------------------- |
+| `GET`    | `/api/v1/aliases`           |                                              | Lists the aliases, the domains they can use and the limit |
+| `POST`   | `/api/v1/aliases`           | `{ "prefix", "domain" }`, both optional      | Creates a random alias and returns it as `created`        |
+| `PATCH`  | `/api/v1/aliases/{address}` | `{ "enabled": false }` or `{ "note": null }` | Switches an alias off or on, or removes its note          |
+| `DELETE` | `/api/v1/aliases/{address}` |                                              | Deletes the alias for good                                |
+
+Without `prefix` the address is fully random, such as `k7x2m9qpwa@example.com`. With it, the prefix and six random characters make the address, such as `shop.n6g857@example.com`. `domain` picks one of the mailbox's own domains when it has several. Each alias in the answer has `address`, `enabled`, `createdBy`, `createdAt`, `received`, `refused`, `lastReceivedAt` and `note`.
+
+The same rules apply as in the apps. A mailbox can have 100 aliases and create 20 an hour, a deleted alias is never handed out again, and aliases an administrator added can't be changed. Notes are encrypted with the vault key on the device, so a program can remove a note but can't write one. Errors return a status code and `{ "error" }`.
 
 ## Encryption model
 

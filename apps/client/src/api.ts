@@ -868,9 +868,12 @@ export async function deleteAppPassword(serverUrl: string, id: string): Promise<
 	});
 }
 
+export type ApiKeyScope = "send" | "aliases";
+
 export interface ApiKey {
 	id: string;
 	label: string;
+	scopes?: ApiKeyScope[];
 	createdAt: string;
 	lastUsedAt: string | null;
 }
@@ -884,8 +887,8 @@ export async function listApiKeys(serverUrl: string): Promise<ApiKey[]> {
 	return response.apiKeys;
 }
 
-export async function createApiKey(serverUrl: string, label: string): Promise<CreatedApiKey> {
-	const response = await request<{ apiKey: CreatedApiKey }>(serverUrl, "/api/v1/api-keys", { method: "POST", body: JSON.stringify({ label }) });
+export async function createApiKey(serverUrl: string, label: string, scopes: ApiKeyScope[]): Promise<CreatedApiKey> {
+	const response = await request<{ apiKey: CreatedApiKey }>(serverUrl, "/api/v1/api-keys", { method: "POST", body: JSON.stringify({ label, scopes }) });
 	return response.apiKey;
 }
 

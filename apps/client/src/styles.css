@@ -4168,6 +4168,17 @@ button {
 	font-weight: 600;
 }
 
+.api-key-scopes {
+	display: flex;
+	flex-basis: 100%;
+	flex-wrap: wrap;
+	gap: 8px 22px;
+}
+
+.api-key-scopes .mail-rules-check {
+	flex-basis: auto;
+}
+
 .auth-switch {
 	display: flex;
 	flex-wrap: wrap;
@@ -5160,6 +5171,15 @@ button {
 
 .icon-tip[hidden] {
 	display: none;
+}
+
+@media (pointer: coarse) {
+	button[title],
+	[data-icon-tip] {
+		-webkit-touch-callout: none;
+		-webkit-user-select: none;
+		user-select: none;
+	}
 }
 
 .icon-tip strong {

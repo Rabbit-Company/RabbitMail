@@ -1511,6 +1511,10 @@ async function addLabels(database: SQL): Promise<void> {
   `;
 }
 
+async function addApiKeyScopes(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_api_keys ADD COLUMN scopes VARCHAR(64) NOT NULL DEFAULT 'send'`;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1551,6 +1555,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 37, name: "passkeys", apply: addPasskeys },
 	{ version: 38, name: "admin API tokens", apply: addAdminTokens },
 	{ version: 39, name: "labels", apply: addLabels },
+	{ version: 40, name: "API key scopes", apply: addApiKeyScopes },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

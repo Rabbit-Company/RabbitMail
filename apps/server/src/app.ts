@@ -644,7 +644,7 @@ export function createServerApp(
 				sessionCookieSecure: config.sessionCookieSecure ?? false,
 				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
 			},
-			{ ...services, aliases: services.aliases },
+			{ ...services, aliases: services.aliases, ...(services.apiKeys && { apiKeys: services.apiKeys }) },
 		);
 	}
 

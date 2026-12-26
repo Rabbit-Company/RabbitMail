@@ -231,6 +231,47 @@ describe("HTTP send API", () => {
 		expect(crossSite.status).toBe(403);
 	});
 
+	test("gives new keys only the scopes they were created with", async () => {
+		const { cookie, key } = await createUser("dana@example.com");
+		const create = (body: unknown) =>
+			app.handle(
+				new Request("http://localhost/api/v1/api-keys", {
+					method: "POST",
+					headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				}),
+			);
+
+		for (const scopes of [[], ["admin"], ["send", "send"], "send", null]) {
+			expect((await create({ label: "Bad", scopes })).status).toBe(400);
+		}
+
+		const aliasOnly = (await (await create({ label: "Sign-ups", scopes: ["aliases"] })).json()) as { apiKey: { secret: string; scopes: string[] } };
+		expect(aliasOnly.apiKey.scopes).toEqual(["aliases"]);
+		const both = (await (await create({ label: "Both", scopes: ["aliases", "send"] })).json()) as { apiKey: { scopes: string[] } };
+		expect(both.apiKey.scopes).toEqual(["send", "aliases"]);
+
+		const message = { to: "customer@remote.example", subject: "Hello", text: "Hi" };
+		const refused = await send(aliasOnly.apiKey.secret, "POST", "/api/v1/emails", message);
+		expect(refused.status).toBe(403);
+		expect(((await refused.json()) as { error: string }).error).toBe("This API key cannot send mail");
+		const resend = await send(aliasOnly.apiKey.secret, "POST", "/api/resend/emails", { from: "info@example.com", ...message });
+		expect(resend.status).toBe(403);
+		expect(((await resend.json()) as { name: string }).name).toBe("restricted_api_key");
+		expect(submitter.submitted).toHaveLength(0);
+		expect((await send(key, "POST", "/api/v1/emails", message)).status).toBe(202);
+
+		const listed = (await (await app.handle(new Request("http://localhost/api/v1/api-keys", { headers: { Cookie: cookie } }))).json()) as {
+			apiKeys: Array<{ label: string; scopes: string[]; lastUsedAt: string | null }>;
+		};
+		expect(Object.fromEntries(listed.apiKeys.map((entry) => [entry.label, entry.scopes]))).toEqual({
+			Invoices: ["send"],
+			"Sign-ups": ["aliases"],
+			Both: ["send", "aliases"],
+		});
+		expect(listed.apiKeys.find((entry) => entry.label === "Sign-ups")?.lastUsedAt).toBeNull();
+	});
+
 	test("limits how many keys an account can have", async () => {
 		const { account } = await createUser("dana@example.com");
 

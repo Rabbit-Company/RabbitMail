@@ -239,6 +239,7 @@ import {
 	createApiKey,
 	deleteApiKey,
 	type ApiKey,
+	type ApiKeyScope,
 	type CreatedApiKey,
 	listWebhooks,
 	createWebhook,
@@ -895,6 +896,7 @@ const mailApps = {
 const sendApi = {
 	items: [] as ApiKey[],
 	label: "",
+	scopes: ["send"] as ApiKeyScope[],
 	created: null as CreatedApiKey | null,
 	webhooks: [] as Webhook[],
 	webhookUrl: "",
@@ -5538,6 +5540,12 @@ function sendApiExample(): string {
 	].join("\n");
 }
 
+function apiKeyAccess(scopes: ApiKeyScope[]): string {
+	const send = scopes.includes("send");
+	const aliases = scopes.includes("aliases");
+	return send && aliases ? "Send mail and manage aliases" : aliases ? "Manage aliases" : "Send mail";
+}
+
 function sendApiSection(): string {
 	if (!state.mailAccounts.nativeSending) {
 		return "";
@@ -5548,6 +5556,7 @@ function sendApiSection(): string {
 			(item) => `
     <tr>
       <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td>${escape(apiKeyAccess(item.scopes ?? ["send"]))}</td>
       <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}` : "Never used"}</td>
       <td><button type="button" class="table-action" data-action="delete-api-key" data-api-key="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></td>
     </tr>`,
@@ -5556,16 +5565,21 @@ function sendApiSection(): string {
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Sending API</span><h3>Send mail from your own programs</h3></div></div>
-      <p class="domain-help">Scripts, websites and servers can send mail from this mailbox with one HTTPS request, without an SMTP library. An API key can only send and manage scheduled messages. It cannot read your mail. Add scheduledAt with an ISO 8601 time to send later. Messages count toward your sending limits and a copy is saved in Sent.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">API keys</span><h3>Use this mailbox from your own programs</h3></div></div>
+      <p class="domain-help">Scripts, websites and servers can send mail from this mailbox or create private aliases with one HTTPS request. Choose what each API key may do. No API key can read your mail. Add scheduledAt with an ISO 8601 time to send later. Messages count toward your sending limits and a copy is saved in Sent.</p>
       <div class="api-example"><pre>${escape(sendApiExample())}</pre><button type="button" class="connection-copy" data-action="copy-send-example" aria-label="Copy example" title="Copy">${icon("copy", 14)}</button></div>
       <p class="domain-help">Apps made for Resend work too. Give them an API key from here and set the Resend API address to <code>${escape(new URL("/api/resend", state.auth.serverUrl).href)}</code>, for example with RESEND_BASE_URL.</p>
+      <p class="domain-help">A key that can manage aliases creates a random private alias with <code>POST ${escape(new URL("/api/v1/aliases", state.auth.serverUrl).href)}</code> and the body <code>{"prefix": "shop"}</code>, where the prefix is optional. GET lists the aliases, and PATCH with <code>{"enabled": false}</code> or DELETE on <code>/api/v1/aliases/</code> followed by the address switches one off or deletes it.</p>
       <form class="license-redeem-form" data-form="api-key">
         <label for="api-key-label"><span>Name of the program</span><input id="api-key-label" name="api-key-label" data-input="api-key-label" value="${escape(sendApi.label)}" placeholder="Website contact form" maxlength="100" required></label>
-        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Create</button>
+        <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.scopes.length === 0 ? "disabled" : ""}>Create</button>
+        <div class="api-key-scopes" role="group" aria-label="What the API key may do">
+          <label class="mail-rules-check"><input type="checkbox" data-input="api-key-scope" value="send" ${sendApi.scopes.includes("send") ? "checked" : ""}><span>Send mail</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="api-key-scope" value="aliases" ${sendApi.scopes.includes("aliases") ? "checked" : ""}><span>Manage private aliases</span></label>
+        </div>
       </form>
       ${sendApi.created ? `<div class="invitation-secret"><div><strong>Copy this API key now</strong><span>It is shown only once, for ${escape(sendApi.created.label)}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">Copy</button></div>` : ""}
-      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>API key</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>API key</th><th>Can</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
       ${webhooksPart()}
     </section>`;
 }
@@ -5685,8 +5699,9 @@ async function submitApiKey(): Promise<void> {
 	render();
 
 	try {
-		sendApi.created = await createApiKey(state.auth.serverUrl, sendApi.label);
+		sendApi.created = await createApiKey(state.auth.serverUrl, sendApi.label, sendApi.scopes);
 		sendApi.label = "";
+		sendApi.scopes = ["send"];
 		sendApi.items = await listApiKeys(state.auth.serverUrl);
 	} catch (error) {
 		sendApi.error = error instanceof Error ? error.message : "The API key could not be created";
@@ -5938,16 +5953,19 @@ iconTip.setAttribute("role", "tooltip");
 iconTip.hidden = true;
 document.body.append(iconTip);
 
-function showIconTip(target: HTMLElement): void {
-	let lines: unknown;
-
+function iconTipLines(target: HTMLElement): unknown[] {
 	try {
-		lines = JSON.parse(target.dataset.iconTip ?? "[]");
+		const lines: unknown = JSON.parse(target.dataset.iconTip ?? "[]");
+		return Array.isArray(lines) ? lines : [];
 	} catch {
-		return;
+		return [];
 	}
+}
 
-	if (!Array.isArray(lines) || lines.length === 0) {
+function showIconTip(target: HTMLElement): void {
+	const lines = iconTipLines(target);
+
+	if (lines.length === 0) {
 		return;
 	}
 
@@ -5973,7 +5991,13 @@ function hideIconTip(): void {
 	iconTip.hidden = true;
 }
 
+const hold = { timer: 0, hideTimer: 0, x: 0, y: 0, shown: false, suppressUntil: 0, tipUntil: 0 };
+
 document.addEventListener("mouseover", (event) => {
+	if (Date.now() < hold.tipUntil) {
+		return;
+	}
+
 	const target = (event.target as Element | null)?.closest?.<HTMLElement>("[data-icon-tip]");
 
 	if (target) {
@@ -5984,6 +6008,135 @@ document.addEventListener("mouseover", (event) => {
 });
 document.addEventListener("scroll", hideIconTip, true);
 window.addEventListener("blur", hideIconTip);
+
+const HOLD_MS = 450;
+const HOLD_SLOP = 10;
+const HOLD_TIP_MS = 1500;
+
+function holdTarget(element: Element | null): HTMLElement | null {
+	const target = element?.closest?.<HTMLElement>("[data-icon-tip], [title]") ?? null;
+
+	if (!target || target.closest("input, textarea, select, [contenteditable]")) {
+		return null;
+	}
+
+	return target.dataset.iconTip || target.title.trim() ? target : null;
+}
+
+function showHoldTip(target: HTMLElement): void {
+	const lines = target.dataset.iconTip ? iconTipLines(target) : [target.title.trim()];
+
+	if (lines.length === 0) {
+		return;
+	}
+
+	iconTip.replaceChildren(
+		...lines.map((line, index) => {
+			const element = document.createElement(index === 0 ? "strong" : "p");
+			element.textContent = String(line);
+			return element;
+		}),
+	);
+	iconTip.dataset.kind = target.dataset.iconKind ?? "";
+	iconTip.hidden = false;
+	const box = target.getBoundingClientRect();
+	const width = iconTip.offsetWidth;
+	const height = iconTip.offsetHeight;
+	const left = Math.min(Math.max(8, box.left + box.width / 2 - width / 2), window.innerWidth - width - 8);
+	const above = box.top - height - 10 >= 8;
+	iconTip.style.left = `${left}px`;
+	iconTip.style.top = `${above ? box.top - height - 10 : Math.min(box.bottom + 10, window.innerHeight - height - 8)}px`;
+}
+
+function cancelHold(): void {
+	window.clearTimeout(hold.timer);
+	hold.timer = 0;
+}
+
+document.addEventListener(
+	"pointerdown",
+	(event) => {
+		window.clearTimeout(hold.hideTimer);
+		cancelHold();
+		hold.shown = false;
+		hold.tipUntil = 0;
+
+		if (!iconTip.hidden) {
+			hideIconTip();
+		}
+
+		if (event.pointerType !== "touch" || !event.isPrimary) {
+			return;
+		}
+
+		const target = holdTarget(event.target as Element | null);
+
+		if (!target) {
+			return;
+		}
+
+		hold.x = event.clientX;
+		hold.y = event.clientY;
+		hold.timer = window.setTimeout(() => {
+			hold.timer = 0;
+
+			if (target.isConnected) {
+				hold.shown = true;
+				hold.tipUntil = Number.MAX_SAFE_INTEGER;
+				showHoldTip(target);
+			}
+		}, HOLD_MS);
+	},
+	true,
+);
+
+document.addEventListener(
+	"pointermove",
+	(event) => {
+		if (hold.timer && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_SLOP) {
+			cancelHold();
+		}
+	},
+	true,
+);
+
+document.addEventListener("pointercancel", cancelHold, true);
+
+document.addEventListener(
+	"pointerup",
+	() => {
+		cancelHold();
+
+		if (hold.shown) {
+			hold.suppressUntil = Date.now() + 700;
+			hold.tipUntil = Date.now() + HOLD_TIP_MS;
+			hold.hideTimer = window.setTimeout(hideIconTip, HOLD_TIP_MS);
+		}
+	},
+	true,
+);
+
+document.addEventListener(
+	"click",
+	(event) => {
+		if (hold.shown && Date.now() < hold.suppressUntil) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			hold.shown = false;
+		}
+	},
+	true,
+);
+
+document.addEventListener(
+	"contextmenu",
+	(event) => {
+		if ((hold.timer || hold.shown) && holdTarget(event.target as Element | null)) {
+			event.preventDefault();
+		}
+	},
+	true,
+);
 
 let iconPatchPending = false;
 
@@ -12558,6 +12711,11 @@ root.addEventListener("input", (event) => {
 		mailApps.label = input.value;
 	} else if (name === "api-key-label") {
 		sendApi.label = input.value;
+	} else if (name === "api-key-scope") {
+		const scope = input.value === "aliases" ? "aliases" : "send";
+		const others = sendApi.scopes.filter((item) => item !== scope);
+		sendApi.scopes = (["send", "aliases"] as const).filter((item) => ((input as HTMLInputElement).checked ? [...others, scope] : others).includes(item));
+		render();
 	} else if (name === "webhook-url") {
 		sendApi.webhookUrl = input.value;
 	} else if (name === "domain-license-key") {

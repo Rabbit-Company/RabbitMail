@@ -1,6 +1,6 @@
 import type { Context, Web } from "@rabbit-company/web";
 import type { Account, AccountRepository } from "../database/account-repository.ts";
-import { sha256Hex, type ApiKeyIdentity, type ApiKeyRepository } from "../database/api-key-repository.ts";
+import { sha256Hex, type ApiKeyIdentity, type ApiKeyRepository, type ApiKeyScope } from "../database/api-key-repository.ts";
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
 import { htmlText } from "../mail/message-content.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage, type OutgoingMailMessage } from "../mail/types.ts";
@@ -186,10 +186,19 @@ export function bearerSecret(context: Context): string {
 	return /^Bearer\s+(\S+)$/iu.exec(context.req.headers.get("authorization") ?? "")?.[1] ?? "";
 }
 
-export async function apiKeyAccess(services: SendApiServices, secret: string): Promise<{ identity: ApiKeyIdentity; account: Account } | null> {
-	const identity = secret ? await services.apiKeys.authenticate(secret) : null;
-	const account = identity ? await services.accounts.findById(identity.accountId) : null;
-	return identity && account ? { identity, account } : null;
+export async function apiKeyAccess(
+	services: { apiKeys: ApiKeyRepository; accounts: Pick<AccountRepository, "findById"> },
+	secret: string,
+	scope: ApiKeyScope,
+): Promise<{ identity: ApiKeyIdentity; account: Account } | "scope" | null> {
+	const check = secret ? await services.apiKeys.authenticate(secret, scope) : { status: "invalid" as const };
+
+	if (check.status === "scope") {
+		return "scope";
+	}
+
+	const account = check.status === "ok" ? await services.accounts.findById(check.identity.accountId) : null;
+	return check.status === "ok" && account ? { identity: check.identity, account } : null;
 }
 
 export function validIdempotencyKey(key: string): boolean {
@@ -241,9 +250,18 @@ export async function deliverApiMessage(
 }
 
 export function registerSendApiRoutes(app: Web, services: SendApiServices): void {
-	const authenticate = async (context: Context): Promise<{ identity: ApiKeyIdentity; account: Account } | Response> =>
-		(await apiKeyAccess(services, bearerSecret(context))) ??
-		context.json({ error: "Send an API key as Authorization: Bearer rmk_..." }, 401, { ...NO_STORE, "WWW-Authenticate": 'Bearer realm="RabbitMail"' });
+	const authenticate = async (context: Context): Promise<{ identity: ApiKeyIdentity; account: Account } | Response> => {
+		const access = await apiKeyAccess(services, bearerSecret(context), "send");
+
+		if (access === "scope") {
+			return context.json({ error: "This API key cannot send mail" }, 403, NO_STORE);
+		}
+
+		return (
+			access ??
+			context.json({ error: "Send an API key as Authorization: Bearer rmk_..." }, 401, { ...NO_STORE, "WWW-Authenticate": 'Bearer realm="RabbitMail"' })
+		);
+	};
 
 	const scheduled = (context: Context): ScheduledMailService | Response =>
 		services.scheduledMail ?? context.json({ error: "Scheduled sending is unavailable on this server" }, 503, NO_STORE);

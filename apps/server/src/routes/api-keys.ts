@@ -1,5 +1,5 @@
 import type { Web } from "@rabbit-company/web";
-import { ApiKeyLimitError, type ApiKeyRepository } from "../database/api-key-repository.ts";
+import { ApiKeyLimitError, apiKeyScopes, type ApiKeyRepository } from "../database/api-key-repository.ts";
 import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 
 export interface ApiKeyServices {
@@ -32,14 +32,20 @@ export function registerApiKeyRoutes(app: Web, config: AuthRouteConfig, services
 			return context.json({ error: "Authentication required" }, 401);
 		}
 
-		const body = exactRecord(await requestBody(context), ["label"]);
+		const raw = await requestBody(context);
+		const body = exactRecord(raw, ["label", "scopes"]) ?? exactRecord(raw, ["label"]);
+		const scopes = body?.scopes === undefined ? (["send"] as const) : apiKeyScopes(body.scopes);
 
 		if (!body || typeof body.label !== "string") {
 			return context.json({ error: "Request body is invalid" }, 400);
 		}
 
+		if (!scopes) {
+			return context.json({ error: "Scopes must be send, aliases or both" }, 400);
+		}
+
 		try {
-			const apiKey = await services.apiKeys.create(account.id, body.label);
+			const apiKey = await services.apiKeys.create(account.id, body.label, scopes);
 			return context.json({ apiKey }, 201, { "Cache-Control": "no-store" });
 		} catch (error) {
 			if (error instanceof ApiKeyLimitError) {
