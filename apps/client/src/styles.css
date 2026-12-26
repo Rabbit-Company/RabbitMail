@@ -366,6 +366,15 @@ button {
 	cursor: pointer;
 }
 
+:where(input, textarea, select, [contenteditable]):focus {
+	outline: none;
+}
+
+:where(input[type="checkbox"], input[type="radio"]):focus-visible {
+	outline: 2px solid var(--ink-2f6fec);
+	outline-offset: 2px;
+}
+
 .mail-app {
 	display: grid;
 	grid-template-columns: 72px 248px minmax(330px, 410px) minmax(460px, 1fr);
@@ -464,7 +473,11 @@ button {
 
 .profile-button > .profile-picture {
 	overflow: hidden;
-	background: #ffffff;
+	background: #ffffff padding-box;
+}
+
+.profile-button:not(.profile-active) > .profile-picture {
+	border-color: transparent;
 }
 
 .profile-picture img {
@@ -497,7 +510,7 @@ button {
 }
 
 .profile-active > span {
-	border-color: #fff;
+	border-color: #6d9af2;
 }
 
 :root[data-theme="dark"] .profile-active > span {
@@ -546,8 +559,14 @@ button {
 	min-width: 0;
 	flex-direction: column;
 	padding: 24px 16px 18px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	border-right: 1px solid var(--ink-d9dde4);
 	background: var(--paint-ebeef3);
+}
+
+.mail-navigation > * {
+	flex-shrink: 0;
 }
 
 .profile-heading {
@@ -888,9 +907,12 @@ button {
 }
 
 .sync-status {
-	margin-top: auto;
-	padding-top: 10px;
+	position: sticky;
+	bottom: -18px;
+	margin: auto 0 -18px;
+	padding: 10px 0 18px;
 	border-top: 1px solid var(--ink-d9dde4);
+	background: var(--paint-ebeef3);
 }
 
 .demo-notice {
@@ -8720,6 +8742,11 @@ button {
 	background: var(--paint-ffffff);
 	color: var(--ink-293344);
 	font-size: 13px;
+}
+
+.label-menu-create input:focus,
+.label-row input[name="label-name"]:focus {
+	border-color: var(--ink-6d9af2);
 }
 
 .label-rows {

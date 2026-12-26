@@ -59,7 +59,7 @@ To publish installable Android releases, create a release keystore and keep a se
 
 #### Google Play
 
-The store listing lives in `fastlane/metadata/android/en-US` in the layout that fastlane supply reads: the title, the short and full descriptions, the 512 pixel icon and the 1024 by 500 feature graphic. The feature graphic is rendered from `apps/native/feature-graphic.svg`. The six phone screenshots in `images/phoneScreenshots` show the demo mailbox in the Android emulator, 1080 by 1920 with a caption above each, which is the 9:16 shape Play shows best. Release notes for a version go in `changelogs/<versionCode>.txt`, at most 500 characters, where the version code is the major version times 1,000,000 plus the minor version times 1,000 plus the patch.
+The store listing lives in `fastlane/metadata/android/en-US` in the layout that fastlane supply reads: the title, the short and full descriptions, the 512 pixel icon and the 1024 by 500 feature graphic. The feature graphic is rendered from `apps/native/feature-graphic.svg`. The seven phone screenshots in `images/phoneScreenshots` show the demo mailbox in the Android emulator, 1080 by 1920 with a caption above each, which is the 9:16 shape Play shows best. Release notes for a version go in `changelogs/<versionCode>.txt`, at most 500 characters, where the version code is the major version times 1,000,000 plus the minor version times 1,000 plus the patch.
 
 Before the first release, set up the app in Play Console:
 
