@@ -9,6 +9,10 @@ Bun.serve({
 	},
 	routes: {
 		"/": page,
+		"/robots.txt": Bun.file(new URL("./public/robots.txt", import.meta.url)),
+		"/sitemap.xml": Bun.file(new URL("./public/sitemap.xml", import.meta.url)),
+		"/og-image.png": Bun.file(new URL("./public/og-image.png", import.meta.url)),
+		"/apple-touch-icon.png": Bun.file(new URL("./public/apple-touch-icon.png", import.meta.url)),
 	},
 });
 

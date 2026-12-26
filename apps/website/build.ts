@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { cp, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +17,8 @@ const result = await Bun.build({
 if (!result.success) {
 	throw new AggregateError(result.logs, "RabbitMail website build failed");
 }
+
+await cp(join(projectDirectory, "public"), outputDirectory, { recursive: true });
 
 for (const output of result.outputs) {
 	console.log(`${output.path} ${output.size} bytes`);
