@@ -1,4 +1,5 @@
-import { deleteContact, listContacts, saveContact, type ContactInput, type ServerContact } from "./api.ts";
+import type { ContactInput, ServerContact } from "./api.ts";
+import { deleteContact, listContacts, saveContact } from "./backends.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
 

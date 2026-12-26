@@ -134,6 +134,10 @@ export async function unregisterAndroidPush(): Promise<void> {
 	if (nativeAndroid) await invoke("android_push_unregister").catch(() => undefined);
 }
 
+export async function setAndroidBadge(counts: Record<string, number>, seen: string | null, clearAll: boolean): Promise<void> {
+	if (nativeAndroid) await invoke("android_badge", { counts, seen, clearAll }).catch(() => undefined);
+}
+
 export async function androidOpenedMailbox(): Promise<string | null> {
 	return nativeAndroid ? invoke<string | null>("android_opened_mailbox").catch(() => null) : null;
 }

@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { copyArgon2Assets } from "./assets.ts";
+import { copyAppIcons, copyArgon2Assets } from "./assets.ts";
 
 const projectDirectory = dirname(fileURLToPath(import.meta.url));
 const outputDirectory = join(projectDirectory, "dist");
@@ -32,6 +32,7 @@ if (!worker.success) {
 }
 
 await copyArgon2Assets(outputDirectory);
+await copyAppIcons(outputDirectory);
 
 for (const output of [...result.outputs, ...worker.outputs]) {
 	console.log(`${output.path} ${output.size} bytes`);

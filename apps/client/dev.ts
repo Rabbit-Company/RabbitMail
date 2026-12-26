@@ -1,6 +1,6 @@
 import page from "./index.html";
 import securePage from "./secure.html";
-import { argon2AssetPath } from "./assets.ts";
+import { appIconNames, appIconPath, argon2AssetPath } from "./assets.ts";
 
 const port = Number(Bun.env.PORT ?? 3001);
 
@@ -11,6 +11,7 @@ Bun.serve({
 	},
 	routes: {
 		"/": page,
+		...Object.fromEntries(appIconNames.map((name) => [`/${name}`, new Response(Bun.file(appIconPath(name)), { headers: { "Content-Type": "image/png" } })])),
 		"/s/:link": securePage,
 		"/sw.js": async () => {
 			const worker = await Bun.build({ entrypoints: [new URL("./src/service-worker.ts", import.meta.url).pathname], target: "browser" });

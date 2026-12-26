@@ -7,6 +7,7 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - Read and send mail in a browser or in the apps for Linux, Windows, macOS, and Android.
 - Host mailboxes on your own domains, or connect an existing IMAP and SMTP account.
 - Use a standard mailbox from other mail apps through IMAP and SMTP submission.
+- Use the desktop and Android apps on their own with any IMAP, SMTP, CalDAV and CardDAV server, such as Gmail, Fastmail, Stalwart or Mailu.
 - Choose a zero-access mailbox when only your devices should hold the mail vault key.
 - Manage domains, mailboxes, limits, and spam settings in the administration console.
 - Use RabbitMail calendars in the clients or connect them to other apps through CalDAV. Existing CalDAV calendars can also be connected to RabbitMail.

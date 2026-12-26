@@ -67,11 +67,22 @@ Before the first release, set up the app in Play Console:
 2. Turn on Play App Signing and upload the `RabbitMail_<version>_android.aab` from a GitHub release. The release keystore then acts as the upload key. Keep using it for every later upload.
 3. Under App content, set the privacy policy to `https://rabbitemail.org/privacy` and, for account deletion, give `https://rabbitemail.org/delete-account`. Accounts can be deleted in the app under Settings, Account, Delete account.
 4. For app access, say that the app needs an account on a RabbitMail server, and that reviewers can choose Explore demo on the sign-in screen, which needs no account. Add a test account on a public server as well if review asks for one.
-5. In the Data safety form, declare that the app sends the e-mail address, name, messages, contacts, calendar events and files the user attaches to the server the user signs in to, for app functionality and account management, encrypted in transit, not shared with third parties, and that users can delete it. The app collects nothing for the developer and has no analytics, advertising or crash reporting.
+5. In the Data safety form, declare that the app sends the e-mail address, name, messages, contacts, calendar events and files the user attaches to the server the user signs in to, and for accounts connected directly to the IMAP, SMTP, CalDAV and CardDAV servers the user enters, for app functionality and account management, encrypted in transit, not shared with third parties, and that users can delete it. The app collects nothing for the developer and has no analytics, advertising or crash reporting. Background mail checks use WorkManager and need no special declaration.
 6. Fill in the content rating questionnaire, choose 13 and older as the target audience, and declare no ads.
 7. New personal developer accounts must run a closed test with at least 12 testers for 14 days before the first production release. Organization accounts can publish directly.
 
 Release builds allow plain HTTP, so the app can reach a RabbitMail server on a local network. Play accepts this, but data sent to such a server is not encrypted in transit, so answer the Data safety question about encryption in transit with that in mind.
+
+#### Direct mail server accounts
+
+Continue with Google and Continue with Microsoft appear only when the app is built with OAuth client IDs, which are read at build time from these environment variables:
+
+- `RABBITMAIL_GOOGLE_CLIENT_ID` and `RABBITMAIL_GOOGLE_CLIENT_SECRET`, from an OAuth client of type Desktop app in Google Cloud. Google treats the secret of a desktop client as public. The app asks for the scope `https://mail.google.com/`, which Google lists as restricted, so until the app passes Google's verification only the test users of the consent screen can sign in.
+- `RABBITMAIL_MICROSOFT_CLIENT_ID`, from an app registration in Microsoft Entra that allows accounts in any organization and personal Microsoft accounts. Add the platform Mobile and desktop applications with the redirect URI `http://127.0.0.1/callback`, and the delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send` and `offline_access` from Office 365 Exchange Online.
+
+Both providers redirect to `127.0.0.1` on a random port, which they accept for installed apps. Without the variables the buttons are hidden, and Gmail still works with an app password.
+
+To try the IMAP and SMTP code locally, any test server works, for example GreenMail, which offers IMAPS and SMTPS with a self-signed certificate that the app asks to trust. The Android emulator reaches the computer at `10.0.2.2`. CalDAV and CardDAV can be tried the same way with Radicale over HTTPS.
 
 #### Desktop updates
 

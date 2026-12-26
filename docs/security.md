@@ -202,6 +202,20 @@ The server loads this encryption key from `RABBITMAIL_CREDENTIAL_KEY` or creates
 
 Mail connection tests reject private network destinations by default to reduce server-side request forgery risk. Private mail infrastructure requires the explicit `RABBITMAIL_ALLOW_PRIVATE_MAIL_SERVERS` setting.
 
+## Direct mail server accounts
+
+The Android and desktop apps can connect to IMAP, SMTP, CalDAV and CardDAV servers without a RabbitMail server. The network code runs in the app's Rust layer, and the web view never sees a password or token.
+
+Every connection uses TLS 1.2 or 1.3 through rustls with the aws-lc-rs provider, preferring the hybrid X25519MLKEM768 key exchange. Certificates are checked against the Mozilla root store built into the app, not the operating system's store. Plain IMAP and SMTP without STARTTLS are refused, and STARTTLS failures are not downgraded. A certificate that does not chain to a public authority is accepted only when its SHA-256 fingerprint was shown to the user and confirmed, and the pin applies only to the server it was confirmed for. Autoconfig lookups use HTTPS only and a response limit of 1 MB.
+
+Passwords, app passwords and OAuth refresh tokens are kept in the system keychain on desktop and encrypted with AES-256-GCM under a key in Android Keystore on Android. The mail cache, including calendars and contacts, is stored in IndexedDB encrypted with AES-256-GCM under a random 256-bit key kept in the same place, with the account and record name as authenticated data. Account settings without secrets are stored as JSON files in the app data folder. Removing an account deletes the file, its secrets and its cache.
+
+Google and Microsoft accounts can only be saved with the provider's own IMAP and SMTP hosts, so their tokens are never sent anywhere else. A saved password is reused when account settings change only if the server host and user name stay the same, otherwise the password has to be entered again. Google and Microsoft sign-in uses the authorization code flow with PKCE and a redirect to a random port on `127.0.0.1`, opened in the system browser. Access tokens stay in memory and are used with XOAUTH2 for IMAP and SMTP. The client IDs are public by design for installed apps.
+
+CalDAV and CardDAV requests carry credentials only to the hosts saved with the account. The mail password is reused for them only on the IMAP or SMTP host itself, or on the calendar hosts of Fastmail, iCloud and mailbox.org when the mail server is theirs. The web server of the address's own domain never receives it, because it often belongs to someone other than the mail provider. Any other host needs a separate calendar password. Requests are limited to the WebDAV methods the calendar needs, headers are checked for line breaks, responses are capped at 16 MB, and a server that closes TLS without a close_notify is accepted only when the response arrived complete.
+
+One-click unsubscribe from these accounts sends the RFC 8058 POST from the device, only to HTTPS addresses with a domain name, never to IP addresses or local names. The Android background check runs the same Rust code from WorkManager without the web view, reads only the INBOX, and passes the sender and subject of new mail only to the local notification.
+
 ## Message summaries
 
 Every stored message has a summary with its sender, recipients, subject, date, a preview of up to 200 characters, attachment names and sizes, and the folder and flags it was stored with. The summary is encrypted to the same public vault key as the message, with a descriptor that names the message and the purpose `summary`, so it cannot be swapped with another object. It is stored in the database row of its message, which the server cannot read for a zero-access mailbox. The server writes it at the moment it already holds the plaintext to encrypt the message, so summaries reveal nothing new to the server.

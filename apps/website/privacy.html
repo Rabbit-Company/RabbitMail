@@ -86,11 +86,11 @@
 				</address>
 				<p>Write to this address for any question about this policy.</p>
 
-				<h2>The apps connect only to the server you choose</h2>
+				<h2>The apps connect only to servers you choose</h2>
 				<p>
 					RabbitMail is mail software that anyone can run on their own server. The apps have no built-in server and no account with us. When you sign in, you
-					type the address of a RabbitMail server, and from then on the apps talk to that server. We do not receive your mail, your contacts, your calendars,
-					your password or anything else you do in the apps.
+					type the address of a RabbitMail server, or in the Android and desktop apps the details of any other mail server, and from then on the apps talk to
+					that server. We do not receive your mail, your contacts, your calendars, your password or anything else you do in the apps.
 				</p>
 				<p>
 					Your account and everything in it are stored on that server. Its operator, which is you if you run it yourself, or the organization or person who runs
@@ -111,19 +111,54 @@
 					</li>
 				</ul>
 
+				<h2>Mail servers you connect directly</h2>
+				<p>
+					The Android and desktop apps can also connect straight to any IMAP and SMTP mail server, such as Gmail, Outlook, Fastmail, Stalwart or Mailu, without
+					a RabbitMail server. You choose this with Use another mail server on the sign-in screen. For these accounts:
+				</p>
+				<ul>
+					<li>The app connects only to the servers you enter or confirm, always over TLS. Neither we nor any RabbitMail server take part.</li>
+					<li>
+						To fill in the settings for you, the app asks the provider of your address. It requests autoconfig.your-domain and
+						your-domain/.well-known/autoconfig over HTTPS and tries common server names such as imap.your-domain. Well-known providers such as Gmail need no
+						lookup.
+					</li>
+					<li>
+						Your password or app password is kept in the system keychain on desktop, or encrypted with a key in Android Keystore, and is sent only to your mail
+						servers.
+					</li>
+					<li>
+						Signing in with Google or Microsoft opens their sign-in page in your browser, so they learn that you signed in to RabbitMail. The app keeps the
+						token they issue in the same secure storage and uses it only with their mail servers.
+					</li>
+					<li>
+						If you connect calendars and contacts, the app syncs them over CalDAV and CardDAV with the server you enter or the one your mail server names. Your
+						mail password is only reused for your mail server itself and the calendar servers of Fastmail, iCloud and mailbox.org.
+					</li>
+					<li>
+						In the Android app, background checks let Android start the app about every 15 minutes to look for new unread mail in your inbox and show a
+						notification. The check goes straight from the phone to your mail server, with no push service in between. You can turn it off under Settings,
+						Notifications.
+					</li>
+					<li>One-click unsubscribe is sent from your device, so the sender sees your network address. The app asks before it sends it.</li>
+				</ul>
+
 				<h2>What stays on your device</h2>
 				<p>
 					The apps keep your session, your settings, the list of senders you trust to load remote content, and a cache of message summaries on your device. The
-					Android app encrypts the session with a key in Android Keystore. The summary cache is encrypted as well. Signing out removes the mailbox from the
-					device, and uninstalling the app removes everything.
+					Android app encrypts the session with a key in Android Keystore. The summary cache is encrypted as well. For mail servers you connect directly, the
+					apps also keep a cache of your mail, calendars and contacts, encrypted with a key held in the system keychain or Android Keystore. Signing out or
+					removing an account deletes it from the device, and uninstalling the app removes everything.
 				</p>
 
 				<h2>Notifications</h2>
 				<p>
-					Notifications are off until you turn them on. The Android app then registers with the UnifiedPush distributor you installed, such as ntfy, and gives
-					your server the address it got from it. The browser uses its own push service instead. Each notice is encrypted to your device, so the distributor or
-					push service learns only that a notice was sent and how large it was. By default a notice says only that new mail arrived for which address. For a
-					standard mailbox you can choose to include the sender and subject. The Android app does not use Google Play services or Firebase.
+					For a RabbitMail mailbox, notifications are off until you turn them on. The Android app then registers with the UnifiedPush distributor you installed,
+					such as ntfy, and gives your server the address it got from it. The browser uses its own push service instead. Each notice is encrypted to your
+					device, so the distributor or push service learns only that a notice was sent and how large it was. By default a notice says only that new mail
+					arrived for which address. For a standard mailbox you can choose to include the sender and subject. The Android app does not use Google Play services
+					or Firebase. Mail servers you connect directly are checked by the app itself, as described above, and Android asks whether RabbitMail may show
+					notifications when you add one.
 				</p>
 
 				<h2>Content from other servers</h2>
@@ -138,13 +173,17 @@
 						<strong>Cloudflare Turnstile</strong>: if the operator of your server turned it on, signing in and registering show a check that Cloudflare runs,
 						and Cloudflare processes your network address and browser details under its own privacy policy.
 					</li>
-					<li><strong>Accounts at other providers</strong> that you connect are checked by your RabbitMail server, which signs in to them for you.</li>
+					<li>
+						<strong>Accounts at other providers</strong> that you add to a RabbitMail mailbox are checked by your RabbitMail server, which signs in to them for
+						you. Accounts you add directly in the app are covered above.
+					</li>
 				</ul>
 
 				<h2>Files and permissions</h2>
 				<p>
-					The apps read only the files you pick, for example to attach them or to import mail, and save only where you choose. The Android app asks for two
-					permissions: internet access, to reach your server, and notifications, to show new mail when you turn them on.
+					The apps read only the files you pick, for example to attach them or to import mail, and save only where you choose. Besides internet access, to reach
+					your servers, the only permission the Android app asks for is notifications, to show new mail. Background checks use Android's job scheduler, which
+					may keep the phone awake for the length of a check and sets the schedule again after a restart. Android grants both without asking.
 				</p>
 
 				<h2>No analytics, advertising or tracking</h2>

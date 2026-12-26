@@ -173,6 +173,50 @@ pub fn android_push_unregister<R: Runtime>(_app: AppHandle<R>) -> Result<(), Str
 }
 
 #[cfg(target_os = "android")]
+fn badge_mailbox(value: &str) -> bool {
+	!value.is_empty() && value.len() <= 320 && !value.chars().any(char::is_control)
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn android_badge<R: Runtime>(
+	app: AppHandle<R>,
+	counts: std::collections::HashMap<String, u32>,
+	seen: Option<String>,
+	clear_all: bool,
+) -> Result<(), String> {
+	if counts.len() > 50
+		|| !counts.keys().all(|mailbox| badge_mailbox(mailbox))
+		|| seen
+			.as_deref()
+			.is_some_and(|mailbox| !badge_mailbox(mailbox))
+	{
+		return Err("The unread counts are invalid".to_string());
+	}
+	let counts: serde_json::Map<String, Value> = counts
+		.into_iter()
+		.map(|(mailbox, count)| (mailbox, json!(count.min(999_999))))
+		.collect();
+	call(
+		&app,
+		"setBadge",
+		json!({ "counts": Value::Object(counts).to_string(), "seen": seen, "clearAll": clear_all }),
+	)
+	.map(|_| ())
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn android_badge<R: Runtime>(
+	_app: AppHandle<R>,
+	_counts: std::collections::HashMap<String, u32>,
+	_seen: Option<String>,
+	_clear_all: bool,
+) -> Result<(), String> {
+	Err("Only available on Android".to_string())
+}
+
+#[cfg(target_os = "android")]
 #[tauri::command]
 pub fn android_opened_mailbox<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
 	Ok(

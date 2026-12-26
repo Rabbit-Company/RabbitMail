@@ -1,4 +1,4 @@
-RabbitMail is the app for RabbitMail, mail software you run on your own server or that someone you trust runs for you. Sign in to your server and keep all your mail, calendars and contacts in one calm app.
+RabbitMail is the app for RabbitMail, mail software you run on your own server or that someone you trust runs for you. Sign in to your server and keep all your mail, calendars and contacts in one calm app. You can also connect straight to Gmail, Outlook, Fastmail, Stalwart, Mailu or any other IMAP and SMTP server.
 
 With a zero-access mailbox, mail is encrypted with X448 and ML-KEM-1024 as soon as it arrives, so only your devices can read it, and the server never sees your master password. A standard mailbox works like classic mail and can be searched on the server.
 
@@ -6,6 +6,7 @@ With a zero-access mailbox, mail is encrypted with X448 and ML-KEM-1024 as soon 
 
 - Zero-access mailboxes with post-quantum encryption, or standard mailboxes
 - Several mailboxes and accounts from other providers in one app
+- Direct IMAP, SMTP, CalDAV and CardDAV accounts, with mail checks in the background
 - Calendars and contacts that sync with your server
 - Private aliases that keep your real address hidden
 - OpenPGP built in, and password-protected messages for anyone
@@ -17,12 +18,12 @@ With a zero-access mailbox, mail is encrypted with X448 and ML-KEM-1024 as soon 
 - Push notifications through UnifiedPush, without Google services
 - Import mail over IMAP and export your whole mailbox
 
-<b>Needs a RabbitMail server</b>
+<b>Your server, or any mail server</b>
 
-The app has no built-in server. Install RabbitMail on your own server, or ask the person who runs your mail server for an account. Instructions are at rabbitemail.org. To look around first, choose Explore demo on the sign-in screen.
+The app has no built-in server. Install RabbitMail on your own server, or ask the person who runs your mail server for an account. Instructions are at rabbitemail.org. To use a mail account you already have, choose Use another mail server on the sign-in screen. To look around first, choose Explore demo.
 
 <b>Private by design</b>
 
-The app talks only to the server you choose. It contains no ads, analytics or trackers.
+The app talks only to the servers you choose. Passwords stay in Android Keystore and cached mail is encrypted. It contains no ads, analytics or trackers.
 
 RabbitMail is open source under the EUPL-1.2 license. The source code is at github.com/Rabbit-Company/RabbitMail.

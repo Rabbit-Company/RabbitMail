@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+mod local;
 mod mobile;
 mod session;
 mod tray;
@@ -199,6 +200,7 @@ pub fn run() {
 		.manage(updater::Pending::default());
 	builder
 		.manage(TurnstileNavigation(turnstile.0.clone()))
+		.manage(local::LocalMail::default())
 		.plugin(tauri_plugin_opener::init())
 		.plugin(navigation_guard(turnstile.0))
 		.invoke_handler(tauri::generate_handler![
@@ -215,13 +217,43 @@ pub fn run() {
 			mobile::android_push_status,
 			mobile::android_push_unregister,
 			mobile::android_opened_mailbox,
+			mobile::android_badge,
 			show_notification,
 			tray::background_settings,
 			tray::set_close_to_tray,
 			tray::set_start_at_login,
 			updater::update_supported,
 			updater::update_check,
-			updater::update_install
+			updater::update_install,
+			local::local_account_save,
+			local::local_account_config,
+			local::local_account_remove,
+			local::local_cache_key,
+			local::local_discover,
+			local::local_oauth_providers,
+			local::local_oauth_sign_in,
+			local::local_folders,
+			local::local_folder_status,
+			local::local_folder_counts,
+			local::local_folder_uids,
+			local::local_fetch_summaries,
+			local::local_fetch_flags,
+			local::local_fetch_message,
+			local::local_store_flags,
+			local::local_move,
+			local::local_delete,
+			local::local_append,
+			local::local_search,
+			local::local_create_folder,
+			local::local_send,
+			local::local_watch,
+			local::local_unwatch,
+			local::local_unsubscribe,
+			local::local_background,
+			local::local_dav_request,
+			local::local_dav_save,
+			local::local_dav_config,
+			local::local_dav_remove
 		])
 		.build(tauri::generate_context!())
 		.expect("RabbitMail could not start")

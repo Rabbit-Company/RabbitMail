@@ -3372,9 +3372,81 @@ button {
 
 .auth-options {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: space-between;
+	gap: 10px 16px;
 	margin-top: 22px;
 	font-size: 12px;
+}
+
+.connect-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+	gap: 10px;
+}
+
+.local-dav-form {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 12px;
+	margin-top: 16px;
+}
+
+.local-dav-form .auth-error,
+.local-dav-form button {
+	grid-column: 1 / -1;
+}
+
+.local-dav-form button {
+	justify-self: start;
+}
+
+.auth-field select {
+	width: 100%;
+	height: 44px;
+	padding: 0 10px;
+	border: 1px solid var(--ink-d9dde4);
+	border-radius: 11px;
+	background: var(--paint-ffffff);
+	color: inherit;
+	font-size: 13px;
+}
+
+.connect-hint {
+	margin-top: -8px;
+	color: var(--ink-858c98);
+	font-size: 11px;
+}
+
+.connect-trust {
+	display: grid;
+	gap: 8px;
+	padding: 12px;
+	border: 1px solid var(--ink-eccfc8);
+	border-radius: 10px;
+	background: var(--paint-fbefec);
+	color: var(--ink-1c2536);
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.connect-trust p {
+	margin: 0;
+}
+
+.connect-trust code {
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+
+.connect-trust div {
+	display: flex;
+	gap: 8px;
+}
+
+.connect-trust .auth-primary,
+.connect-trust .auth-secondary {
+	margin-top: 0;
 }
 
 .auth-mailboxes span {

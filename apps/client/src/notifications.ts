@@ -85,6 +85,22 @@ function otherSettings(slot: string): PushSetting[] {
 		.map(([, value]) => value);
 }
 
+export async function closeMailNotifications(mailbox: string): Promise<void> {
+	if (pushSupport() !== "web") {
+		return;
+	}
+
+	const registration = await navigator.serviceWorker.getRegistration().catch(() => undefined);
+
+	for (const notification of (await registration?.getNotifications().catch(() => [])) ?? []) {
+		const data: unknown = notification.data;
+
+		if (typeof data === "object" && data !== null && (data as { mailbox?: unknown }).mailbox === mailbox) {
+			notification.close();
+		}
+	}
+}
+
 export function registerServiceWorker(): void {
 	if (pushSupport() === "web") {
 		void navigator.serviceWorker.register("sw.js").catch(() => undefined);

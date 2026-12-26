@@ -11,6 +11,30 @@ import {
 	type StoredMailMessageMetadata,
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
+import {
+	LocalMailbox,
+	discoverLocal,
+	forgetLocalCache,
+	localErrorText,
+	localOAuthProviders,
+	localOAuthSignIn,
+	localUnsubscribe,
+	localBackgroundEnabled,
+	setLocalBackground,
+	removeLocalAccount,
+	saveLocalAccount,
+	untrustedCertificate,
+	type LocalAccount,
+	type LocalAuth,
+	type LocalSecurity,
+	type LocalSuggestion,
+	type OAuthProvider,
+	type UntrustedCertificate,
+	type WatchEvent,
+} from "./local-mail.ts";
+import { davErrorText, LocalDav, trustQuestion, untrustedDav } from "./local-dav.ts";
+import { useBackends } from "./backends.ts";
+import { composeMime, newMessageId, parseAddress } from "./mime-compose.ts";
 import clientPackage from "../package.json";
 import {
 	androidOpenedMailbox,
@@ -23,6 +47,7 @@ import {
 	nativeApp,
 	routeExternalLinks,
 	saveAndroidFile,
+	setAndroidBadge,
 	forgetSessionToken,
 	sessionSlot,
 	setSessionSlot,
@@ -38,11 +63,14 @@ import {
 	savedMailboxes,
 	selectMailbox,
 	startAddingMailbox,
+	type SavedMailbox,
 } from "./mailboxes.ts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { checkDesktopUpdates, desktopUpdateSettings, startDesktopUpdates } from "./updater.ts";
 import { connectLiveUpdates, type LiveConnection } from "./live-updates.ts";
+import { type BadgeNavigator, readUnread, sameUnread, showBadge, type UnreadCounts, writeUnread } from "./app-badge.ts";
 import {
+	closeMailNotifications,
 	desktopNotificationsEnabled,
 	disablePush,
 	enablePush,
@@ -271,6 +299,7 @@ import {
 	refreshCalendarQuietly,
 	rememberCalendarFields,
 	resetCalendar,
+	setConnectionUser,
 	restoreCalendarView,
 	showCalendarDay,
 	submitCalendarForm,
@@ -400,7 +429,7 @@ function folderNameFor(id: string): string {
 	return BUILT_IN_FOLDERS[id] ?? id.replace(/^custom:/u, "");
 }
 
-type AuthStage = "checking" | "login" | "register" | "unlock" | "recover" | "recovery" | "ready" | "demo";
+type AuthStage = "checking" | "login" | "register" | "unlock" | "recover" | "recovery" | "ready" | "demo" | "local" | "connect";
 
 interface AuthState {
 	stage: AuthStage;
@@ -519,6 +548,14 @@ const builtInFolderItems: Array<{ id: Folder; label: string; icon: string }> = [
 ];
 
 function folderItems(): Array<{ id: Folder; label: string; icon: string }> {
+	if (localMode()) {
+		const map = local.mailbox?.map;
+		return [
+			...builtInFolderItems.filter((item) => item.id === "inbox" || map?.roles.has(item.id as never)),
+			...(map?.custom ?? []).map((folder) => ({ id: folder.id, label: folder.label, icon: "folder" })),
+		];
+	}
+
 	const builtIn = remindersAvailable() ? builtInFolderItems : builtInFolderItems.filter((item) => item.id !== "snoozed");
 	return [...builtIn, ...state.customFolders.map((name) => ({ id: `custom:${name}`, label: name, icon: "folder" }))];
 }
@@ -735,6 +772,94 @@ const state = {
 
 let unlockedVault: UnlockedVault | undefined;
 
+interface ConnectForm {
+	slot: string;
+	editing: boolean;
+	email: string;
+	displayName: string;
+	password: string;
+	smtpPassword: string;
+	advanced: boolean;
+	imapHost: string;
+	imapPort: string;
+	imapSecurity: LocalSecurity;
+	imapUsername: string;
+	smtpHost: string;
+	smtpPort: string;
+	smtpSecurity: LocalSecurity;
+	smtpUsername: string;
+	pinned: { imap?: string; smtp?: string };
+	trust: UntrustedCertificate | null;
+	note: string;
+	auth: LocalAuth;
+	oauth: OAuthProvider | "";
+	providers: OAuthProvider[];
+	detectedFor: string;
+	busy: boolean;
+	status: string;
+	error: string;
+}
+
+function blankConnect(): ConnectForm {
+	return {
+		slot: "",
+		editing: false,
+		email: "",
+		displayName: "",
+		password: "",
+		smtpPassword: "",
+		advanced: false,
+		imapHost: "",
+		imapPort: "993",
+		imapSecurity: "tls",
+		imapUsername: "",
+		smtpHost: "",
+		smtpPort: "465",
+		smtpSecurity: "tls",
+		smtpUsername: "",
+		pinned: {},
+		trust: null,
+		note: "",
+		auth: "password",
+		oauth: "",
+		providers: [],
+		detectedFor: "",
+		busy: false,
+		status: "",
+		error: "",
+	};
+}
+
+const connect: ConnectForm = blankConnect();
+const local = { mailbox: null as LocalMailbox | null, dav: null as LocalDav | null, extra: new Set<string>(), countsAt: 0 };
+
+function localMode(): boolean {
+	return state.auth.stage === "local";
+}
+
+function serverless(): boolean {
+	return state.auth.stage === "demo" || state.auth.stage === "local";
+}
+
+function localAccountView(): MailAccount | null {
+	const account = local.mailbox?.account;
+
+	if (!account) {
+		return null;
+	}
+
+	const name = account.displayName.trim();
+	const words = name.split(/\s+/u).filter(Boolean);
+	const initials = words.length > 1 ? `${words[0]![0] ?? ""}${words.at(-1)?.[0] ?? ""}`.toUpperCase() : name.slice(0, 2).toUpperCase();
+	return {
+		id: `local:${account.id}`,
+		address: account.email,
+		label: name || account.email,
+		color: accountColor(account.id),
+		initials: initials || account.email.slice(0, 2).toUpperCase(),
+	};
+}
+
 const mailApps = {
 	items: [] as AppPassword[],
 	settings: { submission: null, imap: null } as MailAppSettings,
@@ -827,7 +952,7 @@ const passkeyForm = {
 };
 
 async function loadPasskeys(): Promise<void> {
-	if (state.auth.stage === "demo") {
+	if (serverless()) {
 		return;
 	}
 
@@ -918,6 +1043,11 @@ function activeAccounts(): MailAccount[] {
 		return accounts;
 	}
 
+	if (localMode()) {
+		const view = localAccountView();
+		return view ? [view] : [];
+	}
+
 	const native = nativeAccountView();
 	return [...(native ? [native] : []), ...state.mailAccounts.items.map(serverAccountView)];
 }
@@ -999,7 +1129,7 @@ async function loadSharedActivity(): Promise<void> {
 }
 
 async function loadSharedMemberships(): Promise<void> {
-	if (state.auth.stage === "demo" || sharedAccess() || !state.auth.account || state.auth.account.mode !== "standard") {
+	if (serverless() || sharedAccess() || !state.auth.account || state.auth.account.mode !== "standard") {
 		return;
 	}
 
@@ -1176,6 +1306,11 @@ function sharedMailboxesSection(): string {
 function sendingAccounts(): MailAccount[] {
 	if (state.auth.stage === "demo") {
 		return accounts;
+	}
+
+	if (localMode()) {
+		const view = localAccountView();
+		return view ? [view] : [];
 	}
 
 	const native = state.mailAccounts.nativeSending ? nativeAccountView() : null;
@@ -1368,7 +1503,15 @@ function mailboxRailButtons(): string {
 	const buttons = savedMailboxes()
 		.map((mailbox) => {
 			const current = mailbox.slot === active;
-			const unread = current ? (native ? unreadForAccount(native.id) : 0) : otherMailboxUnread.get(mailbox.slot);
+			const unread = current
+				? localMode()
+					? (local.mailbox?.count("inbox", true) ?? unreadForAccount(localAccountView()?.id ?? ""))
+					: native
+						? unreadForAccount(native.id)
+						: 0
+				: mailbox.kind === "imap"
+					? undefined
+					: otherMailboxUnread.get(mailbox.slot);
 			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
 			return `
       <button class="profile-button${current ? " profile-active" : ""}${mailbox.shared ? " profile-shared" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
@@ -1426,8 +1569,8 @@ function navigation(): string {
 		.map((item) => {
 			const count = folderCount(shownAccountIds(profile.accountIds), item.id, item.id === "inbox");
 			return `
-      <button class="${state.view === "mail" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${item.id}">
-        ${icon(item.icon)}<span>${item.label}</span>${count > 0 ? `<b>${count}</b>` : ""}
+      <button class="${state.view === "mail" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${escape(item.id)}">
+        ${icon(item.icon)}<span>${escape(item.label)}</span>${count > 0 ? `<b>${count}</b>` : ""}
       </button>`;
 		})
 		.join("");
@@ -1481,13 +1624,28 @@ function navigation(): string {
         <button type="button" class="account-select" data-action="filter-account" data-account="" aria-pressed="${!selected}" title="Show mail of every account"><span class="avatar avatar-small account-all-avatar">${icon("inbox", 15)}</span><span><strong>All accounts</strong><small>${filterableAccounts().length} accounts together</small></span></button>
       </div>`
 		: "";
+	const localView = localAccountView();
 	const accountHtml =
 		state.auth.stage === "demo"
 			? demoAccountHtml
-			: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
-				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
+			: localMode() && localView
+				? accountRow(
+						localView,
+						local.mailbox?.count("inbox", true) ?? unreadForAccount(localView.id),
+						`<span class="account-actions"><button class="account-icon-button" data-action="local-edit" aria-label="Change server settings of ${escape(localView.address)}" title="Server settings">${icon("pen", 14)}</button></span>`,
+					)
+				: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
+					`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
 	const syncTitle =
-		state.auth.stage === "demo" ? "Demo" : state.sync.status === "syncing" ? "Syncing" : state.sync.status === "error" ? "Sync issue" : "Synced";
+		state.auth.stage === "demo"
+			? "Demo"
+			: state.sync.status === "syncing"
+				? "Syncing"
+				: state.sync.status === "error"
+					? localMode()
+						? "Offline"
+						: "Sync issue"
+					: "Synced";
 	const storage = state.auth.stage === "ready" ? state.sync.storage : null;
 	const storagePercent = storage ? Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100))) : 0;
 	const storageHtml = storage
@@ -1498,9 +1656,11 @@ function navigation(): string {
     <aside class="mail-navigation">
       <div class="profile-heading">
         ${
-					state.auth.stage === "demo" || !state.auth.account
-						? `<div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>`
-						: `<div><span class="eyebrow">${sharedAccess() ? "Shared mailbox" : "Mailbox"}</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1>${sharedAccess() ? `<p class="shared-role">${escape(SHARED_ROLES[sharedAccess()!.role])} as ${escape(sharedAccess()!.memberEmail)}</p>` : ""}</div>`
+					localMode() && localView
+						? `<div><span class="eyebrow">Mail server</span><h1 title="${escape(localView.address)}">${escape(localView.address)}</h1></div>`
+						: state.auth.stage === "demo" || !state.auth.account
+							? `<div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>`
+							: `<div><span class="eyebrow">${sharedAccess() ? "Shared mailbox" : "Mailbox"}</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1>${sharedAccess() ? `<p class="shared-role">${escape(SHARED_ROLES[sharedAccess()!.role])} as ${escape(sharedAccess()!.memberEmail)}</p>` : ""}</div>`
 				}
       </div>
       ${canWrite() ? `<button class="compose-button" data-action="compose">${icon("pen")}Compose</button>` : ""}
@@ -1512,7 +1672,7 @@ function navigation(): string {
 			}
       ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>Scheduled</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
-      <div class="accounts-heading"><span>Accounts</span>${state.auth.stage === "demo" || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
+      <div class="accounts-heading"><span>Accounts</span>${serverless() || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
 			<div class="sync-status"><button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
     </aside>`;
@@ -1650,6 +1810,11 @@ function resetDeepSearch(): void {
 	deepSearch.scanned = 0;
 	deepSearch.error = "";
 
+	if (local.extra.size > 0) {
+		local.extra.clear();
+		publishLocal();
+	}
+
 	if (searchRecords.size > 0) {
 		searchRecords.clear();
 		void loadVaultMessages(rangeRecords).then(render);
@@ -1659,7 +1824,7 @@ function resetDeepSearch(): void {
 async function runDeepSearch(more = false): Promise<void> {
 	const query = state.query.trim();
 
-	if (!query || state.auth.stage !== "ready" || deepSearch.status === "running") {
+	if (!query || (state.auth.stage !== "ready" && !localMode()) || deepSearch.status === "running") {
 		return;
 	}
 
@@ -1675,6 +1840,30 @@ async function runDeepSearch(more = false): Promise<void> {
 	render();
 
 	try {
+		if (localMode() && local.mailbox) {
+			const mailbox = local.mailbox;
+			const found = await mailbox.search(query);
+
+			if (token !== deepSearch.token) {
+				return;
+			}
+
+			for (const id of found) {
+				deepSearch.ids.add(id);
+
+				if (!mailbox.inWindow(id)) {
+					local.extra.add(id);
+				}
+			}
+
+			deepSearch.next = null;
+			deepSearch.scanned = 0;
+			deepSearch.status = "done";
+			publishLocal();
+			render();
+			return;
+		}
+
 		if (deepSearch.mode === "server") {
 			const page = await searchMailbox(state.auth.serverUrl, query, more ? (deepSearch.next ?? 0) : 0);
 
@@ -1733,7 +1922,7 @@ async function runDeepSearch(more = false): Promise<void> {
 }
 
 function deepSearchBar(count: number): string {
-	if (!state.query.trim() || state.auth.stage !== "ready") {
+	if (!state.query.trim() || (state.auth.stage !== "ready" && !localMode())) {
 		return "";
 	}
 
@@ -1883,7 +2072,9 @@ function messageColumn(): string {
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
 	const shownIds = shownAccountIds(profile.accountIds);
 	const older =
-		!deepSearchActive() && state.auth.stage === "ready" && shownIds.includes(nativeAccountId()) && folderPages.get(folderNameFor(state.folder))?.next;
+		!deepSearchActive() &&
+		((localMode() && local.mailbox?.hasOlder(state.folder)) ||
+			(state.auth.stage === "ready" && shownIds.includes(nativeAccountId()) && folderPages.get(folderNameFor(state.folder))?.next));
 	const more =
 		messages.length > state.listLimit
 			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
@@ -1897,7 +2088,7 @@ function messageColumn(): string {
 	const shown = messages.reduce((count, conversation) => count + conversation.inFolder.length, 0);
 	const total = deepSearchActive() || state.query.trim() ? shown : Math.max(shown, folderCount(shownIds, state.folder, false));
 	const filtered = filteredAccount();
-	const canEmptyTrash = state.auth.stage === "ready" && state.folder === "trash" && !state.query.trim();
+	const canEmptyTrash = (state.auth.stage === "ready" || localMode()) && state.folder === "trash" && !state.query.trim();
 	const content =
 		messages.length > 0
 			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
@@ -1911,8 +2102,8 @@ function messageColumn(): string {
         <button class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
         <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>
       </header>
-      ${state.auth.stage === "demo" ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
-		<div class="list-heading"><div><h2>${label}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
+      ${serverless() ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
+		<div class="list-heading"><div><h2>${escape(label)}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
 		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
@@ -1920,11 +2111,16 @@ function messageColumn(): string {
 }
 
 function canMove(message: MailMessage): boolean {
-	return state.auth.stage === "demo" || message.indexed === true || message.connected === true;
+	return serverless() || message.indexed === true || message.connected === true;
 }
 
 function canMoveTo(message: MailMessage, folder: string): boolean {
-	return canMove(message) && folder !== "snoozed" && (message.connected !== true || CONNECTED_FOLDERS.has(folder));
+	return (
+		canMove(message) &&
+		folder !== "snoozed" &&
+		(message.connected !== true || CONNECTED_FOLDERS.has(folder)) &&
+		(!localMode() || local.mailbox?.pathOf(folder) !== undefined)
+	);
 }
 
 const pendingFrames = new Map<string, () => string>();
@@ -1953,7 +2149,7 @@ function frameDocument(key: string): string | null {
 }
 
 function contentOwner(): string {
-	return state.auth.account?.id ?? "demo";
+	return state.auth.account?.id ?? (localMode() ? `local:${sessionSlot()}` : "demo");
 }
 
 const quotedShown = new Set<string>();
@@ -2295,6 +2491,11 @@ async function originalMessage(id: string): Promise<Uint8Array<ArrayBuffer>> {
 		return demoRawMessage(fullMessage(listed) ?? listed);
 	}
 
+	if (localMode()) {
+		if (!local.mailbox) throw new Error("The mailbox is not open");
+		return local.mailbox.raw(id);
+	}
+
 	if (!unlockedVault) {
 		throw new Error("Vault is locked");
 	}
@@ -2408,7 +2609,7 @@ function securityButton(message: MailMessage): string {
 	const logo = senderIcon(message);
 	const logoUnverified = logo?.kind === "unverified";
 	const signature = pgp?.signature.status;
-	let label = pgp?.kind === "signed" ? "OpenPGP signed" : message.encrypted ? "OpenPGP encrypted" : "Vault protected";
+	let label = pgp?.kind === "signed" ? "OpenPGP signed" : message.encrypted ? "OpenPGP encrypted" : localMode() ? "Fetched over TLS" : "Vault protected";
 	let tone = "good";
 	let symbol = message.encrypted ? "lock" : "shield";
 
@@ -2457,8 +2658,16 @@ function securityDialog(): string {
 
 	const pgp = pgpStates.get(message.id);
 	const described = pgp ? describeState(pgp) : null;
-	const protectionLabel = described?.label ?? (message.encrypted ? "OpenPGP encrypted" : "Vault protected");
-	const protectionDetail = described?.detail ?? (message.encrypted ? "OpenPGP details are not available yet." : "This message is protected in your vault.");
+	const protectionLabel = described?.label ?? (message.encrypted ? "OpenPGP encrypted" : localMode() ? "Fetched over TLS" : "Vault protected");
+	const protectionDetail =
+		described?.detail ??
+		(message.encrypted
+			? localMode()
+				? "This message is OpenPGP encrypted. Mail servers you sign in to directly cannot use your RabbitMail OpenPGP keys, so it cannot be opened here."
+				: "OpenPGP details are not available yet."
+			: localMode()
+				? `This device read it from ${local.mailbox?.account.imap.host ?? "your mail server"} over an encrypted connection. Your mail provider stores it and can read it.`
+				: "This message is protected in your vault.");
 	const encryption = pgp?.decryptionKey
 		? `<section class="security-modal-section"><h3>Encryption key</h3><p>This copy was decrypted with your key.</p>${securityKeyFacts(pgp.decryptionKey)}${pgp.decryptionKey.postQuantum ? '<p class="security-key-note">This describes your recipient key. Other recipients may have received copies encrypted to different algorithms.</p>' : ""}</section>`
 		: "";
@@ -2510,7 +2719,7 @@ function messageBlock(message: MailMessage, footer = { notice: "", actions: "" }
 			? `<div class="calendar-invite"><div class="calendar-invite-date"><span>${escape(inviteStart.toLocaleDateString([], { month: "short" }))}</span><strong>${inviteStart.getDate()}</strong></div><div class="calendar-invite-text"><strong>${escape(invite.event.summary)}</strong><span>${icon("clock", 13)}${escape(eventSchedule(invite.event))}</span>${invite.event.location ? `<span>${icon("pin", 13)}${escape(invite.event.location)}</span>` : ""}${inviteStatus && inviteStatus.state !== "busy" ? `<small class="${inviteStatus.state === "failed" ? "failed" : ""}">${escape(inviteStatus.text)}</small>` : ""}</div>${
 					inviteStatus?.state === "added"
 						? `<button type="button" class="secondary-button" data-action="open-calendar" data-day="${localDay(inviteStart)}">Open calendar</button>`
-						: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${escape(message.id)}" ${state.auth.stage === "demo" || inviteStatus?.state === "busy" ? "disabled" : ""}>${inviteStatus?.state === "busy" ? "Adding" : "Add to calendar"}</button>`
+						: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${escape(message.id)}" ${(serverless() && !localMode()) || inviteStatus?.state === "busy" ? "disabled" : ""}>${inviteStatus?.state === "busy" ? "Adding" : "Add to calendar"}</button>`
 				}</div>`
 			: "";
 	return `
@@ -2658,7 +2867,7 @@ function composeDialog(): string {
         ${state.compose.scheduling && !pending && canSchedule() ? schedulePanel() : ""}
         ${state.compose.protect && !pending && canProtect() ? protectPanel() : ""}
         ${state.compose.remind && !pending && canRemind() ? remindPanel() : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="Bring the message back if nobody replies" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? "Reminder on" : "Remind me"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}>${localMode() ? "" : `<button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>`}${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="Bring the message back if nobody replies" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? "Reminder on" : "Remind me"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
 					pending
 						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">Undo</button><button type="button" class="primary-button send-button" data-action="send-now">Send now${icon("send", 17)}</button></div>`
 						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() && !state.compose.protect ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
@@ -2824,16 +3033,22 @@ function storageDetailsDialog(): string {
 		state.auth.stage === "demo"
 			? "Demo mailbox"
 			: state.sync.status === "syncing"
-				? "Checking encrypted mail"
+				? localMode()
+					? "Checking the mail server"
+					: "Checking encrypted mail"
 				: state.sync.status === "error"
 					? "Sync needs attention"
-					: "Encrypted vault is synced";
+					: localMode()
+						? "Up to date with the mail server"
+						: "Encrypted vault is synced";
 	const syncDetail =
 		state.auth.stage === "demo"
 			? "Local example data"
 			: state.sync.status === "error"
 				? state.sync.error
-				: `${state.sync.objectCount} encrypted objects loaded`;
+				: localMode()
+					? `${state.messages.length} messages cached on this device, encrypted. ${local.mailbox?.capabilities?.idle ? "New mail shows up the moment it arrives." : "The server is checked every two minutes."}`
+					: `${state.sync.objectCount} encrypted objects loaded`;
 	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">Vault and storage</span><h2 id="storage-details-title">Status</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="Close vault and storage details">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">Done</button></div></section></div>`;
 }
 
@@ -2948,18 +3163,24 @@ function domainManagementDialog(): string {
             ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}`;
 	const demo = state.auth.stage === "demo";
 	const tabs = settingsTabs(demo);
+	const standalone = localMode();
 	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : tabs[0]!.id;
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
-		account: () => `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
+		account: () =>
+			standalone
+				? `${localAccountSection()}${localDavSection()}`
+				: `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
 		appearance: () =>
 			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage your account, notifications, security, mail and domains.</p></section>` : ""}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
-		privacy: () => `${privacySection()}${senderIconSection()}`,
+		privacy: () => `${privacySection()}${standalone ? "" : senderIconSection()}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}${signInSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () =>
-			`${conversationSection()}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
+			standalone
+				? `${conversationSection()}${sendDelaySection()}`
+				: `${conversationSection()}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		aliases: () => privateAliasesSection(),
 		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}${sendApiSection()}`,
 		domains: () => domainContent,
@@ -2972,7 +3193,7 @@ function domainManagementDialog(): string {
         <div class="compose-header"><div><span class="eyebrow">Settings</span><h2 id="domain-management-title">${escape(active.label)}</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="Close settings">${icon("x", 19)}</button></div>
         <div class="settings-layout">
           <nav class="settings-nav" aria-label="Settings sections">
-            <div class="settings-account"><strong>${escape(state.auth.account?.email ?? "Demo account")}</strong><span>${escape(state.auth.serverUrl)}</span></div>
+            <div class="settings-account"><strong>${escape(state.auth.account?.email ?? local.mailbox?.account.email ?? "Demo account")}</strong><span>${escape(standalone ? (local.mailbox?.account.imap.host ?? "") : state.auth.serverUrl)}</span></div>
             <div class="settings-tabs" role="tablist">
               ${tabs
 								.map(
@@ -2981,7 +3202,7 @@ function domainManagementDialog(): string {
 								)
 								.join("")}
             </div>
-            <button type="button" class="secondary-button settings-sign-out" data-action="logout">${sharedAccess() ? "Close shared mailbox" : "Sign out"}</button>
+            <button type="button" class="secondary-button settings-sign-out" data-action="logout">${sharedAccess() ? "Close shared mailbox" : standalone ? "Remove from this device" : "Sign out"}</button>
           </nav>
           <div class="domain-management-body settings-panel" role="tabpanel" data-settings-panel>
             <p class="settings-intro">${escape(active.detail)}</p>
@@ -3011,6 +3232,14 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
 	];
 	const demoTabs: SettingsTab[] = ["appearance", "privacy", "about"];
+	const localTabs: SettingsTab[] = ["account", "appearance", "notifications", "privacy", "mail", "about"];
+
+	if (localMode()) {
+		return all
+			.filter((item) => localTabs.includes(item.id))
+			.map((item) => (item.id === "account" ? { ...item, detail: "How this device connects to your mail server." } : item));
+	}
+
 	const access = sharedAccess();
 	const sharedTabs: SettingsTab[] = access?.role === "manage" ? ["account", "appearance", "privacy", "mail", "about"] : ["appearance", "privacy", "about"];
 	return demo ? all.filter((item) => demoTabs.includes(item.id)) : access ? all.filter((item) => sharedTabs.includes(item.id)) : all;
@@ -4309,6 +4538,10 @@ function notificationsSection(): string {
 	}
 
 	const support = pushSupport();
+
+	if (localMode() && support !== "desktop") {
+		return localNotificationsSection();
+	}
 	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">Notifications</span><h3>New mail</h3></div></div>`;
 
 	if (support === "desktop") {
@@ -4321,10 +4554,17 @@ function notificationsSection(): string {
 	}
 
 	if (support === "unsupported") {
+		const apple = /iPhone|iPad|iPod/u.test(navigator.userAgent) || (/Macintosh/u.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+		const homeScreen = window.matchMedia("(display-mode: standalone)").matches;
+		const text = !apple
+			? "This browser cannot receive push notifications. Open RabbitMail over HTTPS in a current browser, or use the desktop or Android app."
+			: homeScreen
+				? "Notifications on iPhone and iPad need iOS 16.4 or later. Update the device and open RabbitMail from its Home Screen icon again."
+				: "On iPhone and iPad, notifications and the unread count on the app icon need RabbitMail on the Home Screen. In Safari choose Share, then Add to Home Screen, and open RabbitMail from the new icon.";
 		return `
     <section class="domain-section">
       ${heading}
-      <p class="domain-help">This browser cannot receive push notifications. Open RabbitMail over HTTPS in a current browser, or use the desktop or Android app.</p>
+      <p class="domain-help">${text}</p>
     </section>`;
 	}
 
@@ -4355,7 +4595,7 @@ let connectedServerVersion: { serverUrl: string; version: string | null } | null
 function loadServerVersion(): void {
 	const serverUrl = state.auth.serverUrl;
 
-	if (state.auth.stage === "demo" || connectedServerVersion?.serverUrl === serverUrl) {
+	if (serverless() || connectedServerVersion?.serverUrl === serverUrl) {
 		return;
 	}
 
@@ -4373,7 +4613,7 @@ function aboutSection(): string {
 	const server = connectedServerVersion?.serverUrl === state.auth.serverUrl ? connectedServerVersion.version : null;
 	const rows = [
 		`<tr><td><strong>${platform}</strong></td><td>${escape(clientPackage.version)}</td></tr>`,
-		state.auth.stage === "demo"
+		serverless()
 			? ""
 			: `<tr><td><strong>Server</strong><small>${escape(state.auth.serverUrl)}</small></td><td>${server ? escape(server) : "Unknown"}</td></tr>`,
 	].join("");
@@ -4602,7 +4842,7 @@ function signatureSection(): string {
 }
 
 async function loadSignature(): Promise<void> {
-	if (state.auth.stage === "demo" || signature.loaded) {
+	if (serverless() || signature.loaded) {
 		return;
 	}
 
@@ -4635,7 +4875,7 @@ async function saveSignature(): Promise<void> {
 }
 
 async function loadMailRules(): Promise<void> {
-	if (state.auth.stage === "demo") {
+	if (serverless()) {
 		return;
 	}
 
@@ -4674,7 +4914,7 @@ async function changeMailRules(change: () => Promise<MailRules>, message: string
 const signIns = { history: null as SignInHistory | null, error: "" };
 
 async function loadSignIns(): Promise<void> {
-	if (state.auth.stage === "demo") {
+	if (serverless()) {
 		return;
 	}
 
@@ -4721,7 +4961,7 @@ function signInSection(): string {
 }
 
 async function loadTwoFactor(): Promise<void> {
-	if (state.auth.stage === "demo") {
+	if (serverless()) {
 		return;
 	}
 
@@ -5574,7 +5814,9 @@ function authScreen(): string {
 	const savedHere = !adding && savedMailboxes().some((mailbox) => mailbox.slot === sessionSlot());
 	let content: string;
 
-	if (auth.stage === "checking") {
+	if (auth.stage === "connect") {
+		content = connectScreen();
+	} else if (auth.stage === "checking") {
 		content = `
       <div class="auth-loading">
         <span class="auth-spinner"></span>
@@ -5655,7 +5897,7 @@ function authScreen(): string {
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
         ${passkeySignInSupported() ? `<button class="auth-secondary" type="button" data-action="sign-in-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${auth.twoFactorRequired ? "Use a passkey instead of the code" : "Sign in with a passkey"}</button>` : ""}
       </form>
-      <div class="auth-options"><button data-action="show-register">Create an account</button>${
+      <div class="auth-options"><button data-action="show-register">Create an account</button>${nativeApp ? `<button data-action="show-connect">Use another mail server</button>` : ""}${
 				adding
 					? `<button data-action="cancel-add-mailbox">Cancel</button>`
 					: savedHere
@@ -5810,11 +6052,13 @@ function flushFeedback(): void {
 function render(): void {
 	flushFeedback();
 
-	if (state.auth.stage !== "ready" && state.auth.stage !== "demo") {
+	if (state.auth.stage !== "ready" && state.auth.stage !== "demo" && state.auth.stage !== "local") {
 		root.innerHTML = authScreen();
+		scheduleAppBadge();
 		return;
 	}
 
+	scheduleAppBadge();
 	const listScroll = root.querySelector(".message-list")?.scrollTop ?? 0;
 	const readerScroll = root.querySelector(".message-reader")?.scrollTop ?? 0;
 	const settingsScroll = root.querySelector("[data-settings-panel]")?.scrollTop ?? 0;
@@ -6105,6 +6349,10 @@ async function decryptVaultMail(id: string): Promise<{
 	metadata: StoredMailMessageMetadata;
 	release: () => void;
 }> {
+	if (localMode()) {
+		return openLocalMail(id);
+	}
+
 	if (!unlockedVault) {
 		throw new Error("Vault is locked");
 	}
@@ -6658,7 +6906,7 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 let openingEncrypted = false;
 
 async function openEncryptedSummaries(): Promise<void> {
-	if (openingEncrypted || state.auth.stage === "demo" || !(await ensureKeyring()) || keyring.own.length === 0) {
+	if (openingEncrypted || serverless() || !(await ensureKeyring()) || keyring.own.length === 0) {
 		return;
 	}
 
@@ -6680,6 +6928,11 @@ async function openEncryptedSummaries(): Promise<void> {
 }
 
 async function openFolder(folder: string): Promise<void> {
+	if (localMode()) {
+		await openLocalFolder(folder);
+		return;
+	}
+
 	if (state.auth.stage !== "ready" || !unlockedVault) {
 		return;
 	}
@@ -6704,6 +6957,11 @@ async function openFolder(folder: string): Promise<void> {
 
 async function loadOlderMessages(): Promise<void> {
 	if (pageLoading) {
+		return;
+	}
+
+	if (localMode()) {
+		await openLocalFolder(state.folder, true);
 		return;
 	}
 
@@ -6737,6 +6995,11 @@ async function restoreSession(): Promise<void> {
 	if (adding) {
 		state.auth.stage = "login";
 		render();
+		return;
+	}
+
+	if (saved?.kind === "imap") {
+		await openLocal(saved);
 		return;
 	}
 
@@ -6803,14 +7066,79 @@ function rememberActiveMailbox(account: ServerAccount): void {
 	}
 }
 
+let appBadgeTimer: ReturnType<typeof setTimeout> | undefined;
+let appBadgeSent: { counts: UnreadCounts; seen: string | null } | null = null;
+let appBadgeStored: UnreadCounts | null = null;
+
+function scheduleAppBadge(): void {
+	clearTimeout(appBadgeTimer);
+	appBadgeTimer = setTimeout(() => void syncAppBadge(), 400);
+}
+
+function currentInboxUnread(): number | null {
+	if (localMode()) {
+		return local.mailbox?.count("inbox", true) ?? null;
+	}
+
+	return nativeAccountView() ? nativeFolderCount("inbox", true) : null;
+}
+
+async function syncAppBadge(): Promise<void> {
+	const mailboxes = savedMailboxes();
+
+	if (state.auth.stage !== "ready" && !localMode() && mailboxes.length > 0) {
+		return;
+	}
+
+	appBadgeStored ??= await readUnread();
+	const stored = appBadgeStored;
+	const current = sessionSlot();
+	const counts: UnreadCounts = {};
+
+	for (const mailbox of mailboxes) {
+		const known = mailbox.slot === current ? currentInboxUnread() : otherMailboxUnread.get(mailbox.slot);
+		const value = typeof known === "number" ? known : stored[mailbox.email];
+
+		if (value !== undefined) {
+			counts[mailbox.email] = value;
+		}
+	}
+
+	const seen = document.visibilityState === "visible" ? (mailboxes.find((mailbox) => mailbox.slot === current)?.email ?? null) : null;
+
+	if (appBadgeSent && appBadgeSent.seen === seen && sameUnread(appBadgeSent.counts, counts)) {
+		return;
+	}
+
+	appBadgeSent = { counts, seen };
+
+	if (!sameUnread(stored, counts)) {
+		appBadgeStored = counts;
+		await writeUnread(counts);
+	}
+
+	await showBadge(navigator as Navigator & BadgeNavigator, counts);
+	await setAndroidBadge(counts, seen, mailboxes.length === 0);
+
+	if (seen) {
+		await closeMailNotifications(seen);
+	}
+}
+
+function appBadgeVisibility(): void {
+	appBadgeSent = null;
+	appBadgeStored = null;
+	scheduleAppBadge();
+}
+
 function otherMailboxes() {
 	return savedMailboxes().filter((mailbox) => mailbox.slot !== sessionSlot());
 }
 
 async function refreshOtherMailboxes(): Promise<void> {
-	const others = otherMailboxes();
+	const others = otherMailboxes().filter((mailbox) => mailbox.kind !== "imap");
 
-	if (otherMailboxesRefreshing || state.auth.stage !== "ready" || others.length === 0) {
+	if (otherMailboxesRefreshing || (state.auth.stage !== "ready" && !localMode()) || others.length === 0) {
 		return;
 	}
 
@@ -6880,7 +7208,7 @@ function cancelAddingMailbox(): void {
 }
 
 async function synchronizeVaultIndex(): Promise<void> {
-	if (state.auth.stage === "demo" || !unlockedVault) {
+	if (serverless() || !unlockedVault) {
 		return;
 	}
 
@@ -6952,8 +7280,7 @@ function mailboxSignature(): string {
 function quietRefreshAllowed(): boolean {
 	const active = document.activeElement;
 	return (
-		state.auth.stage === "ready" &&
-		unlockedVault !== undefined &&
+		((state.auth.stage === "ready" && unlockedVault !== undefined) || localMode()) &&
 		state.sync.status !== "syncing" &&
 		document.visibilityState === "visible" &&
 		!state.compose.open &&
@@ -6967,7 +7294,7 @@ function quietRefreshAllowed(): boolean {
 }
 
 async function refreshQuietly(): Promise<void> {
-	if (refreshing || !quietRefreshAllowed()) {
+	if (refreshing || localMode() || !quietRefreshAllowed()) {
 		return;
 	}
 
@@ -7169,6 +7496,11 @@ function spinOffset(): string {
 }
 
 async function syncAllMailAccounts(): Promise<void> {
+	if (localMode()) {
+		await refreshLocal(true);
+		return;
+	}
+
 	if (state.auth.stage === "demo" || state.mailAccounts.syncingId || refreshingMail) {
 		return;
 	}
@@ -7264,6 +7596,17 @@ function indexedIds(ids: string[]): string[] {
 async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: boolean): Promise<void> {
 	changeMessages(ids, (message) => (flag === "\\Seen" ? { ...message, unread: !on } : { ...message, starred: on }));
 	render();
+
+	if (localMode()) {
+		try {
+			await local.mailbox?.setFlag(ids, flag, on);
+		} catch (error) {
+			reportActionError(error);
+			void refreshLocal(false);
+		}
+
+		return;
+	}
 	const stored = state.auth.stage === "demo" ? [] : indexedIds(ids);
 	const connected = state.auth.stage === "demo" ? [] : connectedIds(ids);
 	const add = on ? [flag] : [];
@@ -7330,6 +7673,20 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 		return;
 	}
 
+	if (localMode()) {
+		try {
+			await local.mailbox?.move(movingIds, folder);
+			publishLocal();
+			render();
+			syncLocalFolder(folder);
+		} catch (error) {
+			changeMessages(movingIds, (item) => ({ ...item, folder: previous.get(item.id) ?? item.folder }));
+			reportActionError(error);
+		}
+
+		return;
+	}
+
 	const connected = moving.filter((item) => item.connected).map((item) => item.id);
 	const native = movingIds.filter((id) => !connected.includes(id));
 	connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, folder: folderNameFor(folder) })));
@@ -7349,7 +7706,7 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 async function deleteMessages(ids: string[]): Promise<void> {
 	const wanted = new Set(ids);
 	const messages = state.messages.filter((item) => wanted.has(item.id));
-	const toTrash = messages.filter((item) => canMove(item) && item.folder !== "trash").map((item) => item.id);
+	const toTrash = messages.filter((item) => canMoveTo(item, "trash") && item.folder !== "trash").map((item) => item.id);
 
 	if (toTrash.length > 0) {
 		await moveMessages(toTrash, "trash");
@@ -7370,7 +7727,7 @@ async function deleteMessage(id: string): Promise<void> {
 		return;
 	}
 
-	if (canMove(message) && message.folder !== "trash") {
+	if (canMoveTo(message, "trash") && message.folder !== "trash") {
 		await moveMessage(id, "trash");
 		return;
 	}
@@ -7381,6 +7738,19 @@ async function deleteMessage(id: string): Promise<void> {
 	render();
 
 	if (state.auth.stage === "demo") {
+		return;
+	}
+
+	if (localMode()) {
+		try {
+			await local.mailbox?.remove([id]);
+			fullMessages.delete(id);
+			render();
+		} catch (error) {
+			state.messages = [...state.messages, message];
+			reportActionError(error);
+		}
+
 		return;
 	}
 
@@ -7406,6 +7776,11 @@ async function deleteMessage(id: string): Promise<void> {
 }
 
 async function emptyTrash(): Promise<void> {
+	if (localMode()) {
+		await emptyLocalTrash();
+		return;
+	}
+
 	if (emptyTrashBusy || state.auth.stage !== "ready" || !state.auth.account) return;
 	if (!window.confirm("Permanently delete every message in this RabbitMail mailbox's Trash? This cannot be undone.")) return;
 	const accountId = state.auth.account.id;
@@ -7586,13 +7961,19 @@ async function unsubscribe(id: string): Promise<void> {
 	const sender = message.senderAddress;
 
 	if (options.oneClick) {
-		if (!window.confirm(`Unsubscribe from mail sent by ${sender}? RabbitMail's server asks the sender to remove you, so your device's address is not shared.`))
+		if (
+			!window.confirm(
+				localMode()
+					? `Unsubscribe from mail sent by ${sender}? This device asks the sender to remove you, so the sender sees your IP address.`
+					: `Unsubscribe from mail sent by ${sender}? RabbitMail's server asks the sender to remove you, so your device's address is not shared.`,
+			)
+		)
 			return;
 		unsubscribing.add(id);
 		render();
 
 		try {
-			await unsubscribeOneClick(state.auth.serverUrl, options.oneClick);
+			await (localMode() ? localUnsubscribe(options.oneClick) : unsubscribeOneClick(state.auth.serverUrl, options.oneClick));
 			localStorage.setItem(UNSUBSCRIBED_KEY, JSON.stringify([...unsubscribedLists(), options.oneClick].slice(-500)));
 			toast(`You are unsubscribed from ${sender}. Mail already on its way can still arrive.`, "success");
 		} catch (error) {
@@ -8328,7 +8709,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 	renderDraftStatus();
 	draftPromise = (async () => {
 		try {
-			const id = await saveDraft(state.auth.serverUrl, draft);
+			const id = localMode() ? await saveLocalDraft(compose, draft) : await saveDraft(state.auth.serverUrl, draft);
 			compose.draftId = id;
 			compose.draftStatus = `Draft saved at ${displayTime(new Date(), { hour: "2-digit", minute: "2-digit" })}`;
 		} catch (error) {
@@ -8363,6 +8744,11 @@ async function discardDraft(): Promise<void> {
 	render();
 
 	if (!id || state.auth.stage === "demo") {
+		return;
+	}
+
+	if (localMode()) {
+		await removeLocalDraft(id).catch(reportActionError);
 		return;
 	}
 
@@ -8486,6 +8872,12 @@ async function dropSentDraft(): Promise<void> {
 
 	const draftId = state.compose.draftId;
 	state.compose.draftId = "";
+
+	if (localMode()) {
+		await removeLocalDraft(draftId).catch(() => undefined);
+		return;
+	}
+
 	await deleteMailboxMessages(state.auth.serverUrl, [draftId]).catch(() => undefined);
 }
 
@@ -8881,11 +9273,11 @@ const scheduledState = {
 };
 
 function showScheduledNav(): boolean {
-	return state.auth.stage !== "demo" && (state.mailAccounts.scheduledLimit > 0 || scheduledState.items.length > 0);
+	return !serverless() && (state.mailAccounts.scheduledLimit > 0 || scheduledState.items.length > 0);
 }
 
 function canSchedule(): boolean {
-	if (state.auth.stage === "demo" || state.mailAccounts.scheduledLimit <= 0) {
+	if (serverless() || state.mailAccounts.scheduledLimit <= 0) {
 		return false;
 	}
 
@@ -8933,7 +9325,7 @@ function composingFromNativeMailbox(): boolean {
 }
 
 function canProtect(): boolean {
-	return state.auth.stage !== "demo" && state.mailAccounts.protectedMessages && composingFromNativeMailbox();
+	return !serverless() && state.mailAccounts.protectedMessages && composingFromNativeMailbox();
 }
 
 function protectExpiryLabel(days: number): string {
@@ -9059,7 +9451,7 @@ function schedulePanel(): string {
 }
 
 async function loadScheduled(): Promise<void> {
-	if (state.auth.stage === "demo" || !state.auth.account || scheduledState.loading) {
+	if (serverless() || !state.auth.account || scheduledState.loading) {
 		return;
 	}
 
@@ -9323,6 +9715,11 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 
 	try {
 		await draftPromise;
+
+		if (localMode()) {
+			await sendLocalCompose(recipients, subject, content);
+			return;
+		}
 
 		if (state.compose.protect) {
 			await sendProtectedCompose(account.address !== primary?.address ? account.address : undefined, subject, content);
@@ -9618,7 +10015,7 @@ function resetDomainManagement(): void {
 async function loadSelectedDomain(): Promise<void> {
 	const management = state.domainManagement;
 
-	if (!management.selectedDomainId || state.auth.stage === "demo") {
+	if (!management.selectedDomainId || serverless()) {
 		management.mailboxes = [];
 		management.invitations = [];
 		management.usage = {
@@ -9686,7 +10083,7 @@ function openDomainManagement(): void {
 	state.domainManagement.error = "";
 	render();
 
-	if (state.auth.stage !== "demo" && !sharedAccess()) {
+	if (!serverless() && !sharedAccess()) {
 		void loadDomainManagement();
 	}
 }
@@ -9901,6 +10298,11 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 }
 
 async function signOut(accountDeleted = false): Promise<void> {
+	if (localMode()) {
+		await leaveLocal();
+		return;
+	}
+
 	const leavingMailbox = state.auth.stage !== "demo" && !addingMailbox();
 
 	stopLiveUpdates();
@@ -9993,6 +10395,879 @@ async function signOut(accountDeleted = false): Promise<void> {
 
 	state.auth.stage = "login";
 	render();
+}
+
+function localNotice(): void {
+	const mailbox = local.mailbox;
+
+	if (mailbox) {
+		noticeUnread(sessionSlot(), mailbox.account.email, mailbox.count("inbox", true));
+	}
+}
+
+function publishLocal(): void {
+	const mailbox = local.mailbox;
+
+	if (!mailbox) {
+		return;
+	}
+
+	const accountId = `local:${mailbox.account.id}`;
+	state.customFolders = mailbox.map.custom.map((folder) => folder.label);
+	state.messages = mailbox
+		.entries()
+		.map((entry) => ({ ...messageFromSummary(entry.id, accountId, entry.summary), folder: entry.folder }))
+		.sort((left, right) => (right.sortTime ?? 0) - (left.sortTime ?? 0));
+	const listed = new Set(state.messages.map((message) => message.id));
+	local.extra = new Set([...local.extra].filter((id) => listed.has(id) && !mailbox.inWindow(id)));
+	extraIds = local.extra;
+
+	if (!folderItems().some((item) => item.id === state.folder)) {
+		state.folder = "inbox";
+	}
+
+	if (state.selectedId && !listed.has(state.selectedId)) {
+		state.selectedId = "";
+	}
+}
+
+let localRefresh: Promise<void> | undefined;
+let localRefreshAgain = false;
+
+function refreshLocal(full: boolean): Promise<void> {
+	const mailbox = local.mailbox;
+
+	if (!mailbox) {
+		return Promise.resolve();
+	}
+
+	if (localRefresh) {
+		localRefreshAgain = true;
+		return localRefresh;
+	}
+
+	localRefresh = (async () => {
+		const before = mailboxSignature();
+
+		if (full) {
+			refreshingMail = true;
+			render();
+		}
+
+		try {
+			if (full || mailbox.map.roles.size === 0) {
+				await mailbox.refreshFolders();
+			}
+
+			for (const folder of new Set(["inbox", state.folder])) {
+				await mailbox.sync(folder);
+			}
+
+			if (full || Date.now() - local.countsAt > 5 * 60_000) {
+				await mailbox.refreshCounts();
+				local.countsAt = Date.now();
+			}
+
+			state.sync.status = "ready";
+			state.sync.error = "";
+		} catch (error) {
+			state.sync.status = "error";
+			state.sync.error = localErrorText(error);
+
+			if (full) {
+				toast(state.sync.error, "error");
+			}
+		} finally {
+			refreshingMail = false;
+		}
+
+		publishLocal();
+		localNotice();
+
+		if (full || (mailboxSignature() !== before && quietRefreshAllowed())) {
+			render();
+		}
+	})().finally(() => {
+		localRefresh = undefined;
+
+		if (localRefreshAgain) {
+			localRefreshAgain = false;
+			void refreshLocal(false);
+		}
+	});
+	return localRefresh;
+}
+
+function syncLocalFolder(folder: string): void {
+	void local.mailbox
+		?.sync(folder)
+		.then((changed) => {
+			if (changed) {
+				publishLocal();
+
+				if (quietRefreshAllowed()) {
+					render();
+				}
+			}
+		})
+		.catch(() => undefined);
+}
+
+async function openLocalFolder(folder: string, older = false): Promise<void> {
+	const mailbox = local.mailbox;
+
+	if (!mailbox) {
+		return;
+	}
+
+	const quiet = mailbox.synced(folder) && !older;
+
+	if (!quiet) {
+		pageLoading = folder;
+		render();
+	}
+
+	try {
+		await mailbox.sync(folder, older);
+		state.sync.status = "ready";
+		state.sync.error = "";
+
+		if (older) {
+			state.listLimit += 200;
+		}
+	} catch (error) {
+		state.sync.status = "error";
+		state.sync.error = localErrorText(error);
+		toast(state.sync.error, "error");
+	} finally {
+		pageLoading = "";
+	}
+
+	publishLocal();
+	render();
+}
+
+function localWatchEvent(event: WatchEvent): void {
+	if (event.kind === "changed") {
+		void refreshLocal(false);
+		return;
+	}
+
+	const status = event.kind === "offline" ? "error" : state.sync.status === "error" ? "ready" : state.sync.status;
+	const error = event.kind === "offline" ? event.message : status === "ready" ? "" : state.sync.error;
+
+	if (status !== state.sync.status || error !== state.sync.error) {
+		state.sync.status = status;
+		state.sync.error = error;
+
+		if (quietRefreshAllowed()) {
+			render();
+		}
+	}
+}
+
+async function openLocal(saved: SavedMailbox): Promise<void> {
+	state.auth.email = saved.email;
+	let mailbox: LocalMailbox;
+
+	try {
+		mailbox = await LocalMailbox.open(saved.slot);
+	} catch (error) {
+		Object.assign(connect, blankConnect(), {
+			slot: saved.slot,
+			editing: true,
+			email: saved.email,
+			error: `This account could not be opened on this device. ${localErrorText(error)}`,
+		});
+		state.auth.stage = "connect";
+		render();
+		return;
+	}
+
+	local.mailbox = mailbox;
+	local.dav = await LocalDav.open(mailbox.account, localDavChanged).catch(() => null);
+	useBackends(local.dav, local.dav);
+	setConnectionUser(() => mailbox.account.imap.username || mailbox.account.email);
+	state.auth.stage = "local";
+	state.profileId = "all";
+	state.folder = "inbox";
+	state.messages = [];
+	state.selectedId = "";
+	state.sync.status = "syncing";
+	publishLocal();
+	render();
+	mailbox.watch(localWatchEvent);
+
+	if (local.dav?.configured) {
+		void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+	}
+
+	if (nativeAndroid && localBackgroundEnabled()) {
+		void setLocalBackground(true).catch(() => undefined);
+	}
+
+	await refreshLocal(true);
+}
+
+function localDavChanged(): void {
+	if (state.view === "calendar") void loadCalendar(state.auth.serverUrl, false, render);
+	if (state.view === "contacts" || local.dav?.config?.contactHome)
+		void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+	if (state.domainManagement.open) render();
+}
+
+async function connectLocalDav(): Promise<void> {
+	const dav = local.dav;
+	if (!dav) return;
+	const address = localDav.address.trim();
+	const username = (localDav.username || dav.account.imap.username || dav.account.email).trim();
+	const password = localDav.password;
+	localDav.busy = true;
+	localDav.error = "";
+	render();
+	let pinnedCertificate: string | undefined;
+
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		try {
+			await dav.connect({ address, username, password, ...(pinnedCertificate && { pinnedCertificate }) });
+			Object.assign(localDav, { form: false, address: "", username: "", password: "" });
+			toast("Calendars and contacts are connected.", "success");
+			void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+			break;
+		} catch (error) {
+			const fingerprint = untrustedDav(error);
+			if (
+				fingerprint &&
+				!pinnedCertificate &&
+				window.confirm(trustQuestion(URL.canParse(address) ? new URL(address).host : dav.account.imap.host, fingerprint))
+			) {
+				pinnedCertificate = fingerprint;
+				continue;
+			}
+			localDav.error = davErrorText(error);
+			break;
+		}
+	}
+
+	localDav.busy = false;
+	render();
+}
+
+async function disconnectLocalDav(): Promise<void> {
+	if (!local.dav || !window.confirm("Stop showing calendars and contacts from your server on this device? They stay on the server.")) return;
+	await local.dav.disconnect().catch((error: unknown) => toast(davErrorText(error), "error"));
+	resetCalendar();
+	resetAddressBook();
+	render();
+}
+
+function localDavSection(): string {
+	const dav = local.dav;
+	if (!dav) return "";
+	const config = dav.config;
+	const account = dav.account;
+	const form = localDav.form || !config;
+	const row = (label: string, value: string) => `<tr><td><strong>${escape(label)}</strong></td><td>${escape(value)}</td></tr>`;
+	const passwordHint = account.auth === "password" ? "Same as your mail" : "Required for this account";
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">CalDAV and CardDAV</span><h3>Calendars and contacts</h3></div>${config ? `<button type="button" class="secondary-button" data-action="local-dav-disconnect">Disconnect</button>` : ""}</div>
+      <p class="domain-help">${config ? "Calendars and contacts sync straight between this device and your server. The copy kept here is encrypted." : account.auth === "oauth" ? "Google and Microsoft accounts do not offer CalDAV with this sign-in. Enter another server below if you use one." : "RabbitMail looks for the calendar and contacts addresses of your mail provider. Leave the address empty to try, or copy it from your provider's settings."}</p>
+      ${
+				config
+					? `<div class="domain-table-wrap"><table class="domain-table"><tbody>
+        ${row("Server", config.hosts.join(", "))}
+        ${row("Signed in as", config.username)}
+        ${row("Calendars", config.calendarHome ? "Connected" : "Not offered by this server")}
+        ${row("Contacts", config.contactHome ? "Connected" : "Not offered by this server")}
+      </tbody></table></div>`
+					: ""
+			}
+      ${
+				form
+					? `<form class="local-dav-form" data-form="local-dav">
+        <label class="mail-account-field" for="local-dav-address"><span>Server address, optional</span><input id="local-dav-address" data-input="local-dav-address" type="url" inputmode="url" autocomplete="off" value="${escape(localDav.address)}" placeholder="https://dav.example.com/"></label>
+        <label class="mail-account-field" for="local-dav-username"><span>User name</span><input id="local-dav-username" data-input="local-dav-username" autocomplete="off" value="${escape(localDav.username || account.imap.username || account.email)}"></label>
+        <label class="mail-account-field" for="local-dav-password"><span>Password, optional</span><input id="local-dav-password" data-input="local-dav-password" type="password" autocomplete="new-password" value="${escape(localDav.password)}" placeholder="${escape(passwordHint)}"></label>
+        ${localDav.error ? `<p class="auth-error" role="alert">${escape(localDav.error)}</p>` : ""}
+        <button type="submit" class="primary-button" ${localDav.busy ? "disabled" : ""}>${localDav.busy ? "Connecting" : "Connect"}</button>
+      </form>`
+					: ""
+			}
+    </section>`;
+}
+
+async function openLocalMail(id: string): Promise<{ email: Email; metadata: StoredMailMessageMetadata; release: () => void }> {
+	const mailbox = local.mailbox;
+	const entry = mailbox?.entry(id);
+
+	if (!mailbox || !entry) {
+		throw new Error("The message is no longer in this folder");
+	}
+
+	const raw = await mailbox.raw(id);
+
+	try {
+		const email = await PostalMime.parse(raw, POSTAL_OPTIONS);
+		const metadata: StoredMailMessageMetadata = {
+			version: 1,
+			source: "imap",
+			mailbox: entry.summary.mailbox,
+			uidValidity: "0",
+			uid: entry.uid,
+			flags: entry.summary.flags,
+			internalDate: entry.summary.internalDate,
+			rawSize: raw.length,
+		};
+		return {
+			email,
+			metadata,
+			release: () => {
+				eraseAttachments(email.attachments);
+				raw.fill(0);
+			},
+		};
+	} catch (error) {
+		raw.fill(0);
+		throw error;
+	}
+}
+
+async function emptyLocalTrash(): Promise<void> {
+	const mailbox = local.mailbox;
+
+	if (emptyTrashBusy || !mailbox) return;
+	if (!window.confirm(`Permanently delete every message in the Trash of ${mailbox.account.email}? This cannot be undone.`)) return;
+	emptyTrashBusy = true;
+	render();
+
+	try {
+		await mailbox.empty("trash");
+		publishLocal();
+		toast("Trash is empty.");
+	} catch (error) {
+		reportActionError(error);
+	} finally {
+		emptyTrashBusy = false;
+		render();
+	}
+}
+
+async function sendLocalCompose(recipients: string[], subject: string, content: { text: string; html?: string }): Promise<void> {
+	const mailbox = local.mailbox;
+
+	if (!mailbox) {
+		throw new Error("The mailbox is not open");
+	}
+
+	const account = mailbox.account;
+	const draft = {
+		from: { name: account.displayName, address: account.email },
+		to: recipients,
+		cc: composeRecipients(state.compose.cc),
+		bcc: composeRecipients(state.compose.bcc),
+		subject,
+		text: content.text || " ",
+		...(content.html && { html: content.html }),
+		attachments: state.compose.attachments,
+		...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
+		...(state.compose.references.length > 0 && { references: state.compose.references }),
+		date: new Date(),
+		messageId: newMessageId(account.email),
+	};
+	const outgoing = composeMime(draft);
+	const invalid = [...recipients, ...draft.cc, ...draft.bcc].some((value) => !parseAddress(value));
+
+	if (outgoing.envelope.length === 0 || invalid) {
+		throw new Error("Check the recipients. One of the addresses is not valid");
+	}
+
+	const result = await mailbox.send(account.email, outgoing.envelope, outgoing.raw);
+	state.compose.sent = true;
+	state.compose.dirty = false;
+	const hasSent = mailbox.pathOf("sent") !== undefined;
+	let saved = mailbox.sentIsAutomatic();
+
+	if (!saved && hasSent) {
+		saved = await mailbox
+			.append("sent", composeMime({ ...draft, keepBcc: true }).raw, ["\\Seen"])
+			.then(() => true)
+			.catch(() => false);
+	}
+
+	const answered = state.messages.find((message) => state.compose.inReplyTo && message.messageId === state.compose.inReplyTo);
+
+	if (answered) {
+		void local.mailbox?.setFlag([answered.id], "\\Answered", true).catch(() => undefined);
+	}
+
+	await dropSentDraft();
+	const count = `${result.accepted.length} ${result.accepted.length === 1 ? "recipient" : "recipients"}`;
+	const delivery =
+		result.rejected.length === 0
+			? `${account.smtp.host} accepted the message for ${count}`
+			: `${account.smtp.host} accepted ${result.accepted.length} and refused ${result.rejected.length} recipients: ${result.rejected.join(", ")}`;
+	state.compose.result = saved
+		? `${delivery}. A copy is in Sent`
+		: hasSent
+			? `${delivery}. The copy for Sent could not be saved`
+			: `${delivery}. This mail server has no Sent folder, so no copy was kept`;
+	syncLocalFolder("sent");
+}
+
+async function saveLocalDraft(
+	compose: ComposeState,
+	draft: { to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; html?: string },
+): Promise<string> {
+	const mailbox = local.mailbox;
+
+	if (!mailbox) {
+		throw new Error("The mailbox is not open");
+	}
+
+	if (!mailbox.pathOf("drafts")) {
+		throw new Error("This mail server has no Drafts folder");
+	}
+
+	const account = mailbox.account;
+	const previous = compose.draftId;
+	const listed = previous.startsWith("imap-") ? mailbox.entry(previous) : undefined;
+	const messageId = listed?.summary.messageId ?? (previous.startsWith("<") ? previous : newMessageId(account.email));
+	const old = listed ? [previous] : previous.startsWith("<") ? await mailbox.findByMessageId("drafts", previous) : [];
+	const composed = composeMime({
+		from: { name: account.displayName, address: account.email },
+		to: draft.to,
+		cc: draft.cc,
+		bcc: draft.bcc,
+		subject: draft.subject,
+		text: draft.text,
+		...(draft.html && { html: draft.html }),
+		attachments: compose.attachments,
+		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
+		...(compose.references.length > 0 && { references: compose.references }),
+		keepBcc: true,
+		messageId,
+	});
+	await mailbox.append("drafts", composed.raw, ["\\Draft", "\\Seen"]);
+
+	if (old.length > 0) {
+		await mailbox.remove(old).catch(() => undefined);
+	}
+
+	syncLocalFolder("drafts");
+	return messageId;
+}
+
+async function removeLocalDraft(draftId: string): Promise<void> {
+	const mailbox = local.mailbox;
+
+	if (!mailbox || !draftId || !mailbox.pathOf("drafts")) {
+		return;
+	}
+
+	const ids = draftId.startsWith("imap-") ? [draftId] : await mailbox.findByMessageId("drafts", draftId);
+
+	if (ids.length > 0) {
+		await mailbox.remove(ids);
+		publishLocal();
+		render();
+	}
+}
+
+async function leaveLocal(): Promise<void> {
+	const slot = sessionSlot();
+	const email = local.mailbox?.account.email ?? state.auth.email;
+
+	if (!window.confirm(`Remove ${email} from this device? Its saved password and the mail cached here are deleted. Mail on the server stays.`)) {
+		return;
+	}
+
+	local.mailbox?.close();
+	local.mailbox = null;
+	local.dav?.close();
+	local.dav = null;
+	useBackends(null, null);
+	await removeLocalAccount(slot).catch(() => undefined);
+	await forgetLocalCache(slot);
+	const remaining = forgetMailbox(slot);
+
+	if (nativeAndroid && !remaining.some((mailbox) => mailbox.kind === "imap")) {
+		await setLocalBackground(false).catch(() => undefined);
+		localStorage.removeItem("rabbitmail.localBackground");
+	}
+
+	selectMailbox(remaining[0]?.slot ?? "");
+	location.reload();
+}
+
+function localAccountSection(): string {
+	const account = local.mailbox?.account;
+
+	if (!account) {
+		return "";
+	}
+
+	const security = (value: LocalSecurity) => (value === "tls" ? "TLS" : "STARTTLS");
+	const signIn = account.auth === "oauth" ? (account.oauthProvider === "google" ? "Google sign-in" : "Microsoft sign-in") : "Password or app password";
+	const row = (label: string, value: string, detail = "") =>
+		`<tr><td><strong>${escape(label)}</strong></td><td>${escape(value)}${detail ? `<small>${escape(detail)}</small>` : ""}</td></tr>`;
+	const capabilities = local.mailbox?.capabilities;
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Mail server</span><h3>${escape(account.email)}</h3></div><button type="button" class="secondary-button" data-action="local-edit">Change server settings</button></div>
+      <p class="domain-help">This device connects straight to your mail provider. RabbitMail Server is not involved. The password stays in this device's secure storage and mail cached here is encrypted.</p>
+      <div class="domain-table-wrap"><table class="domain-table"><tbody>
+        ${row("Name on sent mail", account.displayName || "Not set")}
+        ${row("Incoming mail", `${account.imap.host}:${account.imap.port}`, `${security(account.imap.security)}, signed in as ${account.imap.username}${account.imap.pinnedCertificate ? ", trusted certificate" : ""}`)}
+        ${row("Outgoing mail", `${account.smtp.host}:${account.smtp.port}`, `${security(account.smtp.security)}, signed in as ${account.smtp.username}${account.smtp.pinnedCertificate ? ", trusted certificate" : ""}`)}
+        ${row("Sign-in", signIn)}
+        ${capabilities ? row("New mail", capabilities.idle ? "Arrives instantly" : "Checked every two minutes") : ""}
+      </tbody></table></div>
+    </section>`;
+}
+
+const localDav = { form: false, busy: false, error: "", address: "", username: "", password: "" };
+
+function localNotificationsSection(): string {
+	const help = nativeAndroid
+		? "While RabbitMail is open, new mail shows up the moment it arrives. When it is closed, Android lets RabbitMail check your mail servers about every 15 minutes, so a notification can arrive a little late. The check goes straight from this phone to your mail servers."
+		: "While RabbitMail is open, new mail shows up the moment it arrives.";
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Notifications</span><h3>New mail</h3></div></div>
+      <p class="domain-help">${escape(help)}</p>
+      ${
+				nativeAndroid
+					? `<div class="sender-icon-options">${notificationCheck("notifications-local", "Check for new mail in the background", "Covers every mail server account on this phone. Mail you have already read does not notify.", localBackgroundEnabled())}</div>`
+					: ""
+			}
+    </section>`;
+}
+
+function guessedProvider(email: string): OAuthProvider | "" {
+	const domain = email.trim().toLowerCase().split("@")[1] ?? "";
+	if (["gmail.com", "googlemail.com"].includes(domain)) return "google";
+	if (/^(?:outlook|hotmail|live|msn)\.[a-z.]+$/u.test(domain)) return "microsoft";
+	return "";
+}
+
+function showConnect(): void {
+	Object.assign(connect, blankConnect());
+	connect.slot = addingMailbox()?.slot ?? newMailboxSlot();
+	connect.email = state.auth.email;
+	state.auth.stage = "connect";
+	state.auth.error = "";
+	void localOAuthProviders().then((providers) => {
+		connect.providers = providers;
+
+		if (state.auth.stage === "connect") {
+			render();
+		}
+	});
+}
+
+function editLocalAccount(): void {
+	const account = local.mailbox?.account;
+
+	if (!account) {
+		return;
+	}
+
+	Object.assign(connect, blankConnect(), {
+		slot: account.id,
+		editing: true,
+		email: account.email,
+		displayName: account.displayName,
+		advanced: true,
+		imapHost: account.imap.host,
+		imapPort: String(account.imap.port),
+		imapSecurity: account.imap.security,
+		imapUsername: account.imap.username,
+		smtpHost: account.smtp.host,
+		smtpPort: String(account.smtp.port),
+		smtpSecurity: account.smtp.security,
+		smtpUsername: account.smtp.username,
+		pinned: {
+			...(account.imap.pinnedCertificate && { imap: account.imap.pinnedCertificate }),
+			...(account.smtp.pinnedCertificate && { smtp: account.smtp.pinnedCertificate }),
+		},
+		auth: account.auth,
+		oauth: account.oauthProvider ?? "",
+		detectedFor: account.email.toLowerCase(),
+	});
+	state.domainManagement.open = false;
+	state.auth.stage = "connect";
+	void localOAuthProviders().then((providers) => {
+		connect.providers = providers;
+
+		if (state.auth.stage === "connect") {
+			render();
+		}
+	});
+}
+
+function cancelConnect(): void {
+	connect.password = "";
+	connect.smtpPassword = "";
+
+	if (connect.editing && local.mailbox) {
+		state.auth.stage = "local";
+	} else if (addingMailbox()) {
+		cancelAddingMailbox();
+		return;
+	} else {
+		state.auth.stage = "login";
+	}
+}
+
+function updateConnect(name: string, value: string): void {
+	const fields: Record<string, keyof ConnectForm> = {
+		"connect-email": "email",
+		"connect-name": "displayName",
+		"connect-password": "password",
+		"connect-smtp-password": "smtpPassword",
+		"connect-imap-host": "imapHost",
+		"connect-imap-port": "imapPort",
+		"connect-imap-security": "imapSecurity",
+		"connect-imap-username": "imapUsername",
+		"connect-smtp-host": "smtpHost",
+		"connect-smtp-port": "smtpPort",
+		"connect-smtp-security": "smtpSecurity",
+		"connect-smtp-username": "smtpUsername",
+	};
+	const field = fields[name];
+
+	if (!field) {
+		return;
+	}
+
+	if (field === "imapSecurity" || field === "smtpSecurity") {
+		connect[field] = value === "starttls" ? "starttls" : "tls";
+	} else {
+		(connect as unknown as Record<string, string>)[field] = value;
+	}
+
+	if (field === "imapHost") delete connect.pinned.imap;
+	if (field === "smtpHost") delete connect.pinned.smtp;
+}
+
+function applySuggestion(found: LocalSuggestion): void {
+	connect.imapHost = found.imap.host;
+	connect.imapPort = String(found.imap.port);
+	connect.imapSecurity = found.imap.security;
+	connect.imapUsername = found.imap.username;
+	connect.smtpHost = found.smtp.host;
+	connect.smtpPort = String(found.smtp.port);
+	connect.smtpSecurity = found.smtp.security;
+	connect.smtpUsername = found.smtp.username;
+	connect.oauth = found.oauth ?? "";
+	connect.note = found.note ?? (found.source === "guess" ? "These servers were guessed from your address. Check them under Servers if signing in fails." : "");
+	connect.pinned = {};
+}
+
+function connectAccount(): LocalAccount {
+	const server = (prefix: "imap" | "smtp") => ({
+		host: connect[`${prefix}Host`].trim(),
+		port: Number(connect[`${prefix}Port`]),
+		security: connect[`${prefix}Security`],
+		username: connect[`${prefix}Username`].trim() || connect.email.trim(),
+		...(connect.pinned[prefix] && { pinnedCertificate: connect.pinned[prefix] }),
+	});
+	return {
+		id: connect.slot,
+		email: connect.email.trim(),
+		displayName: connect.displayName.trim(),
+		imap: server("imap"),
+		smtp: server("smtp"),
+		auth: connect.auth,
+		...(connect.auth === "oauth" && connect.oauth && { oauthProvider: connect.oauth }),
+	};
+}
+
+async function detectServers(): Promise<void> {
+	const email = connect.email.trim().toLowerCase();
+
+	if ((connect.advanced && connect.imapHost) || connect.detectedFor === email) {
+		return;
+	}
+
+	connect.status = "Finding your mail servers";
+	render();
+	const found = await discoverLocal(email);
+	connect.detectedFor = email;
+
+	if (!found) {
+		connect.advanced = true;
+		throw new Error("The mail servers for this address could not be found. Enter them under Servers");
+	}
+
+	applySuggestion(found);
+}
+
+function finishConnect(account: LocalAccount): void {
+	connect.password = "";
+	connect.smtpPassword = "";
+	rememberMailbox({ slot: account.id, serverUrl: "", email: account.email, accountId: account.id, kind: "imap" });
+	selectMailbox(account.id);
+	location.reload();
+}
+
+async function submitConnect(): Promise<void> {
+	if (connect.busy) {
+		return;
+	}
+
+	connect.busy = true;
+	connect.error = "";
+	connect.trust = null;
+	render();
+
+	try {
+		await detectServers();
+
+		if (connect.auth === "password" && connect.oauth === "microsoft" && !connect.editing) {
+			connect.advanced = true;
+			throw new Error(
+				connect.providers.includes("microsoft")
+					? "Outlook.com accepts only Microsoft sign-in. Use Sign in with Microsoft"
+					: "Outlook.com accepts only Microsoft sign-in, which this build of RabbitMail does not include",
+			);
+		}
+
+		if (connect.auth === "password" && !connect.password && !connect.editing) {
+			throw new Error("Enter the password");
+		}
+
+		connect.status = "Checking the connection";
+		render();
+		const saved = await saveLocalAccount(connectAccount(), connect.auth === "password" ? connect.password : undefined, connect.smtpPassword || undefined);
+		finishConnect(saved.account);
+	} catch (error) {
+		const trust = untrustedCertificate(error);
+
+		if (trust) {
+			connect.trust = trust;
+		} else {
+			connect.error = localErrorText(error);
+		}
+	} finally {
+		connect.busy = false;
+		connect.status = "";
+		render();
+	}
+}
+
+async function connectOAuth(): Promise<void> {
+	if (connect.busy) {
+		return;
+	}
+
+	connect.busy = true;
+	connect.error = "";
+	connect.trust = null;
+	render();
+
+	try {
+		await detectServers();
+		const provider = connect.oauth || guessedProvider(connect.email);
+
+		if (!provider || !connect.providers.includes(provider)) {
+			throw new Error("This provider has no sign-in button in this build. Use a password or app password");
+		}
+
+		connect.status = "Finish signing in in your browser";
+		render();
+		await localOAuthSignIn(connect.slot, provider, connect.email.trim());
+		connect.auth = "oauth";
+		connect.oauth = provider;
+		connect.status = "Checking the connection";
+		render();
+		const saved = await saveLocalAccount(connectAccount());
+		finishConnect(saved.account);
+	} catch (error) {
+		const trust = untrustedCertificate(error);
+
+		if (trust) {
+			connect.trust = trust;
+		} else {
+			connect.error = localErrorText(error);
+		}
+	} finally {
+		connect.busy = false;
+		connect.status = "";
+		render();
+	}
+}
+
+function connectField(label: string, name: string, value: string, type = "text", autocomplete = "off", required = true): string {
+	return `
+    <label class="auth-field" for="${name}">
+      <span>${label}</span>
+      <input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" spellcheck="false" autocapitalize="off" ${required ? "required" : ""}>
+    </label>`;
+}
+
+function connectSecurity(label: string, name: string, value: LocalSecurity): string {
+	return `
+    <label class="auth-field" for="${name}">
+      <span>${label}</span>
+      <select id="${name}" name="${name}" data-input="${name}">
+        <option value="tls" ${value === "tls" ? "selected" : ""}>TLS</option>
+        <option value="starttls" ${value === "starttls" ? "selected" : ""}>STARTTLS</option>
+      </select>
+    </label>`;
+}
+
+function connectScreen(): string {
+	const provider = connect.oauth || guessedProvider(connect.email);
+	const oauthReady = provider !== "" && connect.providers.includes(provider);
+	const providerName = provider === "google" ? "Google" : "Microsoft";
+	const usingOAuth = connect.auth === "oauth";
+	const keep = connect.editing ? "Leave empty to keep the saved one" : "";
+	const servers = connect.advanced
+		? `
+        <div class="auth-divider"><span>Incoming mail (IMAP)</span></div>
+        <div class="connect-grid">
+          ${connectField("Server", "connect-imap-host", connect.imapHost)}
+          ${connectField("Port", "connect-imap-port", connect.imapPort, "number")}
+          ${connectSecurity("Security", "connect-imap-security", connect.imapSecurity)}
+          ${connectField("User name", "connect-imap-username", connect.imapUsername, "text", "username", false)}
+        </div>
+        <div class="auth-divider"><span>Outgoing mail (SMTP)</span></div>
+        <div class="connect-grid">
+          ${connectField("Server", "connect-smtp-host", connect.smtpHost)}
+          ${connectField("Port", "connect-smtp-port", connect.smtpPort, "number")}
+          ${connectSecurity("Security", "connect-smtp-security", connect.smtpSecurity)}
+          ${connectField("User name", "connect-smtp-username", connect.smtpUsername, "text", "username", false)}
+        </div>
+        ${usingOAuth ? "" : connectField("SMTP password, only if it differs", "connect-smtp-password", connect.smtpPassword, "password", "current-password", false)}`
+		: "";
+	const trust = connect.trust
+		? `
+        <div class="connect-trust" role="alert">
+          <strong>${connect.trust.part === "imap" ? "The incoming mail server" : "The outgoing mail server"} uses a certificate this device does not trust</strong>
+          <p>That is normal for Proton Mail Bridge and servers with a self-signed certificate. Trust it only if this is your own server or app. Its SHA-256 fingerprint is</p>
+          <code>${escape(groupedFingerprint(connect.trust.fingerprint).toUpperCase())}</code>
+          <div><button type="button" class="auth-secondary" data-action="connect-distrust">Cancel</button><button type="button" class="auth-primary" data-action="connect-trust">Trust this certificate</button></div>
+        </div>`
+		: "";
+
+	return `
+      <div class="auth-heading"><span class="eyebrow">${connect.editing ? "Server settings" : "Any mail server"}</span><h1>${connect.editing ? "Change how RabbitMail connects" : "Sign in with IMAP and SMTP"}</h1><p>RabbitMail connects from this device straight to Gmail, Outlook, Fastmail, Mailu, Stalwart or any other mail server. Your password stays in this device's secure storage.</p></div>
+      <form class="auth-form" data-form="connect">
+        ${connectField("Email address", "connect-email", connect.email, "email", "email")}
+        ${usingOAuth ? `<p class="auth-notice">Signed in with ${escape(providerName)}.</p>` : connectField("Password or app password", "connect-password", connect.password, "password", "current-password", !connect.editing && !connect.advanced)}
+        ${keep && !usingOAuth ? `<small class="connect-hint">${escape(keep)}</small>` : ""}
+        ${connectField("Your name on sent mail", "connect-name", connect.displayName, "text", "name", false)}
+        ${connect.note ? `<p class="auth-notice" role="status">${escape(connect.note)}</p>` : ""}
+        ${servers}
+        ${trust}
+        ${connect.error ? `<p class="auth-error">${escape(connect.error)}</p>` : ""}
+        <button class="auth-primary" type="submit" ${connect.busy ? "disabled" : ""}>${connect.busy ? escape(connect.status || "Checking the connection") : connect.editing ? "Check and save" : "Sign in"}</button>
+        ${oauthReady && !usingOAuth ? `<button class="auth-secondary" type="button" data-action="connect-oauth" ${connect.busy ? "disabled" : ""}>${icon("key", 17)}Sign in with ${providerName}</button>` : ""}
+      </form>
+      <div class="auth-options"><button data-action="connect-advanced">${connect.advanced ? "Hide servers" : "Servers"}</button><button data-action="connect-cancel">${connect.editing && local.mailbox ? "Cancel" : "Back"}</button></div>`;
 }
 
 function chooseProfile(id: string): void {
@@ -10096,7 +11371,7 @@ root.addEventListener("click", (event) => {
 	if (action === "calendar-add-invite") {
 		const listed = state.messages.find((item) => item.id === messageId);
 		const invite = listed && fullMessage(listed)?.calendarInvite;
-		if (invite && state.auth.stage !== "demo") {
+		if (invite && (!serverless() || localMode())) {
 			calendarInviteStatus.set(messageId, { text: "Adding event", state: "busy" });
 			render();
 			void addInvitation(state.auth.serverUrl, invite.ical, render)
@@ -10127,7 +11402,7 @@ root.addEventListener("click", (event) => {
 	} else if (action === "message" && actionable.dataset.message) {
 		const listed = state.messages.find((message) => message.id === actionable.dataset.message);
 
-		if (listed?.folder === "drafts" && listed.indexed && state.auth.stage !== "demo") {
+		if (listed?.folder === "drafts" && (listed.indexed || localMode())) {
 			void openDraft(listed.id);
 			return;
 		}
@@ -10703,6 +11978,29 @@ root.addEventListener("click", (event) => {
 	} else if (action === "show-login") {
 		state.auth.stage = "login";
 		state.auth.error = "";
+	} else if (action === "show-connect") {
+		showConnect();
+	} else if (action === "connect-cancel") {
+		cancelConnect();
+	} else if (action === "connect-advanced") {
+		connect.advanced = !connect.advanced;
+	} else if (action === "connect-trust") {
+		if (connect.trust) {
+			connect.pinned[connect.trust.part] = connect.trust.fingerprint;
+			connect.trust = null;
+			void submitConnect();
+			return;
+		}
+	} else if (action === "connect-distrust") {
+		connect.trust = null;
+	} else if (action === "connect-oauth") {
+		void connectOAuth();
+		return;
+	} else if (action === "local-edit") {
+		editLocalAccount();
+	} else if (action === "local-dav-disconnect") {
+		void disconnectLocalDav();
+		return;
 	} else if (action === "demo") {
 		state.auth.stage = "demo";
 		state.auth.error = "";
@@ -10813,6 +12111,16 @@ root.addEventListener("input", (event) => {
 
 	if (editor) {
 		syncEditor(editor);
+		return;
+	}
+
+	if (name?.startsWith("connect-")) {
+		updateConnect(name, input.value);
+		return;
+	}
+
+	if (name === "local-dav-address" || name === "local-dav-username" || name === "local-dav-password") {
+		localDav[name.slice("local-dav-".length) as "address" | "username" | "password"] = input.value;
 		return;
 	}
 
@@ -10951,6 +12259,15 @@ root.addEventListener("input", (event) => {
 		);
 	} else if (name === "background-tray" || name === "background-login") {
 		void changeBackground(name, (input as HTMLInputElement).checked);
+	} else if (name === "notifications-local") {
+		const enabled = (input as HTMLInputElement).checked;
+		void setLocalBackground(enabled)
+			.then(() => toast(enabled ? "RabbitMail checks for new mail in the background." : "Background checks are off.", "success"))
+			.catch((error) => {
+				setLocalBackground(false).catch(() => undefined);
+				toast(error instanceof Error ? error.message : String(error), "error");
+			})
+			.finally(render);
 	} else if (name === "notifications-desktop") {
 		setDesktopNotifications((input as HTMLInputElement).checked);
 		render();
@@ -11105,7 +12422,11 @@ root.addEventListener("submit", (event) => {
 		return;
 	}
 
-	if (form.dataset.form === "login") {
+	if (form.dataset.form === "connect") {
+		void submitConnect();
+	} else if (form.dataset.form === "local-dav") {
+		void connectLocalDav();
+	} else if (form.dataset.form === "login") {
 		void submitLogin();
 	} else if (form.dataset.form === "register") {
 		void submitRegistration();
@@ -11551,6 +12872,10 @@ async function watchActiveMailbox(): Promise<void> {
 }
 
 function refreshInBackground(): void {
+	if (localMode() && !document.hidden) {
+		void refreshLocal(false);
+	}
+
 	void refreshQuietly();
 	void refreshOtherMailboxes();
 	void watchActiveMailbox();
@@ -11571,6 +12896,7 @@ function refreshInBackground(): void {
 setInterval(refreshInBackground, 60_000);
 document.addEventListener("visibilitychange", refreshInBackground);
 document.addEventListener("visibilitychange", liveUpdatesVisibility);
+document.addEventListener("visibilitychange", appBadgeVisibility);
 
 function androidBack(): boolean {
 	if (suggestions.field) {

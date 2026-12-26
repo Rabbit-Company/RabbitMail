@@ -6,6 +6,7 @@ export interface SavedMailbox {
 	email: string;
 	accountId: string;
 	shared?: boolean;
+	kind?: "imap";
 }
 
 interface AddingMailbox {
@@ -50,7 +51,14 @@ export function savedMailboxes(): SavedMailbox[] {
 		)
 		.filter((item) => !seen.has(item.slot) && seen.add(item.slot))
 		.slice(0, MAX_MAILBOXES)
-		.map(({ slot, serverUrl, email, accountId, shared }) => ({ slot, serverUrl, email, accountId, ...(shared === true && { shared: true }) }));
+		.map(({ slot, serverUrl, email, accountId, shared, kind }) => ({
+			slot,
+			serverUrl,
+			email,
+			accountId,
+			...(shared === true && { shared: true }),
+			...(kind === "imap" && slot !== "" && { kind: "imap" as const }),
+		}));
 }
 
 function store(mailboxes: SavedMailbox[]): void {
@@ -111,7 +119,12 @@ export function canAddMailbox(): boolean {
 
 export function rememberMailbox(mailbox: SavedMailbox): SavedMailbox[] {
 	const mailboxes = savedMailboxes();
-	const duplicates = mailboxes.filter((item) => item.slot !== mailbox.slot && item.accountId === mailbox.accountId && item.serverUrl === mailbox.serverUrl);
+	const duplicates =
+		mailbox.kind === "imap"
+			? []
+			: mailboxes.filter(
+					(item) => item.slot !== mailbox.slot && item.kind !== "imap" && item.accountId === mailbox.accountId && item.serverUrl === mailbox.serverUrl,
+				);
 	const existing = mailboxes.findIndex((item) => item.slot === mailbox.slot);
 	const next = mailboxes.filter((item) => !duplicates.includes(item));
 

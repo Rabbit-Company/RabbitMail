@@ -22,6 +22,16 @@ export async function copyArgon2Assets(targetDirectory: string): Promise<void> {
 	);
 }
 
+export const appIconNames = ["icon-192.png", "icon-512.png", "icon-maskable-512.png"] as const;
+
+export function appIconPath(name: (typeof appIconNames)[number]): string {
+	return join(projectDirectory, "public", name);
+}
+
+export async function copyAppIcons(targetDirectory: string): Promise<void> {
+	await Promise.all(appIconNames.map((name) => Bun.write(join(targetDirectory, name), Bun.file(appIconPath(name)))));
+}
+
 if (import.meta.main) {
 	await copyArgon2Assets(projectDirectory);
 }

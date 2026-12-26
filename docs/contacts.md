@@ -12,6 +12,10 @@ When you type in the To, Cc and Bcc fields of a new message, saved contacts are 
 
 An address book holds up to 5,000 contacts.
 
+## Mail servers without RabbitMail
+
+When the Android or desktop app is connected straight to a mail server, Contacts shows the address books of the CardDAV server connected under Settings, Account, Calendars and contacts, as described in [calendar.md](calendar.md). New contacts are saved to the first address book, and edits keep the fields RabbitMail does not show. A change made on the server in the meantime is reloaded instead of overwritten.
+
 ## Other contacts apps
 
 Phones and other apps can use the address book through CardDAV. Create an app password under Account and domain settings, then add a CardDAV account in the other app with the address shown there. The address has the form `https://mail.example.com/carddav/addressbooks/<account id>/default/`, and apps that look up the address on their own can start from `https://mail.example.com/.well-known/carddav`. The user name is the RabbitMail email address. App passwords and CardDAV access from other apps require a standard mailbox and HTTPS.

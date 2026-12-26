@@ -9,19 +9,19 @@ import {
 	updateCalendarData,
 	type CalendarEvent,
 } from "@rabbitmail/protocol";
+import type { CalendarEntry, CalendarSource } from "./api.ts";
 import {
 	addCalendarEvent,
 	connectCalendar,
 	getCalendarData,
 	listCalendarEvents,
 	listCalendars,
+	localCalendars,
 	removeCalendar,
 	removeCalendarEvent,
 	syncCalendar,
 	updateCalendarEvent,
-	type CalendarEntry,
-	type CalendarSource,
-} from "./api.ts";
+} from "./backends.ts";
 import {
 	addDays,
 	dayDate,
@@ -353,7 +353,7 @@ function sourceList(demo: boolean): string {
 			return `<li style="--event:${colorOf(source.id)}"><button type="button" class="calendar-toggle" role="checkbox" aria-checked="${shown}" data-action="calendar-toggle" data-calendar="${escape(source.id)}"><i>${shown ? icon("check", 11) : ""}</i><span><strong>${escape(source.name)}</strong><small class="${source.syncError ? "failed" : ""}">${escape(source.syncError ?? syncLabel(source))}</small></span></button>${actions}</li>`;
 		})
 		.join("");
-	return `<section class="calendar-sources"><div><h3>Calendars</h3>${demo ? "" : `<button type="button" class="icon-button" data-action="calendar-connect" title="Connect a calendar" aria-label="Connect a calendar">${icon("plus", 15)}</button>`}</div><ul>${items}</ul>${demo ? "" : `<p>${icon("info", 13)}<span>Calendars are not end-to-end encrypted. The server can read them.</span></p>`}</section>`;
+	return `<section class="calendar-sources"><div><h3>Calendars</h3>${demo ? "" : `<button type="button" class="icon-button" data-action="calendar-connect" title="Connect a calendar" aria-label="Connect a calendar">${icon("plus", 15)}</button>`}</div><ul>${items}</ul>${demo ? "" : `<p>${icon("info", 13)}<span>${localCalendars() ? (calendarState.calendars.length ? "Calendars sync straight between this device and your calendar server." : "Connect your CalDAV server with the plus button.") : "Calendars are not end-to-end encrypted. The server can read them."}</span></p>`}</section>`;
 }
 
 function dialog(label: string, content: string): string {
@@ -406,6 +406,20 @@ function editorDialog(): string {
 function connectionDialog(): string {
 	const draft = calendarState.connection;
 	if (!draft) return "";
+	if (localCalendars()) {
+		return dialog(
+			"Connect calendars and contacts",
+			`<form data-form="calendar-connect" novalidate>${dialogHeader("Connect calendars and contacts")}
+      <div class="calendar-dialog-body">
+        <p>RabbitMail finds the CalDAV and CardDAV addresses of most mail servers on its own. Leave the address empty to try, or copy it from your provider's settings.</p>
+        ${dialogError()}
+        <label>Server address, optional<input data-calendar-field="url" type="url" value="${escape(draft.url)}" placeholder="https://dav.example.com/"></label>
+        <div class="calendar-form-row"><label>User name<input data-calendar-field="username" value="${escape(draft.username)}" autocomplete="off"></label><label>Password, optional<input data-calendar-field="password" type="password" value="${escape(draft.password)}" autocomplete="new-password" placeholder="Same as your mail"></label></div>
+      </div>
+      <footer><button type="button" class="secondary-button" data-action="calendar-close">Cancel</button><button type="submit" class="primary-button" ${calendarState.busy ? "disabled" : ""}>${calendarState.busy ? "Connecting" : "Connect"}</button></footer>
+    </form>`,
+		);
+	}
 	return dialog(
 		"Connect a calendar",
 		`<form data-form="calendar-connect" novalidate>${dialogHeader("Connect a calendar")}
@@ -456,6 +470,12 @@ function detailsDialog(): string {
 				: `${button("calendar-delete", "all", "Delete", "calendar-delete")}<span></span>${button("calendar-edit", "all", "Edit", "primary-button")}`
 		}</footer>`,
 	);
+}
+
+let connectionUser = () => "";
+
+export function setConnectionUser(user: () => string): void {
+	connectionUser = user;
 }
 
 export function calendarScreen(demo: boolean): string {
@@ -877,7 +897,7 @@ async function connect(serverUrl: string, demo: boolean, repaint: () => void): P
 	const { connection } = calendarState;
 	if (!connection || calendarState.busy) return;
 	const input = { ...connection, url: connection.url.trim(), username: connection.username.trim(), name: connection.name.trim() };
-	if (!input.url || !input.username || !input.password) {
+	if (localCalendars() ? !input.username : !input.url || !input.username || !input.password) {
 		calendarState.dialogError = "Enter the calendar address, user name and password";
 		repaint();
 		return;
@@ -898,8 +918,9 @@ export function submitCalendarForm(form: string, serverUrl: string, demo: boolea
 }
 
 export async function addInvitation(serverUrl: string, ical: string, repaint: () => void): Promise<string> {
-	const hosted = (await listCalendars(serverUrl)).find((calendar) => calendar.kind === "hosted");
-	if (!hosted) throw new Error("RabbitMail calendar is unavailable");
+	const calendars = await listCalendars(serverUrl);
+	const hosted = calendars.find((calendar) => calendar.kind === "hosted") ?? (localCalendars() ? calendars.find((calendar) => !calendar.syncError) : undefined);
+	if (!hosted) throw new Error(localCalendars() ? "Connect a calendar first" : "RabbitMail calendar is unavailable");
 	const result = await addCalendarEvent(serverUrl, hosted.id, ical);
 	if (!result.alreadyAdded) return "Added to your calendar";
 	const current = parseCalendarEvent(result.event.ical);
@@ -1001,7 +1022,7 @@ export function handleCalendarAction(action: string, target: HTMLElement, server
 			closeCalendarDialog(false);
 			break;
 		case "calendar-connect":
-			calendarState.connection = { name: "", url: "", username: "", password: "" };
+			calendarState.connection = { name: "", url: "", username: connectionUser(), password: "" };
 			calendarState.dialogError = "";
 			calendarState.focusTitle = true;
 			break;

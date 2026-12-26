@@ -16,6 +16,12 @@ Every calendar has its own colour. Click a calendar in the sidebar to hide or sh
 
 To connect an existing calendar, choose the plus button beside Calendars and enter its CalDAV address, user name and password. Use the address of the calendar itself, which the provider shows in its settings. It must use public HTTPS. RabbitMail syncs the calendar when you connect it, when you press the sync button, and about every ten minutes while the server is running. Changes you make in RabbitMail are saved to the connected calendar. Events that RabbitMail cannot read are skipped, and the sync button reports how many.
 
+## Mail servers without RabbitMail
+
+When the Android or desktop app is connected straight to a mail server, as described in [mailboxes.md](mailboxes.md), Calendar shows the calendars of a CalDAV server instead. Connect it under Settings, Account, Calendars and contacts, or with the plus button beside Calendars. RabbitMail looks for the calendar and contacts addresses on the mail server on its own, through `/.well-known/caldav` and `/.well-known/carddav`, and knows Fastmail, iCloud and mailbox.org. Enter the server address from the provider's settings when that fails. The password can stay empty to reuse the mail password, which the app sends only to the mail server itself and to the calendar servers of those known providers. Other calendar servers need their own password. Google and Microsoft accounts do not offer CalDAV with their sign-in.
+
+Every calendar on the server appears in the sidebar, and calendars that hold only tasks are left out. RabbitMail syncs them when Calendar opens and every two minutes while it stays open, and fetches only events whose version changed. Events are edited on the server right away. When an event changed on the server in the meantime, RabbitMail reloads it instead of overwriting it. The copy on the device is encrypted like the mail cache. The cross beside a calendar hides it on this device, and Disconnect under Settings forgets the server.
+
 ## Other calendar apps
 
 Each account has a RabbitMail calendar that other apps can use through CalDAV. Create an app password under Account and domain settings, then add a CalDAV account with the address shown there. The user name is the RabbitMail email address. App passwords and CalDAV access from other apps require a standard mailbox.

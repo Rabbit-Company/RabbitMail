@@ -3,11 +3,8 @@ package com.rabbitcompany.rabbitmail
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.content.Context
 import android.graphics.Color
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.View
 import android.webkit.WebView
@@ -25,12 +22,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-import java.security.KeyStore
-import java.security.MessageDigest
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
 import org.unifiedpush.android.connector.UnifiedPush
 
 @InvokeArg
@@ -53,14 +45,27 @@ class BarsArgs {
 }
 
 @InvokeArg
+class MailCheckArgs {
+    var enabled: Boolean = false
+    var directory: String = ""
+}
+
+@InvokeArg
+class BadgeArgs {
+    var counts: String = "{}"
+    var seen: String? = null
+    var clearAll: Boolean = false
+}
+
+@InvokeArg
 class PushArgs {
     var vapid: String = ""
 }
 
 @TauriPlugin(permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")])
 class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
-    private val preferences by lazy { activity.getSharedPreferences("rabbitmail-sessions", Context.MODE_PRIVATE) }
     private var pendingFile: ByteArray? = null
+    private var pendingMailCheck = ""
     private var pendingVapid = ""
 
     override fun load(webView: WebView) {
@@ -74,39 +79,11 @@ class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
         ViewCompat.requestApplyInsets(content)
     }
 
-    private fun sessionName(server: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(server.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(digest, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
-    }
-
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val alias = "com.rabbitcompany.rabbitmail.session"
-        val existing = store.getKey(alias, null) as? SecretKey
-        if (existing != null) return existing
-        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-            .apply { init(spec) }
-            .generateKey()
-    }
-
     @Command
     fun sessionToken(invoke: Invoke) {
         val args = invoke.parseArgs(SessionArgs::class.java)
         try {
-            val sealed = preferences.getString(sessionName(args.server), null)
-            val token = sealed?.let {
-                val data = Base64.decode(it, Base64.NO_WRAP)
-                require(data.size > 12)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(0, 12)))
-                String(cipher.doFinal(data.copyOfRange(12, data.size)), Charsets.UTF_8)
-            }
-            invoke.resolve(JSObject().apply { put("token", token) })
+            invoke.resolve(JSObject().apply { put("token", SecretStore.get(activity, args.server)) })
         } catch (_: Exception) {
             invoke.reject("The Android key store could not read this session")
         }
@@ -116,11 +93,7 @@ class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
     fun setSessionToken(invoke: Invoke) {
         val args = invoke.parseArgs(SessionArgs::class.java)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            val encrypted = cipher.doFinal(args.token.toByteArray(Charsets.UTF_8))
-            val sealed = Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
-            if (preferences.edit().putString(sessionName(args.server), sealed).commit()) invoke.resolve()
+            if (SecretStore.set(activity, args.server, args.token)) invoke.resolve()
             else invoke.reject("The Android key store could not save this session")
         } catch (_: Exception) {
             invoke.reject("The Android key store could not save this session")
@@ -130,8 +103,39 @@ class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun clearSessionToken(invoke: Invoke) {
         val args = invoke.parseArgs(SessionArgs::class.java)
-        if (preferences.edit().remove(sessionName(args.server)).commit()) invoke.resolve()
+        if (SecretStore.clear(activity, args.server)) invoke.resolve()
         else invoke.reject("The Android key store could not remove this session")
+    }
+
+    @Command
+    fun setMailCheck(invoke: Invoke) {
+        val args = invoke.parseArgs(MailCheckArgs::class.java)
+        if (!args.enabled) {
+            MailCheck.stop(activity)
+            return invoke.resolve(JSObject().apply { put("enabled", false) })
+        }
+        pendingMailCheck = args.directory
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", invoke, "mailCheckPermission")
+        } else {
+            startMailCheck(invoke)
+        }
+    }
+
+    @PermissionCallback
+    fun mailCheckPermission(invoke: Invoke) {
+        if (getPermissionState("notifications") != PermissionState.GRANTED) {
+            invoke.reject("Notifications are turned off for RabbitMail in Android settings")
+        } else {
+            startMailCheck(invoke)
+        }
+    }
+
+    private fun startMailCheck(invoke: Invoke) {
+        val directory = pendingMailCheck
+        if (directory.isEmpty()) return invoke.reject("The account folder is unknown")
+        MailCheck.start(activity, directory)
+        invoke.resolve(JSObject().apply { put("enabled", true) })
     }
 
     @Command
@@ -241,6 +245,17 @@ class RabbitMailPlugin(private val activity: Activity) : Plugin(activity) {
         UnifiedPush.unregister(activity, PushStore.INSTANCE)
         PushStore.clear(activity)
         invoke.resolve()
+    }
+
+    @Command
+    fun setBadge(invoke: Invoke) {
+        val args = invoke.parseArgs(BadgeArgs::class.java)
+        try {
+            PushStore.setCounts(activity, JSONObject(args.counts), args.seen, args.clearAll)
+            invoke.resolve()
+        } catch (_: Exception) {
+            invoke.reject("The unread counts are invalid")
+        }
     }
 
     @Command
