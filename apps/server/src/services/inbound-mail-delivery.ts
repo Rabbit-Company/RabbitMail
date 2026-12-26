@@ -9,6 +9,7 @@ import type { DeliveredMail } from "./mail-rules.ts";
 import { StorageQuotaExceededError, type StorageQuotaPolicy } from "./quota-service.ts";
 import { encryptedMailSummary } from "../mail/mail-summary.ts";
 import { mailPreview, type NewMailNotifier } from "./push-notifier.ts";
+import type { ReceivedMail } from "./received-mail-webhooks.ts";
 
 export type { InboundEnvelope };
 
@@ -86,6 +87,11 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 	#replies: { afterDelivery(mail: DeliveredMail): Promise<void> } | undefined;
 	#filer: DeliveryFiler | undefined;
 	#notifier: NewMailNotifier | undefined;
+	#received: { received(mail: ReceivedMail): Promise<void> } | undefined;
+
+	useReceivedListener(listener: { received(mail: ReceivedMail): Promise<void> }): void {
+		this.#received = listener;
+	}
 
 	useNotifier(notifier: NewMailNotifier): void {
 		this.#notifier = notifier;
@@ -204,9 +210,10 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 					return null;
 				});
 		const junk = analyzedJunk || filing?.folder === "Junk";
+		const folder = junk ? "Junk" : (filing?.folder ?? "INBOX");
 		const plaintext = encodeLocalStoredMailMessage(
 			{
-				mailbox: junk ? "Junk" : (filing?.folder ?? "INBOX"),
+				mailbox: folder,
 				uidValidity: "1",
 				uid: receivedAt.valueOf(),
 				flags: filing?.flags ?? [],
@@ -223,7 +230,7 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 				const summary = await encryptedMailSummary(mailbox.vaultRegistration, descriptor, plaintext);
 
 				try {
-					await this.#objects.save(mailbox.id, encrypted, undefined, summary);
+					const stored = await this.#objects.save(mailbox.id, encrypted, undefined, summary);
 					await reservation.complete();
 					await this.#receipts
 						?.recordReceived(mailbox.id, junk, receivedAt)
@@ -234,6 +241,9 @@ export class EncryptedInboundMailDelivery implements InboundMailDelivery {
 					await this.#replies
 						?.afterDelivery({ mailbox, envelope, raw: traced, junk, receivedAt })
 						.catch((error: unknown) => console.error("Reply reminders could not be checked", error));
+					await this.#received
+						?.received({ id, mailId: stored.id, mailbox, envelope, raw: traced, size: raw.byteLength, folder, junk, receivedAt })
+						.catch((error: unknown) => console.error("Incoming mail webhook could not be queued", error instanceof Error ? error.message : error));
 
 					if (this.#notifier && !junk && (!filing?.folder || filing.folder === "INBOX") && !filing?.flags.includes("\\Seen")) {
 						const preview = mailPreview(traced);

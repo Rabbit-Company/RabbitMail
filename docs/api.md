@@ -2,9 +2,9 @@
 
 Scripts, provisioning tools and hosting panels can manage a RabbitMail server over HTTPS with the same API the administration console uses. They sign in with an API token instead of the administrator password.
 
-Every server describes its API in an OpenAPI 3.1 document at `/api/v1/admin/openapi.json`. It lists every operation a token can use with its scope, parameters, request body and response, so tools like Postman, Bruno or openapi-generator can import it or build a client from it. The document needs no token and matches the version of the server that serves it.
+Every server describes its API in an OpenAPI 3.1 document at `/api/v1/admin/openapi.json`. It lists every operation a token can use with its scope, parameters, request body and response, so tools like Postman, Bruno or openapi-generator can import it or build a client from it. The same document is shown as a reference page at `/api/v1/admin/docs`. Neither needs a token, and both match the version of the server that serves them.
 
-This page is about managing the server. To send mail from a mailbox or create its private aliases, use the [sending API](mailboxes.md#sending-api) or the [alias API](mailboxes.md#alias-api) instead.
+This page is about managing the server. To send, read or file the mail of one mailbox, create its private aliases or get its webhooks, use an API key of that mailbox with the [sending API](mailboxes.md#sending-api), the [mail API](mailboxes.md#mail-api) or the [alias API](mailboxes.md#alias-api) instead. Those are described at `/api/v1/docs` and in `/api/v1/openapi.json`.
 
 ## Tokens
 
@@ -82,7 +82,8 @@ Each part of the server has a read scope and a write scope. The tables list ever
 
 | Method   | Path                                    | Scope             | Body                                                                                         |
 | -------- | --------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------- |
-| `GET`    | `/mailboxes`                            | `mailboxes:read`  |                                                                                              |
+| `GET`    | `/mailboxes`                            | `mailboxes:read`  | Query `domain`, `search`, `limit` and `offset`, answers with `total`                         |
+| `GET`    | `/mailboxes/:id`                        | `mailboxes:read`  | One mailbox with its limits and usage                                                        |
 | `GET`    | `/invitations`                          | `mailboxes:read`  |                                                                                              |
 | `GET`    | `/shared-mailboxes`                     | `mailboxes:read`  |                                                                                              |
 | `POST`   | `/mailboxes`                            | `mailboxes:write` | A standard mailbox or a zero-access invitation, see below                                    |
@@ -162,16 +163,52 @@ For graphs in Prometheus or Grafana, the [metrics endpoint](administration.md#me
 
 ### Settings
 
-| Method | Path                     | Scope            | Body                                                                                                          |
-| ------ | ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/settings`              | `settings:read`  |                                                                                                               |
-| `GET`  | `/spam`                  | `settings:read`  |                                                                                                               |
-| `GET`  | `/relay`                 | `settings:read`  | The relay password is never returned                                                                          |
-| `GET`  | `/mail-apps`             | `settings:read`  |                                                                                                               |
-| `GET`  | `/metrics`               | `settings:read`  |                                                                                                               |
-| `PUT`  | `/settings`              | `settings:write` | The whole `settings` object from `GET /settings` with your changes. Fields left out go back to their defaults |
-| `POST` | `/mail-apps/certificate` | `settings:write` | No body. Requests a new certificate for mail apps                                                             |
-| `PUT`  | `/metrics`               | `settings:write` | `{ "enabled", "requireToken", "groups" }`                                                                     |
+| Method   | Path                     | Scope            | Body                                                                                                          |
+| -------- | ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/settings`              | `settings:read`  |                                                                                                               |
+| `GET`    | `/spam`                  | `settings:read`  |                                                                                                               |
+| `GET`    | `/relay`                 | `settings:read`  | The relay password is never returned                                                                          |
+| `GET`    | `/mail-apps`             | `settings:read`  |                                                                                                               |
+| `GET`    | `/metrics`               | `settings:read`  |                                                                                                               |
+| `PUT`    | `/settings`              | `settings:write` | The whole `settings` object from `GET /settings` with your changes. Fields left out go back to their defaults |
+| `POST`   | `/mail-apps/certificate` | `settings:write` | No body. Requests a new certificate for mail apps                                                             |
+| `PUT`    | `/metrics`               | `settings:write` | `{ "enabled", "requireToken", "groups" }`                                                                     |
+| `GET`    | `/webhooks`              | `settings:read`  | Server webhooks, see below                                                                                    |
+| `POST`   | `/webhooks`              | `settings:write` | `{ "url", "events" }`. Returns the signing `secret` once                                                      |
+| `POST`   | `/webhooks/:id/test`     | `settings:write` | No body. Sends a `webhook.test` event and returns `{ "ok", "result" }`                                        |
+| `DELETE` | `/webhooks/:id`          | `settings:write` |                                                                                                               |
+
+## Server webhooks
+
+RabbitMail can tell a chat channel, a pager or a hosting panel when something on the server changes or needs attention. Add up to five addresses under Settings, Webhooks in the console or with `POST /webhooks`, and choose which events each one gets:
+
+| Event        | Sends                                                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mailboxes`  | `mailbox.created` and `mailbox.deleted`, for mailboxes made in the console, with a token, by a domain manager, from an invitation or as a shared mailbox |
+| `limits`     | `mailbox.storage_near_limit` and `mailbox.sending_near_limit` when a mailbox uses 90% of its storage or of its monthly messages                          |
+| `delivery`   | `delivery.failing` when mail to a domain has waited in the queue for an hour                                                                             |
+| `blocklists` | `blocklist.listed` when one of the server's sending addresses or domains is on a blocklist                                                               |
+| `dns`        | `domain.dns_failing` when a record of a verified domain is missing or differs from the one the domain page suggests                                      |
+
+```json
+{
+	"type": "mailbox.storage_near_limit",
+	"timestamp": "2027-01-15T09:30:00.000Z",
+	"data": {
+		"mailboxId": "7c0e8c8e-3f5a-4a39-9f0e-2b1d1c0a9e11",
+		"email": "ana@example.com",
+		"usedBytes": 966367641,
+		"limitBytes": 1073741824,
+		"percent": 90,
+		"resolved": false,
+		"startedAt": "2027-01-15T09:30:00.000Z"
+	}
+}
+```
+
+A problem is sent once when it starts, with `resolved` set to `false`, and once more with `resolved` set to `true` and a `resolvedAt` time when it is gone, so a receiver can open and close an incident. The monthly sending event is resolved when the month ends. Limits, the queue and blocklist results are looked at every 15 minutes, and DNS every six hours. Only the checks that a webhook asks for run at all. The fields of every event are listed under Webhook events at `/api/v1/admin/docs`.
+
+Requests are signed the same way as [mailbox webhooks](mailboxes.md#webhooks), following the Standard Webhooks format, and are retried for about 20 hours. The address must use `https` with a valid certificate and must not point to a private network. The console shows the result of the last call for each webhook.
 
 ## Only in the console
 

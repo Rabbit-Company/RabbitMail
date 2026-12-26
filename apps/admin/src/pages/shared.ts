@@ -10,6 +10,7 @@ import {
 import { escapeHtml, formatDate } from "../format.ts";
 import { errorMessage, notify, rerender, state } from "../state.ts";
 import { onSubmit, pageHeader } from "../ui.ts";
+import { confirmDialog } from "../dialog.ts";
 
 const view = {
 	items: [] as SharedMailboxView[],
@@ -182,12 +183,19 @@ export function bindSharedPage(root: HTMLElement): void {
 
 	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-member]")) {
 		button.addEventListener("click", () => {
-			if (confirm(`Remove ${button.dataset.memberEmail}? The shared mailbox closes on their devices.`)) {
-				void change(
-					() => removeSharedMember(state.serverUrl, button.dataset.shared ?? "", button.dataset.removeMember ?? ""),
-					`${button.dataset.memberEmail} was removed`,
-				);
-			}
+			void confirmDialog({
+				title: `Remove ${button.dataset.memberEmail}?`,
+				message: "The shared mailbox closes on their devices.",
+				confirm: "Remove member",
+				danger: true,
+			}).then((confirmed) => {
+				if (confirmed) {
+					void change(
+						() => removeSharedMember(state.serverUrl, button.dataset.shared ?? "", button.dataset.removeMember ?? ""),
+						`${button.dataset.memberEmail} was removed`,
+					);
+				}
+			});
 		});
 	}
 

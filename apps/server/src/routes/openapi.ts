@@ -1,7 +1,10 @@
 import type { Web } from "@rabbit-company/web";
 import { ADMIN_TOKEN_AREAS, ADMIN_TOKEN_ROUTES } from "../services/admin-tokens.ts";
+import { registerApiReferenceRoute } from "./api-docs.ts";
+import { MAX_WEBHOOKS } from "../database/webhook-repository.ts";
+import { ADMIN_WEBHOOK_EVENTS } from "../services/server-alerts.ts";
 
-type Schema = Record<string, unknown>;
+export type Schema = Record<string, unknown>;
 
 interface Operation {
 	summary: string;
@@ -14,14 +17,14 @@ interface Operation {
 	unprocessable?: string;
 }
 
-const string = (extra: Schema = {}): Schema => ({ type: "string", ...extra });
-const integer = (extra: Schema = {}): Schema => ({ type: "integer", ...extra });
-const boolean: Schema = { type: "boolean" };
-const time: Schema = { type: "string", format: "date-time" };
-const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
-const array = (items: Schema, extra: Schema = {}): Schema => ({ type: "array", items, ...extra });
+export const string = (extra: Schema = {}): Schema => ({ type: "string", ...extra });
+export const integer = (extra: Schema = {}): Schema => ({ type: "integer", ...extra });
+export const boolean: Schema = { type: "boolean" };
+export const time: Schema = { type: "string", format: "date-time" };
+export const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+export const array = (items: Schema, extra: Schema = {}): Schema => ({ type: "array", items, ...extra });
 
-function nullable(schema: Schema): Schema {
+export function nullable(schema: Schema): Schema {
 	if ("$ref" in schema || "oneOf" in schema || "allOf" in schema) {
 		return { anyOf: [schema, { type: "null" }] };
 	}
@@ -29,11 +32,11 @@ function nullable(schema: Schema): Schema {
 	return { ...schema, type: [schema.type, "null"], ...(Array.isArray(schema.enum) && { enum: [...schema.enum, null] }) };
 }
 
-function object(properties: Record<string, Schema>, optional: string[] = []): Schema {
+export function object(properties: Record<string, Schema>, optional: string[] = []): Schema {
 	return { type: "object", properties, required: Object.keys(properties).filter((key) => !optional.includes(key)) };
 }
 
-function input(properties: Record<string, Schema>, optional: string[] = []): Schema {
+export function input(properties: Record<string, Schema>, optional: string[] = []): Schema {
 	return { ...object(properties, optional), additionalProperties: false };
 }
 
@@ -83,6 +86,33 @@ const spamAi = object({
 	maxPerMinute: integer(),
 	junkThreshold: { type: "number" },
 });
+
+function alertEvent(type: string, data: Record<string, Schema>): Schema {
+	return object({
+		type: { const: type },
+		timestamp: time,
+		data: object(
+			{
+				...data,
+				resolved: { type: "boolean", description: "false when the problem starts, true when it is gone" },
+				startedAt: time,
+				resolvedAt: time,
+			},
+			["resolvedAt"],
+		),
+	});
+}
+
+export function webhookOperation(summary: string, description: string, schema: Schema): Schema {
+	return {
+		post: {
+			summary,
+			description: `${description}\n\nSigned the Standard Webhooks way in the webhook-id, webhook-timestamp and webhook-signature headers.`,
+			requestBody: { required: true, content: { "application/json": { schema } } },
+			responses: { "200": { description: "Any 2xx answer marks the event as delivered" } },
+		},
+	};
+}
 
 const schemas: Record<string, Schema> = {
 	Error: object({ error: string({ description: "What went wrong, written for people" }), twoFactorRequired: boolean }, ["twoFactorRequired"]),
@@ -481,6 +511,54 @@ const schemas: Record<string, Schema> = {
 		lastUsedAddress: nullable(string()),
 		expired: boolean,
 	}),
+	AdminWebhook: object({
+		id,
+		url: string({ format: "uri" }),
+		events: array(string({ enum: [...ADMIN_WEBHOOK_EVENTS] })),
+		createdAt: time,
+		lastAttemptAt: nullable(time),
+		lastResult: nullable(string()),
+	}),
+	MailboxEvent: object({
+		type: string({ enum: ["mailbox.created", "mailbox.deleted"] }),
+		timestamp: time,
+		data: object({ mailboxId: id, email, createdAt: time, deletedAt: time }, ["createdAt", "deletedAt"]),
+	}),
+	StorageEvent: alertEvent("mailbox.storage_near_limit", {
+		mailboxId: id,
+		email,
+		usedBytes: bytes,
+		limitBytes: bytes,
+		percent: integer({ minimum: 0 }),
+	}),
+	SendingEvent: alertEvent("mailbox.sending_near_limit", {
+		mailboxId: id,
+		email,
+		month: string({ pattern: "^\\d{4}-\\d{2}$" }),
+		sent: integer({ minimum: 0 }),
+		limit: integer({ minimum: 0 }),
+		percent: integer({ minimum: 0 }),
+	}),
+	DeliveryFailingEvent: alertEvent("delivery.failing", {
+		domain: string({ description: "The receiving domain" }),
+		recipients: integer({ minimum: 0 }),
+		oldestAt: time,
+		lastError: string(),
+	}),
+	BlocklistEvent: alertEvent("blocklist.listed", {
+		kind: string({ enum: ["address", "domain"] }),
+		value: string({ description: "The IP address or domain that is listed" }),
+		list: string(),
+		listName: string(),
+		detail: string(),
+		lookupUrl: string({ format: "uri" }),
+	}),
+	DnsEvent: alertEvent("domain.dns_failing", {
+		domainId: id,
+		domain: string(),
+		records: array(object({ type: string(), host: string(), purpose: string(), status: string({ enum: ["missing", "mismatch"] }), detail: string() })),
+	}),
+	AdminTestEvent: object({ type: { const: "webhook.test" }, timestamp: time, data: object({ webhookId: id }) }),
 };
 
 const domain = object({ domain: ref("Domain") });
@@ -492,7 +570,7 @@ const days = (values: number[], fallback: number) => integer({ enum: values, def
 const OPERATIONS: Record<string, Operation> = {
 	"GET /api/v1/admin/session": {
 		summary: "Who is signed in",
-		description: "Works with every token. Tells which token is in use, what it can reach and when it expires.",
+		description: "Tells which token is in use, what it can reach and when it expires.",
 		response: object({ admin: object({ id, email }), token: ref("Token") }, ["token"]),
 	},
 
@@ -563,7 +641,18 @@ const OPERATIONS: Record<string, Operation> = {
 	},
 	"POST /api/v1/admin/blocklists/check": { summary: "Check the blocklists now", response: object({ blocklists: ref("BlocklistReport") }) },
 
-	"GET /api/v1/admin/mailboxes": { summary: "Every mailbox", response: object({ mailboxes: array(ref("Mailbox")) }) },
+	"GET /api/v1/admin/mailboxes": {
+		summary: "Mailboxes, sorted by address",
+		description: "Without `limit` every matching mailbox is returned. `total` counts every match, so a client can page with `limit` and `offset`.",
+		query: [
+			{ name: "domain", schema: string(), description: "Only mailboxes with an address at this domain" },
+			{ name: "search", schema: string(), description: "Only mailboxes whose address or one of whose aliases contains this text" },
+			{ name: "limit", schema: integer({ minimum: 1, maximum: 500 }), description: "Most mailboxes to return" },
+			{ name: "offset", schema: integer({ minimum: 0, default: 0 }), description: "How many matching mailboxes to skip" },
+		],
+		response: object({ mailboxes: array(ref("Mailbox")), total: integer({ minimum: 0 }) }),
+	},
+	"GET /api/v1/admin/mailboxes/:id": { summary: "One mailbox with its limits and usage", response: object({ mailbox: ref("Mailbox") }) },
 	"GET /api/v1/admin/invitations": { summary: "Invitations for zero-access mailboxes", response: object({ invitations: array(ref("Invitation")) }) },
 	"GET /api/v1/admin/shared-mailboxes": { summary: "Shared mailboxes and their members", response: object({ sharedMailboxes: array(ref("SharedMailbox")) }) },
 	"POST /api/v1/admin/mailboxes": {
@@ -724,6 +813,26 @@ const OPERATIONS: Record<string, Operation> = {
 		response: object({ mailApps: ref("MailApps") }),
 		conflict: "Automatic certificates are turned off",
 	},
+	"GET /api/v1/admin/webhooks": {
+		summary: "Server webhooks",
+		response: object({ webhooks: array(ref("AdminWebhook")), events: array(string({ enum: [...ADMIN_WEBHOOK_EVENTS] })), maxWebhooks: integer() }),
+	},
+	"POST /api/v1/admin/webhooks": {
+		summary: "Add a server webhook",
+		description: `RabbitMail posts the chosen events to the address, signed with the secret that the answer holds once. The address must use https and point to a public server. A server can have ${MAX_WEBHOOKS} webhooks.`,
+		body: input({
+			url: string({ format: "uri", maxLength: 2048 }),
+			events: array(string({ enum: [...ADMIN_WEBHOOK_EVENTS] }), { minItems: 1, uniqueItems: true }),
+		}),
+		status: 201,
+		response: object({ webhook: { allOf: [ref("AdminWebhook"), object({ secret: string({ pattern: "^whsec_" }) })] } }),
+		conflict: `The server already has ${MAX_WEBHOOKS} webhooks`,
+	},
+	"POST /api/v1/admin/webhooks/:id/test": {
+		summary: "Send a test event to a server webhook",
+		response: object({ ok: boolean, result: string() }),
+	},
+	"DELETE /api/v1/admin/webhooks/:id": { summary: "Remove a server webhook", status: 204, response: null },
 	"PUT /api/v1/admin/metrics": {
 		summary: "Change the metrics settings",
 		body: input({ enabled: boolean, requireToken: boolean, groups: array(ref("MetricGroup")) }),
@@ -820,13 +929,47 @@ export function adminOpenApi(version: string): Schema {
 		servers: [{ url: "/", description: "The server that served this document" }],
 		tags: [{ name: "Session", description: "The token in use" }, ...ADMIN_TOKEN_AREAS.map((area) => ({ name: area.label, description: area.description }))],
 		paths,
+		webhooks: {
+			"mailbox.created": webhookOperation(
+				"A mailbox was created",
+				"Sent for mailboxes made in the console, with a token, by a domain manager, from an invitation or as a shared mailbox. Needs the mailboxes event.",
+				ref("MailboxEvent"),
+			),
+			"mailbox.deleted": webhookOperation("A mailbox was deleted with all its mail", "Needs the mailboxes event.", ref("MailboxEvent")),
+			"mailbox.storage_near_limit": webhookOperation(
+				"A mailbox uses 90% of its storage",
+				"Sent again with resolved true once it is below 90%. Needs the limits event.",
+				ref("StorageEvent"),
+			),
+			"mailbox.sending_near_limit": webhookOperation(
+				"A mailbox sent 90% of its monthly messages",
+				"Resolved when the month ends. Needs the limits event.",
+				ref("SendingEvent"),
+			),
+			"delivery.failing": webhookOperation(
+				"Mail to a domain has waited in the queue for an hour",
+				"Resolved once that domain's queue is empty or younger than an hour. Needs the delivery event.",
+				ref("DeliveryFailingEvent"),
+			),
+			"blocklist.listed": webhookOperation(
+				"A sending address or domain is on a blocklist",
+				"Comes from the blocklist checks that run every six hours. Resolved once the listing is gone. Needs the blocklists event.",
+				ref("BlocklistEvent"),
+			),
+			"domain.dns_failing": webhookOperation(
+				"A record of a verified domain is missing or wrong",
+				"DNS is checked every six hours. Resolved once every record matches. Needs the dns event.",
+				ref("DnsEvent"),
+			),
+			"webhook.test": webhookOperation("The Test button or the test endpoint was used", "Sent only to the webhook that was tested.", ref("AdminTestEvent")),
+		},
 		components: {
 			securitySchemes: {
 				adminToken: {
 					type: "http",
 					scheme: "bearer",
 					bearerFormat: "rma_ followed by 43 base64url characters",
-					description: "An API token from Settings, API tokens",
+					description: "Create an API token in the administration console under Settings, API tokens",
 				},
 			},
 			responses: {
@@ -845,6 +988,7 @@ export function adminOpenApi(version: string): Schema {
 
 export function registerOpenApiRoute(app: Web, version: string): void {
 	let document: string | undefined;
+	registerApiReferenceRoute(app, "/api/v1/admin/docs", "/api/v1/admin/openapi.json", () => adminOpenApi(version));
 
 	app.get("/api/v1/admin/openapi.json", () => {
 		document ??= JSON.stringify(adminOpenApi(version));

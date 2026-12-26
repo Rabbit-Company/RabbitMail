@@ -67,11 +67,29 @@ export class AddressInUseError extends Error {
 	}
 }
 
+export type AccountChange = { type: "created"; id: string; email: string; createdAt: string } | { type: "deleted"; id: string; email: string };
+
 export class AccountRepository {
 	readonly #database: SQL;
+	readonly #listeners = new Set<(change: AccountChange) => void>();
 
 	constructor(database: SQL) {
 		this.#database = database;
+	}
+
+	onChange(listener: (change: AccountChange) => void): () => void {
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	}
+
+	#notify(change: AccountChange): void {
+		for (const listener of this.#listeners) {
+			try {
+				listener(change);
+			} catch (error) {
+				console.error("Account change listener failed", error);
+			}
+		}
 	}
 
 	async create(input: CreateAccountInput, now = new Date()): Promise<Account> {
@@ -118,6 +136,8 @@ export class AccountRepository {
         VALUES (${id}, 1, ${null}, ${createdAt})
       `;
 		});
+
+		this.#notify({ type: "created", id, email, createdAt });
 
 		return {
 			id,
@@ -332,6 +352,7 @@ export class AccountRepository {
 	}
 
 	async delete(accountId: string, now = new Date()): Promise<void> {
+		const [row] = await this.#database<Array<{ email: string }>>`SELECT email FROM rabbitmail_accounts WHERE id = ${accountId}`;
 		await this.#database.begin(async (transaction) => {
 			await transaction`
         INSERT INTO rabbitmail_retired_addresses (address, account_id, retired_at)
@@ -341,5 +362,9 @@ export class AccountRepository {
 			await transaction`UPDATE rabbitmail_retired_addresses SET account_id = ${null} WHERE account_id = ${accountId}`;
 			await transaction`DELETE FROM rabbitmail_accounts WHERE id = ${accountId}`;
 		});
+
+		if (row) {
+			this.#notify({ type: "deleted", id: accountId, email: row.email });
+		}
 	}
 }

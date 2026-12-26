@@ -31,6 +31,8 @@ import type { PasskeyService } from "../services/passkeys.ts";
 import { adminTokenView, bearerToken, type AdminTokenService } from "../services/admin-tokens.ts";
 import type { AdminToken } from "../database/admin-token-repository.ts";
 import { registerAdminTokenRoutes } from "./admin-tokens.ts";
+import { registerAdminWebhookRoutes } from "./admin-webhooks.ts";
+import { serverAlertSources, type DomainDnsProblem, type ServerAlertMonitor } from "../services/server-alerts.ts";
 import type { MetricsService } from "../services/metrics.ts";
 import { registerMailAppsRoutes } from "./mail-apps.ts";
 import type { MailApps } from "../services/mail-apps.ts";
@@ -118,6 +120,7 @@ export interface AdminServices {
 	mailTrace?: MailTrace;
 	outboundQueue?: Pick<OutboundMailService, "queue" | "retry" | "remove">;
 	blocklists?: BlocklistMonitor;
+	serverAlerts?: ServerAlertMonitor;
 	metrics?: MetricsService;
 	passkeys?: PasskeyService;
 	adminTokens?: AdminTokenService;
@@ -802,13 +805,47 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			return authorization.response;
 		}
 
-		return context.json(
-			{
-				mailboxes: await services.admin.listMailboxes(await limitDefaults()),
-			},
-			200,
-			{ "Cache-Control": "no-store" },
-		);
+		const query = new URL(context.req.url).searchParams;
+		const limitText = query.get("limit");
+		const offsetText = query.get("offset");
+		const limit = limitText === null ? undefined : Number(limitText);
+		const offset = offsetText === null ? 0 : Number(offsetText);
+
+		if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 500)) {
+			return context.json({ error: "limit must be a whole number from 1 to 500" }, 400);
+		}
+
+		if (!Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+			return context.json({ error: "offset must be a whole number from 0" }, 400);
+		}
+
+		const filter = {
+			domain: (query.get("domain") ?? "").slice(0, 253),
+			search: (query.get("search") ?? "").slice(0, 320),
+		};
+		const [mailboxes, total] = await Promise.all([
+			services.admin.listMailboxes(await limitDefaults(), { ...filter, ...(limit !== undefined && { limit }), offset }),
+			services.admin.countMailboxes(filter),
+		]);
+
+		return context.json({ mailboxes, total }, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.get("/api/v1/admin/mailboxes/:id", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const id = context.params.id ?? "";
+		const [mailbox] = /^[A-Za-z0-9_-]{1,64}$/u.test(id) ? await services.admin.listMailboxes(await limitDefaults(), { id }) : [];
+
+		if (!mailbox) {
+			return context.json({ error: "Mailbox not found" }, 404);
+		}
+
+		return context.json({ mailbox }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.post("/api/v1/admin/mailboxes", async (context) => {
@@ -1795,6 +1832,45 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 				});
 			},
 		});
+	}
+
+	if (services.serverAlerts) {
+		const outboundQueue = services.outboundQueue;
+		const blocklists = services.blocklists;
+		registerAdminWebhookRoutes(app, {
+			authorize: (context) => authorizeAdmin(context, config, services),
+			authorizeMutation: authorizedMutation,
+			webhooks: services.serverAlerts.webhooks,
+		});
+		services.serverAlerts.add(
+			serverAlertSources({
+				mailboxes: async () => services.admin.listMailboxes(await limitDefaults()),
+				...(outboundQueue && { queue: async () => (await outboundQueue.queue("", 1)).summary }),
+				...(blocklists && { blocklists: () => blocklists.report() }),
+				dns: async () => {
+					const problems: DomainDnsProblem[] = [];
+
+					for (const domain of await services.domains.list()) {
+						if (!domain.verifiedAt) {
+							continue;
+						}
+
+						const { dns } = await dnsDetails(domain, config, services);
+						const records = dns.records.filter((record) => record.phase !== "extras");
+						const checks = await Promise.all(records.map(async (record) => ({ record, check: await checkDnsRecord(record) })));
+						problems.push({
+							domainId: domain.id,
+							domain: domain.name,
+							records: checks
+								.filter(({ check }) => check.status === "missing" || check.status === "mismatch")
+								.map(({ record, check }) => ({ type: record.type, host: record.host, purpose: record.purpose, status: check.status, detail: check.detail })),
+						});
+					}
+
+					return problems;
+				},
+			}),
+		);
 	}
 
 	if (services.adminTokens) {

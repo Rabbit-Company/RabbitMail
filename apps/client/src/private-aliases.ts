@@ -4,6 +4,7 @@ import { createPrivateAlias, deletePrivateAlias, listPrivateAliases, updatePriva
 import { displayDate } from "./date-time-format.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import { confirmDialog } from "./dialog.ts";
 
 export interface AliasContext {
 	serverUrl: string;
@@ -346,11 +347,14 @@ export function handleAliasAction(action: string, target: HTMLElement, context: 
 	}
 
 	if (action === "alias-delete" && alias) {
-		if (!confirm(`Delete ${address}? Mail to it will be refused, and the address can never be used again.`)) {
-			return true;
-		}
-
-		void change(address, () => deletePrivateAlias(context.serverUrl, address), context, repaint, "Alias deleted");
+		void confirmDialog({
+			title: `Delete ${address}?`,
+			message: "Mail to it will be refused, and the address can never be used again.",
+			confirm: "Delete alias",
+			danger: true,
+		}).then((remove) => {
+			if (remove) void change(address, () => deletePrivateAlias(context.serverUrl, address), context, repaint, "Alias deleted");
+		});
 		return true;
 	}
 

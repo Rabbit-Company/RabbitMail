@@ -292,6 +292,7 @@ describe("admin token rules", () => {
 			"POST /api/v1/admin/relay/test",
 			"POST /api/v1/admin/blocklists/check",
 			"POST /api/v1/admin/domains/x/endpoint-check",
+			"POST /api/v1/admin/webhooks/x/test",
 		]);
 
 		for (const route of ADMIN_TOKEN_ROUTES.filter((candidate) => candidate.method !== "GET")) {

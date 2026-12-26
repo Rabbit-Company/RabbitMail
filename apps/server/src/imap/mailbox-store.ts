@@ -627,6 +627,18 @@ export class ImapMailboxStore {
 		return counts;
 	}
 
+	async flagCount(accountId: string, flag: string, range: DateRange = {}): Promise<{ total: number; unread: number }> {
+		const rows = await this.#database<Array<{ total: number | string; unread: number | string | null }>>`
+      SELECT COUNT(*) AS total,
+             SUM(CASE WHEN flags LIKE ${"%\\Seen%"} ESCAPE '!' THEN 0 ELSE 1 END) AS unread
+      FROM rabbitmail_imap_messages
+      WHERE account_id = ${accountId} AND mailbox <> ${"Trash"} AND mailbox <> ${"Junk"}
+        AND (' ' || flags || ' ') LIKE ${keywordPattern(flag)} ESCAPE '!'
+        AND internal_date >= ${range.since ?? ""} AND internal_date < ${range.until ?? "9999"}
+    `;
+		return { total: Number(rows[0]?.total ?? 0), unread: Number(rows[0]?.unread ?? 0) };
+	}
+
 	async labelPage(
 		accountId: string,
 		keyword: string,
@@ -725,6 +737,16 @@ export class ImapMailboxStore {
 			this.#insert(accountId, mailbox?.name ?? "INBOX", record.id, normalizeFlags(flags), internalDate.toISOString(), size, true),
 		);
 		return uid !== null;
+	}
+
+	async recordEntries(accountId: string, recordId: string): Promise<ImapMailboxEntry[]> {
+		const rows = await this.#database<EntryRow[]>`
+      SELECT mailbox, uid, record_id, flags, internal_date, size
+      FROM rabbitmail_imap_messages
+      WHERE account_id = ${accountId} AND record_id = ${recordId}
+      ORDER BY mailbox ASC, uid ASC
+    `;
+		return rows.map((row) => ({ ...messageFromRow(row), mailbox: row.mailbox }));
 	}
 
 	async #entriesFor(accountId: string, recordIds: string[]): Promise<ImapMailboxEntry[]> {

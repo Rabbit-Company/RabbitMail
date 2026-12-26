@@ -16,8 +16,10 @@ import {
 	twoFactorStatus,
 	adminPasskeys,
 	adminTokens,
+	serverWebhooks,
 	type AdminPasskey,
 	type AdminTokensView,
+	type ServerWebhooksView,
 	type AccountInvitation,
 	type AdminDomain,
 	type AdminMailbox,
@@ -35,6 +37,7 @@ import {
 	type TwoFactorEnrollment,
 	type TwoFactorStatus,
 } from "./api.ts";
+import { confirmDialog, type DialogOptions } from "./dialog.ts";
 
 const SERVER_URL_KEY = "rabbitmail.admin.serverUrl";
 const PERIOD_KEY = "rabbitmail.admin.period";
@@ -64,6 +67,7 @@ export const state = {
 	twoFactor: null as TwoFactorStatus | null,
 	passkeys: [] as AdminPasskey[],
 	apiTokens: null as AdminTokensView | null,
+	serverWebhooks: null as ServerWebhooksView | null,
 	enrollment: null as TwoFactorEnrollment | null,
 	recoveryCodes: null as string[] | null,
 	mailApps: null as MailAppsView | null,
@@ -137,6 +141,7 @@ export async function reload(): Promise<void> {
 		nextMetrics,
 		nextPasskeys,
 		nextApiTokens,
+		nextServerWebhooks,
 	] = await Promise.all([
 		overview(url),
 		domains(url),
@@ -153,6 +158,7 @@ export async function reload(): Promise<void> {
 		metricsSettings(url).catch(() => null),
 		adminPasskeys(url).catch(() => []),
 		adminTokens(url).catch(() => null),
+		serverWebhooks(url).catch(() => null),
 	]);
 	state.serverVersion = nextVersion;
 	state.blocklists = nextBlocklists;
@@ -170,10 +176,11 @@ export async function reload(): Promise<void> {
 	state.metrics = nextMetrics;
 	state.passkeys = nextPasskeys;
 	state.apiTokens = nextApiTokens;
+	state.serverWebhooks = nextServerWebhooks;
 }
 
-export async function run(action: () => Promise<string | void>, options: { confirm?: string; navigate?: string | (() => string) } = {}): Promise<void> {
-	if (options.confirm && !confirm(options.confirm)) {
+export async function run(action: () => Promise<string | void>, options: { confirm?: DialogOptions; navigate?: string | (() => string) } = {}): Promise<void> {
+	if (options.confirm && !(await confirmDialog(options.confirm))) {
 		return;
 	}
 

@@ -389,6 +389,29 @@ describe("account management", () => {
 		};
 		expect(relisted.mailboxes.find((candidate) => candidate.id === mailbox.id)?.limits).toEqual(unlimited);
 
+		const page = async (query: string) =>
+			(await (await call("GET", `/api/v1/admin/mailboxes${query}`, adminCookie)).json()) as { mailboxes: Array<{ email: string }>; total: number };
+		const emails = (result: { mailboxes: Array<{ email: string }> }) => result.mailboxes.map((entry) => entry.email);
+
+		expect(emails(await page(""))).toEqual(["info@example.com", "new@example.com", "team@example.com"]);
+		expect(await page("?limit=2")).toEqual(expect.objectContaining({ total: 3 }));
+		expect(emails(await page("?limit=2"))).toEqual(["info@example.com", "new@example.com"]);
+		expect(emails(await page("?limit=2&offset=2"))).toEqual(["team@example.com"]);
+		expect(emails(await page("?search=NEW"))).toEqual(["new@example.com"]);
+		expect((await page("?search=%25")).total).toBe(0);
+		expect((await page("?domain=elsewhere.example")).total).toBe(0);
+		expect((await page("?domain=Example.com")).total).toBe(3);
+		expect((await call("GET", "/api/v1/admin/mailboxes?limit=0", adminCookie)).status).toBe(400);
+		expect((await call("GET", "/api/v1/admin/mailboxes?offset=-1", adminCookie)).status).toBe(400);
+
+		const single = await call("GET", `/api/v1/admin/mailboxes/${mailbox.id}`, adminCookie);
+		expect(single.status).toBe(200);
+		expect(((await single.json()) as { mailbox: { email: string; limits: typeof unlimited } }).mailbox).toEqual(
+			expect.objectContaining({ email: "new@example.com", limits: unlimited }),
+		);
+		expect((await call("GET", "/api/v1/admin/mailboxes/missing", adminCookie)).status).toBe(404);
+		expect((await call("GET", `/api/v1/admin/mailboxes/${mailbox.id}`, "")).status).toBe(401);
+
 		expect((await call("DELETE", `/api/v1/admin/domains/${domainId}`, adminCookie)).status).toBe(409);
 	});
 

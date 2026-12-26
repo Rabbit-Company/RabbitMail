@@ -410,7 +410,15 @@ export function bindEdgePage(root: HTMLElement, id: string): void {
 				await removeEdge(state.serverUrl, id);
 				return `${edge.name} was removed`;
 			},
-			{ confirm: `Remove ${edge.name}? Mail that still arrives there will be deferred until you remove its MX record.`, navigate: "#/edges" },
+			{
+				confirm: {
+					title: `Remove ${edge.name}?`,
+					message: "Mail that still arrives there will be deferred until you remove its MX record.",
+					confirm: "Remove edge server",
+					danger: true,
+				},
+				navigate: "#/edges",
+			},
 		),
 	);
 }

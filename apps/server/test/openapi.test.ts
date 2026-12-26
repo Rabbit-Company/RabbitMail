@@ -237,6 +237,14 @@ describe("OpenAPI document against the server", () => {
 		const document = (await response.json()) as { openapi: string; info: { version: string } };
 		expect(document.openapi).toBe("3.1.0");
 		expect(document.info.version).toBe(packageJson.version);
+
+		const page = await call("GET", "/api/v1/admin/docs", undefined, false);
+		expect(page.status).toBe(200);
+		expect(page.headers.get("content-security-policy")).toStartWith("default-src 'none'; style-src 'sha256-");
+		const html = await page.text();
+		expect(html).not.toContain("<script");
+		expect(html).toContain("RabbitMail administration API");
+		expect(html).toContain('href="/api/v1/admin/openapi.json"');
 	});
 
 	test("describes the answers the server gives", async () => {

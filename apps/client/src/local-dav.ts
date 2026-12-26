@@ -4,6 +4,7 @@ import type { CalendarEntry, CalendarSource, ContactInput, ServerContact, Stored
 import type { CalendarBackend, ContactBackend } from "./backends.ts";
 import { components, escapeXml, has, hrefIn, responses, text } from "./dav-xml.ts";
 import { groupedFingerprint, LocalCache, type LocalAccount } from "./local-mail.ts";
+import type { DialogOptions } from "./dialog.ts";
 
 export interface DavConfig {
 	username: string;
@@ -252,8 +253,13 @@ export function untrustedDav(error: unknown): string | null {
 	return UNTRUSTED.exec(error instanceof Error ? error.message : String(error))?.[1] ?? null;
 }
 
-export function trustQuestion(host: string, fingerprint: string): string {
-	return `The certificate of ${host} is not signed by an authority this device trusts. Only continue if you run this server or your provider gave you this fingerprint.\n\nSHA-256 ${groupedFingerprint(fingerprint)}\n\nTrust this certificate for calendars and contacts?`;
+export function trustQuestion(host: string, fingerprint: string): DialogOptions {
+	return {
+		title: "Trust this certificate for calendars and contacts?",
+		message: `The certificate of ${host} is not signed by an authority this device trusts. Only continue if you run this server or your provider gave you this fingerprint.`,
+		code: `SHA-256 ${groupedFingerprint(fingerprint)}`,
+		confirm: "Trust certificate",
+	};
 }
 
 export class LocalDav implements CalendarBackend, ContactBackend {

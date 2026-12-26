@@ -681,17 +681,21 @@ on("GET", "/api/v1/mailbox/overview", ({ account, url }) => {
 		})),
 		unindexed: [],
 		labels: labelSummaries(account, (message) => inRange(message, url)),
+		starred: account.messages
+			.filter((message) => inRange(message, url) && message.folder !== "Trash" && message.folder !== "Junk" && message.flags.includes("\\Flagged"))
+			.reduce((count, message) => ({ total: count.total + 1, unread: count.unread + (message.flags.includes("\\Seen") ? 0 : 1) }), { total: 0, unread: 0 }),
 	});
 });
 
 on("GET", "/api/v1/mailbox/page", ({ account, state, url }) => {
-	const label = url.searchParams.get("label");
+	const view = url.searchParams.get("view");
+	const label = view === "starred" ? "\\Flagged" : url.searchParams.get("label");
 	const folder = label !== null ? "" : (folderExists(account, url.searchParams.get("folder") ?? "") ?? url.searchParams.get("folder") ?? "");
 	const limit = Number(url.searchParams.get("limit") ?? PAGE_LIMIT);
 	const cursor = url.searchParams.get("before");
 	const before = cursor === null ? null : /^([0-9T:.Z+-]{10,32})\|([a-zA-Z0-9_-]{43})$/u.exec(cursor);
 
-	if (label !== null ? !isLabelKeyword(label) : !folder) return failure(400, "Send a folder or a label");
+	if (view !== null ? view !== "starred" : label !== null ? !isLabelKeyword(label) : !folder) return failure(400, "Send a folder, a label or the starred view");
 
 	if (!Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMIT || (cursor !== null && !before) || !validRange(url)) {
 		return failure(400, "Send a folder, a limit of up to 200 and a valid cursor");

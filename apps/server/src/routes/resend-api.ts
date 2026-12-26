@@ -5,18 +5,8 @@ import type { TrackedMessage } from "../database/delivery-tracking-repository.ts
 import { DEFAULT_MAX_MESSAGE_BYTES, MessageTooLargeError, maxSendRequestBytes, type OutgoingMailMessage } from "../mail/types.ts";
 import { ScheduleError, type ScheduledMessageSummary } from "../services/scheduled-mail.ts";
 import { BODY_TOO_LARGE, jsonRequest, limitedRequestBody, requestBody } from "./auth.ts";
-import {
-	apiKeyAccess,
-	bearerSecret,
-	deliverApiMessage,
-	ISO_8601,
-	MESSAGE_ID,
-	NO_STORE,
-	parseApiMessage,
-	RequestError,
-	validIdempotencyKey,
-	type SendApiServices,
-} from "./send-api.ts";
+import { apiKeyAccess, apiKeyRefusal } from "./api-access.ts";
+import { deliverApiMessage, ISO_8601, MESSAGE_ID, NO_STORE, parseApiMessage, RequestError, validIdempotencyKey, type SendApiServices } from "./send-api.ts";
 
 export const RESEND_PREFIX = "/api/resend";
 
@@ -274,19 +264,22 @@ function sentEmail(message: TrackedMessage) {
 
 export function registerResendApiRoutes(app: Web, services: SendApiServices): void {
 	const authenticate = async (context: Context): Promise<Access | Response> => {
-		const secret = bearerSecret(context);
+		const access = await apiKeyAccess(services, context, "send");
 
-		if (!secret) {
+		if (access === "missing") {
 			return reply(context, resendError(401, "Missing API key in the authorization header", "missing_api_key"));
 		}
-
-		const access = await apiKeyAccess(services, secret, "send");
 
 		if (access === "scope") {
 			return reply(context, resendError(403, "This API key cannot send mail", "restricted_api_key"));
 		}
 
-		return access ?? reply(context, resendError(401, "API key is invalid"));
+		if (typeof access === "string") {
+			const refusal = apiKeyRefusal(access, "send");
+			return reply(context, resendError(refusal.status, refusal.error));
+		}
+
+		return access;
 	};
 
 	const readBody = async (context: Context, maxMessageBytes: number): Promise<{ body: unknown } | { failure: ResendResult }> => {

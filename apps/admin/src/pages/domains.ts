@@ -726,7 +726,14 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 					await removeAlternativeDomain(state.serverUrl, id, name);
 					return `${name} was removed`;
 				},
-				{ confirm: `Stop receiving mail for ${name}?` },
+				{
+					confirm: {
+						title: `Stop receiving mail for ${name}?`,
+						message: "Mail sent to addresses at this domain is refused.",
+						confirm: "Stop receiving",
+						danger: true,
+					},
+				},
 			),
 		);
 	}
@@ -744,7 +751,7 @@ export function bindDomainPage(root: HTMLElement, id: string): void {
 				await deleteDomain(state.serverUrl, id);
 				return `${domain.name} was deleted`;
 			},
-			{ confirm: `Delete ${domain.name}?`, navigate: "#/domains" },
+			{ confirm: { title: `Delete ${domain.name}?`, confirm: "Delete domain", danger: true }, navigate: "#/domains" },
 		),
 	);
 }

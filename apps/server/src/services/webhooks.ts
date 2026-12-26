@@ -2,12 +2,12 @@ import { request } from "node:https";
 import { isIP } from "node:net";
 import { resolveAllowedMailHost, type ResolvedMailHost } from "@rabbitmail/smtp";
 import type { SecretCipher } from "../auth/secret-cipher.ts";
-import type { Webhook, WebhookRepository } from "../database/webhook-repository.ts";
+import type { Webhook, WebhookEvent, WebhookRepository } from "../database/webhook-repository.ts";
 import { pinnedLookup } from "../mail/unsubscribe.ts";
 
-export type WebhookEventType = "email.delivered" | "email.delivery_delayed" | "email.bounced" | "webhook.test";
+export type WebhookEventType = "email.delivered" | "email.delivery_delayed" | "email.bounced" | "email.received" | "webhook.test";
 
-export interface CreatedWebhook extends Webhook {
+export interface CreatedWebhook<Event extends string = WebhookEvent> extends Webhook<Event> {
 	secret: string;
 }
 
@@ -15,7 +15,8 @@ export interface WebhookPost {
 	(url: URL, headers: Record<string, string>, body: string): Promise<number>;
 }
 
-export interface WebhookServiceOptions {
+export interface WebhookServiceOptions<Event extends string = WebhookEvent, Type extends string = WebhookEventType> {
+	group?: (type: Type) => Event;
 	allowPrivateHosts?: boolean;
 	timeoutMs?: number;
 	ca?: string;
@@ -35,6 +36,11 @@ export const WEBHOOK_RETRY_DELAYS_MS = [1, 5, 30, 120, 360, 720].map((minutes) =
 const MAX_URL_LENGTH = 2048;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const LEASE_MS = 5 * 60_000;
+const SEALED = "sealed:";
+
+function eventGroup(type: WebhookEventType): WebhookEvent {
+	return type === "email.received" ? "received" : "delivery";
+}
 
 export function webhookUrl(value: unknown): URL {
 	if (typeof value !== "string" || value.length === 0 || value.length > MAX_URL_LENGTH) {
@@ -66,30 +72,32 @@ export async function signWebhook(secret: string, id: string, timestamp: number,
 	return `v1,${Buffer.from(signature).toString("base64")}`;
 }
 
-export class WebhookService {
-	readonly #repository: WebhookRepository;
+export class WebhookService<Event extends string = WebhookEvent, Type extends string = WebhookEventType> {
+	readonly #repository: WebhookRepository<Event>;
 	readonly #cipher: SecretCipher;
-	readonly #options: WebhookServiceOptions;
+	readonly #options: WebhookServiceOptions<Event, Type>;
+	readonly #group: (type: Type) => Event;
 	#running: Promise<number> | null = null;
 	#timer: ReturnType<typeof setInterval> | null = null;
 
-	constructor(repository: WebhookRepository, cipher: SecretCipher, options: WebhookServiceOptions = {}) {
+	constructor(repository: WebhookRepository<Event>, cipher: SecretCipher, options: WebhookServiceOptions<Event, Type> = {}) {
 		this.#repository = repository;
 		this.#cipher = cipher;
 		this.#options = options;
+		this.#group = options.group ?? (eventGroup as unknown as (type: Type) => Event);
 	}
 
-	async create(accountId: string, value: unknown, now = new Date()): Promise<CreatedWebhook> {
+	async create(accountId: string, value: unknown, events: Event[] = ["delivery" as Event], now = new Date()): Promise<CreatedWebhook<Event>> {
 		const url = webhookUrl(value);
 		await this.#resolve(url);
 		const id = crypto.randomUUID();
 		const secret = `whsec_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")}`;
 		const envelope = Buffer.from(await this.#cipher.encrypt(`webhook-secret:${id}`, new TextEncoder().encode(secret))).toString("base64");
-		const webhook = await this.#repository.create({ id, accountId, url: url.href, secretEnvelope: envelope }, now);
+		const webhook = await this.#repository.create({ id, accountId, url: url.href, secretEnvelope: envelope, events }, now);
 		return { ...webhook, secret };
 	}
 
-	list(accountId: string): Promise<Webhook[]> {
+	list(accountId: string): Promise<Webhook<Event>[]> {
 		return this.#repository.list(accountId);
 	}
 
@@ -97,23 +105,47 @@ export class WebhookService {
 		return this.#repository.delete(accountId, id);
 	}
 
-	async emit(accountId: string, type: WebhookEventType, data: Record<string, unknown>, now = new Date()): Promise<void> {
-		const targets = await this.#repository.targets(accountId);
+	async wants(accountId: string, type: Type): Promise<boolean> {
+		return (await this.#repository.targets(accountId, this.#group(type))).length > 0;
+	}
+
+	async emit(accountId: string, type: Type, data: Record<string, unknown>, now = new Date()): Promise<void> {
+		const targets = await this.#repository.targets(accountId, this.#group(type));
 
 		if (targets.length === 0) {
 			return;
 		}
 
-		const payload = JSON.stringify({ type, timestamp: now.toISOString(), data });
+		const payload = new TextEncoder().encode(JSON.stringify({ type, timestamp: now.toISOString(), data }));
 
-		for (const target of targets) {
-			if (!(await this.#repository.enqueue(target.id, payload, now))) {
-				this.#options.log?.(`Webhook ${target.id} has too many undelivered events, an event was dropped`);
+		try {
+			for (const target of targets) {
+				const sealed = `${SEALED}${Buffer.from(await this.#cipher.encrypt(`webhook-event:${target.id}`, payload)).toString("base64")}`;
+
+				if (!(await this.#repository.enqueue(target.id, sealed, now))) {
+					this.#options.log?.(`Webhook ${target.id} has too many undelivered events, an event was dropped`);
+				}
 			}
+		} finally {
+			payload.fill(0);
 		}
 
 		if (this.#timer) {
 			void this.runOnce().catch((error) => console.error("Webhook delivery failed", error));
+		}
+	}
+
+	async #open(webhookId: string, stored: string): Promise<string> {
+		if (!stored.startsWith(SEALED)) {
+			return stored;
+		}
+
+		const plaintext = await this.#cipher.decrypt(`webhook-event:${webhookId}`, Buffer.from(stored.slice(SEALED.length), "base64"));
+
+		try {
+			return new TextDecoder().decode(plaintext);
+		} finally {
+			plaintext.fill(0);
 		}
 	}
 
@@ -167,7 +199,17 @@ export class WebhookService {
 
 		await Promise.all(
 			claimed.map(async (event) => {
-				const outcome = await this.#deliver(event.url, event.secretEnvelope, event.webhookId, `msg_${event.id}`, event.payload, now);
+				let payload: string;
+
+				try {
+					payload = await this.#open(event.webhookId, event.payload);
+				} catch {
+					await this.#repository.remove(event.id);
+					await this.#repository.recordResult(event.webhookId, "An event could not be opened and was dropped", now);
+					return;
+				}
+
+				const outcome = await this.#deliver(event.url, event.secretEnvelope, event.webhookId, `msg_${event.id}`, payload, now);
 				const attempts = event.attempts + 1;
 
 				if (outcome.ok) {

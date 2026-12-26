@@ -77,6 +77,7 @@ import { ApiKeyRepository } from "./database/api-key-repository.ts";
 import { DeliveryTrackingRepository } from "./database/delivery-tracking-repository.ts";
 import { WebhookRepository } from "./database/webhook-repository.ts";
 import { DeliveryTracking } from "./services/delivery-tracking.ts";
+import { ReceivedMailWebhooks } from "./services/received-mail-webhooks.ts";
 import { WebhookService } from "./services/webhooks.ts";
 import { DmarcReportRepository } from "./database/dmarc-report-repository.ts";
 import { DmarcReportCollector } from "./services/dmarc-reports.ts";
@@ -103,6 +104,8 @@ import { SharedMailboxRepository } from "./database/shared-mailbox-repository.ts
 import { sharedMailboxNotifier, SharedMailboxService } from "./services/shared-mailboxes.ts";
 import { SecurityLog } from "./services/security-log.ts";
 import { MailTrace } from "./services/mail-trace.ts";
+import { ADMIN_WEBHOOK_TABLES, adminWebhookGroup, ServerAlertMonitor } from "./services/server-alerts.ts";
+import { ServerAlertRepository } from "./database/server-alert-repository.ts";
 import { BlocklistMonitor } from "./services/blocklists.ts";
 import { MailTraceRepository } from "./database/mail-trace-repository.ts";
 import { SecurityLogRepository } from "./database/security-log-repository.ts";
@@ -225,6 +228,14 @@ const webhooks = new WebhookService(new WebhookRepository(database), new SecretC
 	allowPrivateHosts: config.allowPrivateMailServers,
 	log: (message) => console.warn(message),
 });
+const serverAlerts = new ServerAlertMonitor(
+	new WebhookService(new WebhookRepository(database, ADMIN_WEBHOOK_TABLES), new SecretCipher(credentialKey), {
+		group: adminWebhookGroup,
+		allowPrivateHosts: config.allowPrivateMailServers,
+		log: (message) => console.warn(message),
+	}),
+	new ServerAlertRepository(database),
+);
 const deliveryTracking = new DeliveryTracking(new DeliveryTrackingRepository(database), webhooks);
 const dmarcReports = new DmarcReportRepository(database);
 const dmarcCollector = new DmarcReportCollector(database, dmarcReports, (message) => console.warn(message));
@@ -360,6 +371,7 @@ const outboundMail = config.smtpOutboundEnabled
 		)
 	: undefined;
 const accounts = new AccountRepository(database);
+accounts.onChange((change) => serverAlerts.mailboxChanged(change));
 const aliases = new AliasRepository(database);
 const catchAll = new CatchAllRepository(database);
 const alternativeDomains = new AlternativeDomainRepository(database);
@@ -397,6 +409,7 @@ const reminders = new ReminderService({
 	log: (message) => console.log(message),
 });
 inboundDelivery.useReplyWatcher(reminders);
+inboundDelivery.useReceivedListener(new ReceivedMailWebhooks(webhooks, (accountId) => vaultKeys.mode(accountId)));
 
 const mailTrace = new MailTrace({
 	repository: new MailTraceRepository(database),
@@ -606,6 +619,7 @@ const app = createServerApp(config, {
 	securityLog,
 	mailTrace,
 	blocklists,
+	serverAlerts,
 	mailSearch: new MailSearch(vaultObjects, mailboxStore),
 	filterRules,
 	sessions,
@@ -709,11 +723,13 @@ console.log(`RabbitMail Server listening on http://${server.hostname}:${server.p
 reminders.start();
 securityLog.start();
 sharedMailboxes.start();
+webhooks.start();
+serverAlerts.webhooks.start();
+serverAlerts.start();
 
 if (outboundMail) {
 	outboundMail.start();
 	scheduledMail.start();
-	webhooks.start();
 	console.log(`RabbitMail outbound SMTP delivering as ${config.smtpHostname}`);
 	console.log(
 		config.dnssecResolver
@@ -889,6 +905,8 @@ async function shutdown(signal: string): Promise<void> {
 
 	mailApps?.stop();
 	webhooks.stop();
+	serverAlerts.stop();
+	serverAlerts.webhooks.stop();
 	endpointMonitor.stop();
 	remoteChanges.stop();
 	await edgeManager.stop().catch(() => undefined);

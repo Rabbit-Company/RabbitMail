@@ -418,7 +418,7 @@ export function bindMailboxPage(root: HTMLElement, id: string): void {
 					await removeMailboxAlias(state.serverUrl, id, button.dataset.removeAlias ?? "");
 					return `${button.dataset.removeAlias} was removed`;
 				},
-				{ confirm: `Remove ${button.dataset.removeAlias}? Mail to it will be rejected.` },
+				{ confirm: { title: `Remove ${button.dataset.removeAlias}?`, message: "Mail to it will be rejected.", confirm: "Remove alias", danger: true } },
 			),
 		),
 	);
@@ -438,7 +438,14 @@ export function bindMailboxPage(root: HTMLElement, id: string): void {
 					value: password,
 				};
 			},
-			{ confirm: `Reset the password of ${mailbox.email}? The owner is signed out everywhere and their passkeys stop signing in.` },
+			{
+				confirm: {
+					title: `Reset the password of ${mailbox.email}?`,
+					message: "The owner is signed out everywhere and their passkeys stop signing in.",
+					confirm: "Reset password",
+					danger: true,
+				},
+			},
 		),
 	);
 	root.querySelector("[data-disable-two-factor]")?.addEventListener("click", () =>
@@ -447,7 +454,14 @@ export function bindMailboxPage(root: HTMLElement, id: string): void {
 				await disableMailboxTwoFactor(state.serverUrl, id);
 				return `Two-factor sign-in is off for ${mailbox.email}`;
 			},
-			{ confirm: `Turn off two-factor sign-in for ${mailbox.email}? Make sure the request really comes from the owner.` },
+			{
+				confirm: {
+					title: `Turn off two-factor sign-in for ${mailbox.email}?`,
+					message: "Make sure the request really comes from the owner.",
+					confirm: "Turn off",
+					danger: true,
+				},
+			},
 		),
 	);
 	root.querySelector("[data-delete-mailbox]")?.addEventListener("click", () =>
@@ -457,7 +471,12 @@ export function bindMailboxPage(root: HTMLElement, id: string): void {
 				return `${mailbox.email} was deleted`;
 			},
 			{
-				confirm: `Delete ${mailbox.email} and all of its mail? This cannot be undone.`,
+				confirm: {
+					title: `Delete ${mailbox.email}?`,
+					message: "The mailbox and all of its mail are deleted. This cannot be undone.",
+					confirm: "Delete mailbox",
+					danger: true,
+				},
 				navigate: "#/mailboxes",
 			},
 		),

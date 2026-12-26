@@ -207,11 +207,12 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 				await services.mailboxStore.sync(account.id, vault);
 			}
 
-			const [folders, counts, unindexed, labels] = await Promise.all([
+			const [folders, counts, unindexed, labels, starred] = await Promise.all([
 				services.mailboxStore.mailboxes(account.id),
 				services.mailboxStore.folderCounts(account.id, range),
 				services.mailboxStore.unindexed(account.id),
 				labelSummaries(services, account.id, range),
+				services.mailboxStore.flagCount(account.id, "\\Flagged", range),
 			]);
 
 			return context.json(
@@ -224,6 +225,7 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 					})),
 					unindexed: await vaultObjects.findMany(account.id, unindexed.slice(0, PAGE_LIMIT)),
 					labels,
+					starred,
 				},
 				200,
 				{ "Cache-Control": "no-store" },
@@ -240,6 +242,7 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 			const query = context.query();
 			const folder = query.get("folder") ?? "";
 			const label = query.get("label");
+			const view = query.get("view");
 			const limit = Number(query.get("limit") ?? PAGE_LIMIT);
 			const cursor = query.get("before");
 			const before = cursor === null ? null : /^([0-9T:.Z+-]{10,32})\|([a-zA-Z0-9_-]{43})$/u.exec(cursor);
@@ -255,8 +258,8 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 				throw error;
 			}
 
-			if (label !== null ? !isLabelKeyword(label) : !folder || folder.length > 200) {
-				return context.json({ error: "Send a folder or a label" }, 400);
+			if (view !== null ? view !== "starred" : label !== null ? !isLabelKeyword(label) : !folder || folder.length > 200) {
+				return context.json({ error: "Send a folder, a label or the starred view" }, 400);
 			}
 
 			if (!Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMIT || (cursor !== null && !before)) {
@@ -265,8 +268,8 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 
 			const position = before ? { internalDate: before[1]!, recordId: before[2]! } : null;
 			const entries =
-				label !== null
-					? await services.mailboxStore.labelPage(account.id, label, limit + 1, range, position)
+				view !== null || label !== null
+					? await services.mailboxStore.labelPage(account.id, view !== null ? "\\Flagged" : (label ?? ""), limit + 1, range, position)
 					: await services.mailboxStore.page(account.id, folder, limit + 1, range, position);
 			const listed = entries.slice(0, limit);
 			const last = listed.at(-1);

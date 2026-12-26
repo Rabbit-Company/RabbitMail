@@ -7,6 +7,9 @@ import {
 	confirmTwoFactor,
 	createAdminToken,
 	createMetricsToken,
+	createServerWebhook,
+	removeServerWebhook,
+	testServerWebhook,
 	revokeAdminToken,
 	removeAdminPasskey,
 	disableTwoFactor,
@@ -91,6 +94,7 @@ export function settingsPage(): string {
     ${twoFactorInProgress() ? "" : twoFactorCard()}
     ${twoFactorInProgress() ? "" : passkeyCard()}
     ${twoFactorInProgress() ? "" : apiTokenCard()}
+    ${serverWebhookCard()}
     ${appearanceCard()}
   `;
 }
@@ -387,7 +391,7 @@ function apiTokenCard(): string {
 	return `
     <section class="card">
       <h2>API tokens <span class="status ${view.tokens.length > 0 ? "status-good" : "status-paused"}">${view.tokens.length > 0 ? formatCount(view.tokens.length) : "None"}</span></h2>
-      <p class="muted">Let scripts, provisioning tools and hosting panels manage this server through the same API the console uses. They send the token in the <code>Authorization: Bearer</code> header. A token reaches only the parts you allow, every change it makes is written to the audit log with its name, and it can never manage tokens, your sign-in, passkeys, edge servers or licenses, or change the spam filter or the relay. Every endpoint and the scope it needs are described in OpenAPI at <code>${escapeHtml(new URL("/api/v1/admin/openapi.json", state.serverUrl || location.origin).href)}</code>.</p>
+      <p class="muted">Let scripts, provisioning tools and hosting panels manage this server through the same API the console uses. They send the token in the <code>Authorization: Bearer</code> header. A token reaches only the parts you allow, every change it makes is written to the audit log with its name, and it can never manage tokens, your sign-in, passkeys, edge servers or licenses, or change the spam filter or the relay. Every endpoint, its fields and the scope it needs are listed in the <a href="${escapeHtml(new URL("/api/v1/admin/docs", state.serverUrl || location.origin).href)}" target="_blank" rel="noopener noreferrer">API reference</a>, and tools such as Postman can import <code>${escapeHtml(new URL("/api/v1/admin/openapi.json", state.serverUrl || location.origin).href)}</code>.</p>
       ${
 				rows
 					? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Access</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -430,6 +434,74 @@ function apiTokenCard(): string {
           ${passwordField}
           ${state.twoFactor?.enabled ? codeField : ""}
           <button class="primary-button" type="submit">Create token</button>
+        </form>
+      </details>`
+			}
+    </section>`;
+}
+
+const SERVER_WEBHOOK_EVENTS: Record<string, { label: string; detail: string }> = {
+	mailboxes: { label: "Mailboxes", detail: "A mailbox is created or deleted" },
+	limits: { label: "Limits", detail: "A mailbox uses 90% of its storage or monthly sending" },
+	delivery: { label: "Delivery", detail: "Mail to a domain waits in the queue for an hour" },
+	blocklists: { label: "Blocklists", detail: "A sending address or domain is listed" },
+	dns: { label: "DNS", detail: "A record of a verified domain is missing or wrong" },
+};
+
+function serverWebhookCard(): string {
+	const view = state.serverWebhooks;
+
+	if (!view) {
+		return "";
+	}
+
+	const eventText = (events: string[]) => events.map((event) => SERVER_WEBHOOK_EVENTS[event]?.label ?? event).join(", ");
+	const rows = view.webhooks
+		.map(
+			(webhook) => `
+          <tr>
+            <td class="webhook-url"><strong>${escapeHtml(webhook.url)}</strong><br /><span class="muted">Added ${escapeHtml(formatDate(webhook.createdAt))}</span></td>
+            <td>${escapeHtml(eventText(webhook.events))}</td>
+            <td>${webhook.lastAttemptAt ? `${escapeHtml(formatDate(webhook.lastAttemptAt))}<br /><span class="muted">${escapeHtml(webhook.lastResult ?? "")}</span>` : "Not yet"}</td>
+            <td class="row-actions">
+              <button class="text-button" type="button" data-test-webhook="${escapeHtml(webhook.id)}">Test</button>
+              <button class="text-button" type="button" data-remove-webhook="${escapeHtml(webhook.id)}" data-webhook-url="${escapeHtml(webhook.url)}">Remove</button>
+            </td>
+          </tr>`,
+		)
+		.join("");
+	const full = view.webhooks.length >= view.maxWebhooks;
+	return `
+    <section class="card">
+      <h2>Webhooks <span class="status ${view.webhooks.length > 0 ? "status-good" : "status-paused"}">${view.webhooks.length > 0 ? formatCount(view.webhooks.length) : "None"}</span></h2>
+      <p class="muted">RabbitMail calls these addresses when something on the server needs attention or changes, so a chat channel, a pager or a hosting panel learns about it right away. A problem is reported once when it starts and once when it is gone. Each request is signed with the webhook's secret following the Standard Webhooks format, and failed calls are retried for about 20 hours. The events and their fields are in the <a href="${escapeHtml(new URL("/api/v1/admin/docs", state.serverUrl || location.origin).href)}#webhook-events" target="_blank" rel="noopener noreferrer">API reference</a>.</p>
+      ${
+				rows
+					? `<div class="table-wrap"><table><thead><tr><th>Address</th><th>Events</th><th>Last call</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: ""
+			}
+      ${
+				full
+					? `<p class="hint">You have ${formatCount(view.maxWebhooks)} webhooks, the most there can be. Remove one to add another.</p>`
+					: `<details class="manage-section">
+        <summary>Add a webhook</summary>
+        <form id="server-webhook-form" class="form-stack">
+          <label>Address that receives events
+            <input name="url" type="url" maxlength="2048" placeholder="https://example.com/rabbitmail-server" required />
+          </label>
+          <fieldset class="metric-groups">
+            <legend>Events</legend>
+            ${view.events
+							.map(
+								(event) => `
+            <label class="checkbox-field">
+              <input name="event-${escapeHtml(event)}" type="checkbox" checked />
+              <span>${escapeHtml(SERVER_WEBHOOK_EVENTS[event]?.label ?? event)}<small>${escapeHtml(SERVER_WEBHOOK_EVENTS[event]?.detail ?? "")}</small></span>
+            </label>`,
+							)
+							.join("")}
+          </fieldset>
+          <button class="primary-button" type="submit">Add webhook</button>
         </form>
       </details>`
 			}
@@ -593,7 +665,7 @@ export function bindSettingsPage(root: HTMLElement): void {
 				await disableTwoFactor(state.serverUrl, String(data.get("password") ?? ""), String(data.get("code") ?? ""));
 				return "Two-factor sign-in is off";
 			},
-			{ confirm: "Turn off two-factor sign-in? Only your password will protect this console." },
+			{ confirm: { title: "Turn off two-factor sign-in?", message: "Only your password will protect this console.", confirm: "Turn off", danger: true } },
 		),
 	);
 
@@ -625,7 +697,14 @@ export function bindSettingsPage(root: HTMLElement): void {
 					state.passkeys = await removeAdminPasskey(state.serverUrl, button.dataset.removePasskey ?? "");
 					return "Passkey removed";
 				},
-				{ confirm: `Remove the passkey ${button.dataset.passkeyLabel ?? ""}? It stops signing in at once.` },
+				{
+					confirm: {
+						title: `Remove the passkey ${button.dataset.passkeyLabel ?? ""}?`,
+						message: "It stops signing in at once.",
+						confirm: "Remove passkey",
+						danger: true,
+					},
+				},
 			),
 		);
 	}
@@ -673,7 +752,69 @@ export function bindSettingsPage(root: HTMLElement): void {
 					await reload();
 					return "API token revoked";
 				},
-				{ confirm: `Revoke the API token ${button.dataset.tokenName ?? ""}? Anything that uses it stops working at once.` },
+				{
+					confirm: {
+						title: `Revoke the API token ${button.dataset.tokenName ?? ""}?`,
+						message: "Anything that uses it stops working at once.",
+						confirm: "Revoke token",
+						danger: true,
+					},
+				},
+			),
+		);
+	}
+
+	onSubmit(root, "#server-webhook-form", (data) =>
+		run(async () => {
+			const events = (state.serverWebhooks?.events ?? []).filter((event) => data.get(`event-${event}`) === "on");
+
+			if (events.length === 0) {
+				throw new Error("Choose at least one event");
+			}
+
+			const created = await createServerWebhook(state.serverUrl, String(data.get("url") ?? "").trim(), events);
+			state.secret = {
+				title: `Signing secret for ${created.url}`,
+				detail: "Copy it now. It is shown only once. Check the webhook-signature header of each request with it.",
+				value: created.secret,
+			};
+			await reload();
+			scrollTo({ top: 0 });
+			return "Webhook added";
+		}),
+	);
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-test-webhook]")) {
+		button.addEventListener("click", () =>
+			run(async () => {
+				const result = await testServerWebhook(state.serverUrl, button.dataset.testWebhook ?? "");
+				await reload();
+
+				if (!result.ok) {
+					throw new Error(result.result);
+				}
+
+				return result.result;
+			}),
+		);
+	}
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-webhook]")) {
+		button.addEventListener("click", () =>
+			run(
+				async () => {
+					await removeServerWebhook(state.serverUrl, button.dataset.removeWebhook ?? "");
+					await reload();
+					return "Webhook removed";
+				},
+				{
+					confirm: {
+						title: "Remove this webhook?",
+						message: `${button.dataset.webhookUrl ?? ""} stops getting events at once.`,
+						confirm: "Remove webhook",
+						danger: true,
+					},
+				},
 			),
 		);
 	}
@@ -741,7 +882,9 @@ export function bindSettingsPage(root: HTMLElement): void {
 				showMetricsToken(await createMetricsToken(state.serverUrl));
 				return "New metrics token created";
 			},
-			state.metrics?.metrics.hasToken ? { confirm: "Replace the metrics token? Collectors that use the old one stop working." } : {},
+			state.metrics?.metrics.hasToken
+				? { confirm: { title: "Replace the metrics token?", message: "Collectors that use the old one stop working.", confirm: "Replace token" } }
+				: {},
 		),
 	);
 

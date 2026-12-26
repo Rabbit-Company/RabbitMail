@@ -14,6 +14,7 @@ import { ServerSettingsRepository } from "../src/database/server-settings-reposi
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
 import { EncryptedInboundMailDelivery } from "../src/services/inbound-mail-delivery.ts";
+import { MAX_RECEIVED_PAYLOAD_BYTES, MAX_RECEIVED_TEXT, ReceivedMailWebhooks } from "../src/services/received-mail-webhooks.ts";
 import { QuotaService } from "../src/services/quota-service.ts";
 import { SecretCipher } from "../src/auth/secret-cipher.ts";
 import { DEFAULT_SPAM_SETTINGS, SpamSettingsRepository } from "../src/database/spam-settings-repository.ts";
@@ -150,6 +151,86 @@ describe("native inbound mail delivery", () => {
 		await delivery.deliver({ ...envelope, junk: true }, new TextEncoder().encode("Subject: Offer\r\n\r\nBuy now\r\n"));
 
 		expect(notices).toEqual([{ accountId: account.id, mailbox: account.email, count: 1, preview: { from: "Ana", subject: "Hello" } }]);
+	});
+
+	test("tells incoming mail webhooks about delivered mail, with content only for standard mailboxes", async () => {
+		await domains.markVerified(domainId);
+		const events: Array<Record<string, unknown>> = [];
+		let mode: "standard" | "zero-access" = "standard";
+		let wanted = true;
+		delivery.useReceivedListener(
+			new ReceivedMailWebhooks(
+				{
+					wants: async (accountId, type) => wanted && accountId === account.id && type === "email.received",
+					emit: async (_accountId, _type, data) => void events.push(data),
+				},
+				async () => mode,
+			),
+		);
+		const envelope = { sender: "bounces@shop.example", recipients: ["info@example.com"], remoteAddress: "203.0.113.20", helo: "mx.shop.example" };
+		const raw = [
+			"From: Shop <hello@shop.example>",
+			"To: info@example.com",
+			"Subject: Your code",
+			"Message-ID: <code-1@shop.example>",
+			"Date: Fri, 15 Jan 2027 09:30:00 +0000",
+			'Content-Type: multipart/mixed; boundary="b"',
+			"",
+			"--b",
+			"Content-Type: text/plain; charset=utf-8",
+			"",
+			"Your sign-in code is 481516",
+			"--b",
+			'Content-Type: application/pdf; name="terms.pdf"',
+			'Content-Disposition: attachment; filename="terms.pdf"',
+			"Content-Transfer-Encoding: base64",
+			"",
+			Buffer.from("%PDF-1.4 terms").toString("base64"),
+			"--b--",
+			"",
+		].join("\r\n");
+
+		await delivery.deliver(envelope, new TextEncoder().encode(raw));
+		expect(events).toHaveLength(1);
+		expect((events[0] as { mailId: string }).mailId).toMatch(/^[a-zA-Z0-9_-]{43}$/u);
+		expect(events[0]).toMatchObject({
+			mailbox: "info@example.com",
+			recipient: "info@example.com",
+			sender: "bounces@shop.example",
+			folder: "Inbox",
+			junk: false,
+			size: raw.length,
+			zeroAccess: false,
+			message: {
+				from: { name: "Shop", address: "hello@shop.example" },
+				to: [{ name: "", address: "info@example.com" }],
+				subject: "Your code",
+				messageId: "<code-1@shop.example>",
+				date: "2027-01-15T09:30:00.000Z",
+				text: "Your sign-in code is 481516",
+				textTruncated: false,
+				attachments: [{ filename: "terms.pdf", contentType: "application/pdf", size: 14 }],
+			},
+		});
+		expect(events[0]?.id).toMatch(/^[0-9a-f-]{36}$/u);
+
+		mode = "zero-access";
+		await delivery.deliver({ ...envelope, junk: true }, new TextEncoder().encode(raw.replace("481516", "271828")));
+		expect(events[1]).toMatchObject({ folder: "Junk", junk: true, zeroAccess: true, message: null, sender: "bounces@shop.example" });
+		expect(JSON.stringify(events[1])).not.toContain("271828");
+		expect(JSON.stringify(events[1])).not.toContain("Your code");
+
+		wanted = false;
+		await delivery.deliver(envelope, new TextEncoder().encode(raw.replace("481516", "161803")));
+		expect(events).toHaveLength(2);
+
+		mode = "standard";
+		wanted = true;
+		await delivery.deliver(envelope, new TextEncoder().encode(raw.replace("Your sign-in code is 481516", "x".repeat(MAX_RECEIVED_TEXT + 500))));
+		const long = events[2]?.message as { text: string; textTruncated: boolean };
+		expect(long.textTruncated).toBe(true);
+		expect(long.text.length).toBe(MAX_RECEIVED_TEXT);
+		expect(Buffer.byteLength(JSON.stringify(events[2]))).toBeLessThanOrEqual(MAX_RECEIVED_PAYLOAD_BYTES);
 	});
 
 	test("files filtered mail in Junk with the filter headers below the trace", async () => {

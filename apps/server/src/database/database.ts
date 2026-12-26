@@ -1515,6 +1515,55 @@ async function addApiKeyScopes(database: SQL): Promise<void> {
 	await database`ALTER TABLE rabbitmail_api_keys ADD COLUMN scopes VARCHAR(64) NOT NULL DEFAULT 'send'`;
 }
 
+async function addWebhookEvents(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_webhooks ADD COLUMN events VARCHAR(64) NOT NULL DEFAULT 'delivery'`;
+}
+
+async function addApiKeyLimits(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_api_keys ADD COLUMN allowed_addresses VARCHAR(1024) NOT NULL DEFAULT ''`;
+	await database`ALTER TABLE rabbitmail_api_keys ADD COLUMN expires_at VARCHAR(32)`;
+	await database`ALTER TABLE rabbitmail_api_keys ADD COLUMN last_used_address VARCHAR(64)`;
+}
+
+async function addAdminWebhooks(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_admin_webhooks (
+      id VARCHAR(64) PRIMARY KEY,
+      owner_id VARCHAR(64) NOT NULL,
+      url VARCHAR(2048) NOT NULL,
+      secret_envelope TEXT NOT NULL,
+      events VARCHAR(128) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      last_attempt_at VARCHAR(32),
+      last_result VARCHAR(500)
+    )
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_admin_webhook_events (
+      id VARCHAR(64) PRIMARY KEY,
+      webhook_id VARCHAR(64) NOT NULL,
+      payload TEXT NOT NULL,
+      attempts INTEGER NOT NULL,
+      next_attempt_at VARCHAR(32) NOT NULL,
+      lease_until VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (webhook_id) REFERENCES rabbitmail_admin_webhooks(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_admin_webhook_events_due
+    ON rabbitmail_admin_webhook_events (next_attempt_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_server_alerts (
+      alert_key VARCHAR(400) PRIMARY KEY,
+      event VARCHAR(64) NOT NULL,
+      data TEXT NOT NULL,
+      started_at VARCHAR(32) NOT NULL
+    )
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1556,6 +1605,9 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 38, name: "admin API tokens", apply: addAdminTokens },
 	{ version: 39, name: "labels", apply: addLabels },
 	{ version: 40, name: "API key scopes", apply: addApiKeyScopes },
+	{ version: 41, name: "webhook events", apply: addWebhookEvents },
+	{ version: 42, name: "API key limits", apply: addApiKeyLimits },
+	{ version: 43, name: "admin webhooks", apply: addAdminWebhooks },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

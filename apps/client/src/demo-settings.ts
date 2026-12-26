@@ -1,5 +1,6 @@
 import { hasSecret, readKey, summarize } from "@rabbitmail/openpgp";
 import type { EncryptedVaultObject } from "@rabbitmail/protocol";
+import { API_KEY_SCOPE_ORDER } from "./api.ts";
 import type {
 	ApiKey,
 	AppPassword,
@@ -222,13 +223,26 @@ export function seedSettings(account: DemoAccount, supportEmail: string): DemoSe
 				? [{ id: crypto.randomUUID(), label: "Phone mail app", createdAt: iso(-60 * DAY), lastUsedAt: iso(-30 * 60_000) }]
 				: [],
 		apiKeys: work
-			? [{ id: crypto.randomUUID(), label: "Website contact form", scopes: ["send"], createdAt: iso(-40 * DAY), lastUsedAt: iso(-5 * 60 * 60_000) }]
+			? [
+					{
+						id: crypto.randomUUID(),
+						label: "Website contact form",
+						scopes: ["send"],
+						allowedAddresses: ["203.0.113.7"],
+						createdAt: iso(-40 * DAY),
+						expiresAt: iso(50 * DAY),
+						expired: false,
+						lastUsedAt: iso(-5 * 60 * 60_000),
+						lastUsedAddress: "203.0.113.7",
+					},
+				]
 			: [],
 		webhooks: work
 			? [
 					{
 						id: crypto.randomUUID(),
 						url: "https://hooks.copperlane.example/mail",
+						events: ["delivery"],
 						createdAt: iso(-40 * DAY),
 						lastAttemptAt: iso(-5 * 60 * 60_000),
 						lastResult: "200",
@@ -530,10 +544,25 @@ on("POST", "/api/v1/api-keys", async (context) => {
 	const request = await body(context);
 	const label = request?.label;
 	const requested: unknown[] = Array.isArray(request?.scopes) ? request.scopes : ["send"];
-	const scopes = (["send", "aliases"] as const).filter((scope) => requested.includes(scope));
+	const scopes = API_KEY_SCOPE_ORDER.filter((scope) => requested.includes(scope));
+	const days = request?.expiresInDays === undefined ? 90 : request.expiresInDays;
+	const addresses: unknown[] = Array.isArray(request?.allowedAddresses) ? request.allowedAddresses : [];
 	if (typeof label !== "string" || !label.trim() || label.length > 100) return failure(400, "Give the API key a name");
-	if (scopes.length === 0 || scopes.length !== requested.length) return failure(400, "Scopes must be send, aliases or both");
-	const created = { id: crypto.randomUUID(), label: label.trim(), scopes, createdAt: iso(0), lastUsedAt: null };
+	if (scopes.length === 0 || scopes.length !== requested.length) return failure(400, "Choose what the API key can do");
+	if (days !== null && ![7, 30, 90, 365].includes(days as number)) return failure(400, "Choose an expiry of 7, 30, 90, 365 days or never");
+	if (addresses.length > 20 || addresses.some((address) => typeof address !== "string" || !/^[0-9a-f.:]+(?:\/\d{1,3})?$/iu.test(address)))
+		return failure(400, "List IP addresses or networks such as 203.0.113.7");
+	const created = {
+		id: crypto.randomUUID(),
+		label: label.trim(),
+		scopes,
+		allowedAddresses: addresses as string[],
+		createdAt: iso(0),
+		expiresAt: days === null ? null : new Date(Date.now() + (days as number) * 86_400_000).toISOString(),
+		expired: false,
+		lastUsedAt: null,
+		lastUsedAddress: null,
+	};
 	settings(context).apiKeys.push(created);
 	return json({ apiKey: { ...created, secret: secretToken("rm") } });
 });
@@ -546,9 +575,13 @@ on("DELETE", "/api/v1/api-keys/:id", (context) => {
 on("GET", "/api/v1/webhooks", (context) => json({ webhooks: settings(context).webhooks }));
 
 on("POST", "/api/v1/webhooks", async (context) => {
-	const url = (await body(context))?.url;
+	const request = await body(context);
+	const url = request?.url;
+	const requested: unknown[] = Array.isArray(request?.events) ? request.events : ["delivery"];
+	const events = (["delivery", "received"] as const).filter((event) => requested.includes(event));
 	if (typeof url !== "string" || !/^https:\/\/[^\s/]+/u.test(url) || url.length > 2000) return failure(400, "Give an https address");
-	const created = { id: crypto.randomUUID(), url, createdAt: iso(0), lastAttemptAt: null, lastResult: null };
+	if (events.length === 0 || events.length !== requested.length) return failure(400, "Events must be delivery, received or both");
+	const created = { id: crypto.randomUUID(), url, events, createdAt: iso(0), lastAttemptAt: null, lastResult: null };
 	settings(context).webhooks.push(created);
 	return json({ webhook: { ...created, secret: secretToken("whsec") } });
 });

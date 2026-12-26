@@ -2,6 +2,7 @@ import type { ContactInput, ServerContact } from "./api.ts";
 import { deleteContact, listContacts, saveContact } from "./backends.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import { confirmDialog } from "./dialog.ts";
 
 interface ContactDraft {
 	id: string;
@@ -204,11 +205,15 @@ export function handleAddressBookAction(action: string, target: HTMLElement, ser
 	} else if (action === "contact-delete") {
 		const contact = book.items.find((item) => item.id === target.dataset.id);
 
-		if (
-			contact &&
-			window.confirm(`Delete ${contact.name || contact.emails[0] || "this contact"}? It is also removed from apps that use your contacts through CardDAV.`)
-		) {
-			void remove(contact, serverUrl, repaint);
+		if (contact) {
+			void confirmDialog({
+				title: `Delete ${contact.name || contact.emails[0] || "this contact"}?`,
+				message: "It is also removed from apps that use your contacts through CardDAV.",
+				confirm: "Delete",
+				danger: true,
+			}).then((confirmed) => {
+				if (confirmed) void remove(contact, serverUrl, repaint);
+			});
 		}
 	} else {
 		return false;

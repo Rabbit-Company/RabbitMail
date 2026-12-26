@@ -126,6 +126,8 @@ const ADMIN_RULES: AuditRule[] = [
 	rule("POST", "/api/v1/admin/mail-apps/certificate", "Requested a certificate for mail apps"),
 	rule("PUT", "/api/v1/admin/relay", "Changed the outgoing mail relay"),
 	rule("PUT", "/api/v1/admin/metrics", "Changed metrics settings"),
+	rule("POST", "/api/v1/admin/webhooks", "Added a server webhook"),
+	rule("DELETE", "/api/v1/admin/webhooks/:id", "Removed a server webhook"),
 	rule("POST", "/api/v1/admin/passkeys", "Added a passkey for the console"),
 	rule("DELETE", "/api/v1/admin/passkeys/:id", "Removed a passkey for the console"),
 	rule("POST", "/api/v1/admin/metrics/token", "Created a new metrics token"),

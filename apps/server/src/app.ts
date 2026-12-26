@@ -17,6 +17,8 @@ import { registerNativeMailRoutes, type NativeMailServices } from "./routes/nati
 import { registerAppPasswordRoutes, type AppPasswordServices } from "./routes/app-passwords.ts";
 import { registerApiKeyRoutes, type ApiKeyServices } from "./routes/api-keys.ts";
 import { registerSendApiRoutes } from "./routes/send-api.ts";
+import { registerMailApiRoutes } from "./routes/mail-api.ts";
+import { registerClientOpenApiRoute } from "./routes/client-openapi.ts";
 import { registerResendApiRoutes, RESEND_PREFIX, resendNotFound } from "./routes/resend-api.ts";
 import { registerWebhookRoutes, type WebhookServices } from "./routes/webhooks.ts";
 import type { DeliveryTracking } from "./services/delivery-tracking.ts";
@@ -221,6 +223,16 @@ export function createServerApp(
 			rateLimit({
 				windowMs: 60_000,
 				max: 300,
+				headers: true,
+			}),
+		);
+	}
+	for (const path of ["/api/v1/mail/folders", "/api/v1/mail/messages", "/api/v1/mail/messages/*", "/api/v1/mail/search"]) {
+		app.use(
+			path,
+			rateLimit({
+				windowMs: 60_000,
+				max: 120,
 				headers: true,
 			}),
 		);
@@ -530,6 +542,17 @@ export function createServerApp(
 			);
 			registerSendApiRoutes(app, { ...services, apiKeys: services.apiKeys });
 			registerResendApiRoutes(app, { ...services, apiKeys: services.apiKeys });
+			registerClientOpenApiRoute(app, packageJson.version);
+
+			if (services.vaultKeys && services.vaultObjects && services.mailboxStore) {
+				registerMailApiRoutes(app, {
+					...services,
+					apiKeys: services.apiKeys,
+					vaultKeys: services.vaultKeys,
+					vaultObjects: services.vaultObjects,
+					mailboxStore: services.mailboxStore,
+				});
+			}
 		}
 
 		if (services.webhooks) {
@@ -540,7 +563,7 @@ export function createServerApp(
 					sessionCookieSecure: config.sessionCookieSecure ?? false,
 					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
 				},
-				{ ...services, webhooks: services.webhooks },
+				{ ...services, webhooks: services.webhooks, ...(services.apiKeys && { apiKeys: services.apiKeys }) },
 			);
 		}
 

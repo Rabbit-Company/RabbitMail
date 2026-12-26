@@ -1,6 +1,9 @@
 import type { SQL } from "bun";
+import { addressAllowed, normalizeAddresses, normalizeExpiry } from "../services/admin-tokens.ts";
 
-export const API_KEY_SCOPES = ["send", "aliases"] as const;
+export const API_KEY_SCOPES = ["send", "aliases", "mail:read", "mail:write", "webhooks"] as const;
+export const API_KEY_EXPIRY_DAYS = [7, 30, 90, 365] as const;
+export const DEFAULT_API_KEY_EXPIRY_DAYS = 90;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
@@ -8,8 +11,17 @@ export interface ApiKey {
 	id: string;
 	label: string;
 	scopes: ApiKeyScope[];
+	allowedAddresses: string[];
 	createdAt: string;
+	expiresAt: string | null;
+	expired: boolean;
 	lastUsedAt: string | null;
+	lastUsedAddress: string | null;
+}
+
+export interface ApiKeyOptions {
+	expiresInDays?: number | null;
+	allowedAddresses?: unknown;
 }
 
 export interface CreatedApiKey extends ApiKey {
@@ -21,7 +33,8 @@ export interface ApiKeyIdentity {
 	accountId: string;
 }
 
-export type ApiKeyCheck = { status: "ok"; identity: ApiKeyIdentity } | { status: "invalid" } | { status: "scope" };
+export type ApiKeyCheck =
+	{ status: "ok"; identity: ApiKeyIdentity } | { status: "invalid" } | { status: "expired" } | { status: "address" } | { status: "scope" };
 
 export type IdempotencyStart =
 	{ state: "new"; keyHash: string } | { state: "replay"; status: number; body: unknown } | { state: "pending" } | { state: "mismatch" };
@@ -30,8 +43,11 @@ interface ApiKeyRow {
 	id: string;
 	label: string;
 	scopes: string;
+	allowed_addresses: string | null;
 	created_at: string;
+	expires_at: string | null;
 	last_used_at: string | null;
+	last_used_address: string | null;
 }
 
 interface IdempotencyRow {
@@ -71,8 +87,38 @@ function storedScopes(value: string): ApiKeyScope[] {
 	return API_KEY_SCOPES.filter((scope) => value.split(",").includes(scope));
 }
 
-function fromRow(row: ApiKeyRow): ApiKey {
-	return { id: row.id, label: row.label, scopes: storedScopes(row.scopes), createdAt: row.created_at, lastUsedAt: row.last_used_at };
+function storedAddresses(value: string | null): string[] {
+	return (value ?? "").split(",").filter(Boolean);
+}
+
+function fromRow(row: ApiKeyRow, now: Date): ApiKey {
+	return {
+		id: row.id,
+		label: row.label,
+		scopes: storedScopes(row.scopes),
+		allowedAddresses: storedAddresses(row.allowed_addresses),
+		createdAt: row.created_at,
+		expiresAt: row.expires_at,
+		expired: row.expires_at !== null && row.expires_at <= now.toISOString(),
+		lastUsedAt: row.last_used_at,
+		lastUsedAddress: row.last_used_address,
+	};
+}
+
+export function apiKeyExpiry(value: unknown, now: Date): string | null {
+	if (value !== null && !(API_KEY_EXPIRY_DAYS as readonly unknown[]).includes(value)) {
+		throw new TypeError(`Choose an expiry of ${API_KEY_EXPIRY_DAYS.join(", ")} days or never`);
+	}
+
+	return normalizeExpiry(value, now);
+}
+
+export function apiKeyAddresses(value: unknown): string[] {
+	try {
+		return normalizeAddresses(value);
+	} catch (error) {
+		throw new TypeError(error instanceof Error ? error.message : "The allowed addresses are invalid");
+	}
 }
 
 export class ApiKeyRepository {
@@ -82,13 +128,22 @@ export class ApiKeyRepository {
 		this.#database = database;
 	}
 
-	async create(accountId: string, labelValue: string, scopeValue: readonly ApiKeyScope[] = ["send"], now = new Date()): Promise<CreatedApiKey> {
+	async create(
+		accountId: string,
+		labelValue: string,
+		scopeValue: readonly ApiKeyScope[] = ["send"],
+		options: ApiKeyOptions = {},
+		now = new Date(),
+	): Promise<CreatedApiKey> {
 		const label = labelValue.trim();
 		const scopes = apiKeyScopes(scopeValue);
 
 		if (!scopes) {
-			throw new TypeError("Choose what the API key can do: send, aliases or both");
+			throw new TypeError(`Choose what the API key can do: ${API_KEY_SCOPES.join(", ")}`);
 		}
+
+		const expiresAt = apiKeyExpiry(options.expiresInDays === undefined ? DEFAULT_API_KEY_EXPIRY_DAYS : options.expiresInDays, now);
+		const allowedAddresses = apiKeyAddresses(options.allowedAddresses);
 
 		if (label.length < 1 || label.length > 100 || /[\u0000-\u001f\u007f]/u.test(label)) {
 			throw new TypeError("API key name must be from 1 to 100 characters on one line");
@@ -107,20 +162,20 @@ export class ApiKeyRepository {
 		const createdAt = now.toISOString();
 
 		await this.#database`
-      INSERT INTO rabbitmail_api_keys (id, account_id, label, scopes, secret_hash, created_at, last_used_at)
-      VALUES (${id}, ${accountId}, ${label}, ${scopes.join(",")}, ${await sha256Hex(secret)}, ${createdAt}, ${null})
+      INSERT INTO rabbitmail_api_keys (id, account_id, label, scopes, allowed_addresses, secret_hash, created_at, expires_at, last_used_at, last_used_address)
+      VALUES (${id}, ${accountId}, ${label}, ${scopes.join(",")}, ${allowedAddresses.join(",")}, ${await sha256Hex(secret)}, ${createdAt}, ${expiresAt}, ${null}, ${null})
     `;
-		return { id, label, scopes, createdAt, lastUsedAt: null, secret };
+		return { id, label, scopes, allowedAddresses, createdAt, expiresAt, expired: false, lastUsedAt: null, lastUsedAddress: null, secret };
 	}
 
-	async list(accountId: string): Promise<ApiKey[]> {
+	async list(accountId: string, now = new Date()): Promise<ApiKey[]> {
 		const rows = await this.#database<ApiKeyRow[]>`
-      SELECT id, label, scopes, created_at, last_used_at
+      SELECT id, label, scopes, allowed_addresses, created_at, expires_at, last_used_at, last_used_address
       FROM rabbitmail_api_keys
       WHERE account_id = ${accountId}
       ORDER BY created_at DESC, id DESC
     `;
-		return rows.map(fromRow);
+		return rows.map((row) => fromRow(row, now));
 	}
 
 	async delete(accountId: string, id: string): Promise<boolean> {
@@ -138,13 +193,15 @@ export class ApiKeyRepository {
 		return true;
 	}
 
-	async authenticate(secret: string, scope: ApiKeyScope, now = new Date()): Promise<ApiKeyCheck> {
+	async authenticate(secret: string, scope: ApiKeyScope, address = "", now = new Date()): Promise<ApiKeyCheck> {
 		if (!SECRET.test(secret)) {
 			return { status: "invalid" };
 		}
 
-		const rows = await this.#database<Array<{ id: string; account_id: string; scopes: string }>>`
-      SELECT api_key.id, api_key.scopes, account.id AS account_id
+		const rows = await this.#database<
+			Array<{ id: string; account_id: string; scopes: string; allowed_addresses: string | null; expires_at: string | null; last_used_address: string | null }>
+		>`
+      SELECT api_key.id, api_key.scopes, api_key.allowed_addresses, api_key.expires_at, api_key.last_used_address, account.id AS account_id
       FROM rabbitmail_api_keys api_key
       JOIN rabbitmail_accounts account ON account.id = api_key.account_id
       JOIN rabbitmail_account_status status ON status.account_id = account.id
@@ -158,12 +215,21 @@ export class ApiKeyRepository {
 			return { status: "invalid" };
 		}
 
+		if (row.expires_at !== null && row.expires_at <= now.toISOString()) {
+			return { status: "expired" };
+		}
+
+		if (!addressAllowed(storedAddresses(row.allowed_addresses), address)) {
+			return { status: "address" };
+		}
+
 		if (!storedScopes(row.scopes).includes(scope)) {
 			return { status: "scope" };
 		}
 
+		const usedFrom = address.slice(0, 64) || null;
 		await this.#database`
-      UPDATE rabbitmail_api_keys SET last_used_at = ${now.toISOString()} WHERE id = ${row.id}
+      UPDATE rabbitmail_api_keys SET last_used_at = ${now.toISOString()}, last_used_address = ${usedFrom ?? row.last_used_address} WHERE id = ${row.id}
     `;
 		return { status: "ok", identity: { keyId: row.id, accountId: row.account_id } };
 	}

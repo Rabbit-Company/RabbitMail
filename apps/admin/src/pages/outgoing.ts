@@ -14,6 +14,7 @@ import {
 import { escapeHtml, formatBytes, formatCount, formatDate } from "../format.ts";
 import { errorMessage, notify, rerender, state } from "../state.ts";
 import { pageHeader, statTile } from "../ui.ts";
+import { confirmDialog } from "../dialog.ts";
 
 const LIMIT = 200;
 
@@ -285,15 +286,17 @@ function retry(selection: QueueSelection): void {
 	);
 }
 
-function remove(selection: Exclude<QueueSelection, { all: true }>, question: string): void {
-	if (!confirm(question)) {
-		return;
-	}
+function remove(selection: Exclude<QueueSelection, { all: true }>, title: string, message: string): void {
+	void confirmDialog({ title, message, confirm: "Remove", danger: true }).then((confirmed) => {
+		if (!confirmed) {
+			return;
+		}
 
-	void act(
-		() => removeQueued(state.serverUrl, selection),
-		(count) => (count === 0 ? "Nothing was removed, it may be sending right now or delivered already" : `Removed ${plural(count, "delivery", "deliveries")}`),
-	);
+		void act(
+			() => removeQueued(state.serverUrl, selection),
+			(count) => (count === 0 ? "Nothing was removed, it may be sending right now or delivered already" : `Removed ${plural(count, "delivery", "deliveries")}`),
+		);
+	});
 }
 
 export function bindOutgoingPage(root: HTMLElement): void {
@@ -341,14 +344,15 @@ export function bindOutgoingPage(root: HTMLElement): void {
 			const count = Number(button.dataset.count ?? "0");
 			remove(
 				{ domain: button.dataset.queueRemoveDomain! },
-				`Remove all ${plural(count, "message", "messages")} waiting for ${button.dataset.queueRemoveDomain}? They will not be sent, and the senders are not told.`,
+				`Remove all ${plural(count, "message", "messages")} waiting for ${button.dataset.queueRemoveDomain}?`,
+				"They will not be sent, and the senders are not told.",
 			);
 		});
 	}
 
 	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-queue-remove]")) {
 		button.addEventListener("click", () =>
-			remove({ ids: [button.dataset.queueRemove!] }, `Remove the message to ${button.dataset.recipient}? It will not be sent, and the sender is not told.`),
+			remove({ ids: [button.dataset.queueRemove!] }, `Remove the message to ${button.dataset.recipient}?`, "It will not be sent, and the sender is not told."),
 		);
 	}
 }

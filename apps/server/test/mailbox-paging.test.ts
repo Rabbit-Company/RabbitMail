@@ -181,6 +181,26 @@ describe("mailbox paging", () => {
 		expect((await send("DELETE", "/api/v1/labels/missing")).status).toBe(404);
 	});
 
+	test("lists and counts starred mail across folders except Trash and Junk", async () => {
+		await add("INBOX", "Starred unread", "2026-11-04T10:00:00Z", ["\\Flagged"]);
+		await add("Archive", "Starred read", "2026-11-03T10:00:00Z", ["\\Seen", "\\Flagged"]);
+		await add("Trash", "Starred thrown away", "2026-11-02T10:00:00Z", ["\\Flagged"]);
+		await add("Junk", "Starred junk", "2026-11-02T09:00:00Z", ["\\Flagged"]);
+		await add("INBOX", "Not starred", "2026-11-01T10:00:00Z", []);
+
+		const overview = await get<Overview & { starred: { total: number; unread: number } }>("/api/v1/mailbox/overview");
+		expect(overview.body.starred).toEqual({ total: 2, unread: 1 });
+		expect((await get<{ starred: { total: number } }>("/api/v1/mailbox/overview?since=2026-11-04T00:00:00.000Z")).body.starred.total).toBe(1);
+
+		const first = await get<Page>("/api/v1/mailbox/page?view=starred&limit=1");
+		expect(first.status).toBe(200);
+		expect(first.body.messages.map((message) => message.folder)).toEqual(["INBOX"]);
+		const second = await get<Page>(`/api/v1/mailbox/page?view=starred&limit=1&before=${encodeURIComponent(first.body.next!)}`);
+		expect(second.body.messages.map((message) => message.folder)).toEqual(["Archive"]);
+		expect(second.body.next).toBeNull();
+		expect((await get<Page>("/api/v1/mailbox/page?view=unread&limit=10")).status).toBe(400);
+	});
+
 	test("keeps pages stable when messages share an arrival time", async () => {
 		for (let index = 0; index < 5; index += 1) {
 			await add("INBOX", `Same ${index}`, "2026-11-01T10:00:00Z");

@@ -1,6 +1,7 @@
 import { listProtectedMessages, revokeProtectedMessage, type ProtectedMessageSummary } from "./api.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import { confirmDialog } from "./dialog.ts";
 
 const links = {
 	loaded: false,
@@ -85,10 +86,18 @@ export function handleProtectedAction(action: string, target: HTMLElement, serve
 		return false;
 	}
 
-	if (!confirm("Withdraw this message? Its links stop working for every recipient, and this cannot be undone.")) {
-		return true;
-	}
+	void confirmDialog({
+		title: "Withdraw this message?",
+		message: "Its links stop working for every recipient, and this cannot be undone.",
+		confirm: "Withdraw",
+		danger: true,
+	}).then((withdraw) => {
+		if (withdraw) withdrawProtected(id, serverUrl, repaint);
+	});
+	return true;
+}
 
+function withdrawProtected(id: string, serverUrl: string, repaint: () => void): void {
 	links.busy = id;
 	repaint();
 	void revokeProtectedMessage(serverUrl, id)
@@ -101,5 +110,4 @@ export function handleProtectedAction(action: string, target: HTMLElement, serve
 			links.busy = "";
 			repaint();
 		});
-	return true;
 }

@@ -128,9 +128,9 @@ Synchronization works both ways for the inbox. Marking a message from a connecte
 
 ### Reading and searching mail
 
-After the vault is unlocked, the client lists the messages in the selected date range and shows them from small encrypted summaries that hold the sender, recipients, subject, date, a preview line and the attachment list. The server writes a summary next to every message it stores, encrypted to the same vault key as the message, and returns up to 100 of them in one request. The full message is downloaded and decrypted only when it is opened. Summaries are kept in the browser's IndexedDB, encrypted with a key derived from the vault, so a reload shows the mailbox without downloading anything but the list. Mail stored by an older RabbitMail has no summary yet. The client downloads such a message once, creates the summary and uploads it, so this happens only the first time. Signing out deletes the cached summaries. While the vault is unlocked, the client keeps one connection open to `/api/v1/events`, and the server announces new inbox mail on it the moment it is stored, so the list updates within a second. The connection is checked against the session every 15 seconds and closes when the session ends, and an account can hold at most 10 of them. The Android app closes it while in the background and relies on push notifications there. The client also checks for new mail every minute and whenever the tab becomes visible again.
+After the vault is unlocked, the client lists the messages, newest first and 200 at a time, and shows them from small encrypted summaries that hold the sender, recipients, subject, date, a preview line and the attachment list. The server writes a summary next to every message it stores, encrypted to the same vault key as the message, and returns up to 100 of them in one request. The full message is downloaded and decrypted only when it is opened. Summaries are kept in the browser's IndexedDB, encrypted with a key derived from the vault, so a reload shows the mailbox without downloading anything but the list. Mail stored by an older RabbitMail has no summary yet. The client downloads such a message once, creates the summary and uploads it, so this happens only the first time. Signing out deletes the cached summaries. While the vault is unlocked, the client keeps one connection open to `/api/v1/events`, and the server announces new inbox mail on it the moment it is stored, so the list updates within a second. The connection is checked against the session every 15 seconds and closes when the session ends, and an account can hold at most 10 of them. The Android app closes it while in the background and relies on push notifications there. The client also checks for new mail every minute and whenever the tab becomes visible again.
 
-The client loads only mail inside the date range shown above the message list, which starts as the last year. The From and To fields change the range, and the search box searches the sender, subject and preview of what is loaded as you type. Pressing Enter or Search all mail searches the whole mailbox in every folder and every date. For a standard mailbox the server decrypts each message and searches its subject, addresses, text and attachment names, newest first, about 2,000 messages or five seconds at a time, and Search older mail continues where it stopped. Words are all required and can be limited with `from:`, `to:` and `subject:`, and quotes search for a phrase. Accents and case are ignored.
+Folders show mail from every date, and Load older messages at the end of the list fetches the next 200. The calendar button next to the search box limits the list to a date range with From and To fields. While a range is set, the list heading shows it as a chip, and clicking the chip shows mail from every date again. The search box searches the sender, subject and preview of what is loaded as you type. Pressing Enter or Search all mail searches the whole mailbox in every folder and every date. For a standard mailbox the server decrypts each message and searches its subject, addresses, text and attachment names, newest first, about 2,000 messages or five seconds at a time, and Search older mail continues where it stopped. Words are all required and can be limited with `from:`, `to:` and `subject:`, and quotes search for a phrase. Accents and case are ignored.
 
 A zero-access mailbox cannot be searched on the server, so the client loads the summaries of every date instead and searches their sender, subject and preview. Folder counts cover the same range. The list shows 100 messages at a time and adds more while scrolling. The server filters by message date before anything is listed, and the client lists at most 25,000 messages in one range. The 40 most recently opened messages stay in memory and are not downloaded again.
 
@@ -138,7 +138,7 @@ HTML mail is displayed inside a sandboxed frame that cannot run scripts or submi
 
 ### Message actions and composition
 
-The reader can archive, delete, star, mark unread, and move messages to and from Junk. Deleting moves a message to Trash, and deleting from Trash removes it permanently. Pressing Delete while reading a message also moves it to Trash. Trash has no automatic expiration. The Empty Trash button permanently deletes every message in the hosted RabbitMail mailbox's Trash, including messages outside the selected date range. Reply, reply all, and forward open the compose window with the recipients, subject, quoted message, and threading headers filled in. The compose window supports Cc and Bcc, bold, italic, underline, strikethrough, lists, quotes and links. Messages are sent as HTML with a plain text version generated from the same content. Pasted content keeps only that basic formatting, and images, scripts, styles and unsafe links are removed. A signature set in the settings dialog is added below new messages, replies and forwards.
+The reader can archive, delete, star, mark unread, and move messages to and from Junk. A star is the IMAP `\Flagged` mark, so stars set in other mail apps show up too, and the Starred view in the sidebar lists starred mail from every folder except Trash and Junk, newest first, with the number of starred messages next to it. Deleting moves a message to Trash, and deleting from Trash removes it permanently after asking. Pressing Delete while reading a message also moves it to Trash. Trash has no automatic expiration. The Empty Trash button permanently deletes every message in the hosted RabbitMail mailbox's Trash, including messages outside a date range that is set. Reply, reply all, and forward open the compose window with the recipients, subject, quoted message, and threading headers filled in. The compose window supports Cc and Bcc, bold, italic, underline, strikethrough, lists, quotes and links. Messages are sent as HTML with a plain text version generated from the same content. Pasted content keeps only that basic formatting, and images, scripts, styles and unsafe links are removed. A signature set in the settings dialog is added below new messages, replies and forwards.
 
 Mailing lists and newsletters that send a List-Unsubscribe header get an Unsubscribe button next to the sender's address. When the sender also supports one-click unsubscribe (RFC 8058), RabbitMail's server sends the request after you confirm, so the sender never sees your device's IP address, and the button changes to Unsubscribed. The server only posts to a public https address on the standard port, connects to the exact address it checked, does not follow redirects, gives up after 10 seconds, and allows 60 requests an hour for each user. A sender that only takes email gets a prefilled message to its unsubscribe address, which you send yourself. A sender that only has a web page gets that page opened in the browser after you confirm.
 
@@ -202,7 +202,21 @@ Conversation view groups a message with its replies, using the `Message-ID`, `In
 
 Programs can send mail from a hosted mailbox with one HTTPS request instead of speaking SMTP. Create an API key under Settings, Import and apps, API keys. The key is shown once. It starts with `rmk_` and works for standard and zero-access mailboxes.
 
-Each key has its own permissions. Send mail lets it use this sending API and the Resend compatible API. Manage private aliases lets it use the [alias API](#alias-api). A key can have one or both, and no key can read mail. Keys made before version 0.11.0 can only send. A key used for something it may not do gets `403`.
+Each key has its own permissions, chosen when it is made:
+
+| Permission             | Scope        | Lets the key use                                                         |
+| ---------------------- | ------------ | ------------------------------------------------------------------------ |
+| Send mail              | `send`       | This sending API and the [Resend compatible API](#resend-compatible-api) |
+| Manage private aliases | `aliases`    | The [alias API](#alias-api)                                              |
+| Read mail              | `mail:read`  | Reading the [mail API](#mail-api), standard mailboxes only               |
+| File and delete mail   | `mail:write` | Marking, moving, labelling and deleting with the mail API                |
+| Manage webhooks        | `webhooks`   | Adding, testing and removing [webhooks](#webhooks)                       |
+
+Keys made before version 0.11.1 can only send. A key used for something it may not do gets `403`.
+
+A key expires after 7, 30, 90 or 365 days, or never. 90 days is preselected. A key can also be limited to up to 20 IP addresses or networks, such as `203.0.113.7` or `2001:db8::/32`, and then works from nowhere else. Behind a reverse proxy, the administrator sets `RABBITMAIL_TRUSTED_PROXIES` so RabbitMail sees the real address. An expired key gets `401` with `This API key has expired`, and a key used from another address gets `403`. Keys made before these limits existed never expire and work from anywhere. The settings list what each key can do, when it expires, and when and from which address it was last used.
+
+Every server describes these APIs at `/api/v1/docs`, a reference page that lists every request with its fields, answers and webhook events, and in an OpenAPI 3.1 document at `/api/v1/openapi.json` that tools like Postman, Bruno or openapi-generator can import. The API reference button in the API key settings opens the page.
 
 ```sh
 curl https://mail.example.com/api/v1/emails \
@@ -280,9 +294,11 @@ An app that only has a field for the Resend key and always calls `api.resend.com
 
 ### Webhooks
 
-Instead of asking for the status, a program can be told. Add the address of your endpoint under Settings, Import and apps, API keys, Webhooks, and copy the signing secret that is shown once. A mailbox can have five webhooks. Test sends a `webhook.test` event right away and shows the answer.
+Instead of asking for the status, a program can be told. Add the address of your endpoint under Settings, Import and apps, API keys, Webhooks, choose its events, and copy the signing secret that is shown once. A mailbox can have five webhooks. Test sends a `webhook.test` event right away and shows the answer.
 
-RabbitMail sends a `POST` with a JSON body for each recipient of a message sent through the API:
+Each webhook gets the events it was created with. Delivery of mail sent through the API sends the three events below, and Incoming mail sends [`email.received`](#incoming-mail). Webhooks made before incoming mail events existed only get delivery events. `POST /api/v1/webhooks` takes `{ "url", "events" }`, where `events` is a list of `delivery`, `received` or both, and is `["delivery"]` when left out. `GET /api/v1/webhooks` lists them, `POST /api/v1/webhooks/{id}/test` sends a test event and `DELETE /api/v1/webhooks/{id}` removes one. A key with Manage webhooks can call all of them, so a program can register its own webhook.
+
+For delivery, RabbitMail sends a `POST` with a JSON body for each recipient of a message sent through the API:
 
 | Event                    | Sent when                                                              |
 | ------------------------ | ---------------------------------------------------------------------- |
@@ -306,11 +322,76 @@ RabbitMail sends a `POST` with a JSON body for each recipient of a message sent 
 
 Requests are signed the [Standard Webhooks](https://www.standardwebhooks.com) way, so its libraries for Node.js, Python, Go, PHP and other languages verify them with the secret. To check by hand, compute an HMAC-SHA256 with the Base64-decoded part of the secret after `whsec_` over `{webhook-id}.{webhook-timestamp}.{body}`, encode it as Base64, and compare it with the value after `v1,` in the `webhook-signature` header. Refuse requests whose `webhook-timestamp` is more than five minutes old, and use `webhook-id` to ignore an event you already handled.
 
+#### Incoming mail
+
+`email.received` is sent once for every message that arrives in the mailbox, also through an alias or a catch-all, and also when it is filed in Junk. A standard mailbox sends the headers, the text and the attachment names:
+
+```json
+{
+	"type": "email.received",
+	"timestamp": "2027-01-15T09:30:02.000Z",
+	"data": {
+		"id": "3f0d2a4e-8c1b-4f7a-9e55-0b6f1d2c7a90",
+		"mailId": "kq3Z8vT1xN0pR4mW7yB2cH5jL9sD6fG0aE1uI8oQ3rX",
+		"mailbox": "dana@example.com",
+		"recipient": "shop.n6g857@example.com",
+		"sender": "bounces@shop.example",
+		"folder": "Inbox",
+		"junk": false,
+		"size": 18342,
+		"receivedAt": "2027-01-15T09:30:02.000Z",
+		"zeroAccess": false,
+		"message": {
+			"from": { "name": "Shop", "address": "hello@shop.example" },
+			"to": [{ "name": "", "address": "shop.n6g857@example.com" }],
+			"cc": [],
+			"replyTo": [],
+			"subject": "Your sign-in code",
+			"date": "2027-01-15T09:30:00.000Z",
+			"messageId": "<code-1@shop.example>",
+			"text": "Your sign-in code is 481516",
+			"textTruncated": false,
+			"attachments": [{ "filename": "terms.pdf", "contentType": "application/pdf", "size": 48211 }]
+		}
+	}
+}
+```
+
+`recipient` is the address the mail was sent to, which shows which alias received it. `sender` is the envelope sender, which can differ from the `From` header and is empty for bounces. `id` matches the `Queued as` answer the sending server got and the mail log. `mailId` opens the message with the [mail API](#mail-api), for example to fetch an attachment or move it. `text` is the plain text part, or the visible text of the HTML part when there is none, cut to 16,000 characters with `textTruncated` set. Attachments are listed with their name, type and size but are not included. A whole event stays under 40 KB, so a very long text or attachment list is shortened further.
+
+A zero-access mailbox sends `zeroAccess: true` and `message: null`. The event then only says who the message is from and to, the folder, the size and the time, and the subject, text and attachments stay encrypted.
+
+Events wait in the database until they are delivered. They are encrypted there with AES-256-GCM under the server credential key, because an incoming mail event can contain the text of a message.
+
 Answer with any `2xx` status within ten seconds. Other answers, redirects and timeouts are retried after 1, 5, 30, 120, 360 and 720 minutes, about 20 hours in total, and the event is then dropped. The settings show the result of the last call for each webhook. The address must use `https` with a valid certificate and must not point to a private network.
 
 Send an `Idempotency-Key` header of up to 256 characters to make retries safe. For 24 hours, the same key with the same body returns the first response without sending again, and the same key with a different body returns `422`. A request that failed can be retried with the same key.
 
 Mail sent through the API counts toward the mailbox's hourly and monthly sending limits, and a copy is saved in Sent. The endpoint allows 300 requests a minute from one address. Remove a key in the same settings section to stop it working at once.
+
+## Mail API
+
+Programs can read and file the mail of a standard mailbox, for example to process invoices, answer a support inbox or archive what a script has handled. Zero-access mailboxes refuse every request with `403`, because their mail is encrypted with a key only the owner holds. Create an API key with Read mail, File and delete mail or both under Settings, Import and apps, API keys.
+
+```sh
+curl "https://mail.example.com/api/v1/mail/messages?folder=INBOX&limit=20" \
+  -H "Authorization: Bearer rmk_..."
+```
+
+| Method   | Path                                             | Scope        | Does                                                                            |
+| -------- | ------------------------------------------------ | ------------ | ------------------------------------------------------------------------------- |
+| `GET`    | `/api/v1/mail/folders`                           | `mail:read`  | Lists folders with total and unread counts, and the number of starred messages  |
+| `GET`    | `/api/v1/mail/messages`                          | `mail:read`  | Lists a folder, a label or the starred messages, newest first                   |
+| `GET`    | `/api/v1/mail/search?q=`                         | `mail:read`  | Searches every folder the way Search all mail does in the app                   |
+| `GET`    | `/api/v1/mail/messages/{id}`                     | `mail:read`  | Opens a message with its addresses, text, HTML and attachment list              |
+| `GET`    | `/api/v1/mail/messages/{id}/raw`                 | `mail:read`  | Downloads the original message as `.eml`                                        |
+| `GET`    | `/api/v1/mail/messages/{id}/attachments/{index}` | `mail:read`  | Downloads one attachment                                                        |
+| `PATCH`  | `/api/v1/mail/messages/{id}`                     | `mail:write` | Takes `read`, `starred`, `folder`, `addLabels` and `removeLabels`, all optional |
+| `DELETE` | `/api/v1/mail/messages/{id}`                     | `mail:write` | Moves the message to Trash, or deletes it for good when it is already there     |
+
+The message list takes `folder`, which is the inbox when left out, or `label` with a label keyword such as `$label1`, or `starred=true`. Labels and starred list every folder except Trash and Junk. `limit` is 1 to 100 and 50 by default, and `since` and `until` limit the arrival time. Each answer has `next`, which goes back as `before` for the following page and is `null` on the last one. Each message in the list has its `id`, folder, flags, `read`, `starred`, labels, arrival time, size, sender, recipients, subject, a preview line and the attachment names, taken from the encrypted summary the server keeps next to every message.
+
+`html` in an opened message is exactly what the sender wrote, so a program that shows it in a browser must sanitize it first. Attachments and the original message download with `Content-Disposition: attachment`. The mail API allows 120 requests a minute from one address, because each request decrypts mail.
 
 ## Alias API
 
@@ -333,6 +414,8 @@ curl https://mail.example.com/api/v1/aliases \
 Without `prefix` the address is fully random, such as `k7x2m9qpwa@example.com`. With it, the prefix and six random characters make the address, such as `shop.n6g857@example.com`. `domain` picks one of the mailbox's own domains when it has several. Each alias in the answer has `address`, `enabled`, `createdBy`, `createdAt`, `received`, `refused`, `lastReceivedAt` and `note`.
 
 The same rules apply as in the apps. A mailbox can have 100 aliases and create 20 an hour, a deleted alias is never handed out again, and aliases an administrator added can't be changed. Notes are encrypted with the vault key on the device, so a program can remove a note but can't write one. Errors return a status code and `{ "error" }`.
+
+Together with a webhook for [incoming mail](#incoming-mail), a program learns right away when a message arrives at one of its aliases, because the event names the alias in `recipient`.
 
 ## Encryption model
 

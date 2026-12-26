@@ -10,6 +10,7 @@ import { createDatabase, initializeDatabase } from "../src/database/database.ts"
 import { SessionRepository } from "../src/database/session-repository.ts";
 import { MAX_WEBHOOKS, WebhookRepository } from "../src/database/webhook-repository.ts";
 import { WEBHOOK_RETRY_DELAYS_MS, WebhookService } from "../src/services/webhooks.ts";
+import { ApiKeyRepository } from "../src/database/api-key-repository.ts";
 
 const origin = "https://mail.example.com";
 
@@ -158,6 +159,43 @@ describe("webhooks", () => {
 		expect(await webhooks.list(account.id)).toEqual([]);
 	});
 
+	test("sends each webhook only the events it chose and keeps queued events encrypted", async () => {
+		const webhooks = service();
+		const delivery = await webhooks.create(account.id, `${hookUrl()}/delivery`);
+		const incoming = await webhooks.create(account.id, `${hookUrl()}/incoming`, ["received"]);
+		expect(delivery.events).toEqual(["delivery"]);
+		expect(incoming.events).toEqual(["received"]);
+		expect(await webhooks.wants(account.id, "email.received")).toBe(true);
+
+		const now = new Date("2027-01-15T09:30:00Z");
+		await webhooks.emit(account.id, "email.received", { id: "in-1", message: { subject: "Your code is 481516" } }, now);
+		await webhooks.emit(account.id, "email.delivered", { id: "out-1" }, now);
+		const queued = await database<Array<{ webhook_id: string; payload: string }>>`SELECT webhook_id, payload FROM rabbitmail_webhook_events`;
+		expect(queued.map((row) => row.webhook_id).sort()).toEqual([delivery.id, incoming.id].sort());
+		expect(queued.every((row) => row.payload.startsWith("sealed:") && !row.payload.includes("481516") && !row.payload.includes("out-1"))).toBe(true);
+
+		expect(await webhooks.runOnce(now)).toBe(2);
+		const byPath = Object.fromEntries(
+			received.map((request) => [request.path, JSON.parse(request.body) as { type: string; timestamp: string; data: unknown }]),
+		);
+		expect(byPath["/rabbitmail/incoming"]).toEqual({
+			type: "email.received",
+			timestamp: now.toISOString(),
+			data: { id: "in-1", message: { subject: "Your code is 481516" } },
+		});
+		expect(byPath["/rabbitmail/delivery"]?.type).toBe("email.delivered");
+
+		await database`
+      INSERT INTO rabbitmail_webhook_events (id, webhook_id, payload, attempts, next_attempt_at, lease_until, created_at)
+      VALUES (${crypto.randomUUID()}, ${delivery.id}, ${JSON.stringify({ type: "email.bounced", timestamp: now.toISOString(), data: { id: "old" } })}, 0, ${now.toISOString()}, ${null}, ${now.toISOString()})
+    `;
+		expect(await webhooks.runOnce(now)).toBe(1);
+		expect(JSON.parse(received.at(-1)!.body).data).toEqual({ id: "old" });
+
+		await webhooks.delete(account.id, incoming.id);
+		expect(await webhooks.wants(account.id, "email.received")).toBe(false);
+	});
+
 	test("limits webhooks per account and stores the secret encrypted", async () => {
 		const webhooks = service();
 
@@ -168,6 +206,33 @@ describe("webhooks", () => {
 		await expect(webhooks.create(account.id, hookUrl())).rejects.toThrow(`at most ${MAX_WEBHOOKS}`);
 		const rows = await database<Array<{ secret_envelope: string }>>`SELECT secret_envelope FROM rabbitmail_webhooks`;
 		expect(rows.every((row) => !row.secret_envelope.includes("whsec_"))).toBe(true);
+	});
+
+	test("can be managed with an API key that has the webhooks scope", async () => {
+		const keys = new ApiKeyRepository(database);
+		const app = createServerApp({ allowedOrigins: [origin] }, { accounts, sessions: new SessionRepository(database), webhooks: service(), apiKeys: keys });
+		const allowed = (await keys.create(account.id, "Hooks", ["webhooks"])).secret;
+		const sendOnly = (await keys.create(account.id, "Mail", ["send"])).secret;
+		const call = (key: string, method: string, path: string, body?: unknown) =>
+			app.handle(
+				new Request(`http://localhost${path}`, {
+					method,
+					headers: { Authorization: `Bearer ${key}`, ...(body !== undefined && { "Content-Type": "application/json" }) },
+					...(body !== undefined && { body: JSON.stringify(body) }),
+				}),
+			);
+
+		const created = await call(allowed, "POST", "/api/v1/webhooks", { url: hookUrl(), events: ["received"] });
+		expect(created.status).toBe(201);
+		const { webhook } = (await created.json()) as { webhook: { id: string; events: string[] } };
+		expect(webhook.events).toEqual(["received"]);
+		expect((await call(allowed, "GET", "/api/v1/webhooks")).status).toBe(200);
+
+		const refused = await call(sendOnly, "GET", "/api/v1/webhooks");
+		expect(refused.status).toBe(403);
+		expect(((await refused.json()) as { error: string }).error).toBe("This API key cannot manage webhooks");
+		expect((await call("rmk_" + "x".repeat(43), "GET", "/api/v1/webhooks")).status).toBe(401);
+		expect((await call(allowed, "DELETE", `/api/v1/webhooks/${webhook.id}`)).status).toBe(204);
 	});
 
 	test("are managed through the account API", async () => {
@@ -196,6 +261,19 @@ describe("webhooks", () => {
 		expect(JSON.parse(received[0]!.body).type).toBe("webhook.test");
 
 		expect((await call("POST", "/api/v1/webhooks", { url: "http://hooks.example.com/" })).status).toBe(400);
+
+		for (const events of [[], ["sent"], ["received", "received"], "received"]) {
+			expect((await call("POST", "/api/v1/webhooks", { url: hookUrl(), events })).status).toBe(400);
+		}
+
+		const both = (await (await call("POST", "/api/v1/webhooks", { url: `${hookUrl()}/both`, events: ["received", "delivery"] })).json()) as {
+			webhook: { events: string[] };
+		};
+		expect(both.webhook.events).toEqual(["delivery", "received"]);
+		expect(((await (await call("GET", "/api/v1/webhooks")).json()) as { webhooks: Array<{ events: string[] }> }).webhooks.map((item) => item.events)).toEqual([
+			["delivery"],
+			["delivery", "received"],
+		]);
 		expect((await call("POST", "/api/v1/webhooks", { url: hookUrl() }, "https://evil.example")).status).toBe(403);
 		expect((await call("DELETE", `/api/v1/webhooks/${webhook.id}`)).status).toBe(204);
 		expect((await call("POST", `/api/v1/webhooks/${webhook.id}/test`)).status).toBe(404);

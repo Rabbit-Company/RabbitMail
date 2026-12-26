@@ -58,6 +58,31 @@ export interface AdminMailbox {
 	receivedThisMonth: number;
 }
 
+export interface MailboxFilter {
+	id?: string;
+	domain?: string;
+	search?: string;
+	limit?: number;
+	offset?: number;
+}
+
+const MAILBOX_LIST_ALL = 1_000_000_000;
+
+function escapeLike(value: string): string {
+	return value.replace(/[!%_]/gu, (character) => `!${character}`);
+}
+
+function filterValues(filter: MailboxFilter): { id: string; domain: string; pattern: string } {
+	const domain = filter.domain?.trim().toLowerCase() ?? "";
+	const search = filter.search?.trim().toLowerCase() ?? "";
+
+	return {
+		id: filter.id ?? "",
+		domain: domain ? `%@${escapeLike(domain)}` : "",
+		pattern: search ? `%${escapeLike(search)}%` : "",
+	};
+}
+
 export interface DomainUsage {
 	mailboxes: number;
 	storageUsedBytes: number;
@@ -122,8 +147,26 @@ export class AdminRepository {
 		this.#database = database;
 	}
 
-	async listMailboxes(defaults: LimitDefaults, now = new Date()): Promise<AdminMailbox[]> {
+	async countMailboxes(filter: MailboxFilter = {}): Promise<number> {
+		const { id, domain, pattern } = filterValues(filter);
+		const [row] = await this.#database<{ total: number | string }[]>`
+      SELECT COUNT(*) AS total
+      FROM rabbitmail_accounts account
+      WHERE (${id} = '' OR account.id = ${id})
+        AND (${domain} = '' OR LOWER(account.email) LIKE ${domain} ESCAPE '!')
+        AND (${pattern} = ''
+          OR LOWER(account.email) LIKE ${pattern} ESCAPE '!'
+          OR EXISTS (SELECT 1 FROM rabbitmail_aliases alias WHERE alias.account_id = account.id AND LOWER(alias.address) LIKE ${pattern} ESCAPE '!'))
+    `;
+
+		return amount(row?.total);
+	}
+
+	async listMailboxes(defaults: LimitDefaults, filter: MailboxFilter = {}, now = new Date()): Promise<AdminMailbox[]> {
 		const month = monthStart(now);
+		const { id, domain, pattern } = filterValues(filter);
+		const limit = filter.limit ?? MAILBOX_LIST_ALL;
+		const offset = filter.offset ?? 0;
 		const rows = await this.#database<MailboxRow[]>`
       SELECT account.id, account.email, account.created_at,
              status.enabled,
@@ -164,12 +207,25 @@ export class AdminRepository {
         WHERE created_at >= ${month}
         GROUP BY account_id
       ) received ON received.account_id = account.id
+      WHERE (${id} = '' OR account.id = ${id})
+        AND (${domain} = '' OR LOWER(account.email) LIKE ${domain} ESCAPE '!')
+        AND (${pattern} = ''
+          OR LOWER(account.email) LIKE ${pattern} ESCAPE '!'
+          OR EXISTS (SELECT 1 FROM rabbitmail_aliases alias WHERE alias.account_id = account.id AND LOWER(alias.address) LIKE ${pattern} ESCAPE '!'))
       ORDER BY account.email ASC
+      LIMIT ${limit} OFFSET ${offset}
     `;
 
-		const aliasRows = await this.#database<{ account_id: string; address: string; created_by: string }[]>`
-      SELECT account_id, address, created_by FROM rabbitmail_aliases ORDER BY address
-    `;
+		const aliasRows =
+			rows.length === 0
+				? []
+				: id
+					? await this.#database<{ account_id: string; address: string; created_by: string }[]>`
+              SELECT account_id, address, created_by FROM rabbitmail_aliases WHERE account_id = ${id} ORDER BY address
+            `
+					: await this.#database<{ account_id: string; address: string; created_by: string }[]>`
+              SELECT account_id, address, created_by FROM rabbitmail_aliases ORDER BY address
+            `;
 		const aliases = new Map<string, string[]>();
 		const privateAliases = new Map<string, number>();
 

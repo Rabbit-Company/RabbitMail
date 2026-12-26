@@ -1,10 +1,12 @@
 import type { Web } from "@rabbit-company/web";
-import { ApiKeyLimitError, apiKeyScopes, type ApiKeyRepository } from "../database/api-key-repository.ts";
-import { currentAccount, exactRecord, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import { API_KEY_EXPIRY_DAYS, API_KEY_SCOPES, ApiKeyLimitError, apiKeyScopes, type ApiKeyRepository } from "../database/api-key-repository.ts";
+import { currentAccount, jsonRequest, originAllowed, requestBody, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 
 export interface ApiKeyServices {
 	apiKeys: ApiKeyRepository;
 }
+
+const BODY_KEYS = ["label", "scopes", "expiresInDays", "allowedAddresses"];
 
 export function registerApiKeyRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & ApiKeyServices): void {
 	app.get("/api/v1/api-keys", async (context) => {
@@ -33,19 +35,27 @@ export function registerApiKeyRoutes(app: Web, config: AuthRouteConfig, services
 		}
 
 		const raw = await requestBody(context);
-		const body = exactRecord(raw, ["label", "scopes"]) ?? exactRecord(raw, ["label"]);
+		const body = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+		const known = body !== null && Object.keys(body).every((key) => BODY_KEYS.includes(key));
 		const scopes = body?.scopes === undefined ? (["send"] as const) : apiKeyScopes(body.scopes);
 
-		if (!body || typeof body.label !== "string") {
+		if (!body || !known || typeof body.label !== "string") {
 			return context.json({ error: "Request body is invalid" }, 400);
 		}
 
 		if (!scopes) {
-			return context.json({ error: "Scopes must be send, aliases or both" }, 400);
+			return context.json({ error: `Scopes must be one or more of ${API_KEY_SCOPES.join(", ")}` }, 400);
+		}
+
+		if (body.expiresInDays !== undefined && body.expiresInDays !== null && typeof body.expiresInDays !== "number") {
+			return context.json({ error: `Choose an expiry of ${API_KEY_EXPIRY_DAYS.join(", ")} days or never` }, 400);
 		}
 
 		try {
-			const apiKey = await services.apiKeys.create(account.id, body.label, scopes);
+			const apiKey = await services.apiKeys.create(account.id, body.label, scopes, {
+				...(body.expiresInDays !== undefined && { expiresInDays: body.expiresInDays as number | null }),
+				allowedAddresses: body.allowedAddresses,
+			});
 			return context.json({ apiKey }, 201, { "Cache-Control": "no-store" });
 		} catch (error) {
 			if (error instanceof ApiKeyLimitError) {

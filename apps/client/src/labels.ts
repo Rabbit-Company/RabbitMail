@@ -227,7 +227,7 @@ export function labelChips(keywords: readonly string[] | undefined, limit = keyw
 		const button = remove
 			? `<button type="button" data-action="label-remove" data-message="${escape(remove.message)}"${remove.thread ? ` data-thread="1"` : ""} data-keyword="${escape(keyword)}" aria-label="Remove the label ${escape(label.name)}" title="Remove label">${icon("x", 11)}</button>`
 			: "";
-		return `<span class="label-chip" style="--label-color:${labelColor(keyword)}"><i></i>${escape(label.name)}${button}</span>`;
+		return `<span class="label-chip" style="--label-color:${labelColor(keyword)}" title="${escape(label.name)}"><i></i><span class="label-name">${escape(label.name)}</span>${button}</span>`;
 	});
 	return chips.join("") + (hidden > 0 ? `<span class="label-chip label-more">+${hidden}</span>` : "");
 }
@@ -241,7 +241,7 @@ export function labelNavigation(active: string, unread: (keyword: string) => num
 		.map((item) => {
 			const id = labelViewId(item.keyword);
 			const count = unread(item.keyword);
-			return `<button class="${active === id ? "folder-active" : ""}" data-action="folder" data-folder="${escape(id)}"><span class="label-dot" style="--label-color:${labelColor(item.keyword)}"></span><span>${escape(item.name)}</span>${count > 0 ? `<b>${count}</b>` : ""}</button>`;
+			return `<button class="${active === id ? "folder-active" : ""}" data-action="folder" data-folder="${escape(id)}"><span class="label-dot" style="--label-color:${labelColor(item.keyword)}"></span><span title="${escape(item.name)}">${escape(item.name)}</span>${count > 0 ? `<b>${count}</b>` : ""}</button>`;
 		})
 		.join("");
 	const add = editable
@@ -275,7 +275,7 @@ export function labelMenu(messageId: string, applied: ReadonlySet<string>, partl
 		.map((item) => {
 			const on = applied.has(item.keyword);
 			const mixed = !on && partly.has(item.keyword);
-			return `<button type="button" role="menuitemcheckbox" aria-checked="${on ? "true" : mixed ? "mixed" : "false"}" data-action="label-toggle" data-message="${escape(messageId)}"${scope} data-keyword="${escape(item.keyword)}" data-on="${on ? "1" : ""}"><span class="label-check">${on ? icon("check", 13) : mixed ? "<i></i>" : ""}</span><span class="label-dot" style="--label-color:${labelColor(item.keyword)}"></span>${escape(item.name)}</button>`;
+			return `<button type="button" role="menuitemcheckbox" aria-checked="${on ? "true" : mixed ? "mixed" : "false"}" data-action="label-toggle" data-message="${escape(messageId)}"${scope} data-keyword="${escape(item.keyword)}" data-on="${on ? "1" : ""}"><span class="label-check">${on ? icon("check", 13) : mixed ? "<i></i>" : ""}</span><span class="label-dot" style="--label-color:${labelColor(item.keyword)}"></span><span class="label-name" title="${escape(item.name)}">${escape(item.name)}</span></button>`;
 		})
 		.join("");
 	const create = editable

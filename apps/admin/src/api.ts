@@ -666,6 +666,42 @@ export async function revokeAdminToken(serverUrl: string, id: string): Promise<v
 	await request(serverUrl, `/api/v1/admin/api-tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export interface ServerWebhook {
+	id: string;
+	url: string;
+	events: string[];
+	createdAt: string;
+	lastAttemptAt: string | null;
+	lastResult: string | null;
+}
+
+export interface ServerWebhooksView {
+	webhooks: ServerWebhook[];
+	events: string[];
+	maxWebhooks: number;
+}
+
+export async function serverWebhooks(serverUrl: string): Promise<ServerWebhooksView> {
+	return await request<ServerWebhooksView>(serverUrl, "/api/v1/admin/webhooks");
+}
+
+export async function createServerWebhook(serverUrl: string, url: string, events: string[]): Promise<ServerWebhook & { secret: string }> {
+	return (
+		await request<{ webhook: ServerWebhook & { secret: string } }>(serverUrl, "/api/v1/admin/webhooks", {
+			method: "POST",
+			body: JSON.stringify({ url, events }),
+		})
+	).webhook;
+}
+
+export async function testServerWebhook(serverUrl: string, id: string): Promise<{ ok: boolean; result: string }> {
+	return await request<{ ok: boolean; result: string }>(serverUrl, `/api/v1/admin/webhooks/${encodeURIComponent(id)}/test`, { method: "POST" });
+}
+
+export async function removeServerWebhook(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/webhooks/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function twoFactorStatus(serverUrl: string): Promise<TwoFactorStatus> {
 	return await request<TwoFactorStatus>(serverUrl, "/api/v1/admin/two-factor");
 }

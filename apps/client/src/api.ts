@@ -186,6 +186,7 @@ export interface MailboxOverview {
 	folders: MailboxFolderCount[];
 	unindexed: VaultObjectRecord[];
 	labels?: LabelSummary[];
+	starred?: { total: number; unread: number };
 }
 
 export interface MailboxStorageUsage {
@@ -216,12 +217,17 @@ export function emptyMailboxTrash(serverUrl: string): Promise<{ deleted: number 
 
 export function getMailboxPage(
 	serverUrl: string,
-	folder: string | { label: string },
+	folder: string | { label: string } | { view: "starred" },
 	range: DateRange = {},
 	before: string | null = null,
 	limit = 200,
 ): Promise<MailboxPage> {
-	const selector = typeof folder === "string" ? `folder=${encodeURIComponent(folder)}` : `label=${encodeURIComponent(folder.label)}`;
+	const selector =
+		typeof folder === "string"
+			? `folder=${encodeURIComponent(folder)}`
+			: "view" in folder
+				? `view=${folder.view}`
+				: `label=${encodeURIComponent(folder.label)}`;
 	return request<MailboxPage>(
 		serverUrl,
 		`/api/v1/mailbox/page?${selector}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}${rangeQuery(range)}`,
@@ -868,14 +874,25 @@ export async function deleteAppPassword(serverUrl: string, id: string): Promise<
 	});
 }
 
-export type ApiKeyScope = "send" | "aliases";
+export type ApiKeyScope = "send" | "aliases" | "mail:read" | "mail:write" | "webhooks";
+
+export const API_KEY_SCOPE_ORDER: readonly ApiKeyScope[] = ["send", "aliases", "mail:read", "mail:write", "webhooks"];
 
 export interface ApiKey {
 	id: string;
 	label: string;
 	scopes?: ApiKeyScope[];
+	allowedAddresses?: string[];
 	createdAt: string;
+	expiresAt?: string | null;
+	expired?: boolean;
 	lastUsedAt: string | null;
+	lastUsedAddress?: string | null;
+}
+
+export interface ApiKeyLimits {
+	expiresInDays: number | null;
+	allowedAddresses: string[];
 }
 
 export interface CreatedApiKey extends ApiKey {
@@ -887,14 +904,20 @@ export async function listApiKeys(serverUrl: string): Promise<ApiKey[]> {
 	return response.apiKeys;
 }
 
-export async function createApiKey(serverUrl: string, label: string, scopes: ApiKeyScope[]): Promise<CreatedApiKey> {
-	const response = await request<{ apiKey: CreatedApiKey }>(serverUrl, "/api/v1/api-keys", { method: "POST", body: JSON.stringify({ label, scopes }) });
+export async function createApiKey(serverUrl: string, label: string, scopes: ApiKeyScope[], limits: ApiKeyLimits): Promise<CreatedApiKey> {
+	const response = await request<{ apiKey: CreatedApiKey }>(serverUrl, "/api/v1/api-keys", {
+		method: "POST",
+		body: JSON.stringify({ label, scopes, expiresInDays: limits.expiresInDays, allowedAddresses: limits.allowedAddresses }),
+	});
 	return response.apiKey;
 }
+
+export type WebhookEvent = "delivery" | "received";
 
 export interface Webhook {
 	id: string;
 	url: string;
+	events?: WebhookEvent[];
 	createdAt: string;
 	lastAttemptAt: string | null;
 	lastResult: string | null;
@@ -909,8 +932,8 @@ export async function listWebhooks(serverUrl: string): Promise<Webhook[]> {
 	return response.webhooks;
 }
 
-export async function createWebhook(serverUrl: string, url: string): Promise<CreatedWebhook> {
-	const response = await request<{ webhook: CreatedWebhook }>(serverUrl, "/api/v1/webhooks", { method: "POST", body: JSON.stringify({ url }) });
+export async function createWebhook(serverUrl: string, url: string, events: WebhookEvent[]): Promise<CreatedWebhook> {
+	const response = await request<{ webhook: CreatedWebhook }>(serverUrl, "/api/v1/webhooks", { method: "POST", body: JSON.stringify({ url, events }) });
 	return response.webhook;
 }
 

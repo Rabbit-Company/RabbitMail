@@ -15,6 +15,7 @@ import {
 import { escapeHtml, formatBytes, formatCount, formatDate, gibToBytes } from "../format.ts";
 import { errorMessage, notify, rerender, run, state } from "../state.ts";
 import { bindCommon, onSubmit, pageHeader } from "../ui.ts";
+import type { DialogOptions } from "../dialog.ts";
 
 const data = {
 	loaded: false,
@@ -203,7 +204,7 @@ export function hostingPage(): string {
   `;
 }
 
-function action(task: () => Promise<string | void>, confirmText?: string): Promise<void> {
+function action(task: () => Promise<string | void>, confirmText?: DialogOptions): Promise<void> {
 	return run(
 		async () => {
 			const message = await task();
@@ -291,18 +292,21 @@ export function bindHostingPage(root: HTMLElement): void {
 		}),
 	);
 
-	const revoke = (selector: string, attribute: string, task: (id: string) => Promise<void>) => {
+	const revoke = (selector: string, attribute: string, what: string, task: (id: string) => Promise<void>) => {
 		for (const button of root.querySelectorAll<HTMLButtonElement>(selector)) {
 			button.addEventListener("click", () =>
-				action(async () => {
-					await task(button.getAttribute(attribute) ?? "");
-					return "Revoked";
-				}, "Revoke it? It stops working immediately."),
+				action(
+					async () => {
+						await task(button.getAttribute(attribute) ?? "");
+						return "Revoked";
+					},
+					{ title: `Revoke this ${what}?`, message: "It stops working immediately.", confirm: "Revoke", danger: true },
+				),
 			);
 		}
 	};
 
-	revoke("[data-revoke-license]", "data-revoke-license", (id) => revokeLicense(state.serverUrl, id));
-	revoke("[data-revoke-setup]", "data-revoke-setup", (id) => revokeDomainSetupInvitation(state.serverUrl, id));
-	revoke("[data-revoke-manager]", "data-revoke-manager", (id) => revokeDomainManagerInvitation(state.serverUrl, id));
+	revoke("[data-revoke-license]", "data-revoke-license", "license key", (id) => revokeLicense(state.serverUrl, id));
+	revoke("[data-revoke-setup]", "data-revoke-setup", "domain setup invitation", (id) => revokeDomainSetupInvitation(state.serverUrl, id));
+	revoke("[data-revoke-manager]", "data-revoke-manager", "domain manager invitation", (id) => revokeDomainManagerInvitation(state.serverUrl, id));
 }

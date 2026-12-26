@@ -60,6 +60,7 @@ export const ADMIN_TOKEN_ROUTES: readonly AdminTokenRoute[] = [
 	route("POST", `${ADMIN}/blocklists/check`, "delivery:write"),
 
 	route("GET", `${ADMIN}/mailboxes`, "mailboxes:read"),
+	route("GET", `${ADMIN}/mailboxes/:id`, "mailboxes:read"),
 	route("GET", `${ADMIN}/invitations`, "mailboxes:read"),
 	route("GET", `${ADMIN}/shared-mailboxes`, "mailboxes:read"),
 	route("POST", `${ADMIN}/mailboxes`, "mailboxes:write"),
@@ -105,6 +106,10 @@ export const ADMIN_TOKEN_ROUTES: readonly AdminTokenRoute[] = [
 	route("PUT", `${ADMIN}/settings`, "settings:write"),
 	route("POST", `${ADMIN}/mail-apps/certificate`, "settings:write"),
 	route("PUT", `${ADMIN}/metrics`, "settings:write"),
+	route("GET", `${ADMIN}/webhooks`, "settings:read"),
+	route("POST", `${ADMIN}/webhooks`, "settings:write"),
+	route("POST", `${ADMIN}/webhooks/:id/test`, "settings:write"),
+	route("DELETE", `${ADMIN}/webhooks/:id`, "settings:write"),
 ];
 
 export function adminTokenRoute(method: string, path: string): { scope: AdminTokenScope | null } | null {

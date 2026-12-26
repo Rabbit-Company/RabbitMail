@@ -42,6 +42,7 @@ import {
 import { describeRepeat, readRepeat, repeatOptions, writeRepeat, type RepeatChoice } from "./calendar-repeat.ts";
 import { displayDate, displayDateTime, displayTime } from "./date-time-format.ts";
 import { icon } from "./icons.ts";
+import { confirmDialog } from "./dialog.ts";
 
 type CalendarView = "month" | "week" | "day";
 type EditScope = "new" | "all" | "occurrence";
@@ -750,13 +751,24 @@ function editorDirty(): boolean {
 	return Boolean(editor && JSON.stringify(editor.draft) !== JSON.stringify(editor.initial));
 }
 
-export function closeCalendarDialog(ask = true): boolean {
-	if (!calendarState.editor && !calendarState.connection && !calendarState.selected) return false;
-	if (ask && editorDirty() && !window.confirm("Discard what you entered?")) return false;
+function clearCalendarDialog(): void {
 	calendarState.editor = null;
 	calendarState.connection = null;
 	calendarState.selected = null;
 	calendarState.dialogError = "";
+}
+
+export function closeCalendarDialog(ask = true, repaint?: () => void): boolean {
+	if (!calendarState.editor && !calendarState.connection && !calendarState.selected) return false;
+	if (ask && editorDirty()) {
+		void confirmDialog({ title: "Discard what you entered?", confirm: "Discard", cancel: "Keep editing", danger: true }).then((discard) => {
+			if (!discard) return;
+			clearCalendarDialog();
+			repaint?.();
+		});
+		return true;
+	}
+	clearCalendarDialog();
 	return true;
 }
 
@@ -843,7 +855,7 @@ async function deleteEvent(entry: CalendarEntry, scope: EditScope, serverUrl: st
 		: scope === "occurrence"
 			? `Delete only this ${entry.summary}?`
 			: `Delete every ${entry.summary} in the series?`;
-	if (!window.confirm(question)) return;
+	if (!(await confirmDialog({ title: question, confirm: "Delete", danger: true }))) return;
 	await work(repaint, "Event could not be deleted", async () => {
 		if (scope === "occurrence") await storeEvent(serverUrl, entry, removeCalendarOccurrence(eventData.get(entry.id)!, entry.recurrenceId));
 		else await removeCalendarEvent(serverUrl, entry.calendarId, entry.resourceName);
@@ -1003,13 +1015,16 @@ export function handleCalendarAction(action: string, target: HTMLElement, server
 				});
 			break;
 		case "calendar-remove":
-			if (!source || !window.confirm(`Disconnect ${source.name}? Its events stay with the provider.`)) return true;
-			void removeCalendar(serverUrl, source.id)
-				.then(() => notify("Calendar disconnected"))
-				.catch((error: unknown) => {
-					calendarState.error = text(error, "Calendar could not be disconnected");
-				})
-				.finally(() => void loadCalendar(serverUrl, repaint));
+			if (!source) return true;
+			void confirmDialog({ title: `Disconnect ${source.name}?`, message: "Its events stay with the provider.", confirm: "Disconnect" }).then((disconnect) => {
+				if (!disconnect) return;
+				void removeCalendar(serverUrl, source.id)
+					.then(() => notify("Calendar disconnected"))
+					.catch((error: unknown) => {
+						calendarState.error = text(error, "Calendar could not be disconnected");
+					})
+					.finally(() => void loadCalendar(serverUrl, repaint));
+			});
 			return true;
 	}
 	repaint();

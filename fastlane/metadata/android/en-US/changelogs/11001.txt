@@ -1,0 +1,1 @@
+Hold an icon button to see what it does, the same way a mouse shows its name. The sign-in screen for another mail server now scrolls on phones, so the outgoing mail settings under Servers can be reached. API keys can now be limited to sending mail, managing private aliases or both, and your own programs can create private aliases with them.

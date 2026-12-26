@@ -35,6 +35,7 @@ import {
 	type WatchEvent,
 } from "./local-mail.ts";
 import { davErrorText, LocalDav, trustQuestion, untrustedDav } from "./local-dav.ts";
+import { cancelDialog, confirmDialog, promptDialog, type DialogOptions } from "./dialog.ts";
 import { useBackends } from "./backends.ts";
 import { composeMime, newMessageId, parseAddress } from "./mime-compose.ts";
 import clientPackage from "../package.json";
@@ -237,6 +238,7 @@ import {
 	type MailAppSettings,
 	listApiKeys,
 	createApiKey,
+	API_KEY_SCOPE_ORDER,
 	deleteApiKey,
 	type ApiKey,
 	type ApiKeyScope,
@@ -247,6 +249,7 @@ import {
 	deleteWebhook,
 	type Webhook,
 	type CreatedWebhook,
+	type WebhookEvent,
 	fetchVaultKey,
 	nativeMailStatus,
 	sendNativeMail,
@@ -567,6 +570,18 @@ const builtInFolderItems: Array<{ id: Folder; label: string; icon: string }> = [
 	{ id: "trash", label: "Trash", icon: "trash" },
 ];
 
+const STARRED_VIEW = "starred";
+
+function crossFolderView(folder: string): boolean {
+	return folder === STARRED_VIEW || labelView(folder) !== null;
+}
+
+function navigationItems(): Array<{ id: Folder; label: string; icon: string }> {
+	const items = folderItems();
+	const after = items.findIndex((item) => item.id === "snoozed") + 1 || items.findIndex((item) => item.id === "inbox") + 1;
+	return [...items.slice(0, after), { id: STARRED_VIEW, label: "Starred", icon: "star" }, ...items.slice(after)];
+}
+
 function folderItems(): Array<{ id: Folder; label: string; icon: string }> {
 	if (localMode()) {
 		const map = local.mailbox?.map;
@@ -585,10 +600,29 @@ function localDay(date: Date): string {
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function defaultRangeStart(): string {
-	const date = new Date();
-	date.setFullYear(date.getFullYear() - 1);
-	return localDay(date);
+function rangeActive(): boolean {
+	return state.range.from !== "" || state.range.to !== "";
+}
+
+function rangeDay(value: string): string {
+	return displayDate(new Date(`${value}T00:00:00`));
+}
+
+function rangeText(): string {
+	const { from, to } = state.range;
+	if (from && to) return `${rangeDay(from)} to ${rangeDay(to)}`;
+	return from ? `Since ${rangeDay(from)}` : `Until ${rangeDay(to)}`;
+}
+
+function rangeChip(): string {
+	if (serverless() || !rangeActive()) return "";
+	const text = rangeText();
+	return `<button type="button" class="range-chip" data-action="clear-range" aria-label="Only showing mail ${escape(text.charAt(0).toLowerCase() + text.slice(1))}. Show mail from every date" title="Show mail from every date">${icon("calendar", 13)}<span>${escape(text)}</span>${icon("x", 13)}</button>`;
+}
+
+function rangePanel(): string {
+	if (serverless() || !rangeOpen) return "";
+	return `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${rangeActive() ? `<button type="button" data-action="clear-range">Clear</button>` : ""}</div>`;
 }
 
 function selectedRange(): DateRange {
@@ -606,6 +640,7 @@ function selectedRange(): DateRange {
 }
 
 let refreshingMail = false;
+let rangeOpen = false;
 let localChanges = 0;
 let refreshing = false;
 const messageCache = new Map<string, MailMessage>();
@@ -618,9 +653,10 @@ const CONNECTED_FOLDERS = new Set(["inbox", "archive", "junk", "trash"]);
 const folderPages = new Map<string, { next: string | null; pages: number }>();
 
 function pageKey(folder: string): string {
-	return labelView(folder) ? `\u0000${folder}` : folderNameFor(folder);
+	return crossFolderView(folder) ? `\u0000${folder}` : folderNameFor(folder);
 }
 const folderTotals = new Map<string, { total: number; unread: number }>();
+let starredTotals: { total: number; unread: number } | null = null;
 let pageLoading = "";
 const fullMessages = new Map<string, MailMessage>();
 const calendarInviteStatus = new Map<string, { text: string; state: "busy" | "added" | "failed" }>();
@@ -657,7 +693,7 @@ const frameHeights = new Map<string, number>();
 const state = {
 	view: "mail" as "mail" | "calendar" | "scheduled" | "contacts",
 	customFolders: [] as string[],
-	range: { from: defaultRangeStart(), to: "" },
+	range: { from: "", to: "" },
 	readerMenuOpen: false,
 	securityMessageId: "",
 	storageDetailsOpen: false,
@@ -897,9 +933,12 @@ const sendApi = {
 	items: [] as ApiKey[],
 	label: "",
 	scopes: ["send"] as ApiKeyScope[],
+	expiry: "90",
+	addresses: "",
 	created: null as CreatedApiKey | null,
 	webhooks: [] as Webhook[],
 	webhookUrl: "",
+	webhookEvents: ["delivery"] as WebhookEvent[],
 	createdWebhook: null as CreatedWebhook | null,
 	busy: false,
 	message: "",
@@ -1405,12 +1444,20 @@ function filterAccount(id: string): void {
 }
 
 function emptyFolderHint(account: MailAccount | null): string {
+	if (!serverless() && rangeActive() && !state.query.trim()) {
+		return `Nothing ${rangeText().charAt(0).toLowerCase() + rangeText().slice(1)}. Clear the date filter to see mail from every date.`;
+	}
+
+	if (state.folder === STARRED_VIEW && !state.query.trim()) {
+		return "Star a message to find it here. Starred mail from every folder shows up, except Trash and Junk.";
+	}
+
 	if (!account || account.id.startsWith("native:") || state.query.trim()) {
 		return "Try another folder or clear your search.";
 	}
 
 	if (state.folder === "inbox") {
-		return `No mail from ${account.label} in this date range yet. The server checks it on its own, or use the refresh button next to it.`;
+		return `No mail from ${account.label} yet. The server checks it on its own, or use the refresh button next to it.`;
 	}
 
 	if (state.folder === "sent") {
@@ -1563,7 +1610,7 @@ function profileRail(): string {
 function navigation(): string {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
-	const folderHtml = folderItems()
+	const folderHtml = navigationItems()
 		.map((item) => {
 			const count = folderCount(shownAccountIds(profile.accountIds), item.id, item.id === "inbox");
 			return `
@@ -1779,6 +1826,10 @@ function visibleMessages(): MailMessage[] {
 }
 
 function inView(message: MailMessage): boolean {
+	if (state.folder === STARRED_VIEW) {
+		return message.folder !== "trash" && message.folder !== "junk" && message.starred;
+	}
+
 	const keyword = labelView(state.folder);
 
 	if (keyword) {
@@ -2081,7 +2132,7 @@ function messageColumn(): string {
 		? "Search results"
 		: viewLabel
 			? labelFor(viewLabel).name
-			: (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
+			: (navigationItems().find((item) => item.id === state.folder)?.label ?? "Mail");
 	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
@@ -2115,13 +2166,14 @@ function messageColumn(): string {
     <section class="message-column">
       <header class="message-toolbar">
         <button class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
-        <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>
+        <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>${serverless() ? "" : `<button type="button" class="icon-button range-toggle${rangeActive() ? " active" : ""}" data-action="toggle-range" aria-label="Filter by date" title="Filter by date" aria-expanded="${rangeOpen}">${icon("calendar", 18)}</button>`}
       </header>
-      ${serverless() ? "" : `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${state.range.from === defaultRangeStart() && !state.range.to ? "<small>Last year</small>" : `<button type="button" data-action="reset-range">Last year</button>`}</div>`}
-		<div class="list-heading"><div><h2>${escape(label)}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span></div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
+      ${rangePanel()}
+		<div class="list-heading"><div><h2 title="${escape(label)}">${escape(label)}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span>${rangeChip()}</div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
 		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
+      <div class="column-resizer" role="separator" aria-orientation="vertical" aria-label="Width of the message list" aria-valuemin="${LIST_WIDTH_MIN}" aria-valuemax="${LIST_WIDTH_MAX}" aria-valuenow="${savedListWidth() ?? LIST_WIDTH_DEFAULT}" tabindex="0" title="Drag to resize the message list. Double-click to reset"></div>
     </section>`;
 }
 
@@ -2245,7 +2297,7 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 
 	const scope = conversation ? ` data-thread="1"` : "";
 	const item = (action: string, label: string, name: string, attributes = scope) =>
-		`<button data-action="${action}" data-message="${message.id}"${attributes}>${icon(name, 15)}${label}</button>`;
+		`<button data-action="${action}" data-message="${message.id}"${attributes}>${icon(name, 15)}<span class="menu-text">${label}</span></button>`;
 	const unread = conversation ? conversation.inFolder.some((member) => member.unread) : message.unread;
 	const items = [unread ? item("mark-read", "Mark as read", "check") : item("mark-unread", "Mark as unread", "mail")];
 
@@ -2255,7 +2307,7 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 		items.push(
 			followUpFor(followed)
 				? item("follow-up-cancel", "Cancel the reply reminder", "bell", ` data-hash="${escape(followUpHash(followed) ?? "")}"`)
-				: `<button data-action="follow-up-message" data-message="${followed.id}">${icon("bell", 15)}Remind me if nobody replies</button>`,
+				: `<button data-action="follow-up-message" data-message="${followed.id}">${icon("bell", 15)}<span class="menu-text">Remind me if nobody replies</span></button>`,
 		);
 	}
 
@@ -2271,7 +2323,7 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 		for (const name of message.connected ? [] : state.customFolders) {
 			if (message.folder !== `custom:${name}`) {
 				items.push(
-					`<button data-action="move-folder" data-message="${message.id}"${scope} data-folder="custom:${escape(name)}">${icon("folder", 15)}Move to ${escape(name)}</button>`,
+					`<button data-action="move-folder" data-message="${message.id}"${scope} data-folder="custom:${escape(name)}" title="Move to ${escape(name)}">${icon("folder", 15)}<span class="menu-text">Move to ${escape(name)}</span></button>`,
 				);
 			}
 		}
@@ -2280,7 +2332,12 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 	if (state.auth.stage === "ready" && message.folder !== "sent" && message.folder !== "drafts" && /^[^\s<>@"']+@[^\s<>@"']+$/u.test(sender)) {
 		const blocked = filters.rules.some((rule) => rule.enabled && blockedSenderRuleAddress(rule) === sender);
 		items.push(
-			item(blocked ? "unblock-sender" : "block-sender", `${blocked ? "Unblock" : "Block"} ${escape(sender)}`, "shield", ` data-address="${escape(sender)}"`),
+			item(
+				blocked ? "unblock-sender" : "block-sender",
+				`${blocked ? "Unblock" : "Block"} ${escape(sender)}`,
+				"shield",
+				` data-address="${escape(sender)}" title="${blocked ? "Unblock" : "Block"} ${escape(sender)}"`,
+			),
 		);
 	}
 
@@ -3020,7 +3077,14 @@ async function submitAccountDeletion(): Promise<void> {
 	if (!twoFactor.status || accountDeletion.busy) return;
 	const address = state.auth.account?.email ?? "this account";
 
-	if (!confirm(`Delete ${address} and all its mail for good? This cannot be undone.`)) {
+	if (
+		!(await confirmDialog({
+			title: `Delete ${address}?`,
+			message: "The account and all its mail, folders, aliases, calendars and contacts are deleted for good. This cannot be undone.",
+			confirm: "Delete account",
+			danger: true,
+		}))
+	) {
 		return;
 	}
 
@@ -3479,7 +3543,11 @@ async function deleteSignInPasskey(id: string): Promise<void> {
 	const account = state.auth.account;
 	const passkey = passkeyForm.signIn?.find((candidate) => candidate.id === id);
 
-	if (!account || !passkey || !confirm(`Remove the passkey ${passkey.label}? It stops signing in at once.`)) {
+	if (
+		!account ||
+		!passkey ||
+		!(await confirmDialog({ title: `Remove the passkey ${passkey.label}?`, message: "It stops signing in at once.", confirm: "Remove passkey", danger: true }))
+	) {
 		return;
 	}
 
@@ -4904,8 +4972,8 @@ async function loadMailRules(): Promise<void> {
 	render();
 }
 
-async function changeMailRules(change: () => Promise<MailRules>, message: string, confirmation?: string): Promise<void> {
-	if (confirmation && !confirm(confirmation)) {
+async function changeMailRules(change: () => Promise<MailRules>, message: string, confirmation?: DialogOptions): Promise<void> {
+	if (confirmation && !(await confirmDialog(confirmation))) {
 		return;
 	}
 
@@ -5004,7 +5072,14 @@ async function submitTwoFactor(form: string, disable = false): Promise<void> {
 			twoFactor.status = { enabled: true, recoveryCodesLeft: twoFactor.recoveryCodes.length };
 			twoFactor.enrollment = null;
 		} else if (disable) {
-			if (!confirm("Turn off two-factor sign-in? Only your password will protect this account.")) {
+			if (
+				!(await confirmDialog({
+					title: "Turn off two-factor sign-in?",
+					message: "Only your password will protect this account.",
+					confirm: "Turn off",
+					danger: true,
+				}))
+			) {
 				return;
 			}
 
@@ -5540,10 +5615,31 @@ function sendApiExample(): string {
 	].join("\n");
 }
 
+const API_KEY_SCOPE_TEXT: Record<ApiKeyScope, string> = {
+	send: "Send mail",
+	aliases: "Manage private aliases",
+	"mail:read": "Read mail",
+	"mail:write": "File and delete mail",
+	webhooks: "Manage webhooks",
+};
+
 function apiKeyAccess(scopes: ApiKeyScope[]): string {
-	const send = scopes.includes("send");
-	const aliases = scopes.includes("aliases");
-	return send && aliases ? "Send mail and manage aliases" : aliases ? "Manage aliases" : "Send mail";
+	return API_KEY_SCOPE_ORDER.filter((scope) => scopes.includes(scope))
+		.map((scope, index) => (index === 0 ? API_KEY_SCOPE_TEXT[scope] : API_KEY_SCOPE_TEXT[scope].toLowerCase()))
+		.join(", ");
+}
+
+function apiKeyExpiryText(item: ApiKey): string {
+	if (item.expired) return "Expired";
+	return item.expiresAt ? `Expires ${displayDate(new Date(item.expiresAt), {})}` : "Never expires";
+}
+
+function apiKeyScopes(): ApiKeyScope[] {
+	return state.auth.account?.mode === "zero-access" ? API_KEY_SCOPE_ORDER.filter((scope) => !scope.startsWith("mail:")) : [...API_KEY_SCOPE_ORDER];
+}
+
+function apiReferenceUrl(): string {
+	return new URL("/api/v1/docs", state.auth.serverUrl).href;
 }
 
 function sendApiSection(): string {
@@ -5555,9 +5651,9 @@ function sendApiSection(): string {
 		.map(
 			(item) => `
     <tr>
-      <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
-      <td>${escape(apiKeyAccess(item.scopes ?? ["send"]))}</td>
-      <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}` : "Never used"}</td>
+      <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small><small class="${item.expired ? "api-key-expired" : ""}">${escape(apiKeyExpiryText(item))}</small></td>
+      <td>${escape(apiKeyAccess(item.scopes ?? ["send"]))}${item.allowedAddresses?.length ? `<small>Only from ${escape(item.allowedAddresses.join(", "))}</small>` : ""}</td>
+      <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}${item.lastUsedAddress ? `<small>from ${escape(item.lastUsedAddress)}</small>` : ""}` : "Never used"}</td>
       <td><button type="button" class="table-action" data-action="delete-api-key" data-api-key="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></td>
     </tr>`,
 		)
@@ -5566,16 +5662,35 @@ function sendApiSection(): string {
 	return `
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">API keys</span><h3>Use this mailbox from your own programs</h3></div></div>
-      <p class="domain-help">Scripts, websites and servers can send mail from this mailbox or create private aliases with one HTTPS request. Choose what each API key may do. No API key can read your mail. Add scheduledAt with an ISO 8601 time to send later. Messages count toward your sending limits and a copy is saved in Sent.</p>
+      <p class="domain-help">Scripts, websites and servers can use this mailbox over HTTPS. ${state.auth.account?.mode === "zero-access" ? "They can send mail, create private aliases and manage webhooks. This is a zero-access mailbox, so no API key can read its mail." : "They can send mail, read and file it, create private aliases and manage webhooks."} Give each API key only what its program needs, an expiry, and if you can, the IP addresses it may be used from. Messages sent this way count toward your sending limits and a copy is saved in Sent.</p>
+      <div class="api-reference-links"><button type="button" class="secondary-button" data-action="open-api-reference">${icon("notes", 15)}API reference</button><span>Every request a key can make, with its fields, answers and webhook events. Tools such as Postman can import <code>${escape(new URL("/api/v1/openapi.json", state.auth.serverUrl).href)}</code>.</span></div>
       <div class="api-example"><pre>${escape(sendApiExample())}</pre><button type="button" class="connection-copy" data-action="copy-send-example" aria-label="Copy example" title="Copy">${icon("copy", 14)}</button></div>
       <p class="domain-help">Apps made for Resend work too. Give them an API key from here and set the Resend API address to <code>${escape(new URL("/api/resend", state.auth.serverUrl).href)}</code>, for example with RESEND_BASE_URL.</p>
-      <p class="domain-help">A key that can manage aliases creates a random private alias with <code>POST ${escape(new URL("/api/v1/aliases", state.auth.serverUrl).href)}</code> and the body <code>{"prefix": "shop"}</code>, where the prefix is optional. GET lists the aliases, and PATCH with <code>{"enabled": false}</code> or DELETE on <code>/api/v1/aliases/</code> followed by the address switches one off or deletes it.</p>
       <form class="license-redeem-form" data-form="api-key">
         <label for="api-key-label"><span>Name of the program</span><input id="api-key-label" name="api-key-label" data-input="api-key-label" value="${escape(sendApi.label)}" placeholder="Website contact form" maxlength="100" required></label>
         <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.scopes.length === 0 ? "disabled" : ""}>Create</button>
         <div class="api-key-scopes" role="group" aria-label="What the API key may do">
-          <label class="mail-rules-check"><input type="checkbox" data-input="api-key-scope" value="send" ${sendApi.scopes.includes("send") ? "checked" : ""}><span>Send mail</span></label>
-          <label class="mail-rules-check"><input type="checkbox" data-input="api-key-scope" value="aliases" ${sendApi.scopes.includes("aliases") ? "checked" : ""}><span>Manage private aliases</span></label>
+          ${apiKeyScopes()
+						.map(
+							(scope) =>
+								`<label class="mail-rules-check"><input type="checkbox" data-input="api-key-scope" value="${scope}" ${sendApi.scopes.includes(scope) ? "checked" : ""}><span>${escape(API_KEY_SCOPE_TEXT[scope])}</span></label>`,
+						)
+						.join("")}
+        </div>
+        <div class="api-key-limits">
+          <label for="api-key-expiry"><span>Expires after</span><select id="api-key-expiry" name="api-key-expiry" data-input="api-key-expiry">${[
+						"7",
+						"30",
+						"90",
+						"365",
+						"never",
+					]
+						.map(
+							(value) =>
+								`<option value="${value}" ${sendApi.expiry === value ? "selected" : ""}>${value === "never" ? "Never" : value === "365" ? "1 year" : `${value} days`}</option>`,
+						)
+						.join("")}</select></label>
+          <label for="api-key-addresses"><span>Only from these IP addresses, optional</span><textarea id="api-key-addresses" name="api-key-addresses" data-input="api-key-addresses" rows="2" spellcheck="false" placeholder="203.0.113.7&#10;2001:db8::/32">${escape(sendApi.addresses)}</textarea></label>
         </div>
       </form>
       ${sendApi.created ? `<div class="invitation-secret"><div><strong>Copy this API key now</strong><span>It is shown only once, for ${escape(sendApi.created.label)}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">Copy</button></div>` : ""}
@@ -5584,12 +5699,18 @@ function sendApiSection(): string {
     </section>`;
 }
 
+function webhookEventsText(events: WebhookEvent[]): string {
+	const delivery = events.includes("delivery");
+	const received = events.includes("received");
+	return delivery && received ? "Delivery and incoming mail" : received ? "Incoming mail" : "Delivery of sent mail";
+}
+
 function webhooksPart(): string {
 	const rows = sendApi.webhooks
 		.map(
 			(item) => `
     <tr>
-      <td><strong class="webhook-url">${escape(item.url)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td><strong class="webhook-url">${escape(item.url)}</strong><small>${escape(webhookEventsText(item.events ?? ["delivery"]))}. Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
       <td>${item.lastAttemptAt ? `${escape(item.lastResult ?? "")}<small>${escape(displayDate(new Date(item.lastAttemptAt), {}))}</small>` : "Nothing sent yet"}</td>
       <td><div class="table-actions"><button type="button" class="table-action" data-action="test-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Test</button><button type="button" class="table-action" data-action="delete-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></div></td>
     </tr>`,
@@ -5598,10 +5719,19 @@ function webhooksPart(): string {
 
 	return `
       <h4 class="send-api-subheading">Webhooks</h4>
-      <p class="domain-help">RabbitMail calls these addresses when a message sent through the API is delivered, delayed or bounced. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.</p>
+      <p class="domain-help">RabbitMail calls these addresses when a message sent through the API is delivered, delayed or bounced, or when new mail arrives, as you choose for each webhook. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.</p>
+      <p class="domain-help">${
+				state.auth.account?.mode === "zero-access"
+					? "For incoming mail this zero-access mailbox only sends who the message is from and to, the folder, the size and the time. The subject, the text and the attachments stay encrypted."
+					: "For incoming mail the event has the sender, the recipients, the subject, up to 16,000 characters of the text and the names and sizes of attachments. It is sent for mail filed in Junk too, marked as junk."
+			}</p>
       <form class="license-redeem-form" data-form="webhook">
         <label for="webhook-url"><span>Address that receives events</span><input id="webhook-url" name="webhook-url" data-input="webhook-url" type="url" value="${escape(sendApi.webhookUrl)}" placeholder="https://example.com/rabbitmail-events" maxlength="2048" required></label>
-        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Add</button>
+        <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.webhookEvents.length === 0 ? "disabled" : ""}>Add</button>
+        <div class="api-key-scopes" role="group" aria-label="Events the webhook receives">
+          <label class="mail-rules-check"><input type="checkbox" data-input="webhook-event" value="delivery" ${sendApi.webhookEvents.includes("delivery") ? "checked" : ""}><span>Delivery of mail sent through the API</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="webhook-event" value="received" ${sendApi.webhookEvents.includes("received") ? "checked" : ""}><span>Incoming mail</span></label>
+        </div>
       </form>
       ${sendApi.createdWebhook ? `<div class="invitation-secret"><div><strong>Copy this signing secret now</strong><span>It is shown only once</span></div><code>${escape(sendApi.createdWebhook.secret)}</code><button type="button" data-action="copy-webhook-secret">Copy</button></div>` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Webhook</th><th>Last call</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
@@ -5617,8 +5747,9 @@ async function submitWebhook(): Promise<void> {
 	render();
 
 	try {
-		sendApi.createdWebhook = await createWebhook(state.auth.serverUrl, sendApi.webhookUrl.trim());
+		sendApi.createdWebhook = await createWebhook(state.auth.serverUrl, sendApi.webhookUrl.trim(), sendApi.webhookEvents);
 		sendApi.webhookUrl = "";
+		sendApi.webhookEvents = ["delivery"];
 		sendApi.webhooks = await listWebhooks(state.auth.serverUrl);
 	} catch (error) {
 		sendApi.error = error instanceof Error ? error.message : "The webhook could not be added";
@@ -5699,9 +5830,14 @@ async function submitApiKey(): Promise<void> {
 	render();
 
 	try {
-		sendApi.created = await createApiKey(state.auth.serverUrl, sendApi.label, sendApi.scopes);
+		sendApi.created = await createApiKey(state.auth.serverUrl, sendApi.label, sendApi.scopes, {
+			expiresInDays: sendApi.expiry === "never" ? null : Number(sendApi.expiry),
+			allowedAddresses: sendApi.addresses.split(/[\s,]+/u).filter(Boolean),
+		});
 		sendApi.label = "";
 		sendApi.scopes = ["send"];
+		sendApi.expiry = "90";
+		sendApi.addresses = "";
 		sendApi.items = await listApiKeys(state.auth.serverUrl);
 	} catch (error) {
 		sendApi.error = error instanceof Error ? error.message : "The API key could not be created";
@@ -5946,6 +6082,90 @@ function authScreen(): string {
       <section class="auth-panel"><div class="auth-card">${content}</div></section>
     </main>`;
 }
+
+const LIST_WIDTH_KEY = "rabbitmail.listWidth";
+const LIST_WIDTH_MIN = 300;
+const LIST_WIDTH_MAX = 1200;
+const LIST_WIDTH_DEFAULT = 410;
+
+function savedListWidth(): number | null {
+	const value = Number(localStorage.getItem(LIST_WIDTH_KEY));
+	return Number.isFinite(value) && value >= LIST_WIDTH_MIN && value <= LIST_WIDTH_MAX ? Math.round(value) : null;
+}
+
+function applyListWidth(app: HTMLElement, handle: HTMLElement, width: number): void {
+	const value = Math.round(Math.min(LIST_WIDTH_MAX, Math.max(LIST_WIDTH_MIN, width)));
+	app.style.setProperty("--list-width", `${value}px`);
+	handle.setAttribute("aria-valuenow", String(Math.round(handle.parentElement?.getBoundingClientRect().width ?? value)));
+}
+
+function saveListWidth(handle: HTMLElement): void {
+	const width = handle.parentElement?.getBoundingClientRect().width;
+
+	if (width) {
+		localStorage.setItem(LIST_WIDTH_KEY, String(Math.round(width)));
+		handle.setAttribute("aria-valuenow", String(Math.round(width)));
+	}
+}
+
+function resetListWidth(app: HTMLElement, handle: HTMLElement): void {
+	localStorage.removeItem(LIST_WIDTH_KEY);
+	app.style.removeProperty("--list-width");
+	handle.setAttribute("aria-valuenow", String(Math.round(handle.parentElement?.getBoundingClientRect().width ?? LIST_WIDTH_DEFAULT)));
+}
+
+function listResizeParts(target: EventTarget | null): { app: HTMLElement; handle: HTMLElement } | null {
+	const handle = (target as Element | null)?.closest?.<HTMLElement>(".column-resizer");
+	const app = handle?.closest<HTMLElement>(".mail-app");
+	return handle && app ? { app, handle } : null;
+}
+
+document.addEventListener("pointerdown", (event) => {
+	const parts = listResizeParts(event.target);
+
+	if (!parts || event.button !== 0) {
+		return;
+	}
+
+	const { app, handle } = parts;
+	const startX = event.clientX;
+	const startWidth = handle.parentElement?.getBoundingClientRect().width ?? LIST_WIDTH_DEFAULT;
+	event.preventDefault();
+	handle.setPointerCapture(event.pointerId);
+	app.classList.add("resizing");
+	const move = (moved: PointerEvent) => applyListWidth(app, handle, startWidth + moved.clientX - startX);
+	const end = () => {
+		handle.removeEventListener("pointermove", move);
+		handle.removeEventListener("pointerup", end);
+		handle.removeEventListener("pointercancel", end);
+		app.classList.remove("resizing");
+		saveListWidth(handle);
+	};
+	handle.addEventListener("pointermove", move);
+	handle.addEventListener("pointerup", end);
+	handle.addEventListener("pointercancel", end);
+});
+
+document.addEventListener("dblclick", (event) => {
+	const parts = listResizeParts(event.target);
+
+	if (parts) {
+		resetListWidth(parts.app, parts.handle);
+	}
+});
+
+document.addEventListener("keydown", (event) => {
+	const parts = listResizeParts(event.target);
+
+	if (!parts || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) {
+		return;
+	}
+
+	event.preventDefault();
+	const width = parts.handle.parentElement?.getBoundingClientRect().width ?? LIST_WIDTH_DEFAULT;
+	applyListWidth(parts.app, parts.handle, width + (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 96 : 24));
+	saveListWidth(parts.handle);
+});
 
 const iconTip = document.createElement("div");
 iconTip.className = "icon-tip";
@@ -6243,7 +6463,7 @@ function render(): void {
 	}
 
 	root.innerHTML = `
-    <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}">
+    <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}"${savedListWidth() ? ` style="--list-width:${savedListWidth()}px"` : ""}>
       ${profileRail()}
       ${navigation()}
       ${state.view === "calendar" ? calendarScreen() : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen() : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>` : ""}`}
@@ -6885,6 +7105,7 @@ function forgetPages(): void {
 	connectedEntries.clear();
 	folderPages.clear();
 	folderTotals.clear();
+	starredTotals = null;
 }
 
 function applyOverview(overview: MailboxOverview): void {
@@ -6896,6 +7117,7 @@ function applyOverview(overview: MailboxOverview): void {
 
 	state.customFolders = overview.folders.map((folder) => folder.name).filter((name) => !(name.toLowerCase() in BUILT_IN_FOLDERS));
 	setServerLabels(overview.labels ?? []);
+	starredTotals = overview.starred ?? null;
 }
 
 function nativeFolderCount(folder: string, unreadOnly: boolean): number | null {
@@ -6953,7 +7175,38 @@ function labelCount(accountIds: string[], keyword: string, unreadOnly: boolean):
 	return Math.max(0, count);
 }
 
+function starredCount(accountIds: string[], unreadOnly: boolean): number {
+	const native = nativeAccountId();
+	const counted = (folder: string, starred: boolean, unread: boolean) => folder !== "trash" && folder !== "junk" && starred && (!unreadOnly || unread);
+	const summary = state.auth.stage === "ready" && accountIds.includes(native) && folderTotals.size > 0 ? starredTotals : null;
+	let count = summary ? (unreadOnly ? summary.unread : summary.total) : 0;
+
+	for (const message of rangedMessages()) {
+		if (!accountIds.includes(message.accountId)) {
+			continue;
+		}
+
+		const now = counted(message.folder, message.starred, message.unread);
+
+		if (summary && message.accountId === native) {
+			const entry = mailboxEntries.get(message.id);
+
+			if (entry) {
+				count += Number(now) - Number(counted(folderIdFor(entry.folder), entry.flags.includes("\\Flagged"), !entry.flags.includes("\\Seen")));
+			}
+		} else {
+			count += Number(now);
+		}
+	}
+
+	return Math.max(0, count);
+}
+
 function folderCount(accountIds: string[], folder: string, unreadOnly: boolean): number {
+	if (folder === STARRED_VIEW) {
+		return starredCount(accountIds, unreadOnly);
+	}
+
 	const keyword = labelView(folder);
 
 	if (keyword) {
@@ -6988,13 +7241,14 @@ async function loadFolderPage(folder: string, more = false): Promise<boolean> {
 	}
 
 	const changes = localChanges;
-	const page = await getMailboxPage(state.auth.serverUrl, keyword ? { label: keyword } : name, selectedRange(), more ? (known?.next ?? null) : null);
+	const selector = folder === STARRED_VIEW ? ({ view: "starred" } as const) : keyword ? { label: keyword } : name;
+	const page = await getMailboxPage(state.auth.serverUrl, selector, selectedRange(), more ? (known?.next ?? null) : null);
 
 	if (!more && localChanges !== changes) {
 		return false;
 	}
 
-	if (!more && !keyword) {
+	if (!more && !crossFolderView(folder)) {
 		const listed = new Set(page.messages.map((entry) => entry.id));
 		const oldest = page.next === null ? "" : (page.messages.at(-1)?.internalDate ?? "");
 
@@ -7137,7 +7391,7 @@ async function openEncryptedSummaries(): Promise<void> {
 
 async function openFolder(folder: string): Promise<void> {
 	if (localMode()) {
-		if (labelView(folder)) {
+		if (crossFolderView(folder)) {
 			render();
 			return;
 		}
@@ -7631,9 +7885,12 @@ async function removeMailAccount(id: string): Promise<void> {
 
 	if (
 		!account ||
-		!confirm(
-			`Remove ${account.label}? RabbitMail stops checking it and sending through it, and forgets its passwords. Mail already copied into your vault stays.`,
-		)
+		!(await confirmDialog({
+			title: `Remove ${account.label}?`,
+			message: "RabbitMail stops checking it and sending through it, and forgets its passwords. Mail already copied into your vault stays.",
+			confirm: "Remove account",
+			danger: true,
+		}))
 	) {
 		return;
 	}
@@ -7880,7 +8137,14 @@ async function submitLabelForm(form: HTMLFormElement): Promise<void> {
 async function deleteLabelEverywhere(keyword: string): Promise<void> {
 	const label = labelFor(keyword);
 
-	if (!window.confirm(`Delete the label ${label.name}? It is taken off every message, and the messages stay where they are.`)) {
+	if (
+		!(await confirmDialog({
+			title: `Delete the label ${label.name}?`,
+			message: "It is taken off every message, and the messages stay where they are.",
+			confirm: "Delete label",
+			danger: true,
+		}))
+	) {
 		return;
 	}
 
@@ -8016,6 +8280,18 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 	}
 }
 
+async function confirmPermanentDelete(ids: string[]): Promise<boolean> {
+	const wanted = new Set(ids);
+	const permanent = state.messages.filter((item) => wanted.has(item.id) && !(canMoveTo(item, "trash") && item.folder !== "trash")).length;
+	if (permanent === 0) return true;
+	return confirmDialog({
+		title: permanent === 1 ? "Delete this message permanently?" : `Delete ${permanent} messages permanently?`,
+		message: permanent === 1 ? "It is deleted for good. This cannot be undone." : "They are deleted for good. This cannot be undone.",
+		confirm: "Delete permanently",
+		danger: true,
+	});
+}
+
 async function deleteMessages(ids: string[]): Promise<void> {
 	const wanted = new Set(ids);
 	const messages = state.messages.filter((item) => wanted.has(item.id));
@@ -8091,7 +8367,15 @@ async function emptyTrash(): Promise<void> {
 	}
 
 	if (emptyTrashBusy || state.auth.stage !== "ready" || !state.auth.account) return;
-	if (!window.confirm("Permanently delete every message in this RabbitMail mailbox's Trash? This cannot be undone.")) return;
+	if (
+		!(await confirmDialog({
+			title: "Empty Trash?",
+			message: "Every message in this mailbox's Trash is deleted for good. This cannot be undone.",
+			confirm: "Empty Trash",
+			danger: true,
+		}))
+	)
+		return;
 	const accountId = state.auth.account.id;
 	const serverUrl = state.auth.serverUrl;
 
@@ -8271,11 +8555,13 @@ async function unsubscribe(id: string): Promise<void> {
 
 	if (options.oneClick) {
 		if (
-			!window.confirm(
-				localMode()
-					? `Unsubscribe from mail sent by ${sender}? This device asks the sender to remove you, so the sender sees your IP address.`
-					: `Unsubscribe from mail sent by ${sender}? RabbitMail's server asks the sender to remove you, so your device's address is not shared.`,
-			)
+			!(await confirmDialog({
+				title: `Unsubscribe from mail sent by ${sender}?`,
+				message: localMode()
+					? "This device asks the sender to remove you, so the sender sees your IP address."
+					: "RabbitMail's server asks the sender to remove you, so your device's address is not shared.",
+				confirm: "Unsubscribe",
+			}))
 		)
 			return;
 		unsubscribing.add(id);
@@ -8316,9 +8602,11 @@ async function unsubscribe(id: string): Promise<void> {
 
 	if (
 		options.web &&
-		window.confirm(
-			`Open ${new URL(options.web).hostname} to unsubscribe from mail sent by ${sender}? The page opens in your browser and can see your IP address.`,
-		)
+		(await confirmDialog({
+			title: `Open ${new URL(options.web).hostname} to unsubscribe?`,
+			message: `The sender's page for mail from ${sender} opens in your browser and can see your IP address.`,
+			confirm: "Open page",
+		}))
 	) {
 		window.open(options.web, "_blank", "noopener,noreferrer");
 	}
@@ -8932,18 +9220,24 @@ function applyFormat(format: string, editorName: string, value?: string): void {
 	} else if (format === "formatBlock" || format === "fontSize" || format === "foreColor" || format === "hiliteColor") {
 		if (value) document.execCommand(format, false, value);
 	} else if (format === "createLink") {
-		const href = linkAddress(window.prompt("Link address"));
+		void promptDialog({ title: "Add a link", label: "Link address", placeholder: "https://example.com", confirm: "Add link" }).then((value) => {
+			const href = linkAddress(value);
 
-		if (!href) {
-			return;
-		}
-		restoreEditorSelection(editor);
+			if (!href || !editor.isConnected) {
+				return;
+			}
 
-		if (window.getSelection()?.isCollapsed) {
-			document.execCommand("insertHTML", false, `<a href="${escapeHtml(href)}">${escapeHtml(href.replace(/^mailto:/u, ""))}</a>&nbsp;`);
-		} else {
-			document.execCommand("createLink", false, href);
-		}
+			restoreEditorSelection(editor);
+
+			if (window.getSelection()?.isCollapsed) {
+				document.execCommand("insertHTML", false, `<a href="${escapeHtml(href)}">${escapeHtml(href.replace(/^mailto:/u, ""))}</a>&nbsp;`);
+			} else {
+				document.execCommand("createLink", false, href);
+			}
+
+			syncEditor(editor);
+		});
+		return;
 	} else if (format === "removeFormat") {
 		document.execCommand("removeFormat");
 		document.execCommand("unlink");
@@ -10658,7 +10952,8 @@ async function signOut(accountDeleted = false): Promise<void> {
 	state.selectedId = "";
 	state.customFolders = [];
 	resetReminders();
-	state.range = { from: defaultRangeStart(), to: "" };
+	state.range = { from: "", to: "" };
+	rangeOpen = false;
 	messageCache.clear();
 	vaultMetadata.clear();
 	forgetPages();
@@ -10729,7 +11024,7 @@ function publishLocal(): void {
 	local.extra = new Set([...local.extra].filter((id) => listed.has(id) && !mailbox.inWindow(id)));
 	extraIds = local.extra;
 
-	if (!labelView(state.folder) && !folderItems().some((item) => item.id === state.folder)) {
+	if (!crossFolderView(state.folder) && !folderItems().some((item) => item.id === state.folder)) {
 		state.folder = "inbox";
 	}
 
@@ -10766,7 +11061,7 @@ function refreshLocal(full: boolean): Promise<void> {
 				await mailbox.refreshFolders();
 			}
 
-			for (const folder of new Set(["inbox", labelView(state.folder) ? "inbox" : state.folder])) {
+			for (const folder of new Set(["inbox", crossFolderView(state.folder) ? "inbox" : state.folder])) {
 				await mailbox.sync(folder);
 			}
 
@@ -10947,7 +11242,7 @@ async function connectLocalDav(): Promise<void> {
 			if (
 				fingerprint &&
 				!pinnedCertificate &&
-				window.confirm(trustQuestion(URL.canParse(address) ? new URL(address).host : dav.account.imap.host, fingerprint))
+				(await confirmDialog(trustQuestion(URL.canParse(address) ? new URL(address).host : dav.account.imap.host, fingerprint)))
 			) {
 				pinnedCertificate = fingerprint;
 				continue;
@@ -10962,7 +11257,15 @@ async function connectLocalDav(): Promise<void> {
 }
 
 async function disconnectLocalDav(): Promise<void> {
-	if (!local.dav || !window.confirm("Stop showing calendars and contacts from your server on this device? They stay on the server.")) return;
+	if (
+		!local.dav ||
+		!(await confirmDialog({
+			title: "Stop showing calendars and contacts on this device?",
+			message: "They stay on your server.",
+			confirm: "Disconnect",
+		}))
+	)
+		return;
 	await local.dav.disconnect().catch((error: unknown) => toast(davErrorText(error), "error"));
 	resetCalendar();
 	resetAddressBook();
@@ -11045,7 +11348,15 @@ async function emptyLocalTrash(): Promise<void> {
 	const mailbox = local.mailbox;
 
 	if (emptyTrashBusy || !mailbox) return;
-	if (!window.confirm(`Permanently delete every message in the Trash of ${mailbox.account.email}? This cannot be undone.`)) return;
+	if (
+		!(await confirmDialog({
+			title: "Empty Trash?",
+			message: `Every message in the Trash of ${mailbox.account.email} is deleted for good. This cannot be undone.`,
+			confirm: "Empty Trash",
+			danger: true,
+		}))
+	)
+		return;
 	emptyTrashBusy = true;
 	render();
 
@@ -11186,7 +11497,14 @@ async function leaveLocal(): Promise<void> {
 	const slot = sessionSlot();
 	const email = local.mailbox?.account.email ?? state.auth.email;
 
-	if (!window.confirm(`Remove ${email} from this device? Its saved password and the mail cached here are deleted. Mail on the server stays.`)) {
+	if (
+		!(await confirmDialog({
+			title: `Remove ${email} from this device?`,
+			message: "Its saved password and the mail cached here are deleted. Mail on the server stays.",
+			confirm: "Remove",
+			danger: true,
+		}))
+	) {
 		return;
 	}
 
@@ -11783,7 +12101,10 @@ root.addEventListener("click", (event) => {
 		void moveMessages(threadTargets(actionable, messageId), actionable.dataset.folder);
 		return;
 	} else if (action === "delete-message") {
-		void (actionable.dataset.thread ? deleteMessages(threadTargets(actionable, messageId)) : deleteMessage(messageId));
+		const targets = threadTargets(actionable, messageId);
+		void confirmPermanentDelete(targets).then((confirmed) => {
+			if (confirmed) void (actionable.dataset.thread ? deleteMessages(targets) : deleteMessage(messageId));
+		});
 		return;
 	} else if (action === "download-attachment") {
 		void downloadAttachment(messageId, Number(actionable.dataset.index ?? 0));
@@ -11848,10 +12169,15 @@ root.addEventListener("click", (event) => {
 		}
 
 		return;
-	} else if (action === "reset-range") {
-		state.range = { from: defaultRangeStart(), to: "" };
-		void synchronizeVaultIndex();
+	} else if (action === "toggle-range") {
+		rangeOpen = !rangeOpen;
+		render();
+		if (rangeOpen) root.querySelector<HTMLInputElement>("#range-from")?.focus();
 		return;
+	} else if (action === "clear-range") {
+		state.range = { from: "", to: "" };
+		if (!actionable.closest(".range-bar")) rangeOpen = false;
+		void synchronizeVaultIndex();
 	} else if (action === "show-copies") {
 		state.compose.showCopies = true;
 	} else if (action === "compose") {
@@ -11955,14 +12281,24 @@ root.addEventListener("click", (event) => {
 		const id = actionable.dataset.id;
 		const item = scheduledState.items.find((entry) => entry.id === id);
 
-		if (item?.status !== "failed" && !confirm("Cancel this scheduled message? It will not be sent and cannot be recovered.")) {
-			return;
-		}
+		const confirmed =
+			item?.status === "failed"
+				? Promise.resolve(true)
+				: confirmDialog({
+						title: "Cancel this scheduled message?",
+						message: "It will not be sent and cannot be recovered.",
+						confirm: "Cancel message",
+						cancel: "Keep it",
+						danger: true,
+					});
 
-		void scheduledAction(id, async () => {
-			await cancelScheduledMessage(state.auth.serverUrl, id);
-			scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
-			return item?.status === "failed" ? "The message was deleted" : "The message will not be sent";
+		void confirmed.then((cancel) => {
+			if (!cancel) return;
+			void scheduledAction(id, async () => {
+				await cancelScheduledMessage(state.auth.serverUrl, id);
+				scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
+				return item?.status === "failed" ? "The message was deleted" : "The message will not be sent";
+			});
 		});
 		return;
 	} else if (action === "undo-send") {
@@ -12015,17 +12351,21 @@ root.addEventListener("click", (event) => {
 	} else if (action === "pgp-remove-own" && actionable.dataset.fingerprint) {
 		const fingerprint = actionable.dataset.fingerprint;
 
-		if (!confirm("Remove this private key? Mail encrypted to it can no longer be read unless you have a backup.")) {
-			return;
-		}
+		void confirmDialog({
+			title: "Remove this private key?",
+			message: "Mail encrypted to it can no longer be read unless you have a backup.",
+			confirm: "Remove key",
+			danger: true,
+		}).then((remove) => {
+			if (!remove) return;
+			void pgpAction(async () => {
+				if (pgp.published.some((entry) => entry.fingerprint === fingerprint)) {
+					pgp.published = await unpublishKey(state.auth.serverUrl, fingerprint);
+				}
 
-		void pgpAction(async () => {
-			if (pgp.published.some((entry) => entry.fingerprint === fingerprint)) {
-				pgp.published = await unpublishKey(state.auth.serverUrl, fingerprint);
-			}
-
-			await removeOwnKey(fingerprint);
-			return "The key was removed";
+				await removeOwnKey(fingerprint);
+				return "The key was removed";
+			});
 		});
 		return;
 	} else if (action === "pgp-remove-contact" && actionable.dataset.fingerprint && actionable.dataset.email) {
@@ -12103,7 +12443,9 @@ root.addEventListener("click", (event) => {
 		void changeMailRules(
 			() => removeForwarding(state.auth.serverUrl),
 			"Forwarding is off",
-			rules.state?.forwarding?.verified ? `Stop forwarding to ${rules.state.forwarding.target}?` : undefined,
+			rules.state?.forwarding?.verified
+				? { title: `Stop forwarding to ${rules.state.forwarding.target}?`, message: "New mail stays in this mailbox only.", confirm: "Stop forwarding" }
+				: undefined,
 		);
 	} else if (action === "two-factor-saved") {
 		twoFactor.recoveryCodes = null;
@@ -12129,6 +12471,9 @@ root.addEventListener("click", (event) => {
 		return;
 	} else if (action === "delete-webhook" && actionable.dataset.webhook) {
 		void removeWebhook(actionable.dataset.webhook);
+		return;
+	} else if (action === "open-api-reference") {
+		window.open(apiReferenceUrl(), "_blank", "noopener,noreferrer");
 		return;
 	} else if (action === "copy-send-example") {
 		void navigator.clipboard.writeText(sendApiExample()).then(
@@ -12266,13 +12611,21 @@ root.addEventListener("click", (event) => {
 		const index = Number(actionable.dataset.index);
 		const rule = filters.rules[index];
 
-		if (rule && window.confirm(`Delete the rule ${rule.name}?`)) {
-			filters.draft = null;
-			filters.index = -1;
-			void storeFilters(
-				filters.rules.filter((_, position) => position !== index),
-				"The rule was deleted.",
-			);
+		if (rule) {
+			void confirmDialog({
+				title: `Delete the rule ${rule.name}?`,
+				message: "Mail that it already filed stays where it is.",
+				confirm: "Delete rule",
+				danger: true,
+			}).then((remove) => {
+				if (!remove) return;
+				filters.draft = null;
+				filters.index = -1;
+				void storeFilters(
+					filters.rules.filter((candidate) => candidate !== rule),
+					"The rule was deleted.",
+				);
+			});
 		}
 
 		return;
@@ -12289,9 +12642,9 @@ root.addEventListener("click", (event) => {
 		void importAction(() => stopImport(state.auth.serverUrl));
 		return;
 	} else if (action === "import-forget") {
-		if (window.confirm("Forget this server? Mail that was already copied stays here.")) {
-			void importAction(() => forgetImport(state.auth.serverUrl));
-		}
+		void confirmDialog({ title: "Forget this server?", message: "Mail that was already copied stays here.", confirm: "Forget server" }).then((forget) => {
+			if (forget) void importAction(() => forgetImport(state.auth.serverUrl));
+		});
 
 		return;
 	} else if (action === "refresh-mail") {
@@ -12354,9 +12707,14 @@ root.addEventListener("click", (event) => {
 		const sharedId = actionable.dataset.shared;
 		const memberId = actionable.dataset.member;
 
-		if (confirm(`Remove ${actionable.dataset.memberEmail ?? "this member"}? The shared mailbox closes on their devices.`)) {
-			void changeDomainShared((domainId) => removeDomainSharedMember(state.auth.serverUrl, domainId, sharedId, memberId), "The member was removed");
-		}
+		void confirmDialog({
+			title: `Remove ${actionable.dataset.memberEmail ?? "this member"}?`,
+			message: "The shared mailbox closes on their devices.",
+			confirm: "Remove member",
+			danger: true,
+		}).then((remove) => {
+			if (remove) void changeDomainShared((domainId) => removeDomainSharedMember(state.auth.serverUrl, domainId, sharedId, memberId), "The member was removed");
+		});
 
 		return;
 	} else if (action === "domain-shared-name" && actionable.dataset.shared && actionable instanceof HTMLInputElement) {
@@ -12712,12 +13070,24 @@ root.addEventListener("input", (event) => {
 	} else if (name === "api-key-label") {
 		sendApi.label = input.value;
 	} else if (name === "api-key-scope") {
-		const scope = input.value === "aliases" ? "aliases" : "send";
+		const scope = API_KEY_SCOPE_ORDER.find((item) => item === input.value);
+		if (!scope) return;
 		const others = sendApi.scopes.filter((item) => item !== scope);
-		sendApi.scopes = (["send", "aliases"] as const).filter((item) => ((input as HTMLInputElement).checked ? [...others, scope] : others).includes(item));
+		sendApi.scopes = API_KEY_SCOPE_ORDER.filter((item) => ((input as HTMLInputElement).checked ? [...others, scope] : others).includes(item));
 		render();
+	} else if (name === "api-key-expiry") {
+		sendApi.expiry = ["7", "30", "90", "365", "never"].includes(input.value) ? input.value : "90";
+	} else if (name === "api-key-addresses") {
+		sendApi.addresses = input.value;
 	} else if (name === "webhook-url") {
 		sendApi.webhookUrl = input.value;
+	} else if (name === "webhook-event") {
+		const event = input.value === "received" ? "received" : "delivery";
+		const others = sendApi.webhookEvents.filter((item) => item !== event);
+		sendApi.webhookEvents = (["delivery", "received"] as const).filter((item) =>
+			((input as HTMLInputElement).checked ? [...others, event] : others).includes(item),
+		);
+		render();
 	} else if (name === "domain-license-key") {
 		state.domainManagement.licenseKey = input.value;
 	} else if (name === "domain-manager-invitation") {
@@ -12926,7 +13296,7 @@ document.addEventListener("keydown", (event) => {
 		render();
 		return;
 	}
-	if (event.key === "Escape" && state.view === "calendar" && closeCalendarDialog()) {
+	if (event.key === "Escape" && state.view === "calendar" && closeCalendarDialog(true, render)) {
 		render();
 		return;
 	}
@@ -13244,11 +13614,14 @@ document.addEventListener("visibilitychange", liveUpdatesVisibility);
 document.addEventListener("visibilitychange", appBadgeVisibility);
 
 function androidBack(): boolean {
+	if (cancelDialog()) {
+		return true;
+	}
 	if (suggestions.field) {
 		hideSuggestions();
 		return true;
 	}
-	if (state.view === "calendar" && closeCalendarDialog()) {
+	if (state.view === "calendar" && closeCalendarDialog(true, render)) {
 		render();
 		return true;
 	}
