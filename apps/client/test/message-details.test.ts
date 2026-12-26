@@ -9,8 +9,7 @@ import {
 	privateAddress,
 	routeFrom,
 } from "../src/message-details.ts";
-import { demoRawMessage } from "../src/demo-source.ts";
-import { initialMessages } from "../src/data.ts";
+import { demoPeople, demoRaw } from "../src/demo-seed.ts";
 
 const raw = [
 	"Return-Path: <bounces@news.example.com>",
@@ -166,12 +165,17 @@ describe("message details", () => {
 	});
 
 	test("builds readable demo sources", () => {
-		for (const message of initialMessages) {
-			const details = messageDetails(demoRawMessage(message));
+		const people = demoPeople();
+		const ids = new Map(people.flatMap((person) => person.seeds.map((seed) => [seed.key, `<${seed.key}@${person.email.split("@")[1]}>`] as const)));
+		for (const person of people) {
+			for (const seed of person.seeds) {
+				const details = messageDetails(new TextEncoder().encode(demoRaw(seed, person.email, new Date(), (key) => ids.get(key) ?? `<${key}@demo.example>`)));
+				const incoming = seed.analysis !== undefined;
 
-			expect(details.route.length).toBe(2);
-			expect(details.parts.map((part) => part.type)).toEqual(["multipart/alternative", "text/plain", "text/html"]);
-			expect(details.authentication.find((result) => result.method === "dmarc")?.result).toBe(message.analysis?.auth.dmarc === "pass" ? "pass" : "fail");
+				expect(details.parts.length).toBeGreaterThan(0);
+				expect(details.route.length > 0).toBe(incoming);
+				if (incoming) expect(details.authentication.find((result) => result.method === "dmarc")?.result).toBe(seed.analysis?.auth.dmarc);
+			}
 		}
 	});
 });

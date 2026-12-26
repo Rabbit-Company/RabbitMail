@@ -149,14 +149,6 @@ export function connectSenderIcons(serverUrl: string, onUpdate: () => void): voi
 	source = { serverUrl, onUpdate };
 }
 
-export function showSampleSenderIcons(icons: SenderIconResult[]): void {
-	disconnectSenderIcons();
-
-	for (const icon of icons) {
-		results.set(icon.address, icon);
-	}
-}
-
 export function disconnectSenderIcons(): void {
 	source = null;
 	results.clear();

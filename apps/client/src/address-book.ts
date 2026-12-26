@@ -58,12 +58,7 @@ export function savedContacts(): readonly ServerContact[] {
 	return book.items;
 }
 
-export async function loadAddressBook(serverUrl: string, demo: boolean, repaint: () => void, quiet = false): Promise<void> {
-	if (demo) {
-		book.loaded = true;
-		return;
-	}
-
+export async function loadAddressBook(serverUrl: string, repaint: () => void, quiet = false): Promise<void> {
 	if (book.loading) {
 		return;
 	}
@@ -127,27 +122,27 @@ function dialog(): string {
     </form></section></div>`;
 }
 
-function listBody(demo: boolean): string {
+function listBody(): string {
 	const shown = book.items.filter((contact) => matches(contact, book.query));
 	return !book.loaded && book.loading
 		? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading contacts</p></div>`
 		: book.items.length === 0
-			? `<div class="scheduled-empty">${icon("contacts", 28)}<h3>No contacts yet</h3><p>${demo ? "Contacts are saved on the server, so the demo has none." : "Add people you write to, or choose Add to contacts in the menu of a message. Phones and other apps can use them through CardDAV."}</p></div>`
+			? `<div class="scheduled-empty">${icon("contacts", 28)}<h3>No contacts yet</h3><p>Add people you write to, or choose Add to contacts in the menu of a message. Phones and other apps can use them through CardDAV.</p></div>`
 			: shown.length === 0
 				? `<div class="scheduled-empty">${icon("search", 28)}<h3>No matches</h3><p>No contact matches ${escape(book.query.trim())}.</p></div>`
 				: shown.map(row).join("");
 }
 
-export function addressBookScreen(demo: boolean): string {
+export function addressBookScreen(): string {
 	return `
     <section class="scheduled-pane contacts-pane">
       <div class="calendar-toolbar">
         <button type="button" class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
         <div class="calendar-heading"><span class="eyebrow">${book.items.length === 1 ? "1 contact" : `${book.items.length} contacts`}</span><h2>Contacts</h2></div>
-        ${demo ? "" : `<button type="button" class="primary-button" data-action="contact-new">${icon("plus", 16)}<span>New contact</span></button>`}
+        <button type="button" class="primary-button" data-action="contact-new">${icon("plus", 16)}<span>New contact</span></button>
       </div>
       ${book.items.length > 0 ? `<label class="contacts-search">${icon("search", 16)}<input type="search" data-contact-search value="${escape(book.query)}" placeholder="Search contacts" aria-label="Search contacts"></label>` : ""}
-      <div class="scheduled-list contacts-list">${listBody(demo)}</div>
+      <div class="scheduled-list contacts-list">${listBody()}</div>
       ${dialog()}
     </section>`;
 }
@@ -162,7 +157,7 @@ export function rememberContactField(root: HTMLElement, target: EventTarget | nu
 		const list = root.querySelector(".contacts-list");
 
 		if (list) {
-			list.innerHTML = listBody(false);
+			list.innerHTML = listBody();
 		}
 
 		return false;

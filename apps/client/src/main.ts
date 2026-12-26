@@ -1,3 +1,4 @@
+import { demoMode, leaveDemo, startDemo } from "./demo.ts";
 import "./styles.css";
 import {
 	decodeMailSummary,
@@ -58,6 +59,7 @@ import {
 	canAddMailbox,
 	forgetMailbox,
 	mailboxInitials,
+	moveMailbox,
 	newMailboxSlot,
 	rememberMailbox,
 	savedMailboxes,
@@ -84,6 +86,7 @@ import {
 	testPush,
 } from "./notifications.ts";
 import { LOGO_SVG } from "./logo.ts";
+import { enableRailReorder } from "./rail-reorder.ts";
 import { distrustSender, trustedMessage, trustedSenders, trustSender, verifiedSender } from "./remote-content.ts";
 import {
 	accountIcon,
@@ -93,7 +96,6 @@ import {
 	senderIconPreferences,
 	senderIconsUnavailable,
 	setSenderIconPreference,
-	showSampleSenderIcons,
 	type SenderIconPreferences,
 	type SenderIconView,
 } from "./sender-icons.ts";
@@ -108,9 +110,7 @@ import {
 	setTimeFormatPreference,
 	timeFormatPreference,
 } from "./date-time-format.ts";
-import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
 import { buildContacts, currentToken, insertContact, listedAddresses, suggestContacts, type Contact } from "./contacts.ts";
-import { demoRawMessage } from "./demo-source.ts";
 import { firstHeader, formatDelay, messageDetails, type MessageDetails } from "./message-details.ts";
 import { setThemePreference, startTheme, themePreference, type ThemePreference } from "./theme.ts";
 import {
@@ -287,7 +287,7 @@ import { forgetImport, importState, runImport, startImport, stopImport, updateIm
 import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
 import { publishedKeys, publishKey, unpublishKey, type PublishedKey } from "./api.ts";
 import { createProtectedMessage } from "./api.ts";
-import { accounts, initialMessages, profiles, type MailAccount, type MailMessage } from "./data.ts";
+import type { MailAccount, MailMessage } from "./data.ts";
 import {
 	addInvitation,
 	calendarScreen,
@@ -429,7 +429,7 @@ function folderNameFor(id: string): string {
 	return BUILT_IN_FOLDERS[id] ?? id.replace(/^custom:/u, "");
 }
 
-type AuthStage = "checking" | "login" | "register" | "unlock" | "recover" | "recovery" | "ready" | "demo" | "local" | "connect";
+type AuthStage = "checking" | "login" | "register" | "unlock" | "recover" | "recovery" | "ready" | "local" | "connect";
 
 interface AuthState {
 	stage: AuthStage;
@@ -638,7 +638,7 @@ const state = {
 	securityMessageId: "",
 	storageDetailsOpen: false,
 	remoteImagesFor: "",
-	messages: structuredClone(initialMessages),
+	messages: [] as MailMessage[],
 	profileId: "all",
 	accountFilter: "",
 	folder: "inbox" as Folder,
@@ -838,7 +838,7 @@ function localMode(): boolean {
 }
 
 function serverless(): boolean {
-	return state.auth.stage === "demo" || state.auth.stage === "local";
+	return state.auth.stage === "local";
 }
 
 function localAccountView(): MailAccount | null {
@@ -1039,10 +1039,6 @@ function nativeAccountView(): MailAccount | null {
 }
 
 function activeAccounts(): MailAccount[] {
-	if (state.auth.stage === "demo") {
-		return accounts;
-	}
-
 	if (localMode()) {
 		const view = localAccountView();
 		return view ? [view] : [];
@@ -1075,7 +1071,7 @@ function aliasContext(): AliasContext | null {
 }
 
 function sharedAccess() {
-	return state.auth.stage === "demo" ? undefined : state.auth.account?.shared;
+	return state.auth.account?.shared;
 }
 
 function canWrite(): boolean {
@@ -1304,10 +1300,6 @@ function sharedMailboxesSection(): string {
 }
 
 function sendingAccounts(): MailAccount[] {
-	if (state.auth.stage === "demo") {
-		return accounts;
-	}
-
 	if (localMode()) {
 		const view = localAccountView();
 		return view ? [view] : [];
@@ -1323,10 +1315,6 @@ function sendingAccounts(): MailAccount[] {
 }
 
 function activeProfiles() {
-	if (state.auth.stage === "demo") {
-		return profiles;
-	}
-
 	return [
 		{
 			id: "all",
@@ -1485,10 +1473,6 @@ function unreadForAccount(accountId: string): number {
 	return folderCount([accountId], "inbox", true);
 }
 
-function unreadForProfile(accountIds: string[]): number {
-	return accountIds.reduce((total, accountId) => total + unreadForAccount(accountId), 0);
-}
-
 function unreadBadge(unread: number | null | undefined): string {
 	if (unread === null) {
 		return "<b>!</b>";
@@ -1500,7 +1484,9 @@ function unreadBadge(unread: number | null | undefined): string {
 function mailboxRailButtons(): string {
 	const active = sessionSlot();
 	const native = nativeAccountView();
-	const buttons = savedMailboxes()
+	const saved = savedMailboxes();
+	const reorderable = saved.length > 1;
+	const buttons = saved
 		.map((mailbox) => {
 			const current = mailbox.slot === active;
 			const unread = current
@@ -1514,15 +1500,15 @@ function mailboxRailButtons(): string {
 					: otherMailboxUnread.get(mailbox.slot);
 			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
 			return `
-      <button class="profile-button${current ? " profile-active" : ""}${mailbox.shared ? " profile-shared" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
+      <button class="profile-button${current ? " profile-active" : ""}${mailbox.shared ? " profile-shared" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" ${reorderable ? 'data-reorder aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"' : ""} aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
         ${mailboxBadge(mailbox.email)}
         ${unreadBadge(unread)}
       </button>`;
 		})
 		.join("");
-	const saved = new Set(savedMailboxes().map((mailbox) => `${mailbox.serverUrl}|${mailbox.accountId}`));
+	const savedKeys = new Set(saved.map((mailbox) => `${mailbox.serverUrl}|${mailbox.accountId}`));
 	const unopened = shared.memberships
-		.filter((item) => !saved.has(`${state.auth.serverUrl}|${item.accountId}`))
+		.filter((item) => !savedKeys.has(`${state.auth.serverUrl}|${item.accountId}`))
 		.map(
 			(item) => `
       <button class="profile-button profile-shared profile-unopened" data-action="open-shared" data-shared="${escape(item.accountId)}" aria-label="Open shared mailbox ${escape(item.email)}" title="Open shared mailbox ${escape(item.email)}">
@@ -1530,31 +1516,19 @@ function mailboxRailButtons(): string {
       </button>`,
 		)
 		.join("");
-	const add = canAddMailbox()
-		? `<button class="profile-button add-profile" data-action="add-mailbox" aria-label="Add mailbox" title="Add mailbox"><span>${icon("plus", 17)}</span></button>`
-		: "";
+	const add =
+		!demoMode && canAddMailbox()
+			? `<button class="profile-button add-profile" data-action="add-mailbox" aria-label="Add mailbox" title="Add mailbox"><span>${icon("plus", 17)}</span></button>`
+			: "";
 	return `${buttons}${unopened}${add}`;
 }
 
 function profileRail(): string {
-	const buttons =
-		state.auth.stage !== "demo"
-			? mailboxRailButtons()
-			: activeProfiles()
-					.map((profile) => {
-						const unread = unreadForProfile(profile.accountIds);
-						return `
-      <button class="profile-button${profile.id === state.profileId ? " profile-active" : ""}" data-action="profile" data-profile="${profile.id}" aria-label="${escape(profile.name)}, ${unread} unread" title="${escape(profile.name)}">
-        <span style="background-color:${profile.color}">${escape(profile.initials)}</span>
-        ${unread > 0 ? `<b>${unread > 9 ? "9+" : unread}</b>` : ""}
-      </button>`;
-					})
-					.join("");
-
+	const buttons = mailboxRailButtons();
 	return `
     <aside class="profile-rail">
       <div class="logo" role="img" aria-label="RabbitMail">${LOGO_SVG}</div>
-      <div class="profile-stack" aria-label="${state.auth.stage === "demo" ? "Profiles" : "Mailboxes"}">
+      <div class="profile-stack" aria-label="Mailboxes">
         ${buttons}
       </div>
       <button class="rail-settings" data-action="open-domain-management" aria-label="Account and domain settings" title="Account and domain settings">${icon("settings", 20)}</button>
@@ -1564,7 +1538,6 @@ function profileRail(): string {
 function navigation(): string {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
-	const profileAccounts = accounts.filter((account) => profile.accountIds.includes(account.id));
 	const folderHtml = folderItems()
 		.map((item) => {
 			const count = folderCount(shownAccountIds(profile.accountIds), item.id, item.id === "inbox");
@@ -1572,17 +1545,6 @@ function navigation(): string {
       <button class="${state.view === "mail" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${escape(item.id)}">
         ${icon(item.icon)}<span>${escape(item.label)}</span>${count > 0 ? `<b>${count}</b>` : ""}
       </button>`;
-		})
-		.join("");
-	const demoAccountHtml = profileAccounts
-		.map((account) => {
-			const unread = unreadForAccount(account.id);
-			return `
-      <div class="account-row">
-        ${avatar(account, true)}
-        <span><strong>${escape(account.label)}</strong><small>${escape(account.address)}</small></span>
-        ${unread > 0 ? `<b>${unread}</b>` : ""}
-      </div>`;
 		})
 		.join("");
 	const filterable = filterableAccounts().length > 1;
@@ -1626,26 +1588,15 @@ function navigation(): string {
 		: "";
 	const localView = localAccountView();
 	const accountHtml =
-		state.auth.stage === "demo"
-			? demoAccountHtml
-			: localMode() && localView
-				? accountRow(
-						localView,
-						local.mailbox?.count("inbox", true) ?? unreadForAccount(localView.id),
-						`<span class="account-actions"><button class="account-icon-button" data-action="local-edit" aria-label="Change server settings of ${escape(localView.address)}" title="Server settings">${icon("pen", 14)}</button></span>`,
-					)
-				: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
-					`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
-	const syncTitle =
-		state.auth.stage === "demo"
-			? "Demo"
-			: state.sync.status === "syncing"
-				? "Syncing"
-				: state.sync.status === "error"
-					? localMode()
-						? "Offline"
-						: "Sync issue"
-					: "Synced";
+		localMode() && localView
+			? accountRow(
+					localView,
+					local.mailbox?.count("inbox", true) ?? unreadForAccount(localView.id),
+					`<span class="account-actions"><button class="account-icon-button" data-action="local-edit" aria-label="Change server settings of ${escape(localView.address)}" title="Server settings">${icon("pen", 14)}</button></span>`,
+				)
+			: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
+				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
+	const syncTitle = state.sync.status === "syncing" ? "Syncing" : state.sync.status === "error" ? (localMode() ? "Offline" : "Sync issue") : "Synced";
 	const storage = state.auth.stage === "ready" ? state.sync.storage : null;
 	const storagePercent = storage ? Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100))) : 0;
 	const storageHtml = storage
@@ -1658,7 +1609,7 @@ function navigation(): string {
         ${
 					localMode() && localView
 						? `<div><span class="eyebrow">Mail server</span><h1 title="${escape(localView.address)}">${escape(localView.address)}</h1></div>`
-						: state.auth.stage === "demo" || !state.auth.account
+						: !state.auth.account
 							? `<div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>`
 							: `<div><span class="eyebrow">${sharedAccess() ? "Shared mailbox" : "Mailbox"}</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1>${sharedAccess() ? `<p class="shared-role">${escape(SHARED_ROLES[sharedAccess()!.role])} as ${escape(sharedAccess()!.memberEmail)}</p>` : ""}</div>`
 				}
@@ -1674,7 +1625,7 @@ function navigation(): string {
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
       <div class="accounts-heading"><span>Accounts</span>${serverless() || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
-			<div class="sync-status"><button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
+			<div class="sync-status">${demoMode ? `<div class="demo-notice" title="Nothing you do here leaves this page, and it all resets when you close it."><p><strong>Demo</strong> with sample mail</p><button type="button" data-action="leave-demo">Leave</button></div>` : ""}<button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
     </aside>`;
 }
 
@@ -2487,10 +2438,6 @@ async function originalMessage(id: string): Promise<Uint8Array<ArrayBuffer>> {
 		throw new Error("The message was not found");
 	}
 
-	if (state.auth.stage === "demo") {
-		return demoRawMessage(fullMessage(listed) ?? listed);
-	}
-
 	if (localMode()) {
 		if (!local.mailbox) throw new Error("The mailbox is not open");
 		return local.mailbox.raw(id);
@@ -2707,7 +2654,7 @@ function messageBlock(message: MailMessage, footer = { notice: "", actions: "" }
 	const attachments = (shown.attachments ?? (shown.attachment ? [shown.attachment] : []))
 		.map(
 			(attachment, index) =>
-				`<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div>${state.auth.stage === "demo" ? "" : `<button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button>`}</div>`,
+				`<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div><button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button></div>`,
 		)
 		.join("");
 	const copies = message.cc && message.cc.length > 0 ? `, Cc ${message.cc.join(", ")}` : "";
@@ -3030,25 +2977,21 @@ async function submitAccountDeletion(): Promise<void> {
 function storageDetailsDialog(): string {
 	if (!state.storageDetailsOpen) return "";
 	const syncTitle =
-		state.auth.stage === "demo"
-			? "Demo mailbox"
-			: state.sync.status === "syncing"
-				? localMode()
-					? "Checking the mail server"
-					: "Checking encrypted mail"
-				: state.sync.status === "error"
-					? "Sync needs attention"
-					: localMode()
-						? "Up to date with the mail server"
-						: "Encrypted vault is synced";
-	const syncDetail =
-		state.auth.stage === "demo"
-			? "Local example data"
+		state.sync.status === "syncing"
+			? localMode()
+				? "Checking the mail server"
+				: "Checking encrypted mail"
 			: state.sync.status === "error"
-				? state.sync.error
+				? "Sync needs attention"
 				: localMode()
-					? `${state.messages.length} messages cached on this device, encrypted. ${local.mailbox?.capabilities?.idle ? "New mail shows up the moment it arrives." : "The server is checked every two minutes."}`
-					: `${state.sync.objectCount} encrypted objects loaded`;
+					? "Up to date with the mail server"
+					: "Encrypted vault is synced";
+	const syncDetail =
+		state.sync.status === "error"
+			? state.sync.error
+			: localMode()
+				? `${state.messages.length} messages cached on this device, encrypted. ${local.mailbox?.capabilities?.idle ? "New mail shows up the moment it arrives." : "The server is checked every two minutes."}`
+				: `${state.sync.objectCount} encrypted objects loaded`;
 	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">Vault and storage</span><h2 id="storage-details-title">Status</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="Close vault and storage details">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">Done</button></div></section></div>`;
 }
 
@@ -3161,8 +3104,7 @@ function domainManagementDialog(): string {
             </section>
             ${management.domains.length > 1 ? `<label class="domain-picker" for="managed-domain"><span>Managed domain</span><select id="managed-domain" name="managed-domain" data-input="managed-domain">${domainOptions}</select></label>` : ""}
             ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}`;
-	const demo = state.auth.stage === "demo";
-	const tabs = settingsTabs(demo);
+	const tabs = settingsTabs();
 	const standalone = localMode();
 	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : tabs[0]!.id;
 	const active = tabs.find((item) => item.id === tab)!;
@@ -3171,8 +3113,7 @@ function domainManagementDialog(): string {
 			standalone
 				? `${localAccountSection()}${localDavSection()}`
 				: `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
-		appearance: () =>
-			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage your account, notifications, security, mail and domains.</p></section>` : ""}`,
+		appearance: () => `${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
 		privacy: () => `${privacySection()}${standalone ? "" : senderIconSection()}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}${signInSection()}`,
@@ -3217,7 +3158,7 @@ type SettingsTab = "account" | "appearance" | "notifications" | "privacy" | "sec
 
 const settingsView: { tab: SettingsTab } = { tab: "account" };
 
-function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
+function settingsTabs(): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
 		{ id: "account", label: "Account", icon: "user", detail: "Your name on sent mail and how much storage you use." },
 		{ id: "appearance", label: "Appearance", icon: "palette", detail: "Theme, date and time format and how messages are shown." },
@@ -3231,7 +3172,6 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
 		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
 	];
-	const demoTabs: SettingsTab[] = ["appearance", "privacy", "about"];
 	const localTabs: SettingsTab[] = ["account", "appearance", "notifications", "privacy", "mail", "about"];
 
 	if (localMode()) {
@@ -3242,7 +3182,7 @@ function settingsTabs(demo: boolean): Array<{ id: SettingsTab; label: string; ic
 
 	const access = sharedAccess();
 	const sharedTabs: SettingsTab[] = access?.role === "manage" ? ["account", "appearance", "privacy", "mail", "about"] : ["appearance", "privacy", "about"];
-	return demo ? all.filter((item) => demoTabs.includes(item.id)) : access ? all.filter((item) => sharedTabs.includes(item.id)) : all;
+	return access ? all.filter((item) => sharedTabs.includes(item.id)) : all;
 }
 
 function passwordField(label: string, name: string, value: string, autocomplete: string): string {
@@ -4533,10 +4473,6 @@ function notificationCheck(name: string, label: string, help: string, checked: b
 }
 
 function notificationsSection(): string {
-	if (state.auth.stage === "demo") {
-		return "";
-	}
-
 	const support = pushSupport();
 
 	if (localMode() && support !== "desktop") {
@@ -6052,7 +5988,7 @@ function flushFeedback(): void {
 function render(): void {
 	flushFeedback();
 
-	if (state.auth.stage !== "ready" && state.auth.stage !== "demo" && state.auth.stage !== "local") {
+	if (state.auth.stage !== "ready" && state.auth.stage !== "local") {
 		root.innerHTML = authScreen();
 		scheduleAppBadge();
 		return;
@@ -6079,7 +6015,7 @@ function render(): void {
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}">
       ${profileRail()}
       ${navigation()}
-      ${state.view === "calendar" ? calendarScreen(state.auth.stage === "demo") : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen(state.auth.stage === "demo") : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>` : ""}`}
+      ${state.view === "calendar" ? calendarScreen() : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen() : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>` : ""}`}
       ${composeDialog()}
       ${mailAccountDialog()}
       ${domainManagementDialog()}
@@ -6432,7 +6368,7 @@ function rememberSummary(id: string, accountId: string, summary: MailSummary): v
 async function openSummaryCache(): Promise<SummaryCache | undefined> {
 	const account = state.auth.account;
 
-	if (!unlockedVault || !account) {
+	if (demoMode || !unlockedVault || !account) {
 		return undefined;
 	}
 
@@ -6547,7 +6483,7 @@ function rememberFull(message: MailMessage): void {
 async function loadFullMessage(id: string): Promise<void> {
 	const listed = state.messages.find((item) => item.id === id);
 
-	if (!listed || fullMessages.has(id) || loadingMessages.has(id) || state.auth.stage === "demo") {
+	if (!listed || fullMessages.has(id) || loadingMessages.has(id)) {
 		return;
 	}
 
@@ -7086,7 +7022,7 @@ function currentInboxUnread(): number | null {
 async function syncAppBadge(): Promise<void> {
 	const mailboxes = savedMailboxes();
 
-	if (state.auth.stage !== "ready" && !localMode() && mailboxes.length > 0) {
+	if (demoMode || (state.auth.stage !== "ready" && !localMode() && mailboxes.length > 0)) {
 		return;
 	}
 
@@ -7192,7 +7128,7 @@ function addMailbox(): void {
 		return;
 	}
 
-	if (!canAddMailbox()) {
+	if (demoMode || !canAddMailbox()) {
 		toast("This device already holds the most mailboxes it can keep signed in.", "error");
 		return;
 	}
@@ -7221,7 +7157,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 	if (delegated) {
 		void loadSharedActivity();
 	} else {
-		void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+		void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 		void loadSharedMemberships();
 	}
 
@@ -7501,7 +7437,7 @@ async function syncAllMailAccounts(): Promise<void> {
 		return;
 	}
 
-	if (state.auth.stage === "demo" || state.mailAccounts.syncingId || refreshingMail) {
+	if (state.mailAccounts.syncingId || refreshingMail) {
 		return;
 	}
 
@@ -7607,8 +7543,8 @@ async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: b
 
 		return;
 	}
-	const stored = state.auth.stage === "demo" ? [] : indexedIds(ids);
-	const connected = state.auth.stage === "demo" ? [] : connectedIds(ids);
+	const stored = indexedIds(ids);
+	const connected = connectedIds(ids);
 	const add = on ? [flag] : [];
 	const remove = on ? [] : [flag];
 	connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, flags: [...entry.flags.filter((item) => item !== flag), ...add] })));
@@ -7668,10 +7604,6 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 	selectAfterRemoval(movingIds);
 	changeMessages(movingIds, (item) => ({ ...item, folder }));
 	render();
-
-	if (state.auth.stage === "demo") {
-		return;
-	}
 
 	if (localMode()) {
 		try {
@@ -7736,10 +7668,6 @@ async function deleteMessage(id: string): Promise<void> {
 	localChanges += 1;
 	state.messages = state.messages.filter((item) => item.id !== id);
 	render();
-
-	if (state.auth.stage === "demo") {
-		return;
-	}
 
 	if (localMode()) {
 		try {
@@ -8658,7 +8586,7 @@ let draftPromise: Promise<void> | undefined;
 const draftQueue = new Set<ComposeState>();
 
 function markComposeDirty(): void {
-	if (!state.compose.open || state.compose.sent || state.auth.stage === "demo") {
+	if (!state.compose.open || state.compose.sent) {
 		return;
 	}
 
@@ -8677,7 +8605,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 		return draftPromise;
 	}
 
-	if (!compose.dirty || compose.sent || compose.busy || state.auth.stage === "demo") {
+	if (!compose.dirty || compose.sent || compose.busy) {
 		return Promise.resolve();
 	}
 
@@ -8743,7 +8671,7 @@ async function discardDraft(): Promise<void> {
 	clearCompose();
 	render();
 
-	if (!id || state.auth.stage === "demo") {
+	if (!id) {
 		return;
 	}
 
@@ -9634,12 +9562,6 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 		return;
 	}
 
-	if (state.auth.stage === "demo") {
-		state.compose.error = "Demo mode does not contact an SMTP server";
-		render();
-		return;
-	}
-
 	const available = sendingAccounts();
 	const account = available.find((item) => item.id === state.compose.accountId) ?? available[0];
 	const primary = nativeAccountView();
@@ -10298,25 +10220,28 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 }
 
 async function signOut(accountDeleted = false): Promise<void> {
+	if (demoMode) {
+		leaveDemo();
+		return;
+	}
+
 	if (localMode()) {
 		await leaveLocal();
 		return;
 	}
 
-	const leavingMailbox = state.auth.stage !== "demo" && !addingMailbox();
+	const leavingMailbox = !addingMailbox();
 
 	stopLiveUpdates();
 
-	if (state.auth.stage !== "demo") {
-		await disablePush(state.auth.serverUrl, sessionSlot());
-		pushState.busy = false;
+	await disablePush(state.auth.serverUrl, sessionSlot());
+	pushState.busy = false;
 
-		if (!accountDeleted) {
-			try {
-				await logout(state.auth.serverUrl);
-			} catch {
-				state.auth.error = "The server could not be reached. The local vault was still locked.";
-			}
+	if (!accountDeleted) {
+		try {
+			await logout(state.auth.serverUrl);
+		} catch {
+			state.auth.error = "The server could not be reached. The local vault was still locked.";
 		}
 	}
 
@@ -10599,7 +10524,7 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 	mailbox.watch(localWatchEvent);
 
 	if (local.dav?.configured) {
-		void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+		void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 	}
 
 	if (nativeAndroid && localBackgroundEnabled()) {
@@ -10610,9 +10535,9 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 }
 
 function localDavChanged(): void {
-	if (state.view === "calendar") void loadCalendar(state.auth.serverUrl, false, render);
+	if (state.view === "calendar") void loadCalendar(state.auth.serverUrl, render);
 	if (state.view === "contacts" || local.dav?.config?.contactHome)
-		void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+		void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 	if (state.domainManagement.open) render();
 }
 
@@ -10632,7 +10557,7 @@ async function connectLocalDav(): Promise<void> {
 			await dav.connect({ address, username, password, ...(pinnedCertificate && { pinnedCertificate }) });
 			Object.assign(localDav, { form: false, address: "", username: "", password: "" });
 			toast("Calendars and contacts are connected.", "success");
-			void loadAddressBook(state.auth.serverUrl, false, () => state.view === "contacts" && render(), true);
+			void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 			break;
 		} catch (error) {
 			const fingerprint = untrustedDav(error);
@@ -11270,22 +11195,6 @@ function connectScreen(): string {
       <div class="auth-options"><button data-action="connect-advanced">${connect.advanced ? "Hide servers" : "Servers"}</button><button data-action="connect-cancel">${connect.editing && local.mailbox ? "Cancel" : "Back"}</button></div>`;
 }
 
-function chooseProfile(id: string): void {
-	const profile = activeProfiles().find((item) => item.id === id);
-
-	if (!profile) {
-		return;
-	}
-
-	state.profileId = id;
-	state.view = "mail";
-	state.folder = "inbox";
-	state.listLimit = LIST_PAGE;
-	state.selectedId = state.messages.find((message) => profile.accountIds.includes(message.accountId) && message.folder === "inbox")?.id ?? "";
-	state.mobileView = "messages";
-	void openFolder("inbox");
-}
-
 function chooseFolder(folder: Folder): void {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
@@ -11319,6 +11228,17 @@ function updateMailAccountDraft(name: string, value: string): void {
 routeExternalLinks(document);
 void startDesktopUpdates(render);
 
+enableRailReorder(root, {
+	move(slot, index) {
+		if (!moveMailbox(slot, index)) {
+			return false;
+		}
+
+		render();
+		return true;
+	},
+});
+
 root.addEventListener("click", (event) => {
 	const target = event.target as HTMLElement;
 	const actionable = target.closest<HTMLElement>("[data-action]");
@@ -11347,7 +11267,7 @@ root.addEventListener("click", (event) => {
 	if (action === "open-contacts") {
 		state.view = "contacts";
 		state.mobileView = "messages";
-		void loadAddressBook(state.auth.serverUrl, state.auth.stage === "demo", render);
+		void loadAddressBook(state.auth.serverUrl, render);
 		render();
 		return;
 	}
@@ -11356,7 +11276,7 @@ root.addEventListener("click", (event) => {
 		state.view = "contacts";
 		state.mobileView = "messages";
 		openContactDraft(listed && listed.sender !== listed.senderAddress ? listed.sender : "", listed?.senderAddress ?? "");
-		void loadAddressBook(state.auth.serverUrl, state.auth.stage === "demo", render);
+		void loadAddressBook(state.auth.serverUrl, render);
 		render();
 		return;
 	}
@@ -11364,7 +11284,7 @@ root.addEventListener("click", (event) => {
 		state.view = "calendar";
 		state.mobileView = "messages";
 		showCalendarDay(actionable.dataset.day);
-		void loadCalendar(state.auth.serverUrl, state.auth.stage === "demo", render);
+		void loadCalendar(state.auth.serverUrl, render);
 		render();
 		return;
 	}
@@ -11386,7 +11306,7 @@ root.addEventListener("click", (event) => {
 		}
 		return;
 	}
-	if (action && handleCalendarAction(action, actionable, state.auth.serverUrl, state.auth.stage === "demo", render)) return;
+	if (action && handleCalendarAction(action, actionable, state.auth.serverUrl, render)) return;
 	if (action && handleAddressBookAction(action, actionable, state.auth.serverUrl, render)) return;
 	if (action?.startsWith("protected-") && handleProtectedAction(action, actionable, state.auth.serverUrl, render)) return;
 	if (action?.startsWith("alias-")) {
@@ -11395,9 +11315,7 @@ root.addEventListener("click", (event) => {
 		if (context && handleAliasAction(action, actionable, context, render)) return;
 	}
 
-	if (action === "profile" && actionable.dataset.profile) {
-		chooseProfile(actionable.dataset.profile);
-	} else if (action === "folder" && actionable.dataset.folder) {
+	if (action === "folder" && actionable.dataset.folder) {
 		chooseFolder(actionable.dataset.folder as Folder);
 	} else if (action === "message" && actionable.dataset.message) {
 		const listed = state.messages.find((message) => message.id === actionable.dataset.message);
@@ -11501,7 +11419,7 @@ root.addEventListener("click", (event) => {
 		openReply(messageId, action);
 		render();
 
-		if (action === "forward" && state.auth.stage !== "demo" && state.messages.find((item) => item.id === messageId)?.attachment) {
+		if (action === "forward" && state.messages.find((item) => item.id === messageId)?.attachment) {
 			void attachForwardedFiles(messageId);
 		}
 
@@ -12002,12 +11920,11 @@ root.addEventListener("click", (event) => {
 		void disconnectLocalDav();
 		return;
 	} else if (action === "demo") {
-		state.auth.stage = "demo";
-		state.auth.error = "";
-		state.messages = structuredClone(initialMessages);
-		showSampleSenderIcons(DEMO_SENDER_ICONS);
-		state.profileId = "all";
-		state.selectedId = "m1";
+		startDemo();
+		return;
+	} else if (action === "leave-demo") {
+		leaveDemo();
+		return;
 	} else if (action === "show-recover") {
 		state.auth.stage = "recover";
 		state.auth.error = "";
@@ -12408,7 +12325,7 @@ root.addEventListener("submit", (event) => {
 	event.preventDefault();
 	const form = event.target as HTMLFormElement;
 
-	if (submitCalendarForm(form.dataset.form ?? "", state.auth.serverUrl, state.auth.stage === "demo", render)) {
+	if (submitCalendarForm(form.dataset.form ?? "", state.auth.serverUrl, render)) {
 		return;
 	}
 
@@ -12885,7 +12802,7 @@ function refreshInBackground(): void {
 	}
 
 	if (state.view === "calendar" && !document.hidden) {
-		void refreshCalendarQuietly(state.auth.serverUrl, state.auth.stage === "demo", render);
+		void refreshCalendarQuietly(state.auth.serverUrl, render);
 	}
 
 	if (state.view === "scheduled" && !document.hidden) {

@@ -12,7 +12,7 @@ Each user can set a display name under Settings, Account in the RabbitMail clien
 
 ## Several mailboxes in one app
 
-The web client and the apps can stay signed in to several mailboxes at once, on the same RabbitMail server or on different ones. Each mailbox appears in the bar on the left with its count of unread messages in the Inbox, and the plus button below them adds another one. Selecting a mailbox opens it. A zero-access mailbox asks for its master password or passkey each time it is opened, because its vault key is never stored on the device. The unread counts of the other mailboxes come from the server's folder index and refresh every minute, so they also work for zero-access mailboxes that are still locked.
+The web client and the apps can stay signed in to several mailboxes at once, on the same RabbitMail server or on different ones. Each mailbox appears in the bar on the left with its count of unread messages in the Inbox, and the plus button below them adds another one. Selecting a mailbox opens it. Drag a mailbox up or down to change the order, or on a phone hold it briefly first and then drag. With the keyboard, Alt and the up or down arrow move the selected mailbox. The order is kept on each device. A zero-access mailbox asks for its master password or passkey each time it is opened, because its vault key is never stored on the device. The unread counts of the other mailboxes come from the server's folder index and refresh every minute, so they also work for zero-access mailboxes that are still locked.
 
 Every mailbox keeps its own session. In a browser each one has its own HttpOnly cookie, and the apps keep one token per mailbox in the system keychain or in Android Keystore. Signing out ends only the session of the open mailbox and opens the next one. A device keeps up to 20 mailboxes.
 
@@ -88,7 +88,7 @@ The RabbitMail web client and IMAP share one folder and flag index for the hoste
 
 A zero-access mailbox can be converted to a standard one by a client that has unlocked the vault. A standard mailbox can be converted to a zero-access one by setting a master password, but the server has already held the key, so this protects only against later disclosure of the stored key. The server API supports both conversions. The client does not offer them yet.
 
-The client can register and sign in against RabbitMail Server. Account authentication uses an HttpOnly session cookie. Vault creation and unlocking run in the browser, and the master password is never included in an API request. Demo mode remains available without a server.
+The client can register and sign in against RabbitMail Server. Account authentication uses an HttpOnly session cookie. Vault creation and unlocking run in the browser, and the master password is never included in an API request. Explore demo on the sign-in screen opens three sample mailboxes without a server: a personal one, a work one and a shared support mailbox. The demo runs the real app against a stand-in server inside the page, so mail, settings, calendar and contacts all work. Nothing leaves the page, and everything resets when the tab closes.
 
 ### Connected provider accounts
 

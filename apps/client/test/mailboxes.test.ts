@@ -22,8 +22,18 @@ class MemoryStorage {
 
 Object.assign(globalThis, { localStorage: new MemoryStorage(), sessionStorage: new MemoryStorage() });
 
-const { activeMailboxSlot, addingMailbox, forgetMailbox, mailboxInitials, newMailboxSlot, rememberMailbox, savedMailboxes, selectMailbox, startAddingMailbox } =
-	await import("../src/mailboxes.ts");
+const {
+	activeMailboxSlot,
+	addingMailbox,
+	forgetMailbox,
+	mailboxInitials,
+	moveMailbox,
+	newMailboxSlot,
+	rememberMailbox,
+	savedMailboxes,
+	selectMailbox,
+	startAddingMailbox,
+} = await import("../src/mailboxes.ts");
 
 const server = "https://mail.example.com";
 
@@ -86,5 +96,26 @@ describe("saved mailboxes", () => {
 	test("tells mailboxes with the same name apart by domain", () => {
 		expect(mailboxInitials("info@rabbit-company.com")).toBe("IR");
 		expect(mailboxInitials("info@passky.org")).toBe("IP");
+	});
+
+	test("moves a mailbox to another place in the bar and keeps it there", () => {
+		rememberMailbox({ slot: "", serverUrl: server, email: "one@example.com", accountId: "a1" });
+		const second = newMailboxSlot();
+		rememberMailbox({ slot: second, serverUrl: server, email: "two@example.com", accountId: "a2" });
+		const third = newMailboxSlot();
+		rememberMailbox({ slot: third, serverUrl: server, email: "three@example.com", accountId: "a3", kind: "imap" });
+		const order = () => savedMailboxes().map((mailbox) => mailbox.email);
+
+		expect(moveMailbox(third, 0)).toBe(true);
+		expect(order()).toEqual(["three@example.com", "one@example.com", "two@example.com"]);
+		expect(moveMailbox("", 99)).toBe(true);
+		expect(order()).toEqual(["three@example.com", "two@example.com", "one@example.com"]);
+		expect(moveMailbox(second, 1)).toBe(false);
+		expect(moveMailbox("missing", 0)).toBe(false);
+		expect(moveMailbox(second, Number.NaN)).toBe(false);
+
+		rememberMailbox({ slot: second, serverUrl: server, email: "two@example.com", accountId: "a2", shared: true });
+		expect(order()).toEqual(["three@example.com", "two@example.com", "one@example.com"]);
+		expect(savedMailboxes()[0]?.kind).toBe("imap");
 	});
 });

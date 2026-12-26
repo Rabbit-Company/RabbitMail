@@ -418,6 +418,34 @@ button {
 	background: transparent;
 }
 
+.profile-button[data-reorder] {
+	-webkit-touch-callout: none;
+	user-select: none;
+}
+
+.profile-reordering .profile-button[data-reorder]:not(.profile-dragging) {
+	transition: transform 160ms ease;
+}
+
+.profile-button.profile-dragging {
+	z-index: 2;
+	cursor: grabbing;
+}
+
+.profile-dragging > span {
+	box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+	transform: scale(1.08);
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
 .profile-button > span {
 	display: grid;
 	place-items: center;
@@ -863,6 +891,48 @@ button {
 	margin-top: auto;
 	padding-top: 10px;
 	border-top: 1px solid var(--ink-d9dde4);
+}
+
+.demo-notice {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 8px;
+	padding: 6px 6px 6px 10px;
+	border-radius: 10px;
+	color: var(--ink-505762);
+	background: var(--paint-eef3fd);
+	font-size: 12px;
+}
+
+.demo-notice p {
+	overflow: hidden;
+	margin: 0;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.demo-notice strong {
+	color: var(--ink-2459c9);
+}
+
+.demo-notice button {
+	flex: none;
+	min-height: 26px;
+	padding: 3px 10px;
+	border: 1px solid var(--ink-d9dde4);
+	border-radius: 8px;
+	color: var(--ink-1c2536);
+	background: var(--paint-ffffff);
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.demo-notice button:hover,
+.demo-notice button:focus-visible {
+	border-color: var(--ink-2f6fec);
 }
 
 .sync-status-button {

@@ -138,6 +138,21 @@ export function rememberMailbox(mailbox: SavedMailbox): SavedMailbox[] {
 	return duplicates;
 }
 
+export function moveMailbox(slot: string, index: number): boolean {
+	const mailboxes = savedMailboxes();
+	const from = mailboxes.findIndex((mailbox) => mailbox.slot === slot);
+	const to = Math.max(0, Math.min(Math.trunc(index), mailboxes.length - 1));
+
+	if (from === -1 || from === to || !Number.isFinite(index)) {
+		return false;
+	}
+
+	const [moved] = mailboxes.splice(from, 1);
+	mailboxes.splice(to, 0, moved as SavedMailbox);
+	store(mailboxes);
+	return true;
+}
+
 export function forgetMailbox(slot: string): SavedMailbox[] {
 	const remaining = savedMailboxes().filter((mailbox) => mailbox.slot !== slot);
 	store(remaining);

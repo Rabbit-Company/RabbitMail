@@ -79,8 +79,6 @@ interface Connection {
 const VIEW_KEY = "rabbitmail.calendar.view";
 const HIDDEN_KEY = "rabbitmail.calendar.hidden";
 const COLORS = ["#2f6fec", "#2e9468", "#d9822b", "#8a5cd6", "#d14d4d", "#1f93a3", "#c9518f", "#8b6f47"];
-const demoSource: CalendarSource = { id: "demo", name: "Calendar", kind: "hosted", url: null, username: null, lastSyncedAt: null, syncError: null };
-const demoData = new Map<string, string>();
 const eventData = new Map<string, string>();
 let loadSequence = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -342,7 +340,7 @@ function syncLabel(source: CalendarSource): string {
 			: `Synced ${displayDateTime(new Date(source.lastSyncedAt), { dateStyle: "short", timeStyle: "short" })}`;
 }
 
-function sourceList(demo: boolean): string {
+function sourceList(): string {
 	const items = calendarState.calendars
 		.map((source) => {
 			const actions =
@@ -353,7 +351,7 @@ function sourceList(demo: boolean): string {
 			return `<li style="--event:${colorOf(source.id)}"><button type="button" class="calendar-toggle" role="checkbox" aria-checked="${shown}" data-action="calendar-toggle" data-calendar="${escape(source.id)}"><i>${shown ? icon("check", 11) : ""}</i><span><strong>${escape(source.name)}</strong><small class="${source.syncError ? "failed" : ""}">${escape(source.syncError ?? syncLabel(source))}</small></span></button>${actions}</li>`;
 		})
 		.join("");
-	return `<section class="calendar-sources"><div><h3>Calendars</h3>${demo ? "" : `<button type="button" class="icon-button" data-action="calendar-connect" title="Connect a calendar" aria-label="Connect a calendar">${icon("plus", 15)}</button>`}</div><ul>${items}</ul>${demo ? "" : `<p>${icon("info", 13)}<span>${localCalendars() ? (calendarState.calendars.length ? "Calendars sync straight between this device and your calendar server." : "Connect your CalDAV server with the plus button.") : "Calendars are not end-to-end encrypted. The server can read them."}</span></p>`}</section>`;
+	return `<section class="calendar-sources"><div><h3>Calendars</h3><button type="button" class="icon-button" data-action="calendar-connect" title="Connect a calendar" aria-label="Connect a calendar">${icon("plus", 15)}</button></div><ul>${items}</ul><p>${icon("info", 13)}<span>${localCalendars() ? (calendarState.calendars.length ? "Calendars sync straight between this device and your calendar server." : "Connect your CalDAV server with the plus button.") : "Calendars are not end-to-end encrypted. The server can read them."}</span></p></section>`;
 }
 
 function dialog(label: string, content: string): string {
@@ -478,7 +476,7 @@ export function setConnectionUser(user: () => string): void {
 	connectionUser = user;
 }
 
-export function calendarScreen(demo: boolean): string {
+export function calendarScreen(): string {
 	const view = activeView();
 	const day = calendarState.day;
 	const title = view === "day" ? displayDate(dayDate(day), { month: "long", day: "numeric", year: "numeric" }) : monthName(day);
@@ -507,7 +505,7 @@ export function calendarScreen(demo: boolean): string {
     ${calendarState.error ? `<p class="calendar-error" role="alert">${escape(calendarState.error)}</p>` : ""}
     <div class="calendar-layout ${view}">
       <div class="calendar-main${calendarState.loading ? " loading" : ""}">${view === "month" ? monthView() : timeView(visibleDays())}</div>
-      <aside class="calendar-sidebar">${view === "month" ? agenda() : miniMonth()}${sourceList(demo)}</aside>
+      <aside class="calendar-sidebar">${view === "month" ? agenda() : miniMonth()}${sourceList()}</aside>
     </div>
     ${editorDialog()}${connectionDialog()}${detailsDialog()}
     ${calendarState.message ? `<p class="calendar-toast" role="status">${icon("check", 15)}${escape(calendarState.message)}</p>` : ""}
@@ -530,7 +528,6 @@ function text(error: unknown, fallback: string): string {
 export function resetCalendar(): void {
 	loadSequence += 1;
 	eventData.clear();
-	demoData.clear();
 	clearTimeout(toastTimer);
 	Object.assign(calendarState, {
 		day: localDay(new Date()),
@@ -559,34 +556,6 @@ function range(): { from: string; to: string } {
 	return { from: [days[0]!, month[0]!].sort()[0]!, to: addDays([days.at(-1)!, month.at(-1)!].sort()[1]!, 1) };
 }
 
-function demoEvents(): CalendarEntry[] {
-	if (demoData.size === 0) {
-		const monday = weekOf(localDay(new Date()))[0]!;
-		const at = (offset: number, time: string) => new Date(`${addDays(monday, offset)}T${time}:00`).toISOString();
-		const add = (event: Partial<CalendarEvent>, rule: string | null = null) => {
-			const id = crypto.randomUUID();
-			const base = { uid: id, summary: "", start: "", end: "", allDay: false, location: "", description: "", status: "CONFIRMED", organizer: "" };
-			demoData.set(id, createCalendarData({ ...base, ...event }, { rule, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
-		};
-		add({ summary: "Team standup", start: at(0, "09:00"), end: at(0, "09:15") }, "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
-		add({ summary: "Design review", start: at(2, "13:00"), end: at(2, "14:30"), location: "Meeting room 2" });
-		add({ summary: "Lunch with Maya", start: at(3, "12:30"), end: at(3, "13:30") });
-		add({ summary: "Conference", start: addDays(monday, 8), end: addDays(monday, 11), allDay: true, location: "Vienna" });
-	}
-	const { from, to } = range();
-	for (const [id, ical] of demoData) eventData.set(id, ical);
-	return [...demoData].flatMap(([id, ical]) =>
-		calendarOccurrences(ical, Date.parse(from) - 86_400_000, Date.parse(to) + 86_400_000).map((event) => ({
-			...event,
-			id,
-			calendarId: "demo",
-			resourceName: id,
-			etag: "",
-			updatedAt: "",
-		})),
-	);
-}
-
 async function fetchCalendar(serverUrl: string): Promise<{ calendars: CalendarSource[]; events: CalendarEntry[] }> {
 	const { from, to } = range();
 	const [calendars, events] = await Promise.all([listCalendars(serverUrl), listCalendarEvents(serverUrl, from, to)]);
@@ -603,13 +572,8 @@ function applyCalendar(next: { calendars: CalendarSource[]; events: CalendarEntr
 	calendarState.loaded = true;
 }
 
-export async function loadCalendar(serverUrl: string, demo: boolean, repaint: () => void): Promise<void> {
+export async function loadCalendar(serverUrl: string, repaint: () => void): Promise<void> {
 	const sequence = ++loadSequence;
-	if (demo) {
-		applyCalendar({ calendars: [demoSource], events: demoEvents() });
-		repaint();
-		return;
-	}
 	calendarState.loading = true;
 	calendarState.error = "";
 	repaint();
@@ -626,11 +590,11 @@ export async function loadCalendar(serverUrl: string, demo: boolean, repaint: ()
 	}
 }
 
-export async function refreshCalendarQuietly(serverUrl: string, demo: boolean, repaint: () => void): Promise<void> {
+export async function refreshCalendarQuietly(serverUrl: string, repaint: () => void): Promise<void> {
 	const line = document.querySelector<HTMLElement>(".calendar-now");
 	const now = new Date();
 	if (line) line.style.top = `${((now.getHours() * 60 + now.getMinutes()) / 60) * HOUR_HEIGHT}px`;
-	if (demo || !calendarState.loaded || calendarState.loading || calendarState.busy || calendarState.editor || calendarState.connection) return;
+	if (!calendarState.loaded || calendarState.loading || calendarState.busy || calendarState.editor || calendarState.connection) return;
 	const sequence = loadSequence;
 	try {
 		const next = await fetchCalendar(serverUrl);
@@ -796,9 +760,8 @@ export function closeCalendarDialog(ask = true): boolean {
 	return true;
 }
 
-async function storeEvent(serverUrl: string, demo: boolean, entry: CalendarEntry, ical: string): Promise<void> {
-	if (demo) demoData.set(entry.id, ical);
-	else await updateCalendarEvent(serverUrl, entry.calendarId, entry.resourceName, ical);
+async function storeEvent(serverUrl: string, entry: CalendarEntry, ical: string): Promise<void> {
+	await updateCalendarEvent(serverUrl, entry.calendarId, entry.resourceName, ical);
 	eventData.delete(entry.id);
 }
 
@@ -827,7 +790,7 @@ function draftProblem(draft: Draft): string {
 	return draft.source ? "" : "Choose a calendar";
 }
 
-async function saveEvent(serverUrl: string, demo: boolean, repaint: () => void): Promise<void> {
+async function saveEvent(serverUrl: string, repaint: () => void): Promise<void> {
 	const { editor } = calendarState;
 	if (!editor || calendarState.busy) return;
 	const { draft, scope, entry, initial } = editor;
@@ -853,15 +816,13 @@ async function saveEvent(serverUrl: string, demo: boolean, repaint: () => void):
 		const rule = writeRepeat({ choice: draft.repeat, until: draft.until }, draft.allDay, editor.rule);
 		if (!entry) {
 			const ical = createCalendarData(event, { rule, timeZone });
-			if (demo) demoData.set(crypto.randomUUID(), ical);
-			else await addCalendarEvent(serverUrl, draft.source, ical);
+			await addCalendarEvent(serverUrl, draft.source, ical);
 		} else {
 			const data = eventData.get(entry.id)!;
 			const keepRule =
 				draft.repeat === initial.repeat && draft.until === initial.until && draft.startDate === initial.startDate && draft.allDay === initial.allDay;
 			await storeEvent(
 				serverUrl,
-				demo,
 				entry,
 				scope === "occurrence"
 					? changeCalendarOccurrence(data, entry.recurrenceId, event)
@@ -872,11 +833,11 @@ async function saveEvent(serverUrl: string, demo: boolean, repaint: () => void):
 		calendarState.editor = null;
 		if (!entry || draft.startDate !== initial.startDate) calendarState.day = draft.startDate;
 		notify("Event saved");
-		await loadCalendar(serverUrl, demo, repaint);
+		await loadCalendar(serverUrl, repaint);
 	});
 }
 
-async function deleteEvent(entry: CalendarEntry, scope: EditScope, serverUrl: string, demo: boolean, repaint: () => void): Promise<void> {
+async function deleteEvent(entry: CalendarEntry, scope: EditScope, serverUrl: string, repaint: () => void): Promise<void> {
 	const question = !entry.recurring
 		? `Delete ${entry.summary}?`
 		: scope === "occurrence"
@@ -884,16 +845,15 @@ async function deleteEvent(entry: CalendarEntry, scope: EditScope, serverUrl: st
 			: `Delete every ${entry.summary} in the series?`;
 	if (!window.confirm(question)) return;
 	await work(repaint, "Event could not be deleted", async () => {
-		if (scope === "occurrence") await storeEvent(serverUrl, demo, entry, removeCalendarOccurrence(eventData.get(entry.id)!, entry.recurrenceId));
-		else if (demo) demoData.delete(entry.id);
+		if (scope === "occurrence") await storeEvent(serverUrl, entry, removeCalendarOccurrence(eventData.get(entry.id)!, entry.recurrenceId));
 		else await removeCalendarEvent(serverUrl, entry.calendarId, entry.resourceName);
 		calendarState.selected = null;
 		notify("Event deleted");
-		await loadCalendar(serverUrl, demo, repaint);
+		await loadCalendar(serverUrl, repaint);
 	});
 }
 
-async function connect(serverUrl: string, demo: boolean, repaint: () => void): Promise<void> {
+async function connect(serverUrl: string, repaint: () => void): Promise<void> {
 	const { connection } = calendarState;
 	if (!connection || calendarState.busy) return;
 	const input = { ...connection, url: connection.url.trim(), username: connection.username.trim(), name: connection.name.trim() };
@@ -906,13 +866,13 @@ async function connect(serverUrl: string, demo: boolean, repaint: () => void): P
 		await connectCalendar(serverUrl, { ...input, name: input.name || (URL.canParse(input.url) ? new URL(input.url).hostname : "Calendar") });
 		calendarState.connection = null;
 		notify("Calendar connected");
-		await loadCalendar(serverUrl, demo, repaint);
+		await loadCalendar(serverUrl, repaint);
 	});
 }
 
-export function submitCalendarForm(form: string, serverUrl: string, demo: boolean, repaint: () => void): boolean {
-	if (form === "calendar-event") void saveEvent(serverUrl, demo, repaint);
-	else if (form === "calendar-connect") void connect(serverUrl, demo, repaint);
+export function submitCalendarForm(form: string, serverUrl: string, repaint: () => void): boolean {
+	if (form === "calendar-event") void saveEvent(serverUrl, repaint);
+	else if (form === "calendar-connect") void connect(serverUrl, repaint);
 	else return false;
 	return true;
 }
@@ -947,11 +907,11 @@ function openDetails(key: string, serverUrl: string, repaint: () => void): void 
 		.finally(repaint);
 }
 
-function goTo(day: string, serverUrl: string, demo: boolean, repaint: () => void): void {
+function goTo(day: string, serverUrl: string, repaint: () => void): void {
 	const before = range();
 	calendarState.day = day;
 	const after = range();
-	if (before.from !== after.from || before.to !== after.to || !calendarState.loaded) void loadCalendar(serverUrl, demo, repaint);
+	if (before.from !== after.from || before.to !== after.to || !calendarState.loaded) void loadCalendar(serverUrl, repaint);
 	else repaint();
 }
 
@@ -960,9 +920,9 @@ function setView(view: CalendarView): void {
 	remember(VIEW_KEY, view);
 }
 
-export function handleCalendarAction(action: string, target: HTMLElement, serverUrl: string, demo: boolean, repaint: () => void): boolean {
+export function handleCalendarAction(action: string, target: HTMLElement, serverUrl: string, repaint: () => void): boolean {
 	if (!action.startsWith("calendar-")) return false;
-	const go = (day: string) => goTo(day, serverUrl, demo, repaint);
+	const go = (day: string) => goTo(day, serverUrl, repaint);
 	const day = target.dataset.day ?? calendarState.day;
 	const source = calendarState.calendars.find((item) => item.id === target.dataset.calendar);
 	const scope: EditScope = target.dataset.scope === "occurrence" ? "occurrence" : "all";
@@ -1016,7 +976,7 @@ export function handleCalendarAction(action: string, target: HTMLElement, server
 			if (calendarState.selected) editEvent(calendarState.selected, scope);
 			break;
 		case "calendar-delete":
-			if (calendarState.selected) void deleteEvent(calendarState.selected, scope, serverUrl, demo, repaint);
+			if (calendarState.selected) void deleteEvent(calendarState.selected, scope, serverUrl, repaint);
 			return true;
 		case "calendar-close":
 			closeCalendarDialog(false);
@@ -1039,7 +999,7 @@ export function handleCalendarAction(action: string, target: HTMLElement, server
 				.catch(() => undefined)
 				.finally(() => {
 					calendarState.syncing = "";
-					void loadCalendar(serverUrl, demo, repaint);
+					void loadCalendar(serverUrl, repaint);
 				});
 			break;
 		case "calendar-remove":
@@ -1049,7 +1009,7 @@ export function handleCalendarAction(action: string, target: HTMLElement, server
 				.catch((error: unknown) => {
 					calendarState.error = text(error, "Calendar could not be disconnected");
 				})
-				.finally(() => void loadCalendar(serverUrl, demo, repaint));
+				.finally(() => void loadCalendar(serverUrl, repaint));
 			return true;
 	}
 	repaint();

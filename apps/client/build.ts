@@ -13,6 +13,7 @@ const result = await Bun.build({
 	outdir: outputDirectory,
 	target: "browser",
 	minify: true,
+	splitting: true,
 });
 
 if (!result.success) {
