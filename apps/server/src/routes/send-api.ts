@@ -25,7 +25,7 @@ export interface SendApiServices {
 	deliveryTracking?: DeliveryTracking;
 }
 
-const FIELDS = ["from", "to", "cc", "bcc", "replyTo", "subject", "text", "html", "headers", "attachments", "scheduledAt"];
+const FIELDS = ["from", "to", "cc", "bcc", "replyTo", "subject", "text", "html", "headers", "attachments", "scheduledAt", "inReplyTo", "references"];
 const ATTACHMENT_FIELDS = ["filename", "content", "contentType", "contentId"];
 export const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/u;
 export const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -102,6 +102,66 @@ function attachments(value: unknown): unknown {
 	});
 }
 
+function bracketed(value: unknown, path: string): string {
+	if (typeof value !== "string" || value.trim() === "") {
+		return badField(path, "must be a Message-ID such as <id@example.com>");
+	}
+
+	const trimmed = value.trim();
+	const result = trimmed.startsWith("<") ? trimmed : `<${trimmed}>`;
+	return /^<[^\s<>]{1,990}>$/u.test(result) ? result : badField(path, "must be a Message-ID such as <id@example.com>");
+}
+
+export function threading(
+	source: Record<string, unknown>,
+	names: { inReplyTo: string; references: string } = { inReplyTo: "inReplyTo", references: "references" },
+): { headers: unknown; inReplyTo?: string; references?: string[] } {
+	let headers = source.headers;
+	let inReplyTo = source[names.inReplyTo];
+	let references = source[names.references];
+
+	if (typeof headers === "object" && headers !== null && !Array.isArray(headers)) {
+		const rest: Record<string, unknown> = {};
+
+		for (const [name, value] of Object.entries(headers)) {
+			const lower = name.toLowerCase();
+
+			if (lower === "in-reply-to" || lower === "references") {
+				if ((lower === "in-reply-to" ? inReplyTo : references) !== undefined) {
+					badField(`headers.${name}`, `cannot be set together with ${lower === "in-reply-to" ? names.inReplyTo : names.references}`);
+				}
+
+				if (lower === "in-reply-to") {
+					inReplyTo = value;
+				} else {
+					references = value;
+				}
+			} else {
+				rest[name] = value;
+			}
+		}
+
+		headers = Object.keys(rest).length > 0 ? rest : undefined;
+	}
+
+	const parent = inReplyTo === undefined || inReplyTo === null ? undefined : bracketed(inReplyTo, names.inReplyTo);
+	const list =
+		references === undefined || references === null
+			? parent
+				? [parent]
+				: undefined
+			: typeof references === "string"
+				? references
+						.split(/\s+/u)
+						.filter(Boolean)
+						.map((entry) => bracketed(entry, names.references))
+				: Array.isArray(references)
+					? references.map((entry, index) => bracketed(entry, `${names.references}[${index}]`))
+					: badField(names.references, "must be a list of Message-IDs");
+
+	return { headers, ...(parent && { inReplyTo: parent }), ...(list && list.length > 0 && { references: list }) };
+}
+
 function scheduledAt(value: unknown, field = "scheduledAt"): Date | undefined {
 	if (value === undefined || value === null) {
 		return undefined;
@@ -139,6 +199,7 @@ export function parseApiMessage(value: unknown, maxMessageBytes: number): { mess
 	}
 
 	const sendAt = scheduledAt(source.scheduledAt);
+	const thread = threading(source);
 	const translated = Object.fromEntries(
 		Object.entries({
 			...sender(source.from),
@@ -149,7 +210,9 @@ export function parseApiMessage(value: unknown, maxMessageBytes: number): { mess
 			subject: source.subject,
 			text: source.text ?? htmlText(source.html as string).visible,
 			html: source.html,
-			headers: source.headers,
+			headers: thread.headers,
+			inReplyTo: thread.inReplyTo,
+			references: thread.references,
 			attachments: attachments(source.attachments),
 		}).filter(([, entry]) => entry !== undefined),
 	);

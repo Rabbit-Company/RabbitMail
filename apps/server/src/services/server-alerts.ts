@@ -6,7 +6,7 @@ import type { WebhookTables } from "../database/webhook-repository.ts";
 import type { BlocklistReport } from "./blocklists.ts";
 import type { WebhookService } from "./webhooks.ts";
 
-export const ADMIN_WEBHOOK_EVENTS = ["mailboxes", "limits", "delivery", "blocklists", "dns"] as const;
+export const ADMIN_WEBHOOK_EVENTS = ["mailboxes", "limits", "delivery", "blocklists", "dns", "certificates", "edges"] as const;
 
 export type AdminWebhookEvent = (typeof ADMIN_WEBHOOK_EVENTS)[number];
 
@@ -18,6 +18,8 @@ export type AdminWebhookEventType =
 	| "delivery.failing"
 	| "blocklist.listed"
 	| "domain.dns_failing"
+	| "certificate.expiring"
+	| "edge.offline"
 	| "webhook.test";
 
 export const ADMIN_WEBHOOK_OWNER = "server";
@@ -37,6 +39,8 @@ const GROUPS: Record<AdminWebhookEventType, AdminWebhookEvent> = {
 	"delivery.failing": "delivery",
 	"blocklist.listed": "blocklists",
 	"domain.dns_failing": "dns",
+	"certificate.expiring": "certificates",
+	"edge.offline": "edges",
 	"webhook.test": "mailboxes",
 };
 
@@ -59,6 +63,9 @@ export interface ServerAlertSource {
 
 export const NEAR_LIMIT_RATIO = 0.9;
 export const DELIVERY_FAILING_AFTER_MS = 60 * 60_000;
+export const CERTIFICATE_WARNING_MS = 14 * 24 * 60 * 60_000;
+export const EDGE_OFFLINE_AFTER_MS = 10 * 60_000;
+const FIVE_MINUTES = 5 * 60_000;
 const FIFTEEN_MINUTES = 15 * 60_000;
 const SIX_HOURS = 6 * 60 * 60_000;
 
@@ -136,11 +143,82 @@ export function dnsAlerts(problems: DomainDnsProblem[]): AlertCondition[] {
 		.map((problem) => ({ key: `dns:${problem.domainId}`, data: { domainId: problem.domainId, domain: problem.domain, records: problem.records } }));
 }
 
+export interface CertificateCheck {
+	hostname: string;
+	kind: "automatic" | "own";
+	notAfter: string | null;
+	failed: boolean;
+	error: string | null;
+}
+
+export function certificateAlerts(checks: CertificateCheck[], now: Date): AlertCondition[] {
+	return checks.flatMap((check) => {
+		const expiresAt = check.notAfter ? Date.parse(check.notAfter) : Number.NaN;
+		const expiring = Number.isFinite(expiresAt) && expiresAt - now.valueOf() <= CERTIFICATE_WARNING_MS;
+
+		if (!expiring && !check.failed) {
+			return [];
+		}
+
+		return [
+			{
+				key: `certificate:${check.kind}:${check.hostname}`,
+				data: {
+					hostname: check.hostname,
+					kind: check.kind,
+					notAfter: check.notAfter,
+					daysLeft: Number.isFinite(expiresAt) ? Math.floor((expiresAt - now.valueOf()) / (24 * 60 * 60_000)) : null,
+					error: check.error,
+				},
+			},
+		];
+	});
+}
+
+export interface EdgeCheck {
+	id: string;
+	name: string;
+	hostname: string;
+	online: boolean;
+	connectedBefore: boolean;
+	error: string | null;
+}
+
+export function edgeAlerts(edges: EdgeCheck[], offlineSince: Map<string, number>, now: Date): AlertCondition[] {
+	const present = new Set(edges.map((edge) => edge.id));
+
+	for (const id of offlineSince.keys()) {
+		if (!present.has(id)) {
+			offlineSince.delete(id);
+		}
+	}
+
+	return edges.flatMap((edge) => {
+		if (edge.online || !edge.connectedBefore) {
+			offlineSince.delete(edge.id);
+			return [];
+		}
+
+		const since = offlineSince.get(edge.id) ?? now.valueOf();
+		offlineSince.set(edge.id, since);
+		return now.valueOf() - since >= EDGE_OFFLINE_AFTER_MS
+			? [
+					{
+						key: `edge:${edge.id}`,
+						data: { edgeId: edge.id, name: edge.name, hostname: edge.hostname, offlineSince: new Date(since).toISOString(), error: edge.error },
+					},
+				]
+			: [];
+	});
+}
+
 export interface ServerAlertSources {
 	mailboxes?: () => Promise<AdminMailbox[]>;
 	queue?: () => Promise<QueueSummary>;
 	blocklists?: () => BlocklistReport;
 	dns?: () => Promise<DomainDnsProblem[]>;
+	certificates?: () => CertificateCheck[];
+	edges?: () => Promise<EdgeCheck[]>;
 }
 
 export function serverAlertSources(sources: ServerAlertSources): ServerAlertSource[] {
@@ -173,6 +251,17 @@ export function serverAlertSources(sources: ServerAlertSources): ServerAlertSour
 
 	if (dns) {
 		result.push({ event: "domain.dns_failing", everyMs: SIX_HOURS, collect: async () => dnsAlerts(await dns()) });
+	}
+
+	if (sources.certificates) {
+		const certificates = sources.certificates;
+		result.push({ event: "certificate.expiring", everyMs: FIFTEEN_MINUTES, collect: async (now) => certificateAlerts(certificates(), now) });
+	}
+
+	if (sources.edges) {
+		const edges = sources.edges;
+		const offlineSince = new Map<string, number>();
+		result.push({ event: "edge.offline", everyMs: FIVE_MINUTES, collect: async (now) => edgeAlerts(await edges(), offlineSince, now) });
 	}
 
 	return result;

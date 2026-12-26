@@ -182,13 +182,15 @@ For graphs in Prometheus or Grafana, the [metrics endpoint](administration.md#me
 
 RabbitMail can tell a chat channel, a pager or a hosting panel when something on the server changes or needs attention. Add up to five addresses under Settings, Webhooks in the console or with `POST /webhooks`, and choose which events each one gets:
 
-| Event        | Sends                                                                                                                                                    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mailboxes`  | `mailbox.created` and `mailbox.deleted`, for mailboxes made in the console, with a token, by a domain manager, from an invitation or as a shared mailbox |
-| `limits`     | `mailbox.storage_near_limit` and `mailbox.sending_near_limit` when a mailbox uses 90% of its storage or of its monthly messages                          |
-| `delivery`   | `delivery.failing` when mail to a domain has waited in the queue for an hour                                                                             |
-| `blocklists` | `blocklist.listed` when one of the server's sending addresses or domains is on a blocklist                                                               |
-| `dns`        | `domain.dns_failing` when a record of a verified domain is missing or differs from the one the domain page suggests                                      |
+| Event          | Sends                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mailboxes`    | `mailbox.created` and `mailbox.deleted`, for mailboxes made in the console, with a token, by a domain manager, from an invitation or as a shared mailbox |
+| `limits`       | `mailbox.storage_near_limit` and `mailbox.sending_near_limit` when a mailbox uses 90% of its storage or of its monthly messages                          |
+| `delivery`     | `delivery.failing` when mail to a domain has waited in the queue for an hour                                                                             |
+| `blocklists`   | `blocklist.listed` when one of the server's sending addresses or domains is on a blocklist                                                               |
+| `dns`          | `domain.dns_failing` when a record of a verified domain is missing or differs from the one the domain page suggests                                      |
+| `certificates` | `certificate.expiring` when a certificate RabbitMail requested or one you gave it expires within 14 days, or a renewal fails                             |
+| `edges`        | `edge.offline` when an edge server that connected before has been offline for 10 minutes                                                                 |
 
 ```json
 {
@@ -206,7 +208,7 @@ RabbitMail can tell a chat channel, a pager or a hosting panel when something on
 }
 ```
 
-A problem is sent once when it starts, with `resolved` set to `false`, and once more with `resolved` set to `true` and a `resolvedAt` time when it is gone, so a receiver can open and close an incident. The monthly sending event is resolved when the month ends. Limits, the queue and blocklist results are looked at every 15 minutes, and DNS every six hours. Only the checks that a webhook asks for run at all. The fields of every event are listed under Webhook events at `/api/v1/admin/docs`.
+A problem is sent once when it starts, with `resolved` set to `false`, and once more with `resolved` set to `true` and a `resolvedAt` time when it is gone, so a receiver can open and close an incident. The monthly sending event is resolved when the month ends. Limits, the queue, blocklist results and certificates are looked at every 15 minutes, edge servers every five minutes and DNS every six hours. Only the checks that a webhook asks for run at all. The fields of every event are listed under Webhook events at `/api/v1/admin/docs`.
 
 Requests are signed the same way as [mailbox webhooks](mailboxes.md#webhooks), following the Standard Webhooks format, and are retried for about 20 hours. The address must use `https` with a valid certificate and must not point to a private network. The console shows the result of the last call for each webhook.
 

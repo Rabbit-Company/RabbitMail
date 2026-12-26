@@ -1837,6 +1837,8 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 	if (services.serverAlerts) {
 		const outboundQueue = services.outboundQueue;
 		const blocklists = services.blocklists;
+		const edgeServers = services.edges;
+		const edgeManager = services.edgeManager;
 		registerAdminWebhookRoutes(app, {
 			authorize: (context) => authorizeAdmin(context, config, services),
 			authorizeMutation: authorizedMutation,
@@ -1847,6 +1849,39 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 				mailboxes: async () => services.admin.listMailboxes(await limitDefaults()),
 				...(outboundQueue && { queue: async () => (await outboundQueue.queue("", 1)).summary }),
 				...(blocklists && { blocklists: () => blocklists.report() }),
+				certificates: () => {
+					const automatic = services.mailApps?.certificateStatus();
+					const own = services.ownCertificateExpiresAt?.() ?? null;
+					return [
+						...(automatic
+							? [
+									{
+										hostname: automatic.hostname,
+										kind: "automatic" as const,
+										notAfter: automatic.notAfter,
+										failed: automatic.state === "failed",
+										error: automatic.error,
+									},
+								]
+							: []),
+						...(own ? [{ hostname: config.mailHostname ?? "", kind: "own" as const, notAfter: own, failed: false, error: null }] : []),
+					];
+				},
+				...(edgeServers &&
+					edgeManager && {
+						edges: async () =>
+							(await edgeServers.list()).map((edge) => {
+								const status = edgeManager.status(edge.id);
+								return {
+									id: edge.id,
+									name: edge.name,
+									hostname: edge.hostname,
+									online: status.state === "online",
+									connectedBefore: Boolean(status.lastSeenAt ?? edgeManager.lastConnectionAt(edge.id)),
+									error: status.error,
+								};
+							}),
+					}),
 				dns: async () => {
 					const problems: DomainDnsProblem[] = [];
 

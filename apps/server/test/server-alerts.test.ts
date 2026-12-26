@@ -25,7 +25,9 @@ import {
 	ADMIN_WEBHOOK_TABLES,
 	adminWebhookGroup,
 	blocklistAlerts,
+	certificateAlerts,
 	deliveryAlerts,
+	edgeAlerts,
 	sendingAlerts,
 	ServerAlertMonitor,
 	storageAlerts,
@@ -161,7 +163,7 @@ describe("server webhooks", () => {
 		};
 		expect(listed.webhooks.map((entry) => entry.id)).toEqual([webhook.id]);
 		expect(listed.webhooks[0]?.secret).toBeUndefined();
-		expect(listed.events).toEqual(["mailboxes", "limits", "delivery", "blocklists", "dns"]);
+		expect(listed.events).toEqual(["mailboxes", "limits", "delivery", "blocklists", "dns", "certificates", "edges"]);
 
 		const tested = await call(`/api/v1/admin/webhooks/${webhook.id}/test`, { method: "POST", cookie: adminCookie, origin });
 		expect(await tested.json()).toEqual({ ok: true, result: "Delivered with status 200" });
@@ -273,6 +275,40 @@ describe("server webhooks", () => {
 				},
 			],
 		};
+		expect(
+			certificateAlerts(
+				[
+					{ hostname: "mail.example.com", kind: "automatic", notAfter: "2027-01-25T00:00:00.000Z", failed: false, error: null },
+					{ hostname: "imap.example.com", kind: "automatic", notAfter: "2027-03-01T00:00:00.000Z", failed: true, error: "Challenge failed" },
+					{ hostname: "smtp.example.com", kind: "own", notAfter: "2027-03-01T00:00:00.000Z", failed: false, error: null },
+				],
+				now,
+			),
+		).toEqual([
+			{
+				key: "certificate:automatic:mail.example.com",
+				data: { hostname: "mail.example.com", kind: "automatic", notAfter: "2027-01-25T00:00:00.000Z", daysLeft: 9, error: null },
+			},
+			{
+				key: "certificate:automatic:imap.example.com",
+				data: { hostname: "imap.example.com", kind: "automatic", notAfter: "2027-03-01T00:00:00.000Z", daysLeft: 44, error: "Challenge failed" },
+			},
+		]);
+
+		const offlineSince = new Map<string, number>();
+		const edge = { id: "edge-1", name: "Frankfurt", hostname: "mx1.example.com", online: false, connectedBefore: true, error: "Connection refused" };
+		const fresh = { ...edge, id: "edge-2", connectedBefore: false };
+		expect(edgeAlerts([edge, fresh], offlineSince, now)).toEqual([]);
+		expect(edgeAlerts([edge, fresh], offlineSince, new Date(now.valueOf() + 5 * 60_000))).toEqual([]);
+		expect(edgeAlerts([edge, fresh], offlineSince, new Date(now.valueOf() + 10 * 60_000))).toEqual([
+			{
+				key: "edge:edge-1",
+				data: { edgeId: "edge-1", name: "Frankfurt", hostname: "mx1.example.com", offlineSince: now.toISOString(), error: "Connection refused" },
+			},
+		]);
+		expect(edgeAlerts([{ ...edge, online: true }], offlineSince, new Date(now.valueOf() + 11 * 60_000))).toEqual([]);
+		expect(offlineSince.size).toBe(0);
+
 		expect(blocklistAlerts(report)).toBeNull();
 		expect(blocklistAlerts({ ...report, checkedAt: now.toISOString() })?.map((alert) => alert.key)).toEqual(["blocklist:198.51.100.7:spamcop"]);
 	});

@@ -558,6 +558,20 @@ const schemas: Record<string, Schema> = {
 		domain: string(),
 		records: array(object({ type: string(), host: string(), purpose: string(), status: string({ enum: ["missing", "mismatch"] }), detail: string() })),
 	}),
+	CertificateEvent: alertEvent("certificate.expiring", {
+		hostname: string(),
+		kind: string({ enum: ["automatic", "own"], description: "automatic for certificates RabbitMail requests, own for one you gave it" }),
+		notAfter: nullable(time),
+		daysLeft: nullable(integer()),
+		error: nullable(string({ description: "Why the last renewal failed" })),
+	}),
+	EdgeEvent: alertEvent("edge.offline", {
+		edgeId: id,
+		name: string(),
+		hostname: string(),
+		offlineSince: time,
+		error: nullable(string()),
+	}),
 	AdminTestEvent: object({ type: { const: "webhook.test" }, timestamp: time, data: object({ webhookId: id }) }),
 };
 
@@ -960,6 +974,16 @@ export function adminOpenApi(version: string): Schema {
 				"A record of a verified domain is missing or wrong",
 				"DNS is checked every six hours. Resolved once every record matches. Needs the dns event.",
 				ref("DnsEvent"),
+			),
+			"certificate.expiring": webhookOperation(
+				"A TLS certificate expires within 14 days or failed to renew",
+				"Covers the certificate RabbitMail requests itself for mail apps and a certificate you gave it. Resolved once a certificate with more time is in use. Needs the certificates event.",
+				ref("CertificateEvent"),
+			),
+			"edge.offline": webhookOperation(
+				"An edge server has been offline for 10 minutes",
+				"Only edges that connected before. Resolved when it is back online. Needs the edges event.",
+				ref("EdgeEvent"),
 			),
 			"webhook.test": webhookOperation("The Test button or the test endpoint was used", "Sent only to the webhook that was tested.", ref("AdminTestEvent")),
 		},

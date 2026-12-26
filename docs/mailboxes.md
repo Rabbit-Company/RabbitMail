@@ -244,6 +244,8 @@ curl https://mail.example.com/api/v1/emails \
 | `html`        | HTML body. Give `text`, `html` or both.                                                                                                                                                                                                      |
 | `headers`     | Up to 20 extra headers. Names must start with `X-` or be `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `Auto-Submitted` or `Precedence`.                                                                                           |
 | `attachments` | A list of `{ "filename", "content", "contentType", "contentId" }`. `content` is Base64. Without `contentType` it is guessed from the file name. With `contentId` the file is an inline image that the HTML shows with `<img src="cid:...">`. |
+| `inReplyTo`   | The Message-ID of the message this answers, with or without angle brackets. Mail apps then show the reply in the same conversation.                                                                                                          |
+| `references`  | The Message-IDs of the conversation, oldest first, as a list or separated by spaces. Without it `inReplyTo` is used.                                                                                                                         |
 | `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                                                                                                              |
 
 A message sent right away returns `202` with `{ "id", "messageId", "status": "queued", "accepted", "rejected" }`. `messageId` is the `Message-ID` header of the message. A scheduled message returns `201` with `{ "id", "status": "scheduled", "scheduledAt" }`. Errors return a status code and `{ "error" }`. Unknown fields are refused so a typo does not go unnoticed.
@@ -378,16 +380,22 @@ curl "https://mail.example.com/api/v1/mail/messages?folder=INBOX&limit=20" \
   -H "Authorization: Bearer rmk_..."
 ```
 
-| Method   | Path                                             | Scope        | Does                                                                            |
-| -------- | ------------------------------------------------ | ------------ | ------------------------------------------------------------------------------- |
-| `GET`    | `/api/v1/mail/folders`                           | `mail:read`  | Lists folders with total and unread counts, and the number of starred messages  |
-| `GET`    | `/api/v1/mail/messages`                          | `mail:read`  | Lists a folder, a label or the starred messages, newest first                   |
-| `GET`    | `/api/v1/mail/search?q=`                         | `mail:read`  | Searches every folder the way Search all mail does in the app                   |
-| `GET`    | `/api/v1/mail/messages/{id}`                     | `mail:read`  | Opens a message with its addresses, text, HTML and attachment list              |
-| `GET`    | `/api/v1/mail/messages/{id}/raw`                 | `mail:read`  | Downloads the original message as `.eml`                                        |
-| `GET`    | `/api/v1/mail/messages/{id}/attachments/{index}` | `mail:read`  | Downloads one attachment                                                        |
-| `PATCH`  | `/api/v1/mail/messages/{id}`                     | `mail:write` | Takes `read`, `starred`, `folder`, `addLabels` and `removeLabels`, all optional |
-| `DELETE` | `/api/v1/mail/messages/{id}`                     | `mail:write` | Moves the message to Trash, or deletes it for good when it is already there     |
+| Method   | Path                                             | Scope        | Does                                                                              |
+| -------- | ------------------------------------------------ | ------------ | --------------------------------------------------------------------------------- |
+| `GET`    | `/api/v1/mail/folders`                           | `mail:read`  | Lists folders with total and unread counts, and the number of starred messages    |
+| `GET`    | `/api/v1/mail/messages`                          | `mail:read`  | Lists a folder, a label or the starred messages, newest first                     |
+| `GET`    | `/api/v1/mail/search?q=`                         | `mail:read`  | Searches every folder the way Search all mail does in the app                     |
+| `GET`    | `/api/v1/mail/messages/{id}`                     | `mail:read`  | Opens a message with its addresses, text, HTML and attachment list                |
+| `GET`    | `/api/v1/mail/messages/{id}/raw`                 | `mail:read`  | Downloads the original message as `.eml`                                          |
+| `GET`    | `/api/v1/mail/messages/{id}/attachments/{index}` | `mail:read`  | Downloads one attachment                                                          |
+| `PATCH`  | `/api/v1/mail/messages/{id}`                     | `mail:write` | Takes `read`, `starred`, `folder`, `addLabels` and `removeLabels`, all optional   |
+| `DELETE` | `/api/v1/mail/messages/{id}`                     | `mail:write` | Moves the message to Trash, or deletes it for good when it is already there       |
+| `PATCH`  | `/api/v1/mail/messages`                          | `mail:write` | Takes `ids`, a list of up to 500 message ids, and the same changes as one message |
+| `POST`   | `/api/v1/mail/messages/delete`                   | `mail:write` | Takes `ids` and deletes up to 500 messages the same way as one                    |
+
+The batch requests answer with the ids they changed in `updated`, or in `trash` and `deleted`, and the ids they did not find in `missing`, so one request can archive or clean up hundreds of messages.
+
+To answer a message, send it through the [sending API](#sending-api) with `inReplyTo` set to the `messageId` of the opened message and `references` set to its `references` followed by its `messageId`, and start the subject with `Re:`. Apps written for Resend can send `In-Reply-To` and `References` in `headers` instead.
 
 The message list takes `folder`, which is the inbox when left out, or `label` with a label keyword such as `$label1`, or `starred=true`. Labels and starred list every folder except Trash and Junk. `limit` is 1 to 100 and 50 by default, and `since` and `until` limit the arrival time. Each answer has `next`, which goes back as `before` for the following page and is `null` on the last one. Each message in the list has its `id`, folder, flags, `read`, `starred`, labels, arrival time, size, sender, recipients, subject, a preview line and the attachment names, taken from the encrypted summary the server keeps next to every message.
 

@@ -164,7 +164,7 @@ Useful alerts are `rabbitmail_queue_oldest_age_seconds > 3600`, `rabbitmail_edge
 
 Scripts, provisioning tools and hosting panels can manage the server with API tokens instead of the administrator password. Create them under Settings, API tokens. Each token reaches only the parts you choose, expires after 90 days unless you pick another time, can be limited to some addresses, and writes every change it makes to the audit log under its own name. Tokens never manage tokens, the administrator sign-in, passkeys, edge servers or licenses, and never change the spam filter or the outgoing relay. The [Administration API](api.md) guide lists every endpoint and the scope it needs, and the API reference link next to the tokens opens the same list on your own server.
 
-Settings, Webhooks sends a signed request to up to five addresses when a mailbox is created or deleted, a mailbox nears its storage or monthly sending limit, mail to a domain is stuck in the queue for an hour, a sending address or domain is blocklisted, or a domain's DNS records break. Each problem is reported when it starts and again when it is gone. The [server webhooks](api.md#server-webhooks) section describes the events.
+Settings, Webhooks sends a signed request to up to five addresses when a mailbox is created or deleted, a mailbox nears its storage or monthly sending limit, mail to a domain is stuck in the queue for an hour, a sending address or domain is blocklisted, a domain's DNS records break, a certificate is about to expire or fails to renew, or an edge server goes offline. Each problem is reported when it starts and again when it is gone. The [server webhooks](api.md#server-webhooks) section describes the events.
 
 ## Shared mailboxes
 

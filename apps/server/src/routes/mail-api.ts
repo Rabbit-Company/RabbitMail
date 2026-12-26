@@ -151,6 +151,39 @@ function labelList(value: unknown): string[] | null {
 	return Array.isArray(value) && value.length <= 50 && value.every((item) => typeof item === "string" && isLabelKeyword(item)) ? (value as string[]) : null;
 }
 
+const MAX_BATCH = 500;
+const CHANGE_KEYS = ["read", "starred", "folder", "addLabels", "removeLabels"] as const;
+const CHANGE_ERROR = "Send read, starred, folder, addLabels or removeLabels";
+
+interface MessageChanges {
+	folder?: string;
+	add: string[];
+	remove: string[];
+}
+
+function messageChanges(body: Record<string, unknown> | null): MessageChanges | null {
+	const addLabels = labelList(body?.addLabels);
+	const removeLabels = labelList(body?.removeLabels);
+
+	if (
+		!body ||
+		Object.keys(body).length === 0 ||
+		(body.read !== undefined && typeof body.read !== "boolean") ||
+		(body.starred !== undefined && typeof body.starred !== "boolean") ||
+		(body.folder !== undefined && (typeof body.folder !== "string" || body.folder.length < 1 || body.folder.length > 200)) ||
+		!addLabels ||
+		!removeLabels
+	) {
+		return null;
+	}
+
+	return {
+		...(typeof body.folder === "string" && { folder: body.folder }),
+		add: [...addLabels, ...(body.read === true ? ["\\Seen"] : []), ...(body.starred === true ? ["\\Flagged"] : [])],
+		remove: [...removeLabels, ...(body.read === false ? ["\\Seen"] : []), ...(body.starred === false ? ["\\Flagged"] : [])],
+	};
+}
+
 export function registerMailApiRoutes(app: Web, services: MailApiServices): void {
 	const unlock = async (context: Context, scope: ApiKeyScope): Promise<Unlocked | Response> => {
 		const access = await apiKeyOrResponse(services, context, scope);
@@ -435,6 +468,107 @@ export function registerMailApiRoutes(app: Web, services: MailApiServices): void
 		}
 	});
 
+	const applyChanges = async (context: Context, unlocked: Unlocked, ids: string[], changes: MessageChanges): Promise<Response | null> => {
+		try {
+			if (changes.folder !== undefined) {
+				await services.mailboxStore.moveRecords(unlocked.account.id, ids, changes.folder);
+			}
+
+			if (changes.add.length > 0 || changes.remove.length > 0) {
+				await services.mailboxStore.changeFlags(unlocked.account.id, ids, changes.add, changes.remove);
+			}
+		} catch (error) {
+			if (error instanceof ImapMailboxError) {
+				return context.json({ error: error.message === "Mailbox does not exist" ? "That folder does not exist" : error.message }, 400, NO_STORE);
+			}
+
+			throw error;
+		}
+
+		return null;
+	};
+
+	const batch = async (
+		context: Context,
+		keys: readonly string[],
+	): Promise<{ unlocked: Unlocked; body: Record<string, unknown>; found: Map<string, ImapMailboxEntry[]>; missing: string[] } | Response> => {
+		if (!jsonRequest(context)) {
+			return context.json({ error: "Content-Type must be application/json" }, 415, NO_STORE);
+		}
+
+		const unlocked = await unlock(context, "mail:write");
+
+		if (unlocked instanceof Response) {
+			return unlocked;
+		}
+
+		const body = partialRecord(await requestBody(context), keys);
+		const ids = body?.ids;
+
+		if (!body || !Array.isArray(ids) || ids.length === 0 || ids.length > MAX_BATCH || !ids.every((id) => typeof id === "string" && RECORD_ID.test(id))) {
+			return context.json({ error: `Send ids as a list of 1 to ${MAX_BATCH} message ids` }, 400, NO_STORE);
+		}
+
+		const wanted = new Set(ids as string[]);
+		const found = new Map<string, ImapMailboxEntry[]>();
+
+		for (const entry of await services.mailboxStore.entries(unlocked.account.id)) {
+			if (wanted.has(entry.recordId)) {
+				found.set(entry.recordId, [...(found.get(entry.recordId) ?? []), entry]);
+			}
+		}
+
+		return { unlocked, body, found, missing: [...wanted].filter((id) => !found.has(id)) };
+	};
+
+	app.patch("/api/v1/mail/messages", async (context) => {
+		const request = await batch(context, ["ids", ...CHANGE_KEYS]);
+
+		if (request instanceof Response) {
+			return request;
+		}
+
+		const { ids: _ids, ...rest } = request.body;
+		const changes = messageChanges(rest);
+
+		if (!changes) {
+			return context.json({ error: CHANGE_ERROR }, 400, NO_STORE);
+		}
+
+		const updated = [...request.found.keys()];
+
+		if (updated.length > 0) {
+			const refused = await applyChanges(context, request.unlocked, updated, changes);
+
+			if (refused) {
+				return refused;
+			}
+		}
+
+		return context.json({ updated, missing: request.missing }, 200, NO_STORE);
+	});
+
+	app.post("/api/v1/mail/messages/delete", async (context) => {
+		const request = await batch(context, ["ids"]);
+
+		if (request instanceof Response) {
+			return request;
+		}
+
+		const deleted = [...request.found].filter(([, entries]) => entries.every((entry) => entry.mailbox === "Trash")).map(([id]) => id);
+		const trash = [...request.found.keys()].filter((id) => !deleted.includes(id));
+
+		if (deleted.length > 0) {
+			await services.mailboxStore.deleteRecords(request.unlocked.account.id, deleted);
+		}
+
+		if (trash.length > 0) {
+			await services.mailboxStore.moveRecords(request.unlocked.account.id, trash, "Trash");
+		}
+
+		return context.json({ trash, deleted, missing: request.missing }, 200, NO_STORE);
+	});
+
 	app.patch("/api/v1/mail/messages/:id", async (context) => {
 		if (!jsonRequest(context)) {
 			return context.json({ error: "Content-Type must be application/json" }, 415, NO_STORE);
@@ -453,39 +587,16 @@ export function registerMailApiRoutes(app: Web, services: MailApiServices): void
 			return context.json({ error: "Message not found" }, 404, NO_STORE);
 		}
 
-		const body = partialRecord(await requestBody(context), ["read", "starred", "folder", "addLabels", "removeLabels"]);
-		const addLabels = labelList(body?.addLabels);
-		const removeLabels = labelList(body?.removeLabels);
+		const changes = messageChanges(partialRecord(await requestBody(context), CHANGE_KEYS));
 
-		if (
-			!body ||
-			Object.keys(body).length === 0 ||
-			(body.read !== undefined && typeof body.read !== "boolean") ||
-			(body.starred !== undefined && typeof body.starred !== "boolean") ||
-			(body.folder !== undefined && (typeof body.folder !== "string" || body.folder.length < 1 || body.folder.length > 200)) ||
-			!addLabels ||
-			!removeLabels
-		) {
-			return context.json({ error: "Send read, starred, folder, addLabels or removeLabels" }, 400, NO_STORE);
+		if (!changes) {
+			return context.json({ error: CHANGE_ERROR }, 400, NO_STORE);
 		}
 
-		const add = [...addLabels, ...(body.read === true ? ["\\Seen"] : []), ...(body.starred === true ? ["\\Flagged"] : [])];
-		const remove = [...removeLabels, ...(body.read === false ? ["\\Seen"] : []), ...(body.starred === false ? ["\\Flagged"] : [])];
+		const refused = await applyChanges(context, unlocked, [id], changes);
 
-		try {
-			if (typeof body.folder === "string") {
-				await services.mailboxStore.moveRecords(unlocked.account.id, [id], body.folder);
-			}
-
-			if (add.length > 0 || remove.length > 0) {
-				await services.mailboxStore.changeFlags(unlocked.account.id, [id], add, remove);
-			}
-		} catch (error) {
-			if (error instanceof ImapMailboxError) {
-				return context.json({ error: error.message === "Mailbox does not exist" ? "That folder does not exist" : error.message }, 400, NO_STORE);
-			}
-
-			throw error;
+		if (refused) {
+			return refused;
 		}
 
 		const updated = await services.mailboxStore.recordEntries(unlocked.account.id, id);

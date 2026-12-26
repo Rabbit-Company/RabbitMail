@@ -249,6 +249,36 @@ export const CLIENT_API_OPERATIONS: readonly ClientOperation[] = [
 		response: object({ id: recordId, result: string({ enum: ["trash", "deleted"] }) }),
 	},
 	{
+		method: "PATCH",
+		path: "/api/v1/mail/messages",
+		scope: "mail:write",
+		tag: "Mail",
+		summary: "Change up to 500 messages at once",
+		description: "Takes the same changes as one message. Ids that are not found are listed in missing and the rest are changed.",
+		body: input(
+			{
+				ids: array(recordId, { minItems: 1, maxItems: 500 }),
+				read: boolean,
+				starred: boolean,
+				folder: string({ description: "Move the messages to this folder" }),
+				addLabels: array(string(), { maxItems: 50 }),
+				removeLabels: array(string(), { maxItems: 50 }),
+			},
+			["read", "starred", "folder", "addLabels", "removeLabels"],
+		),
+		response: object({ updated: array(recordId), missing: array(recordId) }),
+	},
+	{
+		method: "POST",
+		path: "/api/v1/mail/messages/delete",
+		scope: "mail:write",
+		tag: "Mail",
+		summary: "Delete up to 500 messages at once",
+		description: "Messages only in Trash are deleted for good and the others are moved to Trash.",
+		body: input({ ids: array(recordId, { minItems: 1, maxItems: 500 }) }),
+		response: object({ trash: array(recordId), deleted: array(recordId), missing: array(recordId) }),
+	},
+	{
 		method: "GET",
 		path: "/api/v1/aliases",
 		scope: "aliases",
@@ -343,13 +373,25 @@ const schemas: Record<string, Schema> = {
 			subject: string({ maxLength: 998 }),
 			text: string(),
 			html: string(),
-			headers: { type: "object", additionalProperties: string(), description: "Extra headers. Headers RabbitMail sets itself are refused" },
+			headers: {
+				type: "object",
+				additionalProperties: string(),
+				description:
+					"Up to 20 X- headers or List-Unsubscribe, List-Unsubscribe-Post, List-Id, Auto-Submitted and Precedence. In-Reply-To and References are read as inReplyTo and references",
+			},
+			inReplyTo: string({
+				description: "Message-ID of the message this answers, with or without angle brackets. Mail apps then show the reply in the same conversation",
+			}),
+			references: {
+				oneOf: [array(string(), { maxItems: 50 }), string()],
+				description: "Message-IDs of the conversation, oldest first, as a list or separated by spaces. Without it the inReplyTo value is used",
+			},
 			attachments: array(
 				input({ filename: string(), content: string({ contentEncoding: "base64" }), contentType: string(), contentId: string() }, ["contentType", "contentId"]),
 			),
 			scheduledAt: time,
 		},
-		["from", "cc", "bcc", "replyTo", "text", "html", "headers", "attachments", "scheduledAt"],
+		["from", "cc", "bcc", "replyTo", "text", "html", "headers", "inReplyTo", "references", "attachments", "scheduledAt"],
 	),
 	SendResult: {
 		oneOf: [

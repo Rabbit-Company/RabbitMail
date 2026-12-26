@@ -187,6 +187,38 @@ describe("mail API", () => {
 		expect(await store.recordEntries(account.id, added.recordId)).toEqual([]);
 	});
 
+	test("changes and deletes many messages at once", async () => {
+		const reader = (await keys.create(account.id, "Reader", ["mail:read"])).secret;
+		const writer = (await keys.create(account.id, "Filer", ["mail:write"])).secret;
+		const first = await add("INBOX", "From: b@example.org\r\nSubject: One\r\n\r\nhello\r\n", "2026-11-03T10:00:00Z");
+		const second = await add("INBOX", "From: b@example.org\r\nSubject: Two\r\n\r\nhello\r\n", "2026-11-03T11:00:00Z");
+		const binned = await add("Trash", "From: b@example.org\r\nSubject: Old\r\n\r\nhello\r\n", "2026-11-03T12:00:00Z");
+		const missing = "A".repeat(43);
+		const ids = [first.recordId, second.recordId, missing];
+
+		expect((await call(reader, "PATCH", "/api/v1/mail/messages", { ids, read: true })).status).toBe(403);
+		expect((await call(writer, "PATCH", "/api/v1/mail/messages", { ids })).status).toBe(400);
+		expect((await call(writer, "PATCH", "/api/v1/mail/messages", { ids: [], read: true })).status).toBe(400);
+		expect((await call(writer, "PATCH", "/api/v1/mail/messages", { ids: Array.from({ length: 501 }, () => missing), read: true })).status).toBe(400);
+		expect((await call(writer, "PATCH", "/api/v1/mail/messages", { ids, folder: "Nowhere" })).status).toBe(400);
+
+		const changed = await call<{ updated: string[]; missing: string[] }>(writer, "PATCH", "/api/v1/mail/messages", { ids, read: true, folder: "Archive" });
+		expect(changed.status).toBe(200);
+		expect(changed.body.updated.sort()).toEqual([first.recordId, second.recordId].sort());
+		expect(changed.body.missing).toEqual([missing]);
+		for (const id of [first.recordId, second.recordId]) {
+			expect((await store.recordEntries(account.id, id)).map((entry) => [entry.mailbox, entry.flags.includes("\\Seen")])).toEqual([["Archive", true]]);
+		}
+
+		const removed = await call<{ trash: string[]; deleted: string[]; missing: string[] }>(writer, "POST", "/api/v1/mail/messages/delete", {
+			ids: [first.recordId, binned.recordId, missing],
+		});
+		expect(removed.body).toEqual({ trash: [first.recordId], deleted: [binned.recordId], missing: [missing] });
+		expect((await store.recordEntries(account.id, first.recordId)).map((entry) => entry.mailbox)).toEqual(["Trash"]);
+		expect(await store.recordEntries(account.id, binned.recordId)).toEqual([]);
+		expect((await call(writer, "POST", "/api/v1/mail/messages/delete", { ids: [first.recordId], read: true })).status).toBe(400);
+	});
+
 	test("refuses zero-access mailboxes and keys that expired, came from elsewhere or lack the scope", async () => {
 		const zeroKey = (await keys.create(zero.id, "Reader", ["mail:read"])).secret;
 		const refused = await call<{ error: string }>(zeroKey, "GET", "/api/v1/mail/folders");

@@ -489,6 +489,28 @@ describe("HTTP send API", () => {
 		expect(() => parseApiMessage({ to: "a@remote.example", subject: "x", text: "x", from: "Bad\nName <info@example.com>" }, 1024)).toThrow();
 	});
 
+	test("threads a reply with inReplyTo, references or the matching headers", async () => {
+		const base = { to: "a@remote.example", subject: "Re: Order", text: "Thanks" };
+		const reply = parseApiMessage({ ...base, inReplyTo: "abc@remote.example" }, 1024 * 1024).message;
+		expect(reply.inReplyTo).toBe("<abc@remote.example>");
+		expect(reply.references).toEqual(["<abc@remote.example>"]);
+
+		const listed = parseApiMessage({ ...base, inReplyTo: "<b@remote.example>", references: "<a@remote.example> <b@remote.example>" }, 1024 * 1024).message;
+		expect(listed.references).toEqual(["<a@remote.example>", "<b@remote.example>"]);
+
+		const headers = parseApiMessage({ ...base, headers: { "In-Reply-To": "<c@remote.example>", "X-Ticket": "9" } }, 1024 * 1024).message;
+		expect(headers.inReplyTo).toBe("<c@remote.example>");
+		expect(headers.headers).toEqual({ "X-Ticket": "9" });
+
+		expect(() => parseApiMessage({ ...base, inReplyTo: "<a@x>", headers: { "in-reply-to": "<b@x>" } }, 1024)).toThrow("cannot be set together");
+		expect(() => parseApiMessage({ ...base, inReplyTo: "two words" }, 1024)).toThrow("inReplyTo must be a Message-ID");
+		expect(() => parseApiMessage({ ...base, references: 5 }, 1024)).toThrow("references must be a list");
+
+		const raw = Buffer.from((await composeRawMail({ email: "info@example.com", displayName: "" }, listed, new Date())).raw).toString();
+		expect(raw).toMatch(/^In-Reply-To: <b@remote\.example>\r$/mu);
+		expect(raw).toMatch(/^References: <a@remote\.example> <b@remote\.example>\r$/mu);
+	});
+
 	test("writes the reply address and sender name into the message", async () => {
 		const composed = await composeRawMail(
 			{ email: "info@example.com", displayName: "Billing" },

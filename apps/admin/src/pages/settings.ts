@@ -446,6 +446,8 @@ const SERVER_WEBHOOK_EVENTS: Record<string, { label: string; detail: string }> =
 	delivery: { label: "Delivery", detail: "Mail to a domain waits in the queue for an hour" },
 	blocklists: { label: "Blocklists", detail: "A sending address or domain is listed" },
 	dns: { label: "DNS", detail: "A record of a verified domain is missing or wrong" },
+	certificates: { label: "Certificates", detail: "A certificate expires within 14 days or fails to renew" },
+	edges: { label: "Edge servers", detail: "An edge server is offline for 10 minutes" },
 };
 
 function serverWebhookCard(): string {
