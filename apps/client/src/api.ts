@@ -1024,6 +1024,14 @@ export async function listVaultObjectsByKey(serverUrl: string, keyId: string, li
 	return (await request<{ records: VaultObjectRecord[] }>(serverUrl, `/api/v1/vault/objects?key=${encodeURIComponent(keyId)}&limit=${limit}`)).records;
 }
 
+export async function deleteAccount(serverUrl: string, password: string, code: string | null): Promise<void> {
+	await request<{ success: boolean }>(serverUrl, "/api/v1/auth/account", {
+		method: "DELETE",
+		body: JSON.stringify(code === null ? { password } : { password, code: code.trim() }),
+	});
+	await forgetSessionToken(serverUrl);
+}
+
 export async function logout(serverUrl: string, slot = sessionSlot()): Promise<void> {
 	try {
 		await requestIn(slot, serverUrl, "/api/v1/auth/logout", { method: "POST" });

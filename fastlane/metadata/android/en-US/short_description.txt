@@ -1,0 +1,1 @@
+Private, encrypted mail for your own RabbitMail server

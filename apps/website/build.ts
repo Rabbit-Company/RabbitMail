@@ -8,7 +8,7 @@ const outputDirectory = join(projectDirectory, "dist");
 await rm(outputDirectory, { recursive: true, force: true });
 
 const result = await Bun.build({
-	entrypoints: [join(projectDirectory, "index.html")],
+	entrypoints: ["index.html", "privacy.html", "delete-account.html"].map((page) => join(projectDirectory, page)),
 	outdir: outputDirectory,
 	target: "browser",
 	minify: true,

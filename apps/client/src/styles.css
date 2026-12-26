@@ -3344,6 +3344,16 @@ button {
 	line-height: 1.45;
 }
 
+.auth-notice {
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--ink-2f6fec);
+	border-radius: 10px;
+	color: var(--ink-1c2536);
+	font-size: 12px;
+	line-height: 1.45;
+}
+
 .auth-switch {
 	margin: 22px 0 0;
 	color: var(--ink-858c98);

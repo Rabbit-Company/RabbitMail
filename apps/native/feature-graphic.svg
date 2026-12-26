@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+	<defs>
+		<linearGradient id="fg-background" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#1d3f8f"/>
+			<stop offset="1" stop-color="#2f6fec"/>
+		</linearGradient>
+	</defs>
+	<rect width="1024" height="500" fill="url(#fg-background)"/>
+	<svg x="96" y="125" width="250" height="250" viewBox="32 32 960 960"><rect x="32" y="32" width="960" height="960" rx="220" fill="#2f6fec"/><g transform="translate(113 150) scale(0.78)"><rect x="112" y="430" width="800" height="500" rx="96" fill="#d3def5"/><g transform="rotate(-10 392 470)"><ellipse cx="392" cy="302" rx="78" ry="210" fill="#ffffff"/><ellipse cx="392" cy="298" rx="37" ry="147" fill="#f6b6c3"/></g><g transform="rotate(10 632 470)"><ellipse cx="632" cy="302" rx="78" ry="210" fill="#ffffff"/><ellipse cx="632" cy="298" rx="37" ry="147" fill="#f6b6c3"/></g><circle cx="512" cy="560" r="230" fill="#ffffff"/><circle cx="428" cy="545" r="36" fill="#1d2a44"/><circle cx="596" cy="545" r="36" fill="#1d2a44"/><path d="M487 607 Q512 599 537 607 Q544 611 538 621 L520 639 Q512 647 504 639 L486 621 Q480 611 487 607 Z" fill="#e99aab"/><path d="M112 560 L512 760 L912 560 L912 834 Q912 930 816 930 L208 930 Q112 930 112 834 Z" fill="#ffffff"/><clipPath id="fg-envelope"><rect x="112" y="430" width="800" height="500" rx="96"/></clipPath><path d="M90 549 L512 760 L934 549" fill="none" stroke="#1d3f8f" stroke-width="44" stroke-linejoin="round" clip-path="url(#fg-envelope)"/></g></svg>
+	<g font-family="Noto Sans, sans-serif" fill="#ffffff">
+		<text x="392" y="228" font-size="76" font-weight="700">RabbitMail</text>
+		<text x="394" y="288" font-size="34" font-weight="600" fill="#e5edfd">Private mail on your own server</text>
+	</g>
+</svg>

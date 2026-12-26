@@ -125,6 +125,7 @@ import {
 	beginTwoFactor,
 	confirmTwoFactor,
 	disableTwoFactor,
+	deleteAccount,
 	regenerateRecoveryCodes,
 	twoFactorStatus,
 	signInHistory,
@@ -412,6 +413,7 @@ interface AuthState {
 	mode: MailboxMode;
 	busy: boolean;
 	error: string;
+	notice: string;
 	account?: ServerAccount;
 	recoveryCode: string;
 	recoverySaved: boolean;
@@ -618,6 +620,7 @@ const state = {
 		mode: "zero-access",
 		busy: false,
 		error: "",
+		notice: "",
 		recoveryCode: "",
 		recoverySaved: false,
 		twoFactorRequired: false,
@@ -794,6 +797,13 @@ const security = {
 	recoveryCode: "",
 	busy: false,
 	message: "",
+	error: "",
+};
+
+const accountDeletion = {
+	password: "",
+	code: "",
+	busy: false,
 	error: "",
 };
 
@@ -2772,6 +2782,42 @@ function accountProfileSection(): string {
 	return `<section class="domain-section account-profile-section"><div class="domain-section-heading"><div><span class="eyebrow">Account</span><h3>Display name</h3></div></div><p class="domain-help">Shown beside your address in RabbitMail and on messages sent with its composer. Leave it empty to show RabbitMail mailbox.</p><form class="license-redeem-form account-profile-form" data-form="account-profile"><label for="account-display-name"><span>Name</span><input id="account-display-name" name="account-display-name" data-input="account-display-name" type="text" autocomplete="name" maxlength="120" value="${escape(accountProfile.draft)}" placeholder="Your name"></label><button class="secondary-button" type="submit" ${accountProfile.busy ? "disabled" : ""}>${accountProfile.busy ? "Saving" : "Save name"}</button></form>${accountProfile.error ? `<p class="auth-error">${escape(accountProfile.error)}</p>` : ""}${accountProfile.message ? `<p class="domain-help">${escape(accountProfile.message)}</p>` : ""}</section>`;
 }
 
+function accountDeletionSection(): string {
+	if (state.auth.stage !== "ready" || sharedAccess()) return "";
+	const address = state.auth.account?.email ?? "this mailbox";
+	const needsCode = twoFactor.status?.enabled === true;
+	const field = (label: string, name: "delete-account-password" | "delete-account-code", value: string) =>
+		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="${name === "delete-account-password" ? "password" : "text"}" value="${escape(value)}" autocomplete="${name === "delete-account-password" ? "current-password" : "one-time-code"}" spellcheck="false" autocapitalize="off" required></label>`;
+	return `<section class="domain-section"><div class="domain-section-heading"><div><span class="eyebrow">Account</span><h3>Delete account</h3></div></div><p class="domain-help">Deletes ${escape(address)} from this RabbitMail server for good, with all its mail, folders, aliases, calendars, contacts and app passwords, and signs out every device. It cannot be undone. Export your mail first under Import and apps if you want to keep it. Accounts at other providers that you connected are not touched.</p><form class="license-redeem-form security-form" data-form="delete-account">${field("Your password", "delete-account-password", accountDeletion.password)}${needsCode ? field("Code or recovery code", "delete-account-code", accountDeletion.code) : ""}<button class="danger-text-button" type="submit" ${accountDeletion.busy || !twoFactor.status ? "disabled" : ""}>${accountDeletion.busy ? "Deleting" : "Delete account"}</button></form>${accountDeletion.error ? `<p class="auth-error">${escape(accountDeletion.error)}</p>` : !twoFactor.status && twoFactor.error ? `<p class="auth-error">${escape(twoFactor.error)}</p>` : ""}</section>`;
+}
+
+async function submitAccountDeletion(): Promise<void> {
+	if (!twoFactor.status || accountDeletion.busy) return;
+	const address = state.auth.account?.email ?? "this account";
+
+	if (!confirm(`Delete ${address} and all its mail for good? This cannot be undone.`)) {
+		return;
+	}
+
+	accountDeletion.busy = true;
+	accountDeletion.error = "";
+	render();
+
+	try {
+		await deleteAccount(state.auth.serverUrl, accountDeletion.password, twoFactor.status.enabled ? accountDeletion.code : null);
+	} catch (error) {
+		accountDeletion.error = error instanceof Error ? error.message : "The account could not be deleted";
+		accountDeletion.busy = false;
+		render();
+		return;
+	}
+
+	state.domainManagement.open = false;
+	await signOut(true);
+	state.auth.notice = `${address} was deleted.`;
+	render();
+}
+
 function storageDetailsDialog(): string {
 	if (!state.storageDetailsOpen) return "";
 	const syncTitle =
@@ -2905,7 +2951,7 @@ function domainManagementDialog(): string {
 	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : tabs[0]!.id;
 	const active = tabs.find((item) => item.id === tab)!;
 	const content: Record<SettingsTab, () => string> = {
-		account: () => `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}`,
+		account: () => `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
 		appearance: () =>
 			`${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}${demo ? `<section class="domain-empty"><h3>Other settings are unavailable in the demo</h3><p>Sign in to a RabbitMail Server account to manage your account, notifications, security, mail and domains.</p></section>` : ""}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
@@ -5604,6 +5650,7 @@ function authScreen(): string {
 				}
         ${authField("Master password, for zero-access mailboxes", "master-password", "password", auth.masterPassword, "current-password", false)}
         ${authField("RabbitMail Server", "server-url", "url", auth.serverUrl, "url")}
+        ${auth.notice ? `<p class="auth-notice" role="status">${escape(auth.notice)}</p>` : ""}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
         ${passkeySignInSupported() ? `<button class="auth-secondary" type="button" data-action="sign-in-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${auth.twoFactorRequired ? "Use a passkey instead of the code" : "Sign in with a passkey"}</button>` : ""}
@@ -9361,6 +9408,7 @@ async function submitLogin(): Promise<void> {
 	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
 	state.auth.busy = true;
 	state.auth.error = "";
+	state.auth.notice = "";
 	render();
 
 	try {
@@ -9852,7 +9900,7 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 	}
 }
 
-async function signOut(): Promise<void> {
+async function signOut(accountDeleted = false): Promise<void> {
 	const leavingMailbox = state.auth.stage !== "demo" && !addingMailbox();
 
 	stopLiveUpdates();
@@ -9861,10 +9909,12 @@ async function signOut(): Promise<void> {
 		await disablePush(state.auth.serverUrl, sessionSlot());
 		pushState.busy = false;
 
-		try {
-			await logout(state.auth.serverUrl);
-		} catch {
-			state.auth.error = "The server could not be reached. The local vault was still locked.";
+		if (!accountDeleted) {
+			try {
+				await logout(state.auth.serverUrl);
+			} catch {
+				state.auth.error = "The server could not be reached. The local vault was still locked.";
+			}
 		}
 	}
 
@@ -9878,6 +9928,7 @@ async function signOut(): Promise<void> {
 	state.auth.twoFactorRequired = false;
 	state.auth.twoFactorCode = "";
 	Object.assign(twoFactor, { status: null, enrollment: null, recoveryCodes: null, password: "", code: "", busy: false, message: "", error: "" });
+	Object.assign(accountDeletion, { password: "", code: "", busy: false, error: "" });
 	Object.assign(accountProfile, { draft: "", busy: false, message: "", error: "" });
 	Object.assign(rules, { state: null, target: "", code: "", busy: false, message: "", error: "" });
 	Object.assign(signature, { saved: "", draft: "", htmlMode: false, loaded: false, busy: false, message: "", error: "" });
@@ -10988,6 +11039,10 @@ root.addEventListener("input", (event) => {
 		rules.autoReply.startsOn = input.value;
 	} else if (name === "auto-reply-ends") {
 		rules.autoReply.endsOn = input.value;
+	} else if (name === "delete-account-password") {
+		accountDeletion.password = input.value;
+	} else if (name === "delete-account-code") {
+		accountDeletion.code = input.value;
 	} else if (name === "two-factor-password") {
 		twoFactor.password = input.value;
 	} else if (name === "two-factor-code") {
@@ -11060,6 +11115,8 @@ root.addEventListener("submit", (event) => {
 		void submitRecovery();
 	} else if (form.dataset.form === "account-profile") {
 		void submitAccountProfile();
+	} else if (form.dataset.form === "delete-account") {
+		void submitAccountDeletion();
 	} else if (form.dataset.form === "change-password") {
 		void submitPasswordChange();
 	} else if (form.dataset.form === "change-master-password") {

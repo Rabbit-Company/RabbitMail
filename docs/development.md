@@ -57,6 +57,22 @@ Install the Android SDK, NDK 29.0.14206865, Java 21 and the four Android Rust ta
 
 To publish installable Android releases, create a release keystore and keep a secure backup. For example, run `keytool -genkeypair -v -keystore rabbitmail-release.keystore -alias rabbitmail -keyalg RSA -keysize 3072 -validity 10000`, then store the file and passwords outside the repository. Add these GitHub Actions secrets: `ANDROID_KEYSTORE` with the base64 encoded keystore file, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. The workflow writes the signing properties only on the runner. Without the signing secrets it compiles an unsigned APK to check the build and does not upload it. Keep the same keystore for later releases so Android can install updates over existing copies. Android updates are installed through the app store or by downloading a newer signed APK.
 
+#### Google Play
+
+The store listing lives in `fastlane/metadata/android/en-US` in the layout that fastlane supply reads: the title, the short and full descriptions, the 512 pixel icon and the 1024 by 500 feature graphic. The feature graphic is rendered from `apps/native/feature-graphic.svg`. Phone screenshots go in `images/phoneScreenshots`, at least two, taken from a real mailbox or the demo. Release notes for a version go in `changelogs/<versionCode>.txt`, at most 500 characters, where the version code is the major version times 1,000,000 plus the minor version times 1,000 plus the patch.
+
+Before the first release, set up the app in Play Console:
+
+1. Create the app with the package name `com.rabbitcompany.rabbitmail`, as a free app in the Communication category.
+2. Turn on Play App Signing and upload the `RabbitMail_<version>_android.aab` from a GitHub release. The release keystore then acts as the upload key. Keep using it for every later upload.
+3. Under App content, set the privacy policy to `https://rabbitemail.org/privacy.html` and, for account deletion, give `https://rabbitemail.org/delete-account.html`. Accounts can be deleted in the app under Settings, Account, Delete account.
+4. For app access, say that the app needs an account on a RabbitMail server, and that reviewers can choose Explore demo on the sign-in screen, which needs no account. Add a test account on a public server as well if review asks for one.
+5. In the Data safety form, declare that the app sends the e-mail address, name, messages, contacts, calendar events and files the user attaches to the server the user signs in to, for app functionality and account management, encrypted in transit, not shared with third parties, and that users can delete it. The app collects nothing for the developer and has no analytics, advertising or crash reporting.
+6. Fill in the content rating questionnaire, choose 13 and older as the target audience, and declare no ads.
+7. New personal developer accounts must run a closed test with at least 12 testers for 14 days before the first production release. Organization accounts can publish directly.
+
+Release builds allow plain HTTP, so the app can reach a RabbitMail server on a local network. Play accepts this, but data sent to such a server is not encrypted in transit, so answer the Data safety question about encryption in transit with that in mind.
+
 #### Desktop updates
 
 Release builds can check `latest.json` on the latest GitHub release for signed updates. The app checks at startup and every 12 hours, then asks before downloading, installing and restarting. The About settings tab has a manual check. Linux AppImage builds can replace themselves. Debian and RPM installs show the new release and let the user install it using their normal package method. Development builds do not check for updates.
