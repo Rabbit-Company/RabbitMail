@@ -239,9 +239,9 @@ pub fn valid_flag(flag: &str) -> bool {
 		"\\Seen" | "\\Answered" | "\\Flagged" | "\\Deleted" | "\\Draft"
 	) || (!flag.is_empty()
 		&& flag.len() <= 64
-		&& flag
-			.bytes()
-			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'$' | b'_' | b'.' | b'-')))
+		&& flag.bytes().all(|byte| {
+			byte.is_ascii_alphanumeric() || matches!(byte, b'$' | b'_' | b'.' | b'-' | b'&' | b'+' | b',')
+		}))
 }
 
 pub fn flag_list(flags: &[String]) -> Result<String, String> {
@@ -929,6 +929,10 @@ mod tests {
 		assert_eq!(
 			flag_list(&["\\Seen".to_string(), "$Forwarded".to_string()]).unwrap(),
 			"(\\Seen $Forwarded)"
+		);
+		assert_eq!(
+			flag_list(&["slu&AX4-ba".to_string(), "$label1".to_string()]).unwrap(),
+			"(slu&AX4-ba $label1)"
 		);
 		assert!(flag_list(&["\\Seen) (x".to_string()]).is_err());
 		assert!(flag_list(&["\\Recent".to_string()]).is_err());

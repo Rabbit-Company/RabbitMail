@@ -142,7 +142,7 @@ function personal(): DemoPerson {
 			{
 				key: "bohinj-ask",
 				folder: "Sent",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "trips"],
 				minutesAgo: 2 * DAY + 3 * HOUR,
 				from: { name: "Mila Kranjc", address: me },
 				to: ["luka@vidmar.example"],
@@ -152,7 +152,7 @@ function personal(): DemoPerson {
 			{
 				key: "bohinj-reply",
 				folder: "INBOX",
-				flags: [],
+				flags: ["trips"],
 				minutesAgo: 25,
 				from: { name: "Luka Vidmar", address: "luka@vidmar.example" },
 				to: [me],
@@ -206,7 +206,7 @@ function personal(): DemoPerson {
 			{
 				key: "dinner-invite",
 				folder: "INBOX",
-				flags: [],
+				flags: ["family"],
 				minutesAgo: 5 * HOUR,
 				from: { name: "Ana Novak", address: "ana@novak.example" },
 				to: [me, "luka@vidmar.example"],
@@ -231,7 +231,7 @@ function personal(): DemoPerson {
 			{
 				key: "photos",
 				folder: "INBOX",
-				flags: ["\\Seen", "\\Flagged"],
+				flags: ["\\Seen", "\\Flagged", "family"],
 				minutesAgo: 9 * HOUR,
 				from: { name: "Ana Novak", address: "ana@novak.example" },
 				to: [me],
@@ -313,7 +313,7 @@ function personal(): DemoPerson {
 			{
 				key: "lisbon",
 				folder: "Travel",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "trips", "receipts"],
 				minutesAgo: 6 * DAY,
 				from: { name: "Skyway Travel", address: "bookings@skyway.example" },
 				to: [me],
@@ -389,7 +389,7 @@ function work(): DemoPerson {
 			{
 				key: "onboarding",
 				folder: "INBOX",
-				flags: ["\\Flagged"],
+				flags: ["\\Flagged", "$label1"],
 				minutesAgo: 40,
 				from: { name: "Maja Kovač", address: "maja@northstar.example" },
 				to: [me],
@@ -431,7 +431,7 @@ function work(): DemoPerson {
 			{
 				key: "autumn-1",
 				folder: "INBOX",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "clients"],
 				minutesAgo: DAY + 4 * HOUR,
 				from: { name: "Elena Rossi", address: "elena@formandfield.example" },
 				to: [me],
@@ -447,7 +447,7 @@ function work(): DemoPerson {
 			{
 				key: "autumn-2",
 				folder: "Sent",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "clients"],
 				minutesAgo: 22 * HOUR,
 				from: { name: "Mila Kranjc", address: me },
 				to: ["elena@formandfield.example"],
@@ -458,7 +458,7 @@ function work(): DemoPerson {
 			{
 				key: "autumn-3",
 				folder: "INBOX",
-				flags: [],
+				flags: ["clients"],
 				minutesAgo: 6 * HOUR,
 				from: { name: "Elena Rossi", address: "elena@formandfield.example" },
 				to: [me],
@@ -472,7 +472,7 @@ function work(): DemoPerson {
 			{
 				key: "invoice",
 				folder: "INBOX",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "finance"],
 				minutesAgo: DAY + 7 * HOUR,
 				from: { name: "Ledgerly", address: "billing@ledgerly.example" },
 				to: [me],
@@ -538,7 +538,7 @@ function work(): DemoPerson {
 			{
 				key: "contract",
 				folder: "Archive",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "finance", "clients"],
 				minutesAgo: 9 * DAY,
 				from: { name: "Jon Bell", address: "jon@copperlane.example" },
 				to: [me],
@@ -562,7 +562,7 @@ function support(): DemoPerson {
 			{
 				key: "import-1",
 				folder: "INBOX",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "bug"],
 				minutesAgo: 3 * DAY,
 				from: { name: "Nina Hart", address: "nina@hart.example" },
 				to: [me],
@@ -573,7 +573,7 @@ function support(): DemoPerson {
 			{
 				key: "import-2",
 				folder: "Sent",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "bug"],
 				minutesAgo: 2 * DAY + 20 * HOUR,
 				from: { name: "Copperlane Support", address: me },
 				to: ["nina@hart.example"],
@@ -588,7 +588,7 @@ function support(): DemoPerson {
 			{
 				key: "import-3",
 				folder: "INBOX",
-				flags: [],
+				flags: ["bug"],
 				minutesAgo: 15,
 				from: { name: "Nina Hart", address: "nina@hart.example" },
 				to: [me],
@@ -616,7 +616,7 @@ function support(): DemoPerson {
 			{
 				key: "feature",
 				folder: "INBOX",
-				flags: ["\\Seen"],
+				flags: ["\\Seen", "feature_request"],
 				minutesAgo: DAY + HOUR,
 				from: { name: "Priya Raman", address: "priya@raman.example" },
 				to: [me],

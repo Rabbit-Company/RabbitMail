@@ -47,6 +47,6 @@ export interface MailMessage {
 		size: string;
 	};
 	folder: string;
-	tag?: string;
+	labels?: string[];
 	analysis?: MailAnalysis;
 }

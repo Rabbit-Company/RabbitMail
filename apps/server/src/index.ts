@@ -25,6 +25,7 @@ import { MailAccountRepository } from "./database/mail-account-repository.ts";
 import { MailConnectionTester } from "./mail/connection-tester.ts";
 import { OneClickUnsubscriber } from "./mail/unsubscribe.ts";
 import { ContactRepository } from "./database/contact-repository.ts";
+import { LabelRepository } from "./database/label-repository.ts";
 import { MailAccountMessageRepository } from "./database/mail-account-message-repository.ts";
 import { RemoteChangeScheduler } from "./services/remote-change-scheduler.ts";
 import { MailSyncStateRepository } from "./database/mail-sync-state-repository.ts";
@@ -671,6 +672,7 @@ const app = createServerApp(config, {
 	remoteChanges,
 	unsubscriber: new OneClickUnsubscriber({ allowPrivateHosts: config.allowPrivateMailServers }),
 	contacts: new ContactRepository(database),
+	labels: new LabelRepository(database),
 	pushKeys,
 	pushSubscriptions,
 	pushNotifier,

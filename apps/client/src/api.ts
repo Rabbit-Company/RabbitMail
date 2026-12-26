@@ -1,5 +1,5 @@
 import type { AuthenticationResponseJSON, CreationOptionsJSON, RegistrationResponseJSON, RequestOptionsJSON } from "@rabbit-company/webauthn";
-import type { CalendarOccurrence, EncryptedVaultObject, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
+import type { CalendarOccurrence, EncryptedVaultObject, MailLabel, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
 import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
 import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders, sessionSlot } from "./native.ts";
 
@@ -176,9 +176,16 @@ export interface MailboxFolderCount {
 	unread: number;
 }
 
+export interface LabelSummary extends MailLabel {
+	saved: boolean;
+	total: number;
+	unread: number;
+}
+
 export interface MailboxOverview {
 	folders: MailboxFolderCount[];
 	unindexed: VaultObjectRecord[];
+	labels?: LabelSummary[];
 }
 
 export interface MailboxStorageUsage {
@@ -207,11 +214,35 @@ export function emptyMailboxTrash(serverUrl: string): Promise<{ deleted: number 
 	return request<{ deleted: number }>(serverUrl, "/api/v1/mailbox/empty-trash", { method: "POST", body: "{}" });
 }
 
-export function getMailboxPage(serverUrl: string, folder: string, range: DateRange = {}, before: string | null = null, limit = 200): Promise<MailboxPage> {
+export function getMailboxPage(
+	serverUrl: string,
+	folder: string | { label: string },
+	range: DateRange = {},
+	before: string | null = null,
+	limit = 200,
+): Promise<MailboxPage> {
+	const selector = typeof folder === "string" ? `folder=${encodeURIComponent(folder)}` : `label=${encodeURIComponent(folder.label)}`;
 	return request<MailboxPage>(
 		serverUrl,
-		`/api/v1/mailbox/page?folder=${encodeURIComponent(folder)}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}${rangeQuery(range)}`,
+		`/api/v1/mailbox/page?${selector}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}${rangeQuery(range)}`,
 	);
+}
+
+export async function listLabels(serverUrl: string): Promise<LabelSummary[]> {
+	return (await request<{ labels: LabelSummary[] }>(serverUrl, "/api/v1/labels")).labels;
+}
+
+export async function createLabel(serverUrl: string, input: { name: string; color: string }): Promise<MailLabel> {
+	return (await request<{ label: MailLabel }>(serverUrl, "/api/v1/labels", { method: "POST", body: JSON.stringify(input) })).label;
+}
+
+export async function updateLabel(serverUrl: string, keyword: string, input: { name: string; color: string }): Promise<MailLabel> {
+	return (await request<{ label: MailLabel }>(serverUrl, `/api/v1/labels/${encodeURIComponent(keyword)}`, { method: "PUT", body: JSON.stringify(input) }))
+		.label;
+}
+
+export async function deleteLabel(serverUrl: string, keyword: string): Promise<number> {
+	return (await request<{ messages: number }>(serverUrl, `/api/v1/labels/${encodeURIComponent(keyword)}`, { method: "DELETE" })).messages;
 }
 
 export function getMailboxState(serverUrl: string, range: DateRange = {}): Promise<MailboxState> {
@@ -1596,7 +1627,7 @@ export interface FilterRule {
 	enabled: boolean;
 	match: "all" | "any";
 	conditions: Array<{ field: FilterField; operator: FilterOperator; value: string }>;
-	actions: { folder: string | null; markRead: boolean; star: boolean; trash: boolean };
+	actions: { folder: string | null; markRead: boolean; star: boolean; trash: boolean; labels?: string[] };
 	stop: boolean;
 }
 

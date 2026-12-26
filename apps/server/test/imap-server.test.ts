@@ -186,6 +186,9 @@ describe("IMAP server", () => {
 			expect(await client.search({ seen: true })).toEqual([1]);
 			expect(await client.search({ seen: false })).toEqual([2]);
 			expect(await client.search({ keyword: "Project" })).toEqual([1]);
+			await client.messageFlagsAdd("2", ["slu&AX4-ba", "$label2"]);
+			expect([...((await client.fetchOne("2", { flags: true })) || { flags: new Set<string>() }).flags!]).toEqual(["slu&AX4-ba", "$label2"]);
+			expect(await client.search({ keyword: "slu&AX4-ba" })).toEqual([2]);
 			expect(await client.search({ subject: "beta" })).toEqual([2]);
 			expect(await client.search({ body: "needle" })).toEqual([1]);
 			expect(await client.search({ from: "outside.example", not: { subject: "Alpha" } })).toEqual([2]);

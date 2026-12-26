@@ -1,5 +1,13 @@
 import type { SQL } from "bun";
-import { decodeStoredMailMessage, encodeLocalStoredMailMessage, type VaultObjectDescriptor, type VaultRegistration } from "@rabbitmail/protocol";
+import {
+	decodeStoredMailMessage,
+	encodeLocalStoredMailMessage,
+	isFlag,
+	isKeyword,
+	labelKeywords,
+	type VaultObjectDescriptor,
+	type VaultRegistration,
+} from "@rabbitmail/protocol";
 import { decryptVaultObject, type UnlockedVault } from "@rabbitmail/vault";
 import type { DateRange, VaultObjectRepository } from "../database/vault-object-repository.ts";
 import type { EncryptedMessageStore } from "../services/encrypted-message-store.ts";
@@ -59,6 +67,10 @@ interface RecordIdRow {
 
 const SYSTEM_FLAGS = ["\\Answered", "\\Flagged", "\\Deleted", "\\Seen", "\\Draft"];
 
+function keywordPattern(keyword: string): string {
+	return `% ${keyword.replace(/[!%_]/gu, (char) => `!${char}`)} %`;
+}
+
 export function normalizeFlags(values: string[]): string[] {
 	const flags = new Set<string>();
 
@@ -67,7 +79,7 @@ export function normalizeFlags(values: string[]): string[] {
 
 		if (system) {
 			flags.add(system);
-		} else if (/^[A-Za-z0-9$_.-]{1,64}$/u.test(value)) {
+		} else if (isKeyword(value)) {
 			flags.add(value);
 		} else {
 			throw new ImapMailboxError("Flag is invalid");
@@ -386,7 +398,7 @@ export class ImapMailboxStore {
 							accountId,
 							names.get(metadata.mailbox.toLowerCase()) ?? "INBOX",
 							row.record_id,
-							metadata.flags.filter((flag) => /^\\?[A-Za-z0-9$_.-]+$/u.test(flag)),
+							metadata.flags.filter(isFlag),
 							metadata.internalDate ?? new Date().toISOString(),
 							metadata.rawSize,
 							true,
@@ -592,6 +604,63 @@ export class ImapMailboxStore {
       GROUP BY mailbox
     `;
 		return new Map(rows.map((row) => [row.mailbox, { total: Number(row.total), unread: Number(row.unread ?? 0) }]));
+	}
+
+	async labelCounts(accountId: string, range: DateRange = {}): Promise<Map<string, { total: number; unread: number }>> {
+		const rows = await this.#database<Array<{ flags: string; total: number | string; unread: number | string | null }>>`
+      SELECT flags, COUNT(*) AS total,
+             SUM(CASE WHEN flags LIKE ${"%\\Seen%"} ESCAPE '!' THEN 0 ELSE 1 END) AS unread
+      FROM rabbitmail_imap_messages
+      WHERE account_id = ${accountId} AND mailbox <> ${"Trash"} AND mailbox <> ${"Junk"}
+        AND internal_date >= ${range.since ?? ""} AND internal_date < ${range.until ?? "9999"}
+      GROUP BY flags
+    `;
+		const counts = new Map<string, { total: number; unread: number }>();
+
+		for (const row of rows) {
+			for (const keyword of labelKeywords(row.flags ? row.flags.split(" ") : [])) {
+				const current = counts.get(keyword) ?? { total: 0, unread: 0 };
+				counts.set(keyword, { total: current.total + Number(row.total), unread: current.unread + Number(row.unread ?? 0) });
+			}
+		}
+
+		return counts;
+	}
+
+	async labelPage(
+		accountId: string,
+		keyword: string,
+		limit: number,
+		range: DateRange = {},
+		before: { internalDate: string; recordId: string } | null = null,
+	): Promise<ImapMailboxEntry[]> {
+		const date = before?.internalDate ?? "9999";
+		const recordId = before?.recordId ?? "";
+		const rows = await this.#database<EntryRow[]>`
+      SELECT mailbox, uid, record_id, flags, internal_date, size
+      FROM rabbitmail_imap_messages
+      WHERE account_id = ${accountId} AND mailbox <> ${"Trash"} AND mailbox <> ${"Junk"}
+        AND (' ' || flags || ' ') LIKE ${keywordPattern(keyword)} ESCAPE '!'
+        AND internal_date >= ${range.since ?? ""} AND internal_date < ${range.until ?? "9999"}
+        AND (internal_date < ${date} OR (internal_date = ${date} AND record_id < ${recordId}))
+      ORDER BY internal_date DESC, record_id DESC
+      LIMIT ${limit}
+    `;
+		return rows.map((row) => ({ ...messageFromRow(row), mailbox: row.mailbox })).filter((entry) => entry.flags.includes(keyword));
+	}
+
+	async removeKeyword(accountId: string, keyword: string): Promise<number> {
+		const rows = await this.#database<RecordIdRow[]>`
+      SELECT record_id FROM rabbitmail_imap_messages
+      WHERE account_id = ${accountId} AND (' ' || flags || ' ') LIKE ${keywordPattern(keyword)} ESCAPE '!'
+    `;
+		const ids = [...new Set(rows.map((row) => row.record_id))];
+
+		if (ids.length > 0) {
+			await this.changeFlags(accountId, ids, [], [keyword]);
+		}
+
+		return ids.length;
 	}
 
 	async page(

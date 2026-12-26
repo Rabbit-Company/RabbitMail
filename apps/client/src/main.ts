@@ -4,6 +4,7 @@ import {
 	decodeMailSummary,
 	decodeStoredMailMessage,
 	encodeMailSummary,
+	labelKeywords,
 	summarizeMail,
 	type EncryptedVaultObject,
 	type MailAnalysisReason,
@@ -339,6 +340,24 @@ import {
 } from "./protected-mail.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
+import {
+	addLabel,
+	countLocalLabels,
+	editLabel,
+	labelChips,
+	labelFor,
+	labelFormKey,
+	labelMenu,
+	labelNavigation,
+	labelSettingsSection,
+	labelState,
+	labelView,
+	labelViewId,
+	rememberLabelField,
+	removeLabel,
+	setServerLabels,
+	useLocalLabels,
+} from "./labels.ts";
 import type { KeyUse } from "@rabbitmail/openpgp";
 import { previewWithoutQuote, splitQuotedHtml, splitQuotedText } from "./quotes.ts";
 import { conversationViewEnabled, groupConversations, setConversationView, type Conversation } from "./threads.ts";
@@ -596,6 +615,10 @@ let otherAccountRecords: VaultObjectRecord[] = [];
 const connectedEntries = new Map<string, ConnectedMessageState>();
 const CONNECTED_FOLDERS = new Set(["inbox", "archive", "junk", "trash"]);
 const folderPages = new Map<string, { next: string | null; pages: number }>();
+
+function pageKey(folder: string): string {
+	return labelView(folder) ? `\u0000${folder}` : folderNameFor(folder);
+}
 const folderTotals = new Map<string, { total: number; unread: number }>();
 let pageLoading = "";
 const fullMessages = new Map<string, MailMessage>();
@@ -1623,6 +1646,7 @@ function navigation(): string {
 			}
       ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>Scheduled</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
       <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
+      ${labelNavigation(state.folder, (keyword) => labelCount(shownAccountIds(profile.accountIds), keyword, true), labelsEditable() && (localMode() || state.auth.stage === "ready"))}
       <div class="accounts-heading"><span>Accounts</span>${serverless() || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
 			<div class="sync-status">${demoMode ? `<div class="demo-notice" title="Nothing you do here leaves this page, and it all resets when you close it."><p><strong>Demo</strong> with sample mail</p><button type="button" data-action="leave-demo">Leave</button></div>` : ""}<button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
@@ -1748,8 +1772,41 @@ function visibleMessages(): MailMessage[] {
 			return deepSearch.ids.has(message.id) || local;
 		}
 
-		return !extraIds.has(message.id) && (message.folder === state.folder || (state.folder === "inbox" && dueFollowUp(message) !== undefined)) && local;
+		return !extraIds.has(message.id) && inView(message) && local;
 	});
+}
+
+function inView(message: MailMessage): boolean {
+	const keyword = labelView(state.folder);
+
+	if (keyword) {
+		return message.folder !== "trash" && message.folder !== "junk" && (message.labels?.includes(keyword) ?? false);
+	}
+
+	return message.folder === state.folder || (state.folder === "inbox" && dueFollowUp(message) !== undefined);
+}
+
+function canLabel(message: MailMessage): boolean {
+	return !message.connected && (localMode() || (state.auth.stage === "ready" && message.indexed === true));
+}
+
+function labelTotal(keyword: string): number {
+	return labelCount(
+		activeAccounts().map((account) => account.id),
+		keyword,
+		false,
+	);
+}
+
+function labelsEditable(): boolean {
+	const access = sharedAccess();
+	return !access || access.role === "manage";
+}
+
+function labelSets(members: readonly MailMessage[]): { all: Set<string>; some: Set<string> } {
+	const some = new Set(members.flatMap((member) => member.labels ?? []));
+	const all = new Set([...some].filter((keyword) => members.every((member) => member.labels?.includes(keyword))));
+	return { all, some };
 }
 
 function resetDeepSearch(): void {
@@ -1996,7 +2053,7 @@ function messageCard(conversation: Conversation<MailMessage>): string {
 	const replied = thread && ownMessage(latest) && !ownMessage(message);
 	return `
     <article class="${selected ? "message-selected " : ""}${unread ? "message-unread" : ""}" data-action="message" data-message="${message.id}">
-      <span class="unread-marker"></span>
+      <span class="unread-marker"></span>${unread ? `<span class="visually-hidden">Unread. </span>` : ""}
       <div class="message-topline"><div class="sender-wrap">${senderAvatar(avatar, true)}<strong>${escape(sender)}</strong>${thread ? `<span class="thread-count" aria-label="${conversation.members.length} messages">${conversation.members.length}</span>` : ""}</div><time>${escape(latest.time)}</time></div>
       <h3>${escape(conversation.members[0]?.subject ?? message.subject)}</h3>
       <p>${replied ? `<span class="replied-note">${icon("reply", 13)}You replied</span>` : ""}${escape(previewWithoutQuote(latest.preview))}</p>
@@ -2004,7 +2061,7 @@ function messageCard(conversation: Conversation<MailMessage>): string {
         <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(account.label)}</span>
         ${conversation.members.some((member) => member.encrypted) ? icon("lock", 14) : ""}
         ${conversation.members.some((member) => member.attachment) ? icon("paperclip", 14) : ""}
-        ${message.tag ? `<span class="tag">${escape(message.tag)}</span>` : ""}
+        ${labelChips([...labelSets(conversation.inFolder).some], 3)}
         ${reminderTag(conversation)}
         ${deepSearchActive() ? `<span class="tag folder-tag">${escape(folderItems().find((item) => item.id === message.folder)?.label ?? folderNameFor(message.folder))}</span>` : ""}
         ${riskBadge(message)}
@@ -2017,7 +2074,12 @@ let emptyTrashBusy = false;
 
 function messageColumn(): string {
 	const messages = listConversations();
-	const label = deepSearchActive() ? "Search results" : (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
+	const viewLabel = labelView(state.folder);
+	const label = deepSearchActive()
+		? "Search results"
+		: viewLabel
+			? labelFor(viewLabel).name
+			: (folderItems().find((item) => item.id === state.folder)?.label ?? "Mail");
 	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
@@ -2025,7 +2087,7 @@ function messageColumn(): string {
 	const older =
 		!deepSearchActive() &&
 		((localMode() && local.mailbox?.hasOlder(state.folder)) ||
-			(state.auth.stage === "ready" && shownIds.includes(nativeAccountId()) && folderPages.get(folderNameFor(state.folder))?.next));
+			(state.auth.stage === "ready" && shownIds.includes(nativeAccountId()) && folderPages.get(pageKey(state.folder))?.next));
 	const more =
 		messages.length > state.listLimit
 			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
@@ -2706,6 +2768,10 @@ function reader(): string {
 	const thread = conversation.members.length > 1;
 	const threadAttribute = thread ? ` data-thread="1"` : "";
 	const starred = conversation.members.some((member) => member.starred);
+	const labelTargets = thread ? conversation.inFolder : [message];
+	const labelled = labelSets(labelTargets);
+	const labelling = labelTargets.some(canLabel);
+	const subjectLabels = labelChips([...labelled.some], undefined, labelling ? { message: message.id, thread } : undefined);
 	const permanent = message.folder === "trash" || !canMove(message);
 	const deleteLabel = permanent ? (thread ? "Delete conversation permanently" : "Delete permanently") : thread ? "Move conversation to Trash" : "Move to Trash";
 
@@ -2715,9 +2781,9 @@ function reader(): string {
 
 	const footer = { notice: reminderNotice(message, thread ? conversation : undefined), actions: reminderActions(message, thread ? conversation : undefined) };
 	const body = thread
-		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${conversation.members.length} messages</span></div>
+		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${conversation.members.length} messages</span></div>${subjectLabels ? `<div class="reader-labels">${subjectLabels}</div>` : ""}
         <div class="thread-list">${conversation.members.map((member) => threadEntry(member, member.id === message.id ? footer : undefined)).join("")}</div>`
-		: `<div class="reader-subject"><h2>${escape(message.subject)}</h2></div>
+		: `<div class="reader-subject"><h2>${escape(message.subject)}</h2></div>${subjectLabels ? `<div class="reader-labels">${subjectLabels}</div>` : ""}
         ${messageBlock(message, footer)}`;
 
 	return `
@@ -2730,6 +2796,7 @@ function reader(): string {
           ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Archive conversation" : "Archive"}" title="${thread ? "Archive conversation" : "Archive"}">${icon("archive")}</button>` : ""}
           <button class="icon-button" data-action="delete-message" data-message="${message.id}"${threadAttribute} aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
           <button class="icon-button ${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${threadAttribute} aria-label="Toggle star" title="Star">${icon("star", 18, starred)}</button>
+          ${labelling ? `<div class="reader-menu-anchor"><button class="icon-button${labelled.some.size > 0 ? " label-active" : ""}" data-action="label-menu" data-message="${message.id}"${threadAttribute} aria-label="Labels" title="Labels" aria-haspopup="menu" aria-expanded="${labelState.menuFor === message.id}">${icon("tag", 18)}</button>${labelMenu(message.id, labelled.all, labelled.some, thread, labelsEditable())}</div>` : ""}
           <div class="reader-menu-anchor"><button class="icon-button" data-action="reader-menu" aria-label="More actions" title="More actions" aria-expanded="${state.readerMenuOpen}">${icon("more", 19)}</button>${readerMenu(message, thread ? conversation : undefined)}</div>
         </div>
       </header>
@@ -3120,8 +3187,8 @@ function domainManagementDialog(): string {
 		openpgp: () => openPgpSection(),
 		mail: () =>
 			standalone
-				? `${conversationSection()}${sendDelaySection()}`
-				: `${conversationSection()}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
+				? `${conversationSection()}${labelSettingsSection(true, labelTotal)}${sendDelaySection()}`
+				: `${conversationSection()}${labelSettingsSection(labelsEditable(), labelTotal)}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		aliases: () => privateAliasesSection(),
 		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}${sendApiSection()}`,
 		domains: () => domainContent,
@@ -3815,7 +3882,7 @@ function newFilterRule(): FilterRule {
 		enabled: true,
 		match: "all",
 		conditions: [{ field: "from", operator: "contains", value: "" }],
-		actions: { folder: null, markRead: false, star: false, trash: false },
+		actions: { folder: null, markRead: false, star: false, trash: false, labels: [] },
 		stop: false,
 	};
 }
@@ -3831,6 +3898,7 @@ function filterSummary(rule: FilterRule): string {
 		rule.actions.trash ? "move to Trash" : rule.actions.folder ? `move to ${rule.actions.folder}` : "",
 		rule.actions.markRead ? "mark as read" : "",
 		rule.actions.star ? "star" : "",
+		rule.actions.labels?.length ? `label ${rule.actions.labels.map((keyword) => labelFor(keyword).name).join(", ")}` : "",
 	].filter(Boolean);
 	return `If ${conditions}, ${actions.join(", ")}${rule.stop ? ", then stop" : ""}`;
 }
@@ -3866,6 +3934,16 @@ function filterEditor(draft: FilterRule): string {
           <label class="mail-rules-check"><input type="checkbox" data-input="filter-trash" ${draft.actions.trash ? "checked" : ""}><span>Move to Trash</span></label>
           <label class="mail-rules-check"><input type="checkbox" data-input="filter-stop" ${draft.stop ? "checked" : ""}><span>Skip the rules below</span></label>
         </div>
+        ${
+					labelState.items.length > 0
+						? `<div class="filter-checks filter-labels filter-wide"><span>Add labels</span>${labelState.items
+								.map(
+									(item) =>
+										`<label class="mail-rules-check"><input type="checkbox" data-input="filter-label" data-keyword="${escape(item.keyword)}" ${draft.actions.labels?.includes(item.keyword) ? "checked" : ""}><span class="label-dot" style="--label-color:${escape(item.color)}"></span><span>${escape(item.name)}</span></label>`,
+								)
+								.join("")}</div>`
+						: ""
+				}
         <div class="filter-buttons filter-wide">
           <button class="primary-button" type="submit" ${filters.busy ? "disabled" : ""}>Save rule</button>
           <button type="button" class="text-button" data-action="filter-cancel">Cancel</button>
@@ -6345,6 +6423,7 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 		...sortTimes(id, summary.messageId ?? undefined, Date.parse(summary.date ?? summary.internalDate ?? "") || 0),
 		unread: !flags.includes("\\Seen"),
 		starred: flags.includes("\\Flagged"),
+		labels: labelKeywords(flags),
 		encrypted: summary.encrypted,
 		...(attachments[0] && { attachment: attachments[0], attachments }),
 		folder: entry ? folderIdFor(entry.folder) : connected ? folderIdFor(connected.folder) : messageFolder(summary),
@@ -6663,6 +6742,7 @@ function applyOverview(overview: MailboxOverview): void {
 	}
 
 	state.customFolders = overview.folders.map((folder) => folder.name).filter((name) => !(name.toLowerCase() in BUILT_IN_FOLDERS));
+	setServerLabels(overview.labels ?? []);
 }
 
 function nativeFolderCount(folder: string, unreadOnly: boolean): number | null {
@@ -6689,7 +6769,44 @@ function nativeFolderCount(folder: string, unreadOnly: boolean): number | null {
 	return Math.max(0, count);
 }
 
+function labelCount(accountIds: string[], keyword: string, unreadOnly: boolean): number {
+	const native = nativeAccountId();
+	const counted = (folder: string, labels: readonly string[], unread: boolean) =>
+		folder !== "trash" && folder !== "junk" && labels.includes(keyword) && (!unreadOnly || unread);
+	const summary =
+		state.auth.stage === "ready" && accountIds.includes(native) && folderTotals.size > 0
+			? labelState.items.find((item) => item.keyword === keyword)
+			: undefined;
+	let count = summary ? (unreadOnly ? summary.unread : summary.total) : 0;
+
+	for (const message of rangedMessages()) {
+		if (!accountIds.includes(message.accountId)) {
+			continue;
+		}
+
+		const now = counted(message.folder, message.labels ?? [], message.unread);
+
+		if (summary && message.accountId === native) {
+			const entry = mailboxEntries.get(message.id);
+
+			if (entry) {
+				count += Number(now) - Number(counted(folderIdFor(entry.folder), labelKeywords(entry.flags), !entry.flags.includes("\\Seen")));
+			}
+		} else {
+			count += Number(now);
+		}
+	}
+
+	return Math.max(0, count);
+}
+
 function folderCount(accountIds: string[], folder: string, unreadOnly: boolean): number {
+	const keyword = labelView(folder);
+
+	if (keyword) {
+		return labelCount(accountIds, keyword, unreadOnly);
+	}
+
 	const native = nativeAccountId();
 	const server = accountIds.includes(native) ? nativeFolderCount(folder, unreadOnly) : null;
 	return (
@@ -6709,7 +6826,8 @@ async function loadFolderPage(folder: string, more = false): Promise<boolean> {
 		return false;
 	}
 
-	const name = folderNameFor(folder);
+	const keyword = labelView(folder);
+	const name = pageKey(folder);
 	const known = folderPages.get(name);
 
 	if (more && !known?.next) {
@@ -6717,13 +6835,13 @@ async function loadFolderPage(folder: string, more = false): Promise<boolean> {
 	}
 
 	const changes = localChanges;
-	const page = await getMailboxPage(state.auth.serverUrl, name, selectedRange(), more ? (known?.next ?? null) : null);
+	const page = await getMailboxPage(state.auth.serverUrl, keyword ? { label: keyword } : name, selectedRange(), more ? (known?.next ?? null) : null);
 
 	if (!more && localChanges !== changes) {
 		return false;
 	}
 
-	if (!more) {
+	if (!more && !keyword) {
 		const listed = new Set(page.messages.map((entry) => entry.id));
 		const oldest = page.next === null ? "" : (page.messages.at(-1)?.internalDate ?? "");
 
@@ -6785,6 +6903,7 @@ function applyEntries(): void {
 			folder: folderIdFor(entry.folder),
 			unread: !entry.flags.includes("\\Seen"),
 			starred: entry.flags.includes("\\Flagged"),
+			labels: labelKeywords(entry.flags),
 			...(mailboxEntries.has(message.id) ? { indexed: true } : { connected: true }),
 		};
 		messageCache.set(message.id, updated);
@@ -6865,6 +6984,11 @@ async function openEncryptedSummaries(): Promise<void> {
 
 async function openFolder(folder: string): Promise<void> {
 	if (localMode()) {
+		if (labelView(folder)) {
+			render();
+			return;
+		}
+
 		await openLocalFolder(folder);
 		return;
 	}
@@ -7527,6 +7651,110 @@ function rememberConnected(id: string, change: (entry: ConnectedMessageState) =>
 function indexedIds(ids: string[]): string[] {
 	const wanted = new Set(ids);
 	return state.messages.filter((message) => wanted.has(message.id) && message.indexed).map((message) => message.id);
+}
+
+async function setMessageLabel(ids: string[], keyword: string, on: boolean): Promise<void> {
+	const wanted = new Set(ids);
+	const targets = state.messages
+		.filter((message) => wanted.has(message.id) && canLabel(message) && (message.labels?.includes(keyword) ?? false) !== on)
+		.map((message) => message.id);
+
+	if (targets.length === 0) {
+		return;
+	}
+
+	changeMessages(targets, (message) => ({
+		...message,
+		labels: on ? [...(message.labels ?? []), keyword] : (message.labels ?? []).filter((item) => item !== keyword),
+	}));
+
+	if (localMode()) {
+		countLocalLabels(state.messages);
+	}
+
+	render();
+
+	if (localMode()) {
+		try {
+			await local.mailbox?.setFlag(targets, keyword, on);
+		} catch (error) {
+			reportActionError(error);
+			void refreshLocal(false);
+		}
+
+		return;
+	}
+
+	try {
+		await changeMailboxFlags(state.auth.serverUrl, indexedIds(targets), on ? [keyword] : [], on ? [] : [keyword]);
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+async function submitLabelForm(form: HTMLFormElement): Promise<void> {
+	const data = new FormData(form);
+	const key = labelFormKey(form);
+	const messageId = form.dataset.message ?? "";
+	const targets = messageId ? (form.dataset.thread ? (conversationOf(messageId)?.inFolder.map((member) => member.id) ?? [messageId]) : [messageId]) : [];
+	labelState.busy = true;
+	render();
+
+	try {
+		if (form.dataset.keyword) {
+			await editLabel(state.auth.serverUrl, form.dataset.keyword, String(data.get("label-name") ?? ""), String(data.get("label-color") ?? ""));
+			toast("The label was saved");
+		} else {
+			const label = await addLabel(state.auth.serverUrl, String(data.get("label-name") ?? ""), String(data.get("label-color") ?? ""));
+
+			if (targets.length > 0) {
+				labelState.menuFor = messageId;
+				await setMessageLabel(targets, label.keyword, true);
+			} else {
+				toast(`${label.name} was added`);
+			}
+		}
+
+		labelState.drafts.delete(key);
+	} catch (error) {
+		reportActionError(error);
+	} finally {
+		labelState.busy = false;
+		render();
+	}
+}
+
+async function deleteLabelEverywhere(keyword: string): Promise<void> {
+	const label = labelFor(keyword);
+
+	if (!window.confirm(`Delete the label ${label.name}? It is taken off every message, and the messages stay where they are.`)) {
+		return;
+	}
+
+	labelState.busy = true;
+	render();
+
+	try {
+		await removeLabel(state.auth.serverUrl, keyword);
+		const labelled = state.messages.filter((message) => message.labels?.includes(keyword)).map((message) => message.id);
+
+		if (localMode()) {
+			await setMessageLabel(labelled, keyword, false);
+		} else {
+			changeMessages(labelled, (message) => ({ ...message, labels: (message.labels ?? []).filter((item) => item !== keyword) }));
+		}
+
+		if (state.folder === labelViewId(keyword)) {
+			chooseFolder("inbox");
+		}
+
+		toast(`${label.name} was deleted`);
+	} catch (error) {
+		reportActionError(error);
+	} finally {
+		labelState.busy = false;
+		render();
+	}
 }
 
 async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: boolean): Promise<void> {
@@ -10343,11 +10571,12 @@ function publishLocal(): void {
 		.entries()
 		.map((entry) => ({ ...messageFromSummary(entry.id, accountId, entry.summary), folder: entry.folder }))
 		.sort((left, right) => (right.sortTime ?? 0) - (left.sortTime ?? 0));
+	countLocalLabels(state.messages);
 	const listed = new Set(state.messages.map((message) => message.id));
 	local.extra = new Set([...local.extra].filter((id) => listed.has(id) && !mailbox.inWindow(id)));
 	extraIds = local.extra;
 
-	if (!folderItems().some((item) => item.id === state.folder)) {
+	if (!labelView(state.folder) && !folderItems().some((item) => item.id === state.folder)) {
 		state.folder = "inbox";
 	}
 
@@ -10384,7 +10613,7 @@ function refreshLocal(full: boolean): Promise<void> {
 				await mailbox.refreshFolders();
 			}
 
-			for (const folder of new Set(["inbox", state.folder])) {
+			for (const folder of new Set(["inbox", labelView(state.folder) ? "inbox" : state.folder])) {
 				await mailbox.sync(folder);
 			}
 
@@ -10510,6 +10739,7 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 	}
 
 	local.mailbox = mailbox;
+	useLocalLabels(`local:${mailbox.account.id}`);
 	local.dav = await LocalDav.open(mailbox.account, localDavChanged).catch(() => null);
 	useBackends(local.dav, local.dav);
 	setConnectionUser(() => mailbox.account.imap.username || mailbox.account.email);
@@ -11202,7 +11432,7 @@ function chooseFolder(folder: Folder): void {
 	state.folder = folder;
 	state.view = "mail";
 	state.listLimit = LIST_PAGE;
-	state.selectedId = state.messages.find((message) => ids.includes(message.accountId) && message.folder === folder)?.id ?? "";
+	state.selectedId = state.messages.find((message) => ids.includes(message.accountId) && inView(message))?.id ?? "";
 	state.mobileView = "messages";
 	void openFolder(folder);
 }
@@ -11244,8 +11474,13 @@ root.addEventListener("click", (event) => {
 	const actionable = target.closest<HTMLElement>("[data-action]");
 
 	if (!actionable) {
-		if (state.readerMenuOpen) {
+		if (target.closest(".label-menu")) {
+			return;
+		}
+
+		if (state.readerMenuOpen || labelState.menuFor) {
 			state.readerMenuOpen = false;
+			labelState.menuFor = "";
 			render();
 		}
 
@@ -11259,7 +11494,9 @@ root.addEventListener("click", (event) => {
 	}
 	const messageId = actionable.dataset.message ?? "";
 	const menuWasOpen = state.readerMenuOpen;
+	const labelMenuWas = labelState.menuFor;
 	state.readerMenuOpen = false;
+	labelState.menuFor = "";
 	if (action === "export-stop") {
 		mailExport.controller?.abort();
 		return;
@@ -11354,6 +11591,26 @@ root.addEventListener("click", (event) => {
 		}
 	} else if (action === "reader-menu") {
 		state.readerMenuOpen = !menuWasOpen;
+	} else if (action === "label-menu" && messageId) {
+		labelState.menuFor = labelMenuWas === messageId ? "" : messageId;
+		render();
+		root.querySelector<HTMLElement>(".label-menu button, .label-menu input")?.focus();
+		return;
+	} else if (action === "label-toggle" && messageId && actionable.dataset.keyword) {
+		labelState.menuFor = labelMenuWas;
+		void setMessageLabel(threadTargets(actionable, messageId), actionable.dataset.keyword, !actionable.dataset.on);
+		return;
+	} else if (action === "label-remove" && messageId && actionable.dataset.keyword) {
+		void setMessageLabel(threadTargets(actionable, messageId), actionable.dataset.keyword, false);
+		return;
+	} else if (action === "label-delete" && actionable.dataset.keyword) {
+		void deleteLabelEverywhere(actionable.dataset.keyword);
+		return;
+	} else if (action === "labels-settings") {
+		settingsView.tab = "mail";
+		root.querySelector<HTMLElement>('[data-action="open-domain-management"]')?.click();
+		requestAnimationFrame(() => root.querySelector("#labels-settings")?.scrollIntoView({ block: "start" }));
+		return;
 	} else if (action === "mark-unread" || action === "mark-read") {
 		void setMessageFlag(threadTargets(actionable, messageId), "\\Seen", action === "mark-read");
 		return;
@@ -12023,6 +12280,7 @@ root.addEventListener("input", (event) => {
 	if (rememberCalendarFields(root, event.target)) render();
 	rememberContactField(root, event.target);
 	rememberAliasField(root, event.target);
+	rememberLabelField(event.target);
 	const name = input.dataset.input;
 	const editor = (event.target as HTMLElement).closest?.<HTMLElement>("[data-editor]");
 
@@ -12226,6 +12484,9 @@ root.addEventListener("input", (event) => {
 			}
 		} else if (name === "filter-stop") {
 			draft.stop = checked;
+		} else if (name === "filter-label" && input.dataset.keyword) {
+			const current = draft.actions.labels ?? [];
+			draft.actions.labels = checked ? [...new Set([...current, input.dataset.keyword])] : current.filter((keyword) => keyword !== input.dataset.keyword);
 		}
 	} else if (name === "filter-enabled") {
 		const index = Number(input.dataset.index);
@@ -12371,6 +12632,8 @@ root.addEventListener("submit", (event) => {
 		void changeMailRules(() => confirmForwarding(state.auth.serverUrl, rules.code), "Forwarding is on");
 	} else if (form.dataset.form === "filter-rule") {
 		void submitFilter();
+	} else if (form.dataset.form === "label-create" || form.dataset.form === "label-edit") {
+		void submitLabelForm(form);
 	} else if (form.dataset.form === "block-sender") {
 		void setSenderBlocked(String(new FormData(form).get("address") ?? ""), true);
 	} else if (form.dataset.form === "imap-import") {
@@ -12507,6 +12770,13 @@ document.addEventListener("keydown", (event) => {
 	}
 	if (event.key === "Escape" && state.view === "calendar" && closeCalendarDialog()) {
 		render();
+		return;
+	}
+
+	if (event.key === "Escape" && labelState.menuFor) {
+		labelState.menuFor = "";
+		render();
+		root.querySelector<HTMLElement>('[data-action="label-menu"]')?.focus();
 		return;
 	}
 

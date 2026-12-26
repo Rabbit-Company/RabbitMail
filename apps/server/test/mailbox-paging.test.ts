@@ -11,6 +11,7 @@ import { SessionRepository } from "../src/database/session-repository.ts";
 import { VaultKeyRepository } from "../src/database/vault-key-repository.ts";
 import { VaultObjectRepository, type VaultObjectRecord } from "../src/database/vault-object-repository.ts";
 import { ImapMailboxStore } from "../src/imap/mailbox-store.ts";
+import { LabelRepository } from "../src/database/label-repository.ts";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
 import { QuotaService } from "../src/services/quota-service.ts";
 
@@ -64,7 +65,10 @@ describe("mailbox paging", () => {
 		});
 		objects = new VaultObjectRepository(database);
 		store = new ImapMailboxStore(database, objects, new EncryptedMessageStore(new MemoryBlobStore()), quota);
-		app = createServerApp({ allowedOrigins: [allowedOrigin] }, { accounts, sessions, vaultKeys, mailboxStore: store, vaultObjects: objects });
+		app = createServerApp(
+			{ allowedOrigins: [allowedOrigin] },
+			{ accounts, sessions, vaultKeys, mailboxStore: store, vaultObjects: objects, labels: new LabelRepository(database) },
+		);
 		cookie = `rabbitmail_session=${(await sessions.create(account.id)).token}`;
 		zeroCookie = `rabbitmail_session=${(await sessions.create(zero.id)).token}`;
 	});
@@ -75,6 +79,17 @@ describe("mailbox paging", () => {
 
 	const get = async <T>(path: string, session = cookie): Promise<{ status: number; body: T }> => {
 		const response = await app.handle(new Request(`http://localhost${path}`, { headers: { Origin: allowedOrigin, Cookie: session } }));
+		return { status: response.status, body: (await response.json()) as T };
+	};
+
+	const send = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+		const response = await app.handle(
+			new Request(`http://localhost${path}`, {
+				method,
+				headers: { Origin: allowedOrigin, Cookie: cookie, "Content-Type": "application/json" },
+				...(body !== undefined && { body: JSON.stringify(body) }),
+			}),
+		);
 		return { status: response.status, body: (await response.json()) as T };
 	};
 
@@ -118,6 +133,52 @@ describe("mailbox paging", () => {
 		const everything = await get<Page>("/api/v1/mailbox/page?folder=inbox&limit=200");
 		expect(everything.body.messages).toHaveLength(6);
 		expect((await get<Page>("/api/v1/mailbox/page?folder=Projects/Updates&limit=10")).body.messages[0]!.flags).toEqual(["\\Seen", "\\Flagged"]);
+	});
+
+	test("keeps labels as IMAP keywords and lists them across folders", async () => {
+		interface Label {
+			keyword: string;
+			name: string;
+			color: string;
+			saved: boolean;
+			total: number;
+			unread: number;
+		}
+
+		const created = await send<{ label: Omit<Label, "saved" | "total" | "unread"> }>("POST", "/api/v1/labels", { name: "Služba", color: "#2f6fec" });
+		expect(created.status).toBe(201);
+		expect(created.body.label).toEqual({ keyword: "slu&AX4-ba", name: "Služba", color: "#2f6fec" });
+		expect((await send("POST", "/api/v1/labels", { name: "služba", color: "#2f6fec" })).status).toBe(409);
+		expect((await send("POST", "/api/v1/labels", { name: "$Junk" })).status).toBe(400);
+		expect((await send("POST", "/api/v1/labels", { name: "Bad", color: "red" })).status).toBe(400);
+
+		await add("INBOX", "Labelled", "2026-11-02T10:00:00Z", ["slu&AX4-ba"]);
+		await add("Archive", "Archived", "2026-11-01T10:00:00Z", ["\\Seen", "slu&AX4-ba", "$label1"]);
+		await add("Trash", "Thrown away", "2026-11-03T10:00:00Z", ["slu&AX4-ba"]);
+		await add("INBOX", "Plain", "2026-11-04T10:00:00Z", ["$Forwarded"]);
+
+		const overview = await get<Overview & { labels: Label[] }>("/api/v1/mailbox/overview");
+		expect(overview.body.labels).toEqual([
+			{ keyword: "slu&AX4-ba", name: "Služba", color: "#2f6fec", saved: true, total: 2, unread: 1 },
+			{ keyword: "$label1", name: "Important", color: "#d93f3f", saved: false, total: 1, unread: 0 },
+		]);
+
+		const page = await get<Page>(`/api/v1/mailbox/page?label=${encodeURIComponent("slu&AX4-ba")}&limit=10`);
+		expect(page.status).toBe(200);
+		expect(page.body.messages.map((message) => message.folder)).toEqual(["INBOX", "Archive"]);
+		expect((await get<Page>("/api/v1/mailbox/page?label=%24Seen&limit=10")).status).toBe(400);
+
+		const renamed = await send<{ label: Omit<Label, "saved" | "total" | "unread"> }>("PUT", `/api/v1/labels/${encodeURIComponent("$label1")}`, {
+			name: "Urgent",
+			color: "#d93f3f",
+		});
+		expect(renamed.body.label).toEqual({ keyword: "$label1", name: "Urgent", color: "#d93f3f" });
+
+		const removed = await send<{ messages: number }>("DELETE", `/api/v1/labels/${encodeURIComponent("slu&AX4-ba")}`);
+		expect(removed.body.messages).toBe(3);
+		expect((await get<Page>("/api/v1/mailbox/page?folder=Archive&limit=10")).body.messages[0]!.flags).toEqual(["\\Seen", "$label1"]);
+		expect((await get<{ labels: Label[] }>("/api/v1/labels")).body.labels.map((label) => label.name)).toEqual(["Urgent"]);
+		expect((await send("DELETE", "/api/v1/labels/missing")).status).toBe(404);
 	});
 
 	test("keeps pages stable when messages share an arrival time", async () => {

@@ -197,6 +197,9 @@ describe("shared mailboxes", () => {
 		expect(delegatedRouteAllowed("POST", "/api/v1/mail/send", "reply")).toBe(true);
 		expect(delegatedRouteAllowed("POST", "/api/v1/mailbox/move", "read")).toBe(true);
 		expect(delegatedRouteAllowed("POST", "/api/v1/mailbox/delete", "read")).toBe(false);
+		expect(delegatedRouteAllowed("GET", "/api/v1/labels", "read")).toBe(true);
+		expect(delegatedRouteAllowed("POST", "/api/v1/labels", "reply")).toBe(false);
+		expect(delegatedRouteAllowed("DELETE", "/api/v1/labels/receipts", "manage")).toBe(true);
 		expect(delegatedRouteAllowed("DELETE", "/api/v1/vault/objects/abc", "read")).toBe(false);
 		expect(delegatedRouteAllowed("PUT", "/api/v1/filter-rules", "reply")).toBe(false);
 		expect(delegatedRouteAllowed("PUT", "/api/v1/filter-rules", "manage")).toBe(true);

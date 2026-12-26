@@ -16,6 +16,24 @@ export {
 	type CalendarRepeat,
 } from "./calendar.ts";
 export { buildVCard, parseVCard, validContactInput, MAX_VCARD_BYTES, type ContactCard, type ContactCardInput } from "./vcard.ts";
+export {
+	cleanLabelName,
+	decodeModifiedUtf7,
+	DEFAULT_LABEL_COLOR,
+	encodeModifiedUtf7,
+	fallbackLabel,
+	isFlag,
+	isKeyword,
+	isLabelKeyword,
+	keywordForLabel,
+	LABEL_COLORS,
+	labelKeywords,
+	MAX_KEYWORD_LENGTH,
+	MAX_LABEL_NAME_LENGTH,
+	MAX_LABELS,
+	validLabelColor,
+	type MailLabel,
+} from "./labels.ts";
 
 export const VAULT_PAYLOAD_CHUNK_SIZE = 256 * 1024;
 export const VAULT_MAX_PAYLOAD_CHUNKS = 16_384;

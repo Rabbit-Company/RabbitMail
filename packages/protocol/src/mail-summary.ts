@@ -1,3 +1,4 @@
+import { isFlag } from "./labels.ts";
 import { validMailAnalysis, type MailAnalysis } from "./mail-analysis.ts";
 import type { StoredMailMessageMetadata } from "./mail-message.ts";
 
@@ -187,7 +188,7 @@ export function summarizeMail(email: SummarySourceEmail, metadata: StoredMailMes
 			email.attachments.some((attachment) => attachment.mimeType === "application/pgp-encrypted"),
 		source: metadata.source,
 		mailbox: metadata.mailbox,
-		flags: metadata.flags.filter((flag) => /^\\?[A-Za-z0-9$_.-]{1,64}$/u.test(flag)).slice(0, 50),
+		flags: metadata.flags.filter(isFlag).slice(0, 50),
 		internalDate: metadata.internalDate,
 		rawSize: metadata.rawSize,
 		...(metadata.analysis && { analysis: metadata.analysis }),

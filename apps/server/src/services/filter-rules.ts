@@ -1,4 +1,5 @@
 import { addressParser, decodeWords } from "postal-mime";
+import { isLabelKeyword } from "@rabbitmail/protocol";
 import { splitMessage } from "../mail/headers.ts";
 import { normalizeSearchText } from "./mail-search.ts";
 import type { DeliveryFiler, DeliveryFiling } from "./inbound-mail-delivery.ts";
@@ -17,6 +18,7 @@ export interface FilterActions {
 	markRead: boolean;
 	star: boolean;
 	trash: boolean;
+	labels: string[];
 }
 
 export interface FilterRule {
@@ -102,6 +104,13 @@ function rule(value: unknown): FilterRule {
 		throw new FilterRuleError("The folder name is invalid");
 	}
 
+	if (
+		actions.labels !== undefined &&
+		(!Array.isArray(actions.labels) || actions.labels.length > 10 || !actions.labels.every((item) => typeof item === "string" && isLabelKeyword(item)))
+	) {
+		throw new FilterRuleError("A rule can add up to 10 labels");
+	}
+
 	const parsed: FilterRule = {
 		id: item.id,
 		name: text(item.name, 100, "The rule name"),
@@ -113,11 +122,12 @@ function rule(value: unknown): FilterRule {
 			markRead: flag(actions.markRead, "Mark as read"),
 			star: flag(actions.star, "Star"),
 			trash: flag(actions.trash, "Move to Trash"),
+			labels: [...new Set((actions.labels as string[] | undefined) ?? [])],
 		},
 		stop: flag(item.stop, "Stop"),
 	};
 
-	if (!parsed.actions.folder && !parsed.actions.markRead && !parsed.actions.star && !parsed.actions.trash) {
+	if (!parsed.actions.folder && !parsed.actions.markRead && !parsed.actions.star && !parsed.actions.trash && parsed.actions.labels.length === 0) {
 		throw new FilterRuleError(`The rule ${parsed.name} does nothing`);
 	}
 
@@ -211,6 +221,10 @@ export function applyFilterRules(rules: FilterRule[], message: FilteredMessage):
 
 		if (item.actions.star) {
 			flags.add("\\Flagged");
+		}
+
+		for (const label of item.actions.labels) {
+			flags.add(label);
 		}
 
 		if (item.stop) {

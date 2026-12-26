@@ -1,3 +1,4 @@
+import type { MailLabel } from "@rabbitmail/protocol";
 import type { MailAnalysis, VaultRegistration } from "@rabbitmail/protocol";
 import type { FilterRule, ProtectedMessageSummary, ScheduledMessage, ScheduledMessageContent, ServerContact, SharedActivityEntry } from "./api.ts";
 import type { DemoEvent } from "./demo-pim.ts";
@@ -35,6 +36,7 @@ export interface DemoAccount {
 	rules: FilterRule[];
 	contacts: ServerContact[];
 	events: DemoEvent[];
+	labels: MailLabel[];
 	settings: DemoSettings;
 	uid: number;
 }

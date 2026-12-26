@@ -1249,16 +1249,28 @@ button {
 
 .unread-marker {
 	position: absolute;
-	top: 22px;
-	left: 3px;
-	width: 5px;
-	height: 5px;
-	border-radius: 50%;
+	top: 14px;
+	bottom: 14px;
+	left: 0;
+	width: 3px;
+	border-radius: 0 3px 3px 0;
 	background: transparent;
 }
 
 .message-unread .unread-marker {
 	background: var(--paint-2f6fec);
+}
+
+.message-list .message-unread {
+	background: color-mix(in srgb, var(--paint-2f6fec) 7%, transparent);
+}
+
+.message-list .message-unread:hover {
+	background: color-mix(in srgb, var(--paint-2f6fec) 11%, transparent);
+}
+
+.message-list .message-unread.message-selected {
+	background: color-mix(in srgb, var(--paint-2f6fec) 5%, var(--paint-ffffff));
 }
 
 .message-topline,
@@ -1280,15 +1292,26 @@ button {
 
 .sender-wrap strong {
 	overflow: hidden;
+	color: var(--ink-5f6671);
 	font-size: 13px;
-	font-weight: 620;
+	font-weight: 560;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
 .message-unread .sender-wrap strong,
-.message-unread h3 {
+.message-list .message-unread h3 {
+	color: var(--ink-151e2e);
 	font-weight: 760;
+}
+
+.message-unread .message-topline time {
+	color: var(--ink-2459c9);
+	font-weight: 700;
+}
+
+.message-list .message-unread p {
+	color: var(--ink-5f6671);
 }
 
 .message-topline time {
@@ -1300,8 +1323,9 @@ button {
 .message-list h3 {
 	margin: 10px 0 5px;
 	overflow: hidden;
+	color: var(--ink-5f6671);
 	font-size: 14px;
-	font-weight: 640;
+	font-weight: 560;
 	letter-spacing: -0.01em;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -8547,4 +8571,247 @@ button {
 	margin: 0;
 	font-size: 15px;
 	overflow-wrap: anywhere;
+}
+
+.label-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 140px;
+	height: 19px;
+	padding: 0 7px;
+	overflow: hidden;
+	border-radius: 6px;
+	color: var(--ink-293344);
+	background: color-mix(in srgb, var(--label-color) 16%, var(--paint-ffffff));
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.label-chip i,
+.label-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--label-color);
+}
+
+.label-chip button {
+	display: grid;
+	place-items: center;
+	margin-right: -3px;
+	padding: 1px;
+	border-radius: 4px;
+	color: inherit;
+	background: transparent;
+	opacity: 0.65;
+}
+
+.label-chip button:hover {
+	opacity: 1;
+	background: color-mix(in srgb, var(--label-color) 22%, transparent);
+}
+
+.label-more {
+	color: var(--ink-686f7b);
+	background: var(--paint-ebeef3);
+}
+
+.reader-labels {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: -17px 0 24px;
+}
+
+.label-menu button:focus-visible,
+.label-menu button:focus {
+	outline: 2px solid color-mix(in srgb, var(--ink-2459c9) 55%, transparent);
+	outline-offset: -2px;
+}
+
+.reader-labels .label-chip {
+	height: 23px;
+	max-width: 220px;
+	font-size: 12px;
+}
+
+.label-active {
+	color: var(--ink-2459c9);
+}
+
+.label-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin: 22px 9px 6px;
+	color: var(--ink-828995);
+	font-size: 12px;
+	font-weight: 750;
+	letter-spacing: 0.11em;
+	text-transform: uppercase;
+}
+
+.label-heading .icon-button {
+	width: 24px;
+	height: 24px;
+	color: var(--ink-828995);
+}
+
+.label-list .label-dot {
+	justify-self: center;
+}
+
+.label-list span:not(.label-dot) {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.label-empty {
+	margin: 0 11px;
+	color: var(--ink-828995);
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.label-menu {
+	min-width: 220px;
+	max-height: min(420px, 70vh);
+	overflow-y: auto;
+}
+
+.label-menu .label-check {
+	display: grid;
+	place-items: center;
+	width: 14px;
+	color: var(--ink-2459c9);
+}
+
+.label-menu .label-check i {
+	width: 8px;
+	height: 2px;
+	border-radius: 1px;
+	background: currentColor;
+}
+
+.label-menu .label-empty {
+	margin: 6px 10px;
+}
+
+.label-menu-create {
+	display: flex;
+	gap: 6px;
+	margin-top: 6px;
+	padding-top: 6px;
+	border-top: 1px solid var(--ink-dfe3ea);
+}
+
+.label-menu-create input {
+	flex: 1;
+	min-width: 0;
+	height: 32px;
+	padding: 0 9px;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 8px;
+	background: var(--paint-ffffff);
+	color: var(--ink-293344);
+	font-size: 13px;
+}
+
+.label-rows {
+	display: grid;
+	gap: 8px;
+	margin: 12px 0;
+}
+
+.label-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 12px;
+}
+
+.label-row input[name="label-name"] {
+	flex: 1 1 160px;
+	min-width: 0;
+	height: 34px;
+	padding: 0 10px;
+	border: 1px solid var(--ink-dfe3ea);
+	border-radius: 8px;
+	background: var(--paint-ffffff);
+	color: var(--ink-293344);
+}
+
+.label-row strong {
+	flex: 1;
+}
+
+.label-count {
+	color: var(--ink-828995);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.label-colors {
+	display: flex;
+	gap: 4px;
+}
+
+.label-colors label {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	cursor: pointer;
+}
+
+.label-colors input {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.label-colors span {
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: var(--label-color);
+}
+
+.label-colors b {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.label-colors input:checked + span {
+	box-shadow:
+		0 0 0 2px var(--paint-ffffff),
+		0 0 0 4px var(--label-color);
+}
+
+.label-colors input:focus-visible + span {
+	outline: 2px solid var(--ink-2459c9);
+	outline-offset: 3px;
+}
+
+.filter-labels > span:first-child {
+	width: 100%;
+	color: var(--ink-5f6671);
+	font-size: 13px;
+	font-weight: 650;
+}
+
+.filter-labels .label-dot {
+	margin-right: -2px;
 }

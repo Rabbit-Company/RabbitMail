@@ -324,6 +324,8 @@ const DELEGATED_ROUTES: Array<{ methods: string[]; pattern: RegExp; role: Shared
 	{ methods: ["GET", "POST"], pattern: /^\/api\/v1\/(?:openpgp\/lookup|unsubscribe)$/u, role: "reply" },
 	{ methods: ["GET", "POST", "PUT", "DELETE"], pattern: /^\/api\/v1\/(?:filter-rules|mail-rules)(?:\/.*)?$/u, role: "manage" },
 	{ methods: ["PUT"], pattern: /^\/api\/v1\/(?:settings\/signature|auth\/profile)$/u, role: "manage" },
+	{ methods: ["GET"], pattern: /^\/api\/v1\/labels$/u, role: "read" },
+	{ methods: ["POST", "PUT", "DELETE"], pattern: /^\/api\/v1\/labels(?:\/[^/]+)?$/u, role: "manage" },
 ];
 
 export function delegatedRouteAllowed(method: string, path: string, role: SharedRole): boolean {

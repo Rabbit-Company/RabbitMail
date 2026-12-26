@@ -1,6 +1,6 @@
 import { ImapFlow } from "imapflow";
 import { resolveAllowedMailHost } from "@rabbitmail/smtp";
-import type { VaultRegistration } from "@rabbitmail/protocol";
+import { isFlag, type VaultRegistration } from "@rabbitmail/protocol";
 import type { ImapImport, ImapImportFolder, ImapImportRepository } from "../database/imap-import-repository.ts";
 import { ImapMailboxError, normalizeFlags, type ImapMailboxStore } from "../imap/mailbox-store.ts";
 import type { MailServerSettings } from "../mail/types.ts";
@@ -109,7 +109,7 @@ export function targetFolder(folder: SourceFolder): string {
 }
 
 export function importableFlags(flags: string[]): string[] {
-	const kept = flags.filter((flag) => flag.toLowerCase() !== "\\recent" && /^\\?[A-Za-z0-9$_.-]{1,64}$/u.test(flag));
+	const kept = flags.filter((flag) => flag.toLowerCase() !== "\\recent" && isFlag(flag));
 
 	try {
 		return normalizeFlags(kept.filter((flag) => !flag.startsWith("\\") || /^\\(?:answered|flagged|deleted|seen|draft)$/iu.test(flag))).slice(0, 50);

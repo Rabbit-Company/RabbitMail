@@ -158,6 +158,14 @@ Remind me in the compose window, or Remind me if nobody replies in the More acti
 
 Each mailbox can have up to 1000 snoozed messages and 1000 reminders. Both work for the RabbitMail mailbox, in standard and zero-access mode, and not for connected provider accounts.
 
+### Labels
+
+A message lives in one folder but can carry several labels, such as Receipts and Lisbon on the same booking. The tag button of an open message lists the labels with a check next to the ones it has, and can create a new label and apply it at once. For a conversation the labels go on every message of it in the open folder. Labels show as colored chips in the message list and under the subject, where the small cross takes one off. Each label appears under Labels in the sidebar with its unread count, and opening it lists every labelled message from all folders except Junk and Trash. Settings under Mail renames labels, changes their color and deletes them, and deleting a label takes it off every message without moving any. Filter rules can add labels to new mail.
+
+Labels are stored as IMAP keywords, the same marks Thunderbird uses for its tags, so a label set in RabbitMail shows up as a tag in Thunderbird and the other way round. A new label's keyword is its name in lowercase with spaces turned into underscores, and names with letters such as č or ž are written in modified UTF-7 like Thunderbird does, so Služba becomes `slu&AX4-ba`. Renaming a label or changing its color keeps the keyword, so messages keep it. Thunderbird's five built-in tags show as Important, Work, Personal, To do and Later, and a keyword that another app set without a saved label is listed under its own name until it is renamed or given a color. Keywords that mail apps use for their own state, such as `$Forwarded`, `$MDNSent` or `Junk`, are not labels.
+
+Each mailbox can have up to 100 saved labels with names of up to 40 characters. A shared mailbox member can apply labels with any role, and only the manage role creates, renames or deletes them. Labels work for the RabbitMail mailbox in standard and zero-access mode and for accounts opened directly on a mail server, where the names and colors are kept on the device and the keywords on the server. Connected provider accounts do not have labels.
+
 ### Private aliases
 
 Settings, Aliases creates random addresses on the mailbox's own domain, such as `k7x2m9qpwa@example.com`, one for each website or newsletter. An optional start makes the address easier to recognize, so `shop` gives `shop.n6g857@example.com`. The start is part of the address, so the website sees it. Mail to an alias arrives in the Inbox, and replies and new messages can be sent from it like from any other alias.

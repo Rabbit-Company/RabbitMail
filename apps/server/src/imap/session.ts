@@ -1,4 +1,4 @@
-import type { VaultRegistration } from "@rabbitmail/protocol";
+import { isKeyword, type VaultRegistration } from "@rabbitmail/protocol";
 import type { UnlockedVault } from "@rabbitmail/vault";
 import { mailLog, type MemoryBudget } from "@rabbitmail/smtp";
 import { StorageQuotaExceededError } from "../services/quota-service.ts";
@@ -72,7 +72,7 @@ function canonicalFlag(value: string): string | null {
 		return null;
 	}
 
-	if (!/^[A-Za-z0-9$_.-]{1,64}$/u.test(value)) {
+	if (!isKeyword(value)) {
 		throw new ImapSyntaxError("Flag is invalid");
 	}
 

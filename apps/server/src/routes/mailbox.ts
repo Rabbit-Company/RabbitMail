@@ -1,8 +1,10 @@
-import type { Web } from "@rabbit-company/web";
+import type { Context, Web } from "@rabbit-company/web";
+import { cleanLabelName, DEFAULT_LABEL_COLOR, fallbackLabel, isLabelKeyword, keywordForLabel, validLabelColor, type MailLabel } from "@rabbitmail/protocol";
 import type { VaultKeyRepository } from "../database/vault-key-repository.ts";
 import { parseDateRange, type DateRange, type VaultObjectRepository } from "../database/vault-object-repository.ts";
 import { ImapMailboxError, type ImapMailboxStore } from "../imap/mailbox-store.ts";
 import type { SignatureRepository } from "../database/signature-repository.ts";
+import { LabelError, type LabelRepository } from "../database/label-repository.ts";
 import { composeRawMail } from "../mail/smtp-sender.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, eraseOutgoingAttachments, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage } from "../mail/types.ts";
 import { StorageQuotaExceededError } from "../services/quota-service.ts";
@@ -31,6 +33,13 @@ export interface MailboxServices {
 	maxMessageBytes?: () => number;
 	mailSearch?: MailSearch;
 	vaultObjects?: VaultObjectRepository;
+	labels?: LabelRepository;
+}
+
+export interface LabelSummary extends MailLabel {
+	saved: boolean;
+	total: number;
+	unread: number;
 }
 
 const RECORD_ID = /^[a-zA-Z0-9_-]{43}$/u;
@@ -48,6 +57,17 @@ function recordIds(value: unknown): string[] | null {
 
 function strings(value: unknown): string[] | null {
 	return Array.isArray(value) && value.length <= 50 && value.every((item) => typeof item === "string") ? (value as string[]) : null;
+}
+
+async function labelSummaries(services: MailboxServices, accountId: string, range: DateRange = {}): Promise<LabelSummary[]> {
+	const [saved, counts] = await Promise.all([services.labels?.list(accountId) ?? [], services.mailboxStore.labelCounts(accountId, range)]);
+	const known = new Set(saved.map((label) => label.keyword));
+	const found = [...counts.keys()].filter((keyword) => !known.has(keyword)).sort((left, right) => left.localeCompare(right));
+	return [...saved.map((label) => ({ ...label, saved: true })), ...found.map((keyword) => ({ ...fallbackLabel(keyword), saved: false }))].map((label) => ({
+		...label,
+		total: counts.get(label.keyword)?.total ?? 0,
+		unread: counts.get(label.keyword)?.unread ?? 0,
+	}));
 }
 
 export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, services: AuthServices & MailboxServices): void {
@@ -187,10 +207,11 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 				await services.mailboxStore.sync(account.id, vault);
 			}
 
-			const [folders, counts, unindexed] = await Promise.all([
+			const [folders, counts, unindexed, labels] = await Promise.all([
 				services.mailboxStore.mailboxes(account.id),
 				services.mailboxStore.folderCounts(account.id, range),
 				services.mailboxStore.unindexed(account.id),
+				labelSummaries(services, account.id, range),
 			]);
 
 			return context.json(
@@ -202,6 +223,7 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 						unread: counts.get(folder.name)?.unread ?? 0,
 					})),
 					unindexed: await vaultObjects.findMany(account.id, unindexed.slice(0, PAGE_LIMIT)),
+					labels,
 				},
 				200,
 				{ "Cache-Control": "no-store" },
@@ -217,6 +239,7 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 
 			const query = context.query();
 			const folder = query.get("folder") ?? "";
+			const label = query.get("label");
 			const limit = Number(query.get("limit") ?? PAGE_LIMIT);
 			const cursor = query.get("before");
 			const before = cursor === null ? null : /^([0-9T:.Z+-]{10,32})\|([a-zA-Z0-9_-]{43})$/u.exec(cursor);
@@ -232,17 +255,19 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 				throw error;
 			}
 
-			if (!folder || folder.length > 200 || !Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMIT || (cursor !== null && !before)) {
+			if (label !== null ? !isLabelKeyword(label) : !folder || folder.length > 200) {
+				return context.json({ error: "Send a folder or a label" }, 400);
+			}
+
+			if (!Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMIT || (cursor !== null && !before)) {
 				return context.json({ error: "Send a folder, a limit of up to 200 and a valid cursor" }, 400);
 			}
 
-			const entries = await services.mailboxStore.page(
-				account.id,
-				folder,
-				limit + 1,
-				range,
-				before ? { internalDate: before[1]!, recordId: before[2]! } : null,
-			);
+			const position = before ? { internalDate: before[1]!, recordId: before[2]! } : null;
+			const entries =
+				label !== null
+					? await services.mailboxStore.labelPage(account.id, label, limit + 1, range, position)
+					: await services.mailboxStore.page(account.id, folder, limit + 1, range, position);
 			const listed = entries.slice(0, limit);
 			const last = listed.at(-1);
 
@@ -456,6 +481,129 @@ export function registerMailboxRoutes(app: Web, config: AuthRouteConfig, service
 			return context.json({ success: true }, 200, { "Cache-Control": "no-store" });
 		});
 	};
+
+	const labelStore = services.labels;
+
+	if (labelStore) {
+		const labelInput = async (context: Context) => {
+			const body = exactRecord(await requestBody(context), ["name", "color"]);
+			const name = cleanLabelName(body?.name);
+			const color = body?.color === undefined ? DEFAULT_LABEL_COLOR : body.color;
+			return name && validLabelColor(color) ? { name, color } : null;
+		};
+		const writable = async (context: Context) => {
+			if (!originAllowed(context, config)) {
+				return { response: context.json({ error: "Origin is not allowed" }, 403) };
+			}
+
+			if (!jsonRequest(context)) {
+				return { response: context.json({ error: "Content-Type must be application/json" }, 415) };
+			}
+
+			const account = await currentAccount(context, services);
+			return account ? { account } : { response: context.json({ error: "Authentication required" }, 401) };
+		};
+
+		app.get("/api/v1/labels", async (context) => {
+			const account = await currentAccount(context, services);
+
+			if (!account) {
+				return context.json({ error: "Authentication required" }, 401);
+			}
+
+			return context.json({ labels: await labelSummaries(services, account.id) }, 200, { "Cache-Control": "no-store" });
+		});
+
+		app.post("/api/v1/labels", async (context) => {
+			const { account, response } = await writable(context);
+
+			if (!account) {
+				return response;
+			}
+
+			const input = await labelInput(context);
+
+			if (!input) {
+				return context.json({ error: "Give the label a name of up to 40 characters and a color" }, 400);
+			}
+
+			const keyword = keywordForLabel(input.name);
+
+			if (!keyword) {
+				return context.json({ error: "Choose a shorter name, or one that does not start with $" }, 400);
+			}
+
+			if ((await labelStore.list(account.id)).some((label) => label.keyword === keyword)) {
+				return context.json({ error: "There is already a label with this name" }, 409);
+			}
+
+			try {
+				return context.json({ label: await labelStore.save(account.id, { keyword, ...input }) }, 201, { "Cache-Control": "no-store" });
+			} catch (error) {
+				if (error instanceof LabelError) {
+					return context.json({ error: error.message }, 409);
+				}
+
+				throw error;
+			}
+		});
+
+		app.put("/api/v1/labels/:keyword", async (context) => {
+			const { account, response } = await writable(context);
+
+			if (!account) {
+				return response;
+			}
+
+			const keyword = context.params.keyword ?? "";
+			const input = await labelInput(context);
+
+			if (!isLabelKeyword(keyword)) {
+				return context.json({ error: "Label not found" }, 404);
+			}
+
+			if (!input) {
+				return context.json({ error: "Give the label a name of up to 40 characters and a color" }, 400);
+			}
+
+			try {
+				return context.json({ label: await labelStore.save(account.id, { keyword, ...input }) }, 200, { "Cache-Control": "no-store" });
+			} catch (error) {
+				if (error instanceof LabelError) {
+					return context.json({ error: error.message }, 409);
+				}
+
+				throw error;
+			}
+		});
+
+		app.delete("/api/v1/labels/:keyword", async (context) => {
+			if (!originAllowed(context, config)) {
+				return context.json({ error: "Origin is not allowed" }, 403);
+			}
+
+			const account = await currentAccount(context, services);
+
+			if (!account) {
+				return context.json({ error: "Authentication required" }, 401);
+			}
+
+			const keyword = context.params.keyword ?? "";
+
+			if (!isLabelKeyword(keyword)) {
+				return context.json({ error: "Label not found" }, 404);
+			}
+
+			const removed = await labelStore.remove(account.id, keyword);
+			const messages = await services.mailboxStore.removeKeyword(account.id, keyword);
+
+			if (!removed && messages === 0) {
+				return context.json({ error: "Label not found" }, 404);
+			}
+
+			return context.json({ success: true, messages }, 200, { "Cache-Control": "no-store" });
+		});
+	}
 
 	change("/api/v1/mailbox/flags", ["ids", "add", "remove"], async (accountId, ids, body) => {
 		const add = strings(body.add);

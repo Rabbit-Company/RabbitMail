@@ -1,6 +1,8 @@
 import {
 	encodeLocalStoredMailMessage,
 	encodeMailSummary,
+	isFlag,
+	isLabelKeyword,
 	summarizeMail,
 	type EncryptedVaultObject,
 	type MailAnalysis,
@@ -27,6 +29,7 @@ import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
 import { demoMessageId, demoPeople, demoRaw, type DemoPerson } from "./demo-seed.ts";
 import { composeMime } from "./mime-compose.ts";
 import { seedContacts, seedEvents } from "./demo-pim.ts";
+import { labelSummaries, seedLabels } from "./demo-labels.ts";
 import { seedSettings } from "./demo-settings.ts";
 
 export const DEMO_ORIGIN = "https://demo.rabbitmail.invalid";
@@ -36,7 +39,7 @@ export interface DemoPersistence {
 	write(value: string): void;
 }
 
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 const MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
 const STORAGE_LIMIT = 5 * 1024 * 1024 * 1024;
 const SCHEDULED_LIMIT = 100;
@@ -486,12 +489,14 @@ async function seed(person: DemoPerson, now: number): Promise<DemoAccount> {
 		rules: [],
 		contacts: [],
 		events: [],
+		labels: [],
 		settings: undefined as unknown as DemoAccount["settings"],
 		uid: 0,
 	};
 	account.settings = seedSettings(account, "support@copperlane.example");
 	account.contacts = seedContacts(account);
 	account.events = seedEvents(account);
+	account.labels = seedLabels(account);
 
 	for (const item of person.seeds) {
 		const date = new Date(now - item.minutesAgo * 60_000);
@@ -675,21 +680,28 @@ on("GET", "/api/v1/mailbox/overview", ({ account, url }) => {
 			unread: counts.get(name)?.unread ?? 0,
 		})),
 		unindexed: [],
+		labels: labelSummaries(account, (message) => inRange(message, url)),
 	});
 });
 
 on("GET", "/api/v1/mailbox/page", ({ account, state, url }) => {
-	const folder = folderExists(account, url.searchParams.get("folder") ?? "") ?? url.searchParams.get("folder") ?? "";
+	const label = url.searchParams.get("label");
+	const folder = label !== null ? "" : (folderExists(account, url.searchParams.get("folder") ?? "") ?? url.searchParams.get("folder") ?? "");
 	const limit = Number(url.searchParams.get("limit") ?? PAGE_LIMIT);
 	const cursor = url.searchParams.get("before");
 	const before = cursor === null ? null : /^([0-9T:.Z+-]{10,32})\|([a-zA-Z0-9_-]{43})$/u.exec(cursor);
 
-	if (!folder || !Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMIT || (cursor !== null && !before) || !validRange(url)) {
+	if (label !== null ? !isLabelKeyword(label) : !folder) return failure(400, "Send a folder or a label");
+
+	if (!Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMIT || (cursor !== null && !before) || !validRange(url)) {
 		return failure(400, "Send a folder, a limit of up to 200 and a valid cursor");
 	}
 
 	const entries = account.messages
-		.filter((message) => message.folder === folder && inRange(message, url))
+		.filter((message) =>
+			label !== null ? message.folder !== "Trash" && message.folder !== "Junk" && message.flags.includes(label) : message.folder === folder,
+		)
+		.filter((message) => inRange(message, url))
 		.filter((message) => !before || message.internalDate < before[1]! || (message.internalDate === before[1] && message.id < before[2]!))
 		.sort(newest);
 	const listed = entries.slice(0, limit);
@@ -719,7 +731,7 @@ on("POST", "/api/v1/mailbox/flags", async (context) => {
 	const list = ids(value?.ids);
 	const add = strings(value?.add);
 	const remove = strings(value?.remove);
-	if (!list || !add || !remove) return failure(400, "Request body is invalid");
+	if (!list || !add || !remove || ![...add, ...remove].every(isFlag)) return failure(400, "Request body is invalid");
 
 	for (const message of messagesFor(context.account, list)) {
 		message.flags = [...new Set([...message.flags.filter((flag) => !remove.includes(flag)), ...add])];

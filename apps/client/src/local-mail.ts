@@ -755,7 +755,7 @@ export class LocalMailbox {
 		return new Uint8Array(bytes);
 	}
 
-	async setFlag(ids: string[], flag: "\\Seen" | "\\Flagged" | "\\Answered", on: boolean): Promise<void> {
+	async setFlag(ids: string[], flag: string, on: boolean): Promise<void> {
 		for (const [path, uids] of this.#group(ids)) {
 			const state = this.#states.get(path);
 			let delta = 0;

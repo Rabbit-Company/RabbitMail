@@ -31,7 +31,7 @@ function rule(overrides: Partial<FilterRule> & Pick<FilterRule, "conditions">): 
 		match: "all",
 		stop: false,
 		...overrides,
-		actions: { folder: null, markRead: false, star: false, trash: false, ...overrides.actions },
+		actions: { folder: null, markRead: false, star: false, trash: false, labels: [], ...overrides.actions },
 	};
 }
 
@@ -56,7 +56,7 @@ describe("filter rules", () => {
 		expect(message.to).toContain("hello@example.com");
 
 		const outcome = (conditions: FilterRule["conditions"], match: FilterRule["match"] = "all") =>
-			applyFilterRules([rule({ conditions, match, actions: { folder: "News", markRead: false, star: false, trash: false } })], message).folder;
+			applyFilterRules([rule({ conditions, match, actions: { folder: "News", markRead: false, star: false, trash: false, labels: [] } })], message).folder;
 
 		expect(outcome([{ field: "from", operator: "is", value: "NEWS@cafe.example" }])).toBe("News");
 		expect(outcome([{ field: "from", operator: "is", value: "cafe.example" }])).toBeNull();
@@ -87,29 +87,39 @@ describe("filter rules", () => {
 		expect(
 			applyFilterRules(
 				[
-					rule({ conditions: from, actions: { folder: "News", markRead: true, star: false, trash: false } }),
-					rule({ conditions: from, actions: { folder: null, markRead: false, star: true, trash: false }, stop: true }),
-					rule({ conditions: from, actions: { folder: null, markRead: false, star: false, trash: true } }),
+					rule({ conditions: from, actions: { folder: "News", markRead: true, star: false, trash: false, labels: [] } }),
+					rule({ conditions: from, actions: { folder: null, markRead: false, star: true, trash: false, labels: [] }, stop: true }),
+					rule({ conditions: from, actions: { folder: null, markRead: false, star: false, trash: true, labels: [] } }),
 				],
 				message,
 			),
 		).toMatchObject({ folder: "News", flags: ["\\Seen", "\\Flagged"] });
 		expect(
-			applyFilterRules([rule({ conditions: from, enabled: false, actions: { folder: null, markRead: false, star: false, trash: true } })], message).rules,
+			applyFilterRules([rule({ conditions: from, enabled: false, actions: { folder: null, markRead: false, star: false, trash: true, labels: [] } })], message)
+				.rules,
 		).toEqual([]);
-		expect(applyFilterRules([rule({ conditions: from, actions: { folder: "News", markRead: false, star: false, trash: true } })], message).folder).toBe(
-			"Trash",
-		);
+		expect(
+			applyFilterRules([rule({ conditions: from, actions: { folder: "News", markRead: false, star: false, trash: true, labels: [] } })], message).folder,
+		).toBe("Trash");
+		expect(
+			applyFilterRules(
+				[rule({ conditions: from, actions: { folder: null, markRead: false, star: false, trash: false, labels: ["receipts", "$label2"] } })],
+				message,
+			).flags,
+		).toEqual(["receipts", "$label2"]);
 	});
 
 	test("refuse rules that are malformed or do nothing", () => {
 		const valid = rule({
 			conditions: [{ field: "from", operator: "contains", value: "x" }],
-			actions: { folder: "Work/Clients", markRead: false, star: false, trash: false },
+			actions: { folder: "Work/Clients", markRead: false, star: false, trash: false, labels: [] },
 		});
 
 		expect(parseFilterRules([valid])).toEqual([valid]);
 		expect(() => parseFilterRules([{ ...valid, actions: { ...valid.actions, folder: null } }])).toThrow("does nothing");
+		expect(parseFilterRules([{ ...valid, actions: { ...valid.actions, folder: null, labels: ["receipts"] } }])[0]?.actions.labels).toEqual(["receipts"]);
+		expect(() => parseFilterRules([{ ...valid, actions: { ...valid.actions, labels: ["$Junk"] } }])).toThrow("up to 10 labels");
+		expect(parseFilterRules([{ ...valid, actions: { folder: "News", markRead: false, star: false, trash: false } }])[0]?.actions.labels).toEqual([]);
 		expect(() => parseFilterRules([{ ...valid, conditions: [] }])).toThrow("conditions");
 		expect(() => parseFilterRules([{ ...valid, conditions: [{ field: "body", operator: "contains", value: "x" }] }])).toThrow("condition");
 		expect(() => parseFilterRules([{ ...valid, actions: { ...valid.actions, folder: 'Bad"Name' } }])).toThrow("folder");
@@ -197,7 +207,7 @@ describe("filter rules and search on the server", () => {
 		const saved = [
 			rule({
 				conditions: [{ field: "list", operator: "contains", value: "updates.cafe.example" }],
-				actions: { folder: "Newsletters/Cafe", markRead: true, star: false, trash: false },
+				actions: { folder: "Newsletters/Cafe", markRead: true, star: false, trash: false, labels: [] },
 			}),
 		];
 		expect((await call("PUT", "/api/v1/filter-rules", { rules: saved })).status).toBe(200);
@@ -227,7 +237,7 @@ describe("filter rules and search on the server", () => {
 			id: `blocked-sender-${crypto.randomUUID()}`,
 			name: "Blocked: news@cafe.example",
 			conditions: [{ field: "from", operator: "is", value: "news@cafe.example" }],
-			actions: { folder: "Junk", markRead: false, star: false, trash: false },
+			actions: { folder: "Junk", markRead: false, star: false, trash: false, labels: [] },
 			stop: true,
 		});
 		await filterRules.set(account.id, [blocked]);

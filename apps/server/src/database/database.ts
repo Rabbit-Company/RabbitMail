@@ -1496,6 +1496,21 @@ async function addAdminTokens(database: SQL): Promise<void> {
 	await database`CREATE INDEX IF NOT EXISTS rabbitmail_admin_tokens_administrator ON rabbitmail_admin_tokens (administrator_id)`;
 }
 
+async function addLabels(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_labels (
+      account_id VARCHAR(64) NOT NULL,
+      keyword VARCHAR(64) NOT NULL,
+      name VARCHAR(64) NOT NULL,
+      color VARCHAR(7) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, keyword),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1535,6 +1550,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 36, name: "metrics", apply: addMetricsSettings },
 	{ version: 37, name: "passkeys", apply: addPasskeys },
 	{ version: 38, name: "admin API tokens", apply: addAdminTokens },
+	{ version: 39, name: "labels", apply: addLabels },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {
