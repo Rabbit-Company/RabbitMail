@@ -218,6 +218,7 @@ A token can never reach these, whatever its scopes:
 
 - API tokens themselves, so a token cannot create a stronger token or hide itself
 - The administrator email, password, two-factor sign-in and passkeys
+- Single sign-on providers and linked sign-ins
 - Edge servers, apart from reading their status
 - Licenses
 - A new metrics token

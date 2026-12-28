@@ -1069,6 +1069,50 @@ export async function passkeySignIn(serverUrl: string, credential: Authenticatio
 	return response.account;
 }
 
+export interface SsoProvider {
+	id: string;
+	name: string;
+}
+
+export interface SsoIdentity {
+	id: string;
+	providerId: string;
+	providerName: string;
+	label: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export async function ssoProviders(serverUrl: string): Promise<SsoProvider[]> {
+	return (await request<{ providers: SsoProvider[] }>(serverUrl, "/api/v1/sso/providers?for=mailboxes")).providers;
+}
+
+export async function startSso(serverUrl: string, provider: string, challenge: string, returnTo: string): Promise<string> {
+	return (await request<{ url: string }>(serverUrl, "/api/v1/auth/sso/start", { method: "POST", body: JSON.stringify({ provider, challenge, returnTo }) })).url;
+}
+
+export async function completeSso(serverUrl: string, handoff: string, verifier: string, code = ""): Promise<ServerAccount> {
+	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/sso/complete", {
+		method: "POST",
+		headers: deviceHeaders(serverUrl),
+		body: JSON.stringify(code.trim() ? { handoff, verifier, code: code.trim() } : { handoff, verifier }),
+	});
+	return response.account;
+}
+
+export async function ssoIdentities(serverUrl: string): Promise<{ identities: SsoIdentity[]; providers: SsoProvider[] }> {
+	return request(serverUrl, "/api/v1/auth/sso/identities");
+}
+
+export async function linkSso(serverUrl: string, provider: string, returnTo: string, password: string, code: string): Promise<string> {
+	const body = code.trim() ? { provider, returnTo, password, code: code.trim() } : { provider, returnTo, password };
+	return (await request<{ url: string }>(serverUrl, "/api/v1/auth/sso/link", { method: "POST", body: JSON.stringify(body) })).url;
+}
+
+export async function unlinkSso(serverUrl: string, id: string): Promise<SsoIdentity[]> {
+	return (await request<{ identities: SsoIdentity[] }>(serverUrl, `/api/v1/auth/sso/identities/${encodeURIComponent(id)}`, { method: "DELETE" })).identities;
+}
+
 export async function updateVaultRegistration(serverUrl: string, vaultRegistration: VaultRegistration): Promise<ServerAccount> {
 	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/vault-registration", {
 		method: "PUT",

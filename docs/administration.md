@@ -104,6 +104,19 @@ Resetting the password of a zero-access mailbox does not give access to its mail
 
 Administrators can add passkeys for the console under Settings, Passkeys, with their password and the code when two-factor sign-in is on. The sign-in page then offers Sign in with a passkey, and the two-factor step offers a passkey instead of the code.
 
+## Single sign-on
+
+People can sign in to their mailbox and to the console with an OpenID Connect provider such as Keycloak, Authentik, Authelia, Pocket ID, Zitadel, Microsoft Entra ID or Google. Add the provider under Settings, Single sign-on in the console:
+
+1. Create a client at the provider with the authorization code flow and register the redirect address the card shows. It is the public address followed by `/api/v1/sso/callback`, for example `https://mail.example.com/api/v1/sso/callback`.
+2. Enter a name for the sign-in button, the issuer address, the client ID and the client secret. Leave the secret empty for a public client. RabbitMail checks that the provider answers before it saves anything, and stores the secret encrypted.
+3. Choose whether it is for mailboxes, the console or both. For mailboxes it can be limited to some domains, so a company's provider only serves its own addresses.
+4. Optionally register the back-channel logout address shown under Change at the provider. Signing out there then signs out the RabbitMail sessions that started with it.
+
+Nobody is matched by email address. Each person signs in with their password once and links their provider account under Settings, Security in the client, or under Settings, Your single sign-on in the console. Linking asks for the password, and the code when two-factor sign-in is on, and emails the owner of the mailbox. After that the sign-in screen shows a Sign in with button for the provider. Two-factor codes are still asked for after the provider, a zero-access mailbox still asks for its master password or passkey to unlock, and mail apps keep using app passwords. Single sign-on works in browsers, not in the RabbitMail apps.
+
+Removing a linked sign-in signs out the sessions that started with it. Removing a provider, or changing its issuer or client ID, deletes every sign-in linked to it and signs those sessions out. A password reset from the console, and `bun run admin reset`, remove the sign-ins linked to that mailbox or administrator.
+
 ## Sign-in history and audit log
 
 Users see the browsers and app passwords that used their mailbox, and how many wrong passwords came in, under Settings, Security in the client. They get an email in their own mailbox when a new browser signs in, or when someone enters the right password but a wrong two-factor code or none at all. Wrong passwords alone never send an email, because bots try them all day.

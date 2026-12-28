@@ -17,6 +17,10 @@ import {
 	adminPasskeys,
 	adminTokens,
 	serverWebhooks,
+	ssoProviders,
+	adminSso,
+	type AdminSsoView,
+	type SsoProvidersView,
 	type AdminPasskey,
 	type AdminTokensView,
 	type ServerWebhooksView,
@@ -68,6 +72,8 @@ export const state = {
 	passkeys: [] as AdminPasskey[],
 	apiTokens: null as AdminTokensView | null,
 	serverWebhooks: null as ServerWebhooksView | null,
+	ssoProviders: null as SsoProvidersView | null,
+	adminSso: null as AdminSsoView | null,
 	enrollment: null as TwoFactorEnrollment | null,
 	recoveryCodes: null as string[] | null,
 	mailApps: null as MailAppsView | null,
@@ -142,6 +148,8 @@ export async function reload(): Promise<void> {
 		nextPasskeys,
 		nextApiTokens,
 		nextServerWebhooks,
+		nextSsoProviders,
+		nextAdminSso,
 	] = await Promise.all([
 		overview(url),
 		domains(url),
@@ -159,6 +167,8 @@ export async function reload(): Promise<void> {
 		adminPasskeys(url).catch(() => []),
 		adminTokens(url).catch(() => null),
 		serverWebhooks(url).catch(() => null),
+		ssoProviders(url).catch(() => null),
+		adminSso(url).catch(() => null),
 	]);
 	state.serverVersion = nextVersion;
 	state.blocklists = nextBlocklists;
@@ -177,6 +187,8 @@ export async function reload(): Promise<void> {
 	state.passkeys = nextPasskeys;
 	state.apiTokens = nextApiTokens;
 	state.serverWebhooks = nextServerWebhooks;
+	state.ssoProviders = nextSsoProviders;
+	state.adminSso = nextAdminSso;
 }
 
 export async function run(action: () => Promise<string | void>, options: { confirm?: DialogOptions; navigate?: string | (() => string) } = {}): Promise<void> {

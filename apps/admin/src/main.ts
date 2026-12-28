@@ -1,6 +1,7 @@
 import { icon } from "./icons.ts";
 import "./styles.css";
-import { ApiError, adminSession, login, logout, passkeySignIn, passkeySignInOptions } from "./api.ts";
+import { ApiError, adminSession, completeAdminSso, login, logout, passkeySignIn, passkeySignInOptions, ssoSignInProviders, startAdminSso } from "./api.ts";
+import { beginSso, readSsoReturn, ssoReturnUrl, takeSsoVerifier } from "./sso.ts";
 import { authenticate, isSupported as passkeysSupported } from "@rabbit-company/webauthn/browser";
 import { escapeHtml } from "./format.ts";
 import { auditPage, bindAuditPage } from "./pages/audit.ts";
@@ -88,12 +89,73 @@ function rabbitMark(): string {
 }
 
 let pendingLogin: { email: string; password: string } | null = null;
+let pendingSso: { handoff: string; verifier: string } | null = null;
+let signInProviders: Array<{ id: string; name: string }> = [];
+let providersFor = "";
+
+function loadSignInProviders(): void {
+	const serverUrl = state.serverUrl;
+
+	if (providersFor === serverUrl) {
+		return;
+	}
+
+	providersFor = serverUrl;
+	signInProviders = [];
+	void ssoSignInProviders(serverUrl)
+		.then((providers) => {
+			if (providersFor === serverUrl && !state.session) {
+				signInProviders = providers;
+				render();
+			}
+		})
+		.catch(() => undefined);
+}
+
+async function completePendingSso(code?: string): Promise<boolean> {
+	const pending = pendingSso;
+
+	if (!pending) {
+		return false;
+	}
+
+	try {
+		await completeAdminSso(state.serverUrl, pending.handoff, pending.verifier, code);
+		pendingSso = null;
+		return true;
+	} catch (error) {
+		if (error instanceof ApiError && error.twoFactorRequired) {
+			if (code !== undefined) {
+				notify("error", errorMessage(error));
+			}
+
+			return false;
+		}
+
+		pendingSso = null;
+		notify("error", errorMessage(error));
+		return false;
+	}
+}
 
 function passkeyButton(label: string): string {
 	return passkeysSupported() && window.isSecureContext ? `<button class="secondary-button" type="button" data-passkey-sign-in>${label}</button>` : "";
 }
 
 function loginForm(): string {
+	if (pendingSso) {
+		return `
+      <form id="sso-code-form" class="form-stack">
+        <label>Code from your authenticator app
+          <input name="code" type="text" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus />
+        </label>
+        <p class="hint">Lost your phone? Enter one of your recovery codes instead.</p>
+        <button class="primary-button" type="submit">Verify</button>
+        <button class="text-button" type="button" data-restart-login>Use a different account</button>
+      </form>
+    `;
+	}
+
 	if (pendingLogin) {
 		return `
       <form id="login-form" class="form-stack">
@@ -122,20 +184,27 @@ function loginForm(): string {
       </details>
       <button class="primary-button" type="submit">Sign in</button>
       ${passkeyButton("Sign in with a passkey")}
+      ${signInProviders.map((provider) => `<button class="secondary-button" type="button" data-sso-sign-in="${escapeHtml(provider.id)}">Sign in with ${escapeHtml(provider.name)}</button>`).join("")}
     </form>
   `;
 }
 
 function renderLogin(): void {
+	if (!pendingLogin && !pendingSso) {
+		loadSignInProviders();
+	}
+
 	root.innerHTML = `
     <main class="login-page">
       <section class="login-card">
         <div class="brand-lockup">${rabbitMark()}<span>RabbitMail Server</span></div>
-        <h1>${pendingLogin ? "Two-factor sign-in" : "Administration"}</h1>
+        <h1>${pendingLogin || pendingSso ? "Two-factor sign-in" : "Administration"}</h1>
         <p class="muted">${
-					pendingLogin
-						? `Signing in as ${escapeHtml(pendingLogin.email)}`
-						: "Sign in with the administrator email and password. The server prints the first password once when it starts for the first time."
+					pendingSso
+						? "One more step to finish signing in."
+						: pendingLogin
+							? `Signing in as ${escapeHtml(pendingLogin.email)}`
+							: "Sign in with the administrator email and password. The server prints the first password once when it starts for the first time."
 				}</p>
         ${loginForm()}
       </section>
@@ -178,6 +247,43 @@ function renderLogin(): void {
 
 	root.querySelector<HTMLButtonElement>("[data-restart-login]")?.addEventListener("click", () => {
 		pendingLogin = null;
+		pendingSso = null;
+		render();
+	});
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-sso-sign-in]")) {
+		button.addEventListener("click", async () => {
+			const serverUrl = root.querySelector<HTMLInputElement>("input[name=serverUrl]")?.value;
+			button.disabled = true;
+
+			try {
+				if (serverUrl) {
+					rememberServerUrl(serverUrl);
+				}
+
+				const challenge = await beginSso(state.serverUrl, "");
+				location.assign(await startAdminSso(state.serverUrl, button.dataset.ssoSignIn ?? "", challenge, ssoReturnUrl()));
+			} catch (error) {
+				notify("error", errorMessage(error));
+				button.disabled = false;
+			}
+		});
+	}
+
+	root.querySelector<HTMLFormElement>("#sso-code-form")?.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const form = event.currentTarget as HTMLFormElement;
+		form.querySelector<HTMLButtonElement>("button[type=submit]")?.setAttribute("disabled", "");
+
+		if (await completePendingSso(String(new FormData(form).get("code") ?? "").trim())) {
+			try {
+				state.session = await adminSession(state.serverUrl);
+				await reload();
+			} catch (error) {
+				loadError = errorMessage(error);
+			}
+		}
+
 		render();
 	});
 
@@ -314,6 +420,21 @@ window.addEventListener("hashchange", () => {
 
 async function start(): Promise<void> {
 	loadError = "";
+	const returned = readSsoReturn();
+
+	if (returned?.handoff) {
+		const saved = takeSsoVerifier();
+
+		if (saved) {
+			rememberServerUrl(saved.serverUrl);
+			pendingSso = { handoff: returned.handoff, verifier: saved.verifier };
+			await completePendingSso();
+		} else {
+			notify("error", "This sign-in was started in another tab or has expired. Start it again");
+		}
+	} else if (returned?.error) {
+		notify("error", returned.error);
+	}
 
 	try {
 		state.session = await adminSession(state.serverUrl);
@@ -325,6 +446,14 @@ async function start(): Promise<void> {
 			loadError = errorMessage(error);
 		} else {
 			notify("error", errorMessage(error));
+		}
+	}
+
+	if (returned?.linked && state.session) {
+		notify("success", `Your ${returned.linked} sign-in is linked. You can now sign in to this console with it.`);
+
+		if (location.hash !== "#/settings") {
+			history.replaceState(history.state, "", "#/settings");
 		}
 	}
 

@@ -1564,6 +1564,90 @@ async function addAdminWebhooks(database: SQL): Promise<void> {
   `;
 }
 
+async function addSingleSignOn(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sso_providers (
+      id VARCHAR(64) PRIMARY KEY,
+      name VARCHAR(64) NOT NULL,
+      issuer VARCHAR(2048) NOT NULL,
+      client_id VARCHAR(512) NOT NULL,
+      client_secret_envelope TEXT,
+      audience VARCHAR(16) NOT NULL,
+      domains TEXT NOT NULL,
+      enabled INTEGER NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      updated_at VARCHAR(32) NOT NULL
+    )
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sso_identities (
+      id VARCHAR(64) PRIMARY KEY,
+      provider_id VARCHAR(64) NOT NULL,
+      account_id VARCHAR(64),
+      administrator_id VARCHAR(64),
+      subject VARCHAR(255) NOT NULL,
+      label VARCHAR(320) NOT NULL,
+      created_at VARCHAR(32) NOT NULL,
+      last_used_at VARCHAR(32),
+      FOREIGN KEY (provider_id) REFERENCES rabbitmail_sso_providers(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (administrator_id) REFERENCES rabbitmail_administrators(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE UNIQUE INDEX IF NOT EXISTS rabbitmail_sso_identities_account_subject
+    ON rabbitmail_sso_identities (provider_id, subject) WHERE account_id IS NOT NULL
+  `;
+	await database`
+    CREATE UNIQUE INDEX IF NOT EXISTS rabbitmail_sso_identities_administrator_subject
+    ON rabbitmail_sso_identities (provider_id, subject) WHERE administrator_id IS NOT NULL
+  `;
+	await database`
+    CREATE UNIQUE INDEX IF NOT EXISTS rabbitmail_sso_identities_account
+    ON rabbitmail_sso_identities (provider_id, account_id) WHERE account_id IS NOT NULL
+  `;
+	await database`
+    CREATE UNIQUE INDEX IF NOT EXISTS rabbitmail_sso_identities_administrator
+    ON rabbitmail_sso_identities (provider_id, administrator_id) WHERE administrator_id IS NOT NULL
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sso_logins (
+      id_hash VARCHAR(64) PRIMARY KEY,
+      provider_id VARCHAR(64) NOT NULL,
+      kind VARCHAR(16) NOT NULL,
+      purpose VARCHAR(8) NOT NULL,
+      owner_id VARCHAR(64),
+      pending TEXT,
+      challenge VARCHAR(64) NOT NULL,
+      return_to VARCHAR(2048) NOT NULL,
+      handoff_hash VARCHAR(64),
+      subject VARCHAR(255),
+      provider_session VARCHAR(255),
+      expires_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (provider_id) REFERENCES rabbitmail_sso_providers(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE UNIQUE INDEX IF NOT EXISTS rabbitmail_sso_logins_handoff
+    ON rabbitmail_sso_logins (handoff_hash)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_sso_sessions (
+      session_hash VARCHAR(64) PRIMARY KEY,
+      kind VARCHAR(16) NOT NULL,
+      provider_id VARCHAR(64) NOT NULL,
+      subject VARCHAR(255) NOT NULL,
+      provider_session VARCHAR(255),
+      expires_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (provider_id) REFERENCES rabbitmail_sso_providers(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_sso_sessions_subject
+    ON rabbitmail_sso_sessions (provider_id, subject)
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1608,6 +1692,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 41, name: "webhook events", apply: addWebhookEvents },
 	{ version: 42, name: "API key limits", apply: addApiKeyLimits },
 	{ version: 43, name: "admin webhooks", apply: addAdminWebhooks },
+	{ version: 44, name: "single sign-on", apply: addSingleSignOn },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

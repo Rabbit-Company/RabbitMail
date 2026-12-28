@@ -8,6 +8,14 @@ import {
 	createAdminToken,
 	createMetricsToken,
 	createServerWebhook,
+	createSsoProvider,
+	linkAdminSso,
+	removeSsoProvider,
+	unlinkAdminSso,
+	updateSsoProvider,
+	type SsoAudience,
+	type SsoProvider,
+	type SsoProviderInput,
 	removeServerWebhook,
 	testServerWebhook,
 	revokeAdminToken,
@@ -27,6 +35,7 @@ import { bytesToGib, escapeHtml, formatCount, formatDate, gibToBytes } from "../
 import { errorMessage, notify, reload, rerender, run, state } from "../state.ts";
 import { bindCommon, onSubmit, pageHeader } from "../ui.ts";
 import { setThemePreference, themePreference, type ThemePreference } from "../theme.ts";
+import { ssoReturnUrl } from "../sso.ts";
 
 export function settingsPage(): string {
 	const settings = state.settings;
@@ -93,6 +102,8 @@ export function settingsPage(): string {
     ${privacyCard()}
     ${twoFactorInProgress() ? "" : twoFactorCard()}
     ${twoFactorInProgress() ? "" : passkeyCard()}
+    ${twoFactorInProgress() ? "" : adminSsoCard()}
+    ${ssoProvidersCard()}
     ${twoFactorInProgress() ? "" : apiTokenCard()}
     ${serverWebhookCard()}
     ${appearanceCard()}
@@ -345,6 +356,161 @@ function passkeyCard(): string {
     </section>`;
 }
 
+const AUDIENCES: Array<[SsoAudience, string]> = [
+	["mailboxes", "Mailboxes"],
+	["administrators", "This console"],
+	["both", "Mailboxes and this console"],
+];
+
+function providerFields(provider?: SsoProvider): string {
+	const audience = provider?.audience ?? "mailboxes";
+	return `
+          <label>Name on the sign-in button
+            <input name="name" type="text" maxlength="64" placeholder="Company account" required value="${escapeHtml(provider?.name ?? "")}" />
+          </label>
+          <label>Issuer
+            <input name="issuer" type="url" maxlength="2048" placeholder="https://id.example.com/realms/main" required spellcheck="false" autocapitalize="off" value="${escapeHtml(provider?.issuer ?? "")}" />
+          </label>
+          <label>Client ID
+            <input name="clientId" type="text" maxlength="512" required autocomplete="off" spellcheck="false" autocapitalize="off" value="${escapeHtml(provider?.clientId ?? "")}" />
+          </label>
+          <label>Client secret
+            <input name="clientSecret" type="password" maxlength="4096" autocomplete="new-password" placeholder="${provider?.hasClientSecret ? "Leave empty to keep the saved secret" : "Leave empty for a public client"}" />
+          </label>
+          ${provider?.hasClientSecret ? `<label class="checkbox-field"><input name="removeSecret" type="checkbox" /><span>Remove the saved secret</span></label>` : ""}
+          <label>Used for
+            <select name="audience">${AUDIENCES.map(([value, label]) => `<option value="${value}" ${value === audience ? "selected" : ""}>${label}</option>`).join("")}</select>
+          </label>
+          <label>Mailbox domains that can use it<small>One per line. Leave empty for every domain.</small>
+            <textarea name="domains" rows="2" spellcheck="false" placeholder="example.com">${escapeHtml((provider?.domains ?? []).join("\n"))}</textarea>
+          </label>
+          <label class="checkbox-field">
+            <input name="enabled" type="checkbox" ${provider?.enabled === false ? "" : "checked"} />
+            <span>Show it on the sign-in screens</span>
+          </label>`;
+}
+
+function providerInput(data: FormData): SsoProviderInput {
+	const secret = String(data.get("clientSecret") ?? "").trim();
+	return {
+		name: String(data.get("name") ?? "").trim(),
+		issuer: String(data.get("issuer") ?? "").trim(),
+		clientId: String(data.get("clientId") ?? "").trim(),
+		...(secret ? { clientSecret: secret } : data.get("removeSecret") === "on" ? { clientSecret: null } : {}),
+		audience: (AUDIENCES.find(([value]) => value === data.get("audience"))?.[0] ?? "mailboxes") as SsoAudience,
+		domains: String(data.get("domains") ?? "")
+			.split(/[\s,]+/u)
+			.filter(Boolean),
+		enabled: data.get("enabled") === "on",
+	};
+}
+
+function ssoProvidersCard(): string {
+	const view = state.ssoProviders;
+
+	if (!view) {
+		return "";
+	}
+
+	const audienceLabel = (audience: SsoAudience) => AUDIENCES.find(([value]) => value === audience)?.[1] ?? audience;
+	const rows = view.providers
+		.map(
+			(provider) => `
+          <tr>
+            <td><strong>${escapeHtml(provider.name)}</strong><br /><span class="muted">${escapeHtml(provider.issuer)}</span></td>
+            <td>${escapeHtml(audienceLabel(provider.audience))}${provider.domains.length > 0 ? `<br /><span class="muted">${escapeHtml(provider.domains.join(", "))}</span>` : ""}</td>
+            <td><span class="status ${provider.enabled ? "status-good" : "status-paused"}">${provider.enabled ? "On" : "Off"}</span></td>
+            <td class="row-actions"><button class="text-button" type="button" data-remove-sso-provider="${escapeHtml(provider.id)}" data-sso-name="${escapeHtml(provider.name)}">Remove</button></td>
+          </tr>`,
+		)
+		.join("");
+	const editors = view.providers
+		.map(
+			(provider) => `
+      <details class="manage-section">
+        <summary>Change ${escapeHtml(provider.name)}</summary>
+        <form class="form-stack sso-provider-edit" data-provider-id="${escapeHtml(provider.id)}">
+          ${providerFields(provider)}
+          <p class="hint">Back-channel logout address for the provider: <code>${escapeHtml(provider.logoutUri)}</code>. Changing the issuer or client ID removes every linked sign-in of this provider.</p>
+          <button class="primary-button" type="submit">Save changes</button>
+        </form>
+      </details>`,
+		)
+		.join("");
+	const full = view.providers.length >= view.maxProviders;
+	return `
+    <section class="card">
+      <h2>Single sign-on <span class="status ${view.providers.length > 0 ? "status-good" : "status-paused"}">${view.providers.length > 0 ? formatCount(view.providers.length) : "None"}</span></h2>
+      <p class="muted">Let people sign in with an OpenID Connect provider such as Keycloak, Authentik, Authelia, Pocket ID, Zitadel, Entra ID or Google. Everyone links their own account once in their settings, after signing in with their password, so nobody is matched by email address. Zero-access mailboxes still ask for the master password to unlock, two-factor codes are still asked for, and mail apps keep using app passwords.</p>
+      <p class="hint">Register this redirect address at the provider: <code>${escapeHtml(view.redirectUri)}</code>. Use the authorization code flow. The client secret is stored encrypted.</p>
+      ${
+				rows
+					? `<div class="table-wrap"><table><thead><tr><th>Provider</th><th>Used for</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: ""
+			}
+      ${editors}
+      ${
+				full
+					? `<p class="hint">You have ${formatCount(view.maxProviders)} providers, the most there can be. Remove one to add another.</p>`
+					: `<details class="manage-section" ${view.providers.length === 0 ? "open" : ""}>
+        <summary>Add a provider</summary>
+        <form id="sso-provider-form" class="form-stack">
+          ${providerFields()}
+          <button class="primary-button" type="submit">Add provider</button>
+        </form>
+      </details>`
+			}
+    </section>`;
+}
+
+function adminSsoCard(): string {
+	const view = state.adminSso;
+
+	if (!view || (view.providers.length === 0 && view.identities.length === 0)) {
+		return "";
+	}
+
+	const unlinked = view.providers.filter((provider) => !view.identities.some((identity) => identity.providerId === provider.id));
+	const rows = view.identities
+		.map(
+			(identity) => `
+          <tr>
+            <td><strong>${escapeHtml(identity.providerName)}</strong><br /><span class="muted">${escapeHtml(identity.label)}</span></td>
+            <td>${escapeHtml(formatDate(identity.createdAt))}</td>
+            <td>${identity.lastUsedAt ? escapeHtml(formatDate(identity.lastUsedAt)) : "Not yet"}</td>
+            <td class="row-actions"><button class="text-button" type="button" data-unlink-sso="${escapeHtml(identity.id)}" data-sso-name="${escapeHtml(identity.providerName)}">Remove</button></td>
+          </tr>`,
+		)
+		.join("");
+	return `
+    <section class="card">
+      <h2>Your single sign-on <span class="status ${view.identities.length > 0 ? "status-good" : "status-paused"}">${view.identities.length > 0 ? formatCount(view.identities.length) : "None"}</span></h2>
+      <p class="muted">Sign in to this console with your organization's account instead of the password.${state.twoFactor?.enabled ? " The code from your authenticator app is still asked for." : ""}</p>
+      ${
+				rows
+					? `<div class="table-wrap"><table><thead><tr><th>Provider</th><th>Linked</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: ""
+			}
+      ${
+				unlinked.length > 0
+					? `<details class="manage-section" ${view.identities.length === 0 ? "open" : ""}>
+        <summary>Link a sign-in</summary>
+        <form id="admin-sso-link-form" class="form-stack narrow-form">
+          ${
+						unlinked.length > 1
+							? `<label>Provider<select name="provider">${unlinked.map((provider) => `<option value="${escapeHtml(provider.id)}">${escapeHtml(provider.name)}</option>`).join("")}</select></label>`
+							: `<input type="hidden" name="provider" value="${escapeHtml(unlinked[0]!.id)}" />`
+					}
+          ${passwordField}
+          ${state.twoFactor?.enabled ? codeField : ""}
+          <button class="primary-button" type="submit">Link ${unlinked.length > 1 ? "provider" : escapeHtml(unlinked[0]!.name)}</button>
+        </form>
+      </details>`
+					: ""
+			}
+    </section>`;
+}
+
 function tokenAccess(scopes: string[]): string {
 	const areas = state.apiTokens?.areas ?? [];
 	return scopes
@@ -391,7 +557,7 @@ function apiTokenCard(): string {
 	return `
     <section class="card">
       <h2>API tokens <span class="status ${view.tokens.length > 0 ? "status-good" : "status-paused"}">${view.tokens.length > 0 ? formatCount(view.tokens.length) : "None"}</span></h2>
-      <p class="muted">Let scripts, provisioning tools and hosting panels manage this server through the same API the console uses. They send the token in the <code>Authorization: Bearer</code> header. A token reaches only the parts you allow, every change it makes is written to the audit log with its name, and it can never manage tokens, your sign-in, passkeys, edge servers or licenses, or change the spam filter or the relay. Every endpoint, its fields and the scope it needs are listed in the <a href="${escapeHtml(new URL("/api/v1/admin/docs", state.serverUrl || location.origin).href)}" target="_blank" rel="noopener noreferrer">API reference</a>, and tools such as Postman can import <code>${escapeHtml(new URL("/api/v1/admin/openapi.json", state.serverUrl || location.origin).href)}</code>.</p>
+      <p class="muted">Let scripts, provisioning tools and hosting panels manage this server through the same API the console uses. They send the token in the <code>Authorization: Bearer</code> header. A token reaches only the parts you allow, every change it makes is written to the audit log with its name, and it can never manage tokens, your sign-in, passkeys, single sign-on, edge servers or licenses, or change the spam filter or the relay. Every endpoint, its fields and the scope it needs are listed in the <a href="${escapeHtml(new URL("/api/v1/admin/docs", state.serverUrl || location.origin).href)}" target="_blank" rel="noopener noreferrer">API reference</a>, and tools such as Postman can import <code>${escapeHtml(new URL("/api/v1/admin/openapi.json", state.serverUrl || location.origin).href)}</code>.</p>
       ${
 				rows
 					? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Access</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -691,6 +857,76 @@ export function bindSettingsPage(root: HTMLElement): void {
 			return `${label} can now sign in to this console`;
 		}),
 	);
+
+	onSubmit(root, "#sso-provider-form", (data) =>
+		run(async () => {
+			const input = providerInput(data);
+			await createSsoProvider(state.serverUrl, input);
+			return `${input.name} was added`;
+		}),
+	);
+
+	onSubmit(root, ".sso-provider-edit", (data, form) =>
+		run(async () => {
+			const input = providerInput(data);
+			await updateSsoProvider(state.serverUrl, form.dataset.providerId ?? "", input);
+			return `${input.name} was saved`;
+		}),
+	);
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-sso-provider]")) {
+		button.addEventListener("click", () =>
+			run(
+				async () => {
+					await removeSsoProvider(state.serverUrl, button.dataset.removeSsoProvider ?? "");
+					return "Provider removed";
+				},
+				{
+					confirm: {
+						title: `Remove ${button.dataset.ssoName ?? "this provider"}?`,
+						message: "Nobody can sign in with it any more, its linked sign-ins are deleted and sessions started with it are signed out.",
+						confirm: "Remove provider",
+						danger: true,
+					},
+				},
+			),
+		);
+	}
+
+	onSubmit(root, "#admin-sso-link-form", async (data) => {
+		try {
+			location.assign(
+				await linkAdminSso(
+					state.serverUrl,
+					String(data.get("provider") ?? ""),
+					ssoReturnUrl(),
+					String(data.get("password") ?? ""),
+					state.twoFactor?.enabled ? String(data.get("code") ?? "").trim() : undefined,
+				),
+			);
+		} catch (error) {
+			notify("error", errorMessage(error));
+		}
+	});
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-unlink-sso]")) {
+		button.addEventListener("click", () =>
+			run(
+				async () => {
+					await unlinkAdminSso(state.serverUrl, button.dataset.unlinkSso ?? "");
+					return "Sign-in removed";
+				},
+				{
+					confirm: {
+						title: `Remove the ${button.dataset.ssoName ?? ""} sign-in?`,
+						message: "Sessions started with it are signed out at once. You can link it again later.",
+						confirm: "Remove sign-in",
+						danger: true,
+					},
+				},
+			),
+		);
+	}
 
 	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-remove-passkey]")) {
 		button.addEventListener("click", () =>

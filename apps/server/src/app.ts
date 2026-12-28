@@ -46,6 +46,7 @@ import { staticSiteResponse } from "./static-site.ts";
 import { isTurnstileAction, turnstilePage } from "./services/turnstile.ts";
 import { bearerToken } from "./services/admin-tokens.ts";
 import { registerOpenApiRoute } from "./routes/openapi.ts";
+import { registerSsoPublicRoutes } from "./routes/sso.ts";
 
 type AppConfig = Pick<ServerConfig, "allowedOrigins"> &
 	Partial<
@@ -171,6 +172,10 @@ export function createServerApp(
 		"/api/v1/admin/passkeys/options",
 		"/api/v1/admin/passkeys/sign-in",
 		"/api/v1/admin/api-tokens",
+		"/api/v1/auth/sso/complete",
+		"/api/v1/auth/sso/link",
+		"/api/v1/admin/sso/complete",
+		"/api/v1/admin/sso/link",
 	]) {
 		app.use(path, credentialLimit);
 	}
@@ -188,7 +193,14 @@ export function createServerApp(
 		}),
 	);
 
-	for (const path of ["/api/v1/auth/passkeys/sign-in/options", "/api/v1/admin/passkeys/sign-in/options"]) {
+	for (const path of [
+		"/api/v1/auth/passkeys/sign-in/options",
+		"/api/v1/admin/passkeys/sign-in/options",
+		"/api/v1/auth/sso/start",
+		"/api/v1/admin/sso/start",
+		"/api/v1/sso/callback",
+		"/api/v1/sso/logout/*",
+	]) {
 		app.use(
 			path,
 			rateLimit({
@@ -366,6 +378,13 @@ export function createServerApp(
 	if (services) {
 		if (services.securityLog) {
 			registerAuditTrail(app, { ...services, securityLog: services.securityLog });
+		}
+
+		if (services.sso) {
+			registerSsoPublicRoutes(app, services.sso, {
+				sessionCookieSecure: config.sessionCookieSecure ?? false,
+				sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+			});
 		}
 
 		registerAuthRoutes(

@@ -27,6 +27,8 @@ import { registerRelayRoutes } from "./relay.ts";
 import { registerSpamRoutes } from "./spam.ts";
 import { registerMetricsAdminRoutes } from "./metrics.ts";
 import { registerPasskeyRoutes } from "./passkeys.ts";
+import { registerSsoAdminRoutes, registerSsoOwnerRoutes } from "./sso.ts";
+import type { SingleSignOn } from "../services/single-sign-on.ts";
 import type { PasskeyService } from "../services/passkeys.ts";
 import { adminTokenView, bearerToken, type AdminTokenService } from "../services/admin-tokens.ts";
 import type { AdminToken } from "../database/admin-token-repository.ts";
@@ -43,7 +45,7 @@ import type { LicenseRepository } from "../database/license-repository.ts";
 import type { DomainSetupRepository } from "../database/domain-setup-repository.ts";
 import type { DkimKeyProvider } from "../database/dkim-key-repository.ts";
 import type { AccountRepository } from "../database/account-repository.ts";
-import type { SessionRepository } from "../database/session-repository.ts";
+import { sessionTokenHash, type SessionRepository } from "../database/session-repository.ts";
 import type { AccountRemover } from "../services/account-removal.ts";
 import type { SharedMailboxService } from "../services/shared-mailboxes.ts";
 import { registerSharedMailboxManagement } from "./shared-mailboxes.ts";
@@ -79,6 +81,7 @@ export interface AdminRouteConfig extends AuthRouteConfig {
 }
 
 export interface AdminServices {
+	sso?: SingleSignOn;
 	turnstile?: TurnstileVerifier;
 	publicEndpoints?: PublicEndpointRepository;
 	endpointMonitor?: PublicEndpointMonitor;
@@ -988,6 +991,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			await services.accounts?.setPassword(accountId, password);
 			await services.sessions?.deleteForAccount(accountId);
 			await services.passkeys?.repository.removeAll({ kind: "account", id: accountId });
+			await services.sso?.repository.removeAll("account", accountId);
 			return context.json({ password }, 200, { "Cache-Control": "no-store" });
 		}),
 	);
@@ -1831,6 +1835,99 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 					address: getClientIp(context) ?? "",
 				});
 			},
+		});
+	}
+
+	if (services.sso) {
+		const sso = services.sso;
+		const sessionOnly = async (authorization: AdminAuthorization, context: Context) => {
+			if (authorization.response) {
+				return { response: authorization.response };
+			}
+
+			return authorization.token
+				? { response: context.json({ error: "Single sign-on can only be managed in the console" }, 403) }
+				: { owner: authorization.administrator };
+		};
+		const audit = async (administrator: { email: string }, action: string, context: Context) =>
+			services.securityLog?.audit({ actorKind: "administrator", actor: administrator.email, action, address: getClientIp(context) ?? "" });
+
+		registerSsoAdminRoutes(app, {
+			authorize: async (context) => {
+				const authorization = await authorizeAdmin(context, config, services);
+				const gated = await sessionOnly(authorization, context);
+				return gated.response ? { response: gated.response } : authorization;
+			},
+			authorizeMutation: async (context, json) => {
+				const authorization = await authorizedMutation(context, json);
+				const gated = await sessionOnly(authorization, context);
+				return gated.response ? { response: gated.response } : authorization;
+			},
+			sso,
+		});
+
+		registerSsoOwnerRoutes<Administrator>(app, {
+			prefix: "/api/v1/admin/sso",
+			kind: "administrator",
+			sso,
+			cookie: config,
+			signedIn: async (context) => sessionOnly(await authorizeAdmin(context, config, services), context),
+			signedInMutation: async (context, json) => sessionOnly(await authorizedMutation(context, json), context),
+			preflight: (context) => {
+				if (!originAllowed(context, config)) {
+					return context.json({ error: "Origin is not allowed" }, 403);
+				}
+
+				return jsonRequest(context) ? null : context.json({ error: "Content-Type must be application/json" }, 415);
+			},
+			ownerId: (administrator) => administrator.id,
+			email: (administrator) => administrator.email,
+			resolve: (administratorId) => services.administrators.findById(administratorId),
+			verifyIdentity: async (context, administrator, password, code) => {
+				if (typeof password !== "string" || !(await services.administrators.checkPassword(administrator.id, password))) {
+					return context.json({ error: "Password is incorrect" }, 401);
+				}
+
+				if (await services.administratorTwoFactor.enabled(administrator.id)) {
+					if (typeof code !== "string" || !code.trim()) {
+						return context.json({ error: "Enter the code from your authenticator app", twoFactorRequired: true }, 401);
+					}
+
+					const check = await services.administratorTwoFactor.verify(administrator.id, code);
+					return check === "accepted" ? null : twoFactorFailure(context, check);
+				}
+
+				return null;
+			},
+			twoFactor: async (context, administrator, code) => {
+				if (!(await services.administratorTwoFactor.enabled(administrator.id))) {
+					return null;
+				}
+
+				if (typeof code !== "string" || !code.trim()) {
+					return context.json({ error: "Enter the code from your authenticator app", twoFactorRequired: true }, 401);
+				}
+
+				const check = await services.administratorTwoFactor.verify(administrator.id, code);
+
+				if (check !== "accepted") {
+					await audit(administrator, "Entered a wrong two-factor code", context);
+					return twoFactorFailure(context, check);
+				}
+
+				return null;
+			},
+			completeSignIn: async (context, administrator, provider, after) => {
+				const session = await services.administratorSessions.create(administrator.id);
+				await after(session);
+				await audit(administrator, `Signed in with ${provider}`, context);
+				return context.json({ administrator, sessionExpiresAt: session.expiresAt }, 200, {
+					"Cache-Control": "no-store",
+					"Set-Cookie": sessionCookie(session.token, config),
+				});
+			},
+			sessionHash: sessionTokenHash,
+			linked: (context, administrator, provider) => audit(administrator, `Linked a ${provider} sign-in`, context),
 		});
 	}
 

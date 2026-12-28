@@ -128,6 +128,20 @@ describe("sender icon service", () => {
 		expect(icon?.bimi).toMatchObject({ certificate: "valid", enforced: false });
 	});
 
+	test("accepts a subdomain record whose certificate names the organizational domain", async () => {
+		publishCnn("email.cnn.com");
+		const [icon] = await new SenderIconService(internet.options()).icons(["news@email.cnn.com"], { bimi: true, gravatar: false });
+
+		expect(icon?.bimi).toMatchObject({ domain: "email.cnn.com", certificate: "valid", enforced: true });
+	});
+
+	test("flags a look-alike domain that only contains the certified domain", async () => {
+		publishCnn("cnn.com.fake-news.example");
+		const [icon] = await new SenderIconService(internet.options()).icons(["news@cnn.com.fake-news.example"], { bimi: true, gravatar: false });
+
+		expect(icon?.bimi).toMatchObject({ certificate: "invalid", problem: "The mark certificate was issued for another domain" });
+	});
+
 	test("keeps the logo but flags a certificate issued for another domain", async () => {
 		publishCnn("fake-news.example");
 		const [icon] = await new SenderIconService(internet.options()).icons(["news@fake-news.example"], { bimi: true, gravatar: false });

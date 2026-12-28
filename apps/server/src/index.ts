@@ -130,6 +130,8 @@ import { PasskeyRepository } from "./database/passkey-repository.ts";
 import { AdminTokenService } from "./services/admin-tokens.ts";
 import { AdminTokenRepository } from "./database/admin-token-repository.ts";
 import { PasskeyService } from "./services/passkeys.ts";
+import { SsoRepository } from "./database/sso-repository.ts";
+import { SingleSignOn } from "./services/single-sign-on.ts";
 import packageJson from "../package.json";
 import { syncExternalCalendar } from "./routes/calendars.ts";
 
@@ -674,6 +676,7 @@ const app = createServerApp(config, {
 	admin: metricsAdmin,
 	metrics,
 	passkeys: new PasskeyService(new PasskeyRepository(database)),
+	sso: new SingleSignOn(new SsoRepository(database, new SecretCipher(credentialKey)), { publicUrl: config.publicUrl }),
 	adminTokens: new AdminTokenService(new AdminTokenRepository(database), { onFailure: (address) => securityLog.adminFailure(address) }),
 	mailboxes,
 	domains: hostedDomains,

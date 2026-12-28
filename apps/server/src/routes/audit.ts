@@ -130,6 +130,10 @@ const ADMIN_RULES: AuditRule[] = [
 	rule("DELETE", "/api/v1/admin/webhooks/:id", "Removed a server webhook"),
 	rule("POST", "/api/v1/admin/passkeys", "Added a passkey for the console"),
 	rule("DELETE", "/api/v1/admin/passkeys/:id", "Removed a passkey for the console"),
+	rule("POST", "/api/v1/admin/sso/providers", "Added a sign-in provider", { created: inside("provider", "name") }),
+	rule("PUT", "/api/v1/admin/sso/providers/:id", "Changed a sign-in provider", { created: inside("provider", "name") }),
+	rule("DELETE", "/api/v1/admin/sso/providers/:id", "Removed a sign-in provider"),
+	rule("DELETE", "/api/v1/admin/sso/identities/:id", "Removed a linked sign-in for the console"),
 	rule("POST", "/api/v1/admin/metrics/token", "Created a new metrics token"),
 	rule("POST", "/api/v1/admin/api-tokens", "Created an API token", { created: inside("token", "name") }),
 	rule("DELETE", "/api/v1/admin/api-tokens/:id", "Revoked an API token", { created: inside("token", "name") }),
@@ -150,6 +154,7 @@ const ACCOUNT_RULES: AuditRule[] = [
 	rule("POST", "/api/v1/api-keys", "Created an API key", { created: inside("apiKey", "label") }),
 	rule("POST", "/api/v1/auth/passkeys", "Added a passkey", { created: inside("passkey", "label") }),
 	rule("DELETE", "/api/v1/auth/passkeys/:id", "Removed a passkey"),
+	rule("DELETE", "/api/v1/auth/sso/identities/:id", "Removed a linked sign-in"),
 	rule("DELETE", "/api/v1/api-keys/:id", "Removed an API key"),
 	...sharedRules("/api/v1/domains/:id/shared-mailboxes", 1),
 ];

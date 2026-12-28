@@ -150,6 +150,8 @@ import { hasRemoteContent, mailFrameDocument, resolveInlineMailImages, sanitizeM
 import PostalMime, { type Address, type Attachment, type Email, type Mailbox } from "postal-mime";
 import { toSVG } from "@rabbit-company/qrcode";
 import { addSignInPasskey, passkeySignIn, passkeySignInOptions, removeSignInPasskey, signInPasskeyOptions, signInPasskeys, type SignInPasskey } from "./api.ts";
+import { completeSso, linkSso, ssoIdentities, ssoProviders, startSso, unlinkSso, type SsoIdentity, type SsoProvider } from "./api.ts";
+import { beginSso, readSsoReturn, ssoReturnUrl, takeSsoVerifier, type SsoReturn } from "./sso.ts";
 import {
 	ApiError,
 	beginTwoFactor,
@@ -1042,6 +1044,257 @@ const passkeyForm = fresh({
 	signIn: null as SignInPasskey[] | null,
 	loadError: "",
 });
+
+const singleSignOn = {
+	providers: [] as SsoProvider[],
+	providersFor: "",
+	timer: 0,
+	pending: null as { handoff: string; verifier: string } | null,
+	returned: null as SsoReturn | null,
+};
+
+const ssoForm = fresh({
+	identities: null as SsoIdentity[] | null,
+	providers: [] as SsoProvider[],
+	provider: "",
+	password: "",
+	code: "",
+	busy: false,
+	loadError: "",
+});
+
+function scheduleSsoProviders(): void {
+	if (nativeApp || singleSignOn.providersFor === normalizeServerUrl(state.auth.serverUrl)) {
+		return;
+	}
+
+	clearTimeout(singleSignOn.timer);
+
+	if (!singleSignOn.providersFor) {
+		void loadSsoProviders();
+		return;
+	}
+
+	singleSignOn.timer = window.setTimeout(() => void loadSsoProviders(), 400);
+}
+
+async function loadSsoProviders(): Promise<void> {
+	const serverUrl = normalizeServerUrl(state.auth.serverUrl);
+
+	if (nativeApp || singleSignOn.providersFor === serverUrl) {
+		return;
+	}
+
+	singleSignOn.providers = [];
+
+	singleSignOn.providersFor = serverUrl;
+
+	try {
+		const providers = await ssoProviders(serverUrl);
+
+		if (singleSignOn.providersFor === serverUrl) {
+			singleSignOn.providers = providers;
+			render();
+		}
+	} catch {
+		if (singleSignOn.providersFor === serverUrl) {
+			singleSignOn.providers = [];
+		}
+	}
+}
+
+async function submitSsoSignIn(providerId: string): Promise<void> {
+	state.auth.serverUrl = normalizeServerUrl(state.auth.serverUrl);
+	state.auth.busy = true;
+	state.auth.error = "";
+	state.auth.notice = "";
+	render();
+
+	try {
+		localStorage.setItem("rabbitmail.serverUrl", state.auth.serverUrl);
+		const challenge = await beginSso(state.auth.serverUrl, sessionSlot());
+		location.assign(await startSso(state.auth.serverUrl, providerId, challenge, ssoReturnUrl()));
+	} catch (error) {
+		state.auth.error = error instanceof Error ? error.message : "Single sign-on could not be started";
+		state.auth.busy = false;
+		render();
+	}
+}
+
+async function finishSsoSignIn(handoff: string): Promise<void> {
+	const saved = takeSsoVerifier();
+
+	if (!saved || saved.slot !== sessionSlot()) {
+		state.auth.stage = "login";
+		state.auth.error = "This sign-in was started in another tab or has expired. Start it again";
+		render();
+		return;
+	}
+
+	state.auth.serverUrl = normalizeServerUrl(saved.serverUrl);
+	singleSignOn.pending = { handoff, verifier: saved.verifier };
+	await submitSsoCode();
+}
+
+async function submitSsoCode(): Promise<void> {
+	const pending = singleSignOn.pending;
+
+	if (!pending) {
+		return;
+	}
+
+	state.auth.busy = true;
+	state.auth.error = "";
+	render();
+
+	try {
+		const account = await completeSso(state.auth.serverUrl, pending.handoff, pending.verifier, state.auth.twoFactorRequired ? state.auth.twoFactorCode : "");
+		singleSignOn.pending = null;
+		rememberActiveMailbox(account);
+		state.auth.account = account;
+		state.auth.email = account.email;
+		state.auth.stage = "unlock";
+		state.auth.authenticationPassword = "";
+		state.auth.masterPassword = "";
+		state.auth.twoFactorRequired = false;
+		state.auth.twoFactorCode = "";
+
+		if (account.mode === "standard") {
+			await openStandardVault(account);
+		}
+	} catch (error) {
+		const asked = error instanceof ApiError && error.twoFactorRequired;
+		const firstPrompt = asked && !state.auth.twoFactorRequired;
+		state.auth.stage = "login";
+		state.auth.twoFactorCode = "";
+
+		if (asked) {
+			state.auth.twoFactorRequired = true;
+		} else {
+			singleSignOn.pending = null;
+			state.auth.twoFactorRequired = false;
+		}
+
+		state.auth.error = firstPrompt ? "" : error instanceof Error ? error.message : "Single sign-on failed";
+	} finally {
+		state.auth.busy = false;
+		render();
+	}
+}
+
+function cancelSsoSignIn(): void {
+	singleSignOn.pending = null;
+	state.auth.twoFactorRequired = false;
+	state.auth.twoFactorCode = "";
+	state.auth.error = "";
+	state.auth.stage = "login";
+}
+
+async function loadSsoIdentities(): Promise<void> {
+	if (serverless() || nativeApp) {
+		return;
+	}
+
+	try {
+		const loaded = await ssoIdentities(state.auth.serverUrl);
+		ssoForm.identities = loaded.identities;
+		ssoForm.providers = loaded.providers;
+		ssoForm.provider = loaded.providers.some((provider) => provider.id === ssoForm.provider) ? ssoForm.provider : (loaded.providers[0]?.id ?? "");
+		ssoForm.loadError = "";
+	} catch (error) {
+		ssoForm.loadError = error instanceof Error ? error.message : "Linked sign-ins could not be loaded";
+	}
+
+	render();
+}
+
+async function submitLinkSso(): Promise<void> {
+	if (!ssoForm.provider) {
+		return;
+	}
+
+	ssoForm.busy = true;
+	render();
+
+	try {
+		location.assign(await linkSso(state.auth.serverUrl, ssoForm.provider, ssoReturnUrl(), ssoForm.password, twoFactor.status?.enabled ? ssoForm.code : ""));
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "The sign-in could not be linked", "error");
+		ssoForm.busy = false;
+		render();
+	}
+}
+
+async function removeSsoIdentity(id: string): Promise<void> {
+	const identity = ssoForm.identities?.find((entry) => entry.id === id);
+
+	if (
+		!identity ||
+		!(await confirmDialog({
+			title: `Remove the ${identity.providerName} sign-in?`,
+			message: "Sessions started with it are signed out at once. You can link it again later.",
+			confirm: "Remove sign-in",
+			danger: true,
+		}))
+	) {
+		return;
+	}
+
+	ssoForm.busy = true;
+	render();
+
+	try {
+		ssoForm.identities = await unlinkSso(state.auth.serverUrl, id);
+		toast(`The ${identity.providerName} sign-in was removed.`);
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "The sign-in could not be removed", "error");
+	} finally {
+		ssoForm.busy = false;
+		render();
+	}
+}
+
+function ssoSection(): string {
+	if (nativeApp || !state.auth.account || (ssoForm.providers.length === 0 && !ssoForm.identities?.length)) {
+		return "";
+	}
+
+	const zeroAccess = state.auth.account.mode === "zero-access";
+	const disabled = ssoForm.busy ? "disabled" : "";
+	const linked = ssoForm.identities ?? [];
+	const unlinked = ssoForm.providers.filter((provider) => !linked.some((identity) => identity.providerId === provider.id));
+	const field = (label: string, name: string, value: string, type: string, autocomplete: string) =>
+		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" spellcheck="false" autocapitalize="off" required></label>`;
+	const items = linked.map(
+		(identity) =>
+			`<li><span><strong>${escape(identity.providerName)}</strong><small>${escape(identity.label)}</small><small>Linked ${escape(displayDate(new Date(identity.createdAt)))}${identity.lastUsedAt ? `, last used ${escape(displayDate(new Date(identity.lastUsedAt)))}` : ""}</small></span><button type="button" class="text-button" data-action="sso-unlink" data-identity="${escape(identity.id)}" ${disabled}>Remove</button></li>`,
+	);
+	const selected = unlinked.find((provider) => provider.id === ssoForm.provider) ?? unlinked[0];
+	const form = selected
+		? `
+      <form class="license-redeem-form security-form" data-form="link-sso">
+        ${
+					unlinked.length > 1
+						? `<label for="sso-provider"><span>Provider</span><select id="sso-provider" name="sso-provider" data-input="sso-provider">${unlinked.map((provider) => `<option value="${escape(provider.id)}" ${provider.id === selected.id ? "selected" : ""}>${escape(provider.name)}</option>`).join("")}</select></label>`
+						: ""
+				}
+        ${field("Your password", "sso-password", ssoForm.password, "password", "current-password")}
+        ${twoFactor.status?.enabled ? field("Code or recovery code", "sso-code", ssoForm.code, "text", "one-time-code") : ""}
+        <button class="secondary-button" type="submit" ${disabled}>${ssoForm.busy ? "Opening the provider" : `Link ${escape(selected.name)}`}</button>
+      </form>`
+		: "";
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Sign in</span><h3>Single sign-on</h3></div></div>
+      <p class="domain-help">Sign in to this mailbox with your organization's account instead of your password.${
+				zeroAccess ? " The master password is still needed to unlock the mailbox, because the provider never sees your keys." : ""
+			}${twoFactor.status?.enabled ? " The code from your authenticator app is still asked for." : ""} Mail apps keep using app passwords. Linking asks for your password${twoFactor.status?.enabled ? " and a code" : ""} and sends you an email.</p>
+      ${ssoForm.loadError ? `<p class="domain-help">${escape(ssoForm.loadError)}</p>` : ""}
+      ${items.length > 0 ? `<ul class="passkey-list">${items.join("")}</ul>` : ""}
+      ${form}
+    </section>`;
+}
 
 async function loadPasskeys(): Promise<void> {
 	if (serverless()) {
@@ -3277,7 +3530,7 @@ function domainManagementDialog(): string {
 		appearance: () => `${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
 		privacy: () => `${privacySection()}${standalone ? "" : senderIconSection()}`,
-		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${twoFactorSection()}${signInSection()}`,
+		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${ssoSection()}${twoFactorSection()}${signInSection()}`,
 		openpgp: () => openPgpSection(),
 		mail: () =>
 			standalone
@@ -6068,7 +6321,17 @@ function authScreen(): string {
       <div class="recovery-code"><code>${escape(auth.recoveryCode)}</code><button data-action="copy-recovery">Copy</button></div>
       <label class="recovery-confirm" for="recovery-saved"><input id="recovery-saved" name="recovery-saved" data-input="recovery-saved" type="checkbox" ${auth.recoverySaved ? "checked" : ""}><span>I stored the recovery code in a safe place</span></label>
       <button class="auth-primary" data-action="finish-recovery" ${auth.recoverySaved ? "" : "disabled"}>Open RabbitMail</button>`;
+	} else if (singleSignOn.pending) {
+		content = `
+      <div class="auth-heading"><span class="eyebrow">Two-factor sign-in</span><h1>One more step</h1><p>Enter the code from your authenticator app or a recovery code to finish signing in.</p></div>
+      <form class="auth-form" data-form="sso-code">
+        <label class="auth-field" for="auth-code"><span>Code from your authenticator app or a recovery code</span><input id="auth-code" name="auth-code" data-input="auth-code" type="text" value="${escape(auth.twoFactorCode)}" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus></label>
+        ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Continue"}</button>
+      </form>
+      <p class="auth-switch"><button data-action="sso-cancel">Cancel</button></p>`;
 	} else {
+		scheduleSsoProviders();
 		content = `
       ${
 				adding
@@ -6089,6 +6352,7 @@ function authScreen(): string {
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
         <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
         ${passkeySignInSupported() ? `<button class="auth-secondary" type="button" data-action="sign-in-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${auth.twoFactorRequired ? "Use a passkey instead of the code" : "Sign in with a passkey"}</button>` : ""}
+        ${singleSignOn.providers.map((provider) => `<button class="auth-secondary" type="button" data-action="sign-in-sso" data-provider="${escape(provider.id)}" ${auth.busy ? "disabled" : ""}>${icon("shield", 17)}Sign in with ${escape(provider.name)}</button>`).join("")}
       </form>
       <div class="auth-options"><button data-action="show-register">Create an account</button>${nativeApp ? `<button data-action="show-connect">Use another mail server</button>` : ""}${
 				adding
@@ -7501,6 +7765,13 @@ async function restoreSession(): Promise<void> {
 	const serverOf = saved ?? savedMailboxes().find((mailbox) => mailbox.slot === adding?.from);
 	setSessionSlot(slot);
 	state.auth.serverUrl = normalizeServerUrl(serverOf?.serverUrl ?? state.auth.serverUrl);
+	const returned = singleSignOn.returned;
+	singleSignOn.returned = null;
+
+	if (returned?.handoff) {
+		await finishSsoSignIn(returned.handoff);
+		return;
+	}
 
 	if (adding) {
 		state.auth.stage = "login";
@@ -12587,6 +12858,7 @@ root.addEventListener("click", (event) => {
 		void loadOpenPgp();
 		void loadTwoFactor();
 		void loadPasskeys();
+		void loadSsoIdentities();
 		void loadSignIns();
 		void loadMailRules();
 		void loadImport();
@@ -12906,6 +13178,14 @@ root.addEventListener("click", (event) => {
 	} else if (action === "sign-in-passkey") {
 		void submitPasskeySignIn();
 		return;
+	} else if (action === "sign-in-sso" && actionable.dataset.provider) {
+		void submitSsoSignIn(actionable.dataset.provider);
+		return;
+	} else if (action === "sso-cancel") {
+		cancelSsoSignIn();
+	} else if (action === "sso-unlink" && actionable.dataset.identity) {
+		void removeSsoIdentity(actionable.dataset.identity);
+		return;
 	} else if (action === "unlock-passkey") {
 		void unlockWithPasskey();
 		return;
@@ -13015,6 +13295,12 @@ root.addEventListener("input", (event) => {
 		passkeyForm.password = input.value;
 	} else if (name === "passkey-code") {
 		passkeyForm.code = input.value;
+	} else if (name === "sso-provider") {
+		ssoForm.provider = input.value;
+	} else if (name === "sso-password") {
+		ssoForm.password = input.value;
+	} else if (name === "sso-code") {
+		ssoForm.code = input.value;
 	} else if (name === "key-current-master") {
 		keyRotation.currentMaster = input.value;
 	} else if (name === "key-new-master") {
@@ -13306,6 +13592,10 @@ root.addEventListener("submit", (event) => {
 		void submitKeyRotation();
 	} else if (form.dataset.form === "add-passkey") {
 		void submitAddPasskey();
+	} else if (form.dataset.form === "link-sso") {
+		void submitLinkSso();
+	} else if (form.dataset.form === "sso-code") {
+		void submitSsoCode();
 	} else if (form.dataset.form?.startsWith("two-factor-")) {
 		void submitTwoFactor(form.dataset.form, (event as SubmitEvent).submitter?.hasAttribute("data-two-factor-disable") ?? false);
 	} else if (form.dataset.form === "forwarding-request") {
@@ -13854,7 +14144,20 @@ async function start(): Promise<void> {
 		selectMailbox(target.slot);
 	}
 
+	const returned = readSsoReturn();
+	singleSignOn.returned = returned;
 	await restoreSession();
+
+	if (returned?.error) {
+		if (state.auth.stage === "login") {
+			state.auth.error = returned.error;
+			render();
+		} else {
+			toast(returned.error, "error");
+		}
+	} else if (returned?.linked) {
+		toast(`Your ${returned.linked} sign-in is linked. You can now sign in with it.`);
+	}
 }
 
 void start();

@@ -610,6 +610,94 @@ export async function removeAdminPasskey(serverUrl: string, id: string): Promise
 	return (await request<{ passkeys: AdminPasskey[] }>(serverUrl, `/api/v1/admin/passkeys/${encodeURIComponent(id)}`, { method: "DELETE" })).passkeys;
 }
 
+export type SsoAudience = "mailboxes" | "administrators" | "both";
+
+export interface SsoProvider {
+	id: string;
+	name: string;
+	issuer: string;
+	clientId: string;
+	hasClientSecret: boolean;
+	audience: SsoAudience;
+	domains: string[];
+	enabled: boolean;
+	createdAt: string;
+	updatedAt: string;
+	logoutUri: string;
+}
+
+export interface SsoProvidersView {
+	providers: SsoProvider[];
+	redirectUri: string;
+	maxProviders: number;
+}
+
+export interface SsoProviderInput {
+	name: string;
+	issuer: string;
+	clientId: string;
+	clientSecret?: string | null;
+	audience: SsoAudience;
+	domains: string[];
+	enabled: boolean;
+}
+
+export interface AdminSsoIdentity {
+	id: string;
+	providerId: string;
+	providerName: string;
+	label: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export interface AdminSsoView {
+	identities: AdminSsoIdentity[];
+	providers: Array<{ id: string; name: string }>;
+}
+
+export async function ssoProviders(serverUrl: string): Promise<SsoProvidersView> {
+	return request<SsoProvidersView>(serverUrl, "/api/v1/admin/sso/providers");
+}
+
+export async function createSsoProvider(serverUrl: string, input: SsoProviderInput): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/sso/providers", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function updateSsoProvider(serverUrl: string, id: string, input: SsoProviderInput): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/sso/providers/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
+}
+
+export async function removeSsoProvider(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/sso/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function adminSso(serverUrl: string): Promise<AdminSsoView> {
+	return request<AdminSsoView>(serverUrl, "/api/v1/admin/sso/identities");
+}
+
+export async function linkAdminSso(serverUrl: string, provider: string, returnTo: string, password: string, code?: string): Promise<string> {
+	const body = code ? { provider, returnTo, password, code } : { provider, returnTo, password };
+	return (await request<{ url: string }>(serverUrl, "/api/v1/admin/sso/link", { method: "POST", body: JSON.stringify(body) })).url;
+}
+
+export async function unlinkAdminSso(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/sso/identities/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function ssoSignInProviders(serverUrl: string): Promise<Array<{ id: string; name: string }>> {
+	return (await request<{ providers: Array<{ id: string; name: string }> }>(serverUrl, "/api/v1/sso/providers?for=administrators")).providers;
+}
+
+export async function startAdminSso(serverUrl: string, provider: string, challenge: string, returnTo: string): Promise<string> {
+	return (await request<{ url: string }>(serverUrl, "/api/v1/admin/sso/start", { method: "POST", body: JSON.stringify({ provider, challenge, returnTo }) }))
+		.url;
+}
+
+export async function completeAdminSso(serverUrl: string, handoff: string, verifier: string, code?: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/sso/complete", { method: "POST", body: JSON.stringify(code ? { handoff, verifier, code } : { handoff, verifier }) });
+}
+
 export async function passkeySignInOptions(serverUrl: string): Promise<RequestOptionsJSON> {
 	return (await request<{ options: RequestOptionsJSON }>(serverUrl, "/api/v1/admin/passkeys/sign-in/options", { method: "POST", body: "{}" })).options;
 }

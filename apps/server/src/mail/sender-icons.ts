@@ -411,7 +411,9 @@ export class SenderIconService {
 			.filter((part) => part.startsWith("DNS:"))
 			.map((part) => part.slice(4).toLowerCase());
 
-		if (!names.includes(domain)) {
+		const accepted = new Set([domain, organizationalDomain(domain)].flatMap((name) => [name, `default._bimi.${name}`]));
+
+		if (!names.some((name) => accepted.has(name))) {
 			return { valid: false, problem: "The mark certificate was issued for another domain" };
 		}
 

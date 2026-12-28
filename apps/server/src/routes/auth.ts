@@ -22,6 +22,9 @@ import type { SharedMailboxService } from "../services/shared-mailboxes.ts";
 import type { TurnstileAction, TurnstileVerifier } from "../services/turnstile.ts";
 import type { PasskeyService } from "../services/passkeys.ts";
 import { registerPasskeyRoutes } from "./passkeys.ts";
+import { registerSsoOwnerRoutes } from "./sso.ts";
+import type { SingleSignOn } from "../services/single-sign-on.ts";
+import { sessionTokenHash } from "../database/session-repository.ts";
 import {
 	TwoFactorAlreadyEnabledError,
 	TwoFactorNotPendingError,
@@ -54,6 +57,7 @@ export interface AuthServices {
 	accountTwoFactor?: AccountTwoFactorRepository;
 	securityLog?: SecurityLog;
 	passkeys?: PasskeyService;
+	sso?: SingleSignOn;
 }
 
 export interface AuthRouteConfig {
@@ -408,8 +412,13 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 		return account ? { account } : { response: context.json({ error: "Authentication required" }, 401) };
 	};
 
-	const completeSignIn = async (context: Context, account: Account): Promise<Response> => {
+	const completeSignIn = async (
+		context: Context,
+		account: Account,
+		after?: (session: { token: string; expiresAt: string }) => Promise<void>,
+	): Promise<Response> => {
 		const session = await services.sessions.create(account.id);
+		await after?.(session);
 		const device = await signedInDevice(context, services, account);
 
 		return context.json({ account: await publicAccount(account, services), ...issuedSession(context, session), ...(device && { device }) }, 200, {
@@ -465,6 +474,85 @@ export function registerAuthRoutes(app: Web, config: AuthRouteConfig, services: 
 			failedSignIn: (context, account) => services.securityLog?.failure(account.email, "web", getClientIp(context)),
 			added: async (context, account, passkey) =>
 				services.securityLog?.passkeyAdded(account, passkey.label, { userAgent: context.req.headers.get("user-agent"), address: getClientIp(context) }),
+		});
+	}
+
+	if (services.sso) {
+		registerSsoOwnerRoutes<Account>(app, {
+			prefix: "/api/v1/auth/sso",
+			kind: "account",
+			sso: services.sso,
+			cookie: config,
+			signedIn: async (context) => {
+				const account = await currentAccount(context, services);
+				return account ? { owner: account } : { response: context.json({ error: "Authentication required" }, 401) };
+			},
+			signedInMutation: async (context, json) => {
+				if (!originAllowed(context, config)) {
+					return { response: context.json({ error: "Origin is not allowed" }, 403) };
+				}
+
+				if (json && !jsonRequest(context)) {
+					return { response: context.json({ error: "Content-Type must be application/json" }, 415) };
+				}
+
+				const account = await currentAccount(context, services);
+				return account ? { owner: account } : { response: context.json({ error: "Authentication required" }, 401) };
+			},
+			preflight: (context) => {
+				if (!originAllowed(context, config)) {
+					return context.json({ error: "Origin is not allowed" }, 403);
+				}
+
+				return jsonRequest(context) ? null : context.json({ error: "Content-Type must be application/json" }, 415);
+			},
+			ownerId: (account) => account.id,
+			email: (account) => account.email,
+			resolve: async (accountId) => {
+				if (!(await services.accounts.isEnabled(accountId)) || (await services.sharedMailboxes?.isShared(accountId))) {
+					return null;
+				}
+
+				return await services.accounts.findById(accountId);
+			},
+			verifyIdentity: async (context, account, password, code) => {
+				if (typeof password !== "string" || !(await services.accounts.verifyPassword(account.id, password))) {
+					return context.json({ error: "Password is incorrect" }, 403);
+				}
+
+				if (services.accountTwoFactor && (await services.accountTwoFactor.enabled(account.id))) {
+					if (typeof code !== "string" || !code.trim()) {
+						return context.json({ error: "Enter the code from your authenticator app", twoFactorRequired: true }, 401);
+					}
+
+					const check = await services.accountTwoFactor.verify(account.id, code);
+					return check === "accepted" ? null : twoFactorFailure(context, check);
+				}
+
+				return null;
+			},
+			twoFactor: async (context, account, code) => {
+				if (!services.accountTwoFactor || !(await services.accountTwoFactor.enabled(account.id))) {
+					return null;
+				}
+
+				if (typeof code !== "string" || !code.trim()) {
+					return context.json({ error: "Enter the code from your authenticator app", twoFactorRequired: true }, 401);
+				}
+
+				const check = await services.accountTwoFactor.verify(account.id, code);
+
+				if (check !== "accepted") {
+					await services.securityLog?.webTwoFactorFailure(account, { userAgent: context.req.headers.get("user-agent"), address: getClientIp(context) });
+					return twoFactorFailure(context, check);
+				}
+
+				return null;
+			},
+			completeSignIn: (context, account, _provider, after) => completeSignIn(context, account, after),
+			sessionHash: sessionTokenHash,
+			linked: async (context, account, provider) =>
+				services.securityLog?.ssoLinked(account, provider, { userAgent: context.req.headers.get("user-agent"), address: getClientIp(context) }),
 		});
 	}
 

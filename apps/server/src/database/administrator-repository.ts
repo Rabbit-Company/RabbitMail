@@ -180,6 +180,9 @@ export class AdministratorRepository {
 			await transaction`
         DELETE FROM rabbitmail_admin_tokens WHERE administrator_id = ${row.id}
       `;
+			await transaction`
+        DELETE FROM rabbitmail_sso_identities WHERE administrator_id = ${row.id}
+      `;
 		});
 		return { administrator: { ...fromRow(row), updatedAt }, password };
 	}
