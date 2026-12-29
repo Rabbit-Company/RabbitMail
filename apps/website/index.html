@@ -414,8 +414,8 @@
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16" /></svg>
 							<h3>Sending API and webhooks</h3>
 							<p>
-								Send mail from your own apps over HTTP with API keys, schedule it, and get a webhook when it is delivered or bounces. Apps made for Resend work
-								with it too.
+								Send mail from your own apps over HTTP with API keys, schedule it, and get a webhook when it is delivered, bounces or is reported as unwanted.
+								Addresses that bounce or complain are left out next time. Apps made for Resend work with it too.
 							</p>
 						</article>
 						<article class="feature">
@@ -448,8 +448,8 @@
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M3 16h2M19 16h2" /></svg>
 							<h3>Strict TLS between servers</h3>
 							<p>
-								Outgoing mail follows the MTA-STS and DANE rules of every receiving domain. Your domains publish them too, and TLS reports appear on each domain
-								page.
+								Outgoing mail follows the MTA-STS and DANE rules of every receiving domain, and one switch refuses to send anything without TLS. Your domains
+								publish those rules too, and TLS reports appear on each domain page.
 							</p>
 						</article>
 					</div>
@@ -570,7 +570,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.14.0</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.15.0</small></th>
 									<th scope="col">Mailu<small>2024.06</small></th>
 									<th scope="col">Stalwart<small>1.3</small></th>
 									<th scope="col">mailcow<small>2026-12</small></th>
@@ -1540,6 +1540,31 @@ docker compose logs rabbitmail</code></pre>
 									</td>
 								</tr>
 								<tr>
+									<th scope="row">Can refuse to send without TLS</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>One switch in the console</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Setting in the configuration file</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Chosen for each mailbox</small>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Postfix setting by hand</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
 									<th scope="row">DMARC reports collected and charted</th>
 									<td class="ours">
 										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
@@ -1788,6 +1813,29 @@ docker compose logs rabbitmail</code></pre>
 									<td>
 										<span class="mark mark-part"><span class="sr-only">Partly</span></span
 										><small>JMAP</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Stops sending to bounced and reported addresses</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Suppression list for API mail</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Keeps complaint reports to read</small>
 									</td>
 									<td>
 										<span class="mark mark-no"><span class="sr-only">No</span></span>

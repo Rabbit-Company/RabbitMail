@@ -972,6 +972,57 @@ export async function deleteWebhook(serverUrl: string, id: string): Promise<void
 	});
 }
 
+export type SuppressionReason = "bounce" | "complaint" | "manual";
+
+export interface Suppression {
+	email: string;
+	reason: SuppressionReason;
+	detail: string | null;
+	createdAt: string;
+}
+
+export interface SuppressionPage {
+	suppressions: Suppression[];
+	total: number;
+}
+
+export interface SendingReputation {
+	days: number;
+	sent: number;
+	delivered: number;
+	bounced: number;
+	hardBounced: number;
+	complained: number;
+	suppressed: number;
+	hardBounceRate: number;
+	complaintRate: number;
+	hardBounceRateLimit?: number;
+	complaintRateLimit?: number;
+}
+
+export async function listSuppressions(serverUrl: string, options: { search?: string; limit?: number; offset?: number } = {}): Promise<SuppressionPage> {
+	const query = new URLSearchParams({ limit: String(options.limit ?? 50), offset: String(options.offset ?? 0) });
+
+	if (options.search) {
+		query.set("search", options.search);
+	}
+
+	return request<SuppressionPage>(serverUrl, `/api/v1/suppressions?${query}`);
+}
+
+export async function addSuppression(serverUrl: string, email: string): Promise<Suppression> {
+	const response = await request<{ suppression: Suppression }>(serverUrl, "/api/v1/suppressions", { method: "POST", body: JSON.stringify({ email }) });
+	return response.suppression;
+}
+
+export async function removeSuppression(serverUrl: string, email: string): Promise<void> {
+	await request(serverUrl, `/api/v1/suppressions/${encodeURIComponent(email)}`, { method: "DELETE" });
+}
+
+export async function sendingReputation(serverUrl: string): Promise<SendingReputation> {
+	return request<SendingReputation>(serverUrl, "/api/v1/reputation");
+}
+
 export async function deleteApiKey(serverUrl: string, id: string): Promise<void> {
 	await request(serverUrl, `/api/v1/api-keys/${encodeURIComponent(id)}`, {
 		method: "DELETE",

@@ -12,8 +12,12 @@ export interface OutboundRecipientResult {
 	detail: string;
 }
 
+export interface OutboundDeliveryOptions {
+	requireTls?: boolean;
+}
+
 export interface OutboundTransport {
-	deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]>;
+	deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array, options?: OutboundDeliveryOptions): Promise<OutboundRecipientResult[]>;
 }
 
 export interface MailExchange {
@@ -149,7 +153,13 @@ export class SmtpOutboundTransport implements OutboundTransport {
 		}
 	}
 
-	async deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
+	async deliver(
+		envelopeFrom: string,
+		domain: string,
+		recipients: string[],
+		raw: Uint8Array,
+		options: OutboundDeliveryOptions = {},
+	): Promise<OutboundRecipientResult[]> {
 		const all = (status: "retry" | "failed", text: string): OutboundRecipientResult[] => recipients.map((recipient) => ({ recipient, status, detail: text }));
 		let exchanges: MailExchange[];
 		let secure = false;
@@ -185,8 +195,10 @@ export class SmtpOutboundTransport implements OutboundTransport {
 			}
 		}
 
+		const encrypted = policy !== null || options.requireTls === true;
 		let lastError = `No mail server for ${domain} could be reached`;
 		let blocked = 0;
+		let withoutTls = 0;
 
 		for (const candidate of exchanges) {
 			const exchange: ExchangeRoute = { ...candidate, dane: secure && this.#options.dane ? await this.#options.dane.state(candidate.host) : { kind: "none" } };
@@ -229,11 +241,27 @@ export class SmtpOutboundTransport implements OutboundTransport {
 				continue;
 			}
 
-			for (const useTls of policy ? [true] : [true, false]) {
+			for (const useTls of encrypted ? [true] : [true, false]) {
 				try {
-					return await this.#send(host.address, host.servername, exchange.port, useTls, policy ? exchange.host : undefined, envelopeFrom, recipients, raw);
+					return await this.#send(
+						host.address,
+						host.servername,
+						exchange.port,
+						useTls,
+						policy ? exchange.host : undefined,
+						encrypted,
+						envelopeFrom,
+						recipients,
+						raw,
+					);
 				} catch (error) {
 					const failure = error as SmtpFailure;
+
+					if (!policy && encrypted && failure.code === "ETLS") {
+						withoutTls += permanent(failure) ? 1 : 0;
+						lastError = `${exchange.host}: TLS is required for outgoing mail, ${detail(failure, "the connection could not be encrypted")}`;
+						break;
+					}
 
 					if (permanent(failure)) {
 						return all("failed", detail(failure, "Message was refused"));
@@ -246,6 +274,10 @@ export class SmtpOutboundTransport implements OutboundTransport {
 					}
 				}
 			}
+		}
+
+		if (withoutTls > 0 && withoutTls === exchanges.length) {
+			return all("failed", `${domain} does not accept encrypted connections, and this server sends mail only over TLS`);
 		}
 
 		return blocked === exchanges.length ? all("failed", lastError) : all("retry", lastError);
@@ -335,6 +367,7 @@ export class SmtpOutboundTransport implements OutboundTransport {
 		port: number | undefined,
 		useTls: boolean,
 		verifiedName: string | undefined,
+		encrypted: boolean,
 		envelopeFrom: string,
 		recipients: string[],
 		raw: Uint8Array,
@@ -346,7 +379,7 @@ export class SmtpOutboundTransport implements OutboundTransport {
 			secure: false,
 			opportunisticTLS: useTls,
 			ignoreTLS: !useTls,
-			requireTLS: verifiedName !== undefined,
+			requireTLS: verifiedName !== undefined || encrypted,
 			connectionTimeout: this.#options.connectionTimeoutMs ?? 30_000,
 			greetingTimeout: this.#options.connectionTimeoutMs ?? 30_000,
 			socketTimeout: this.#options.socketTimeoutMs ?? 120_000,

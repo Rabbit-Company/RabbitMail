@@ -6,6 +6,7 @@ import { htmlText } from "../mail/message-content.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage, type OutgoingMailMessage } from "../mail/types.ts";
 import { overallStatus, type DeliveryTracking } from "../services/delivery-tracking.ts";
 import { sendNativeMessage } from "../services/native-send.ts";
+import type { SuppressionLookup } from "../services/native-send.ts";
 import type { NativeMailSubmitter } from "../services/outbound-mail.ts";
 import type { SendQuotaPolicy } from "../services/quota-service.ts";
 import { ScheduleError, type ScheduledMailService, type ScheduledMessageSummary } from "../services/scheduled-mail.ts";
@@ -23,6 +24,7 @@ export interface SendApiServices {
 	maxMessageBytes?: () => number;
 	scheduledMail?: ScheduledMailService;
 	deliveryTracking?: DeliveryTracking;
+	suppressions?: SuppressionLookup;
 }
 
 const FIELDS = ["from", "to", "cc", "bcc", "replyTo", "subject", "text", "html", "headers", "attachments", "scheduledAt", "inReplyTo", "references"];
@@ -282,6 +284,7 @@ export async function deliverApiMessage(
 			...(services.sentMessages && { sentMessages: services.sentMessages }),
 			...(services.mailUsage && { mailUsage: services.mailUsage }),
 			...(services.mailQuota && { mailQuota: services.mailQuota }),
+			...(services.suppressions && { suppressions: services.suppressions }),
 		},
 		{ trackingId },
 	);

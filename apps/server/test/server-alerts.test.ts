@@ -25,10 +25,13 @@ import {
 	ADMIN_WEBHOOK_TABLES,
 	adminWebhookGroup,
 	blocklistAlerts,
+	bounceRateAlerts,
 	certificateAlerts,
+	complaintRateAlerts,
 	deliveryAlerts,
 	edgeAlerts,
 	sendingAlerts,
+	serverAlertSources,
 	ServerAlertMonitor,
 	storageAlerts,
 	type AlertCondition,
@@ -227,6 +230,55 @@ describe("server webhooks", () => {
 				data: { domain: "example.com", resolved: true, startedAt: "2027-01-15T09:00:00.000Z", resolvedAt: "2027-01-15T09:15:00.000Z" },
 			}),
 		]);
+	});
+
+	test("warns when a mailbox bounces or is reported too often", async () => {
+		const reputation = (values: { sent: number; hardBounced?: number; complained?: number }) => ({
+			days: 7,
+			sent: values.sent,
+			delivered: values.sent - (values.hardBounced ?? 0),
+			bounced: values.hardBounced ?? 0,
+			hardBounced: values.hardBounced ?? 0,
+			complained: values.complained ?? 0,
+			suppressed: 0,
+			hardBounceRate: (values.hardBounced ?? 0) / values.sent,
+			complaintRate: (values.complained ?? 0) / (values.sent - (values.hardBounced ?? 0)),
+			hardBounceRateLimit: 0.01,
+			complaintRateLimit: 0.003,
+		});
+		const mailboxes = [
+			{ mailboxId: "a", email: "news@example.com", reputation: reputation({ sent: 1000, hardBounced: 25, complained: 5 }) },
+			{ mailboxId: "b", email: "small@example.com", reputation: reputation({ sent: 99, hardBounced: 50, complained: 20 }) },
+			{ mailboxId: "c", email: "edge@example.com", reputation: reputation({ sent: 1000, hardBounced: 10, complained: 2 }) },
+			{ mailboxId: "d", email: "fine@example.com", reputation: reputation({ sent: 5000 }) },
+		];
+
+		expect(bounceRateAlerts(mailboxes)).toEqual([
+			{ key: "bounce-rate:a", data: { mailboxId: "a", email: "news@example.com", days: 7, sent: 1000, hardBounced: 25, percent: 2.5, limitPercent: 1 } },
+		]);
+		expect(complaintRateAlerts(mailboxes)).toEqual([
+			{
+				key: "complaint-rate:a",
+				data: { mailboxId: "a", email: "news@example.com", days: 7, delivered: 975, complained: 5, percent: 0.51, limitPercent: 0.3 },
+			},
+		]);
+		expect(adminWebhookGroup("mailbox.bounce_rate_high")).toBe("delivery");
+		expect(adminWebhookGroup("mailbox.complaint_rate_high")).toBe("delivery");
+
+		let loads = 0;
+		const sources = serverAlertSources({
+			reputation: async () => {
+				loads += 1;
+				return mailboxes;
+			},
+		});
+		const now = new Date("2027-01-15T09:00:00Z");
+		expect(sources.map((source) => source.event)).toEqual(["mailbox.bounce_rate_high", "mailbox.complaint_rate_high"]);
+		expect((await Promise.all(sources.map((source) => source.collect(now)))).map((alerts) => alerts?.map((alert) => alert.key))).toEqual([
+			["bounce-rate:a"],
+			["complaint-rate:a"],
+		]);
+		expect(loads).toBe(1);
 	});
 
 	test("finds mailboxes near their limits, stuck deliveries and blocklistings", () => {

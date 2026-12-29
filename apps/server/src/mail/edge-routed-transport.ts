@@ -1,4 +1,4 @@
-import type { OutboundRecipientResult, OutboundTransport } from "@rabbitmail/smtp";
+import type { OutboundDeliveryOptions, OutboundRecipientResult, OutboundTransport } from "@rabbitmail/smtp";
 
 export interface EdgeRoute extends OutboundTransport {
 	readonly sendThroughEdges: boolean;
@@ -13,9 +13,9 @@ export class EdgeRoutedTransport implements OutboundTransport {
 		this.#edges = edges;
 	}
 
-	deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
+	deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array, options?: OutboundDeliveryOptions): Promise<OutboundRecipientResult[]> {
 		return this.#edges.sendThroughEdges
-			? this.#edges.deliver(envelopeFrom, domain, recipients, raw)
-			: this.#direct.deliver(envelopeFrom, domain, recipients, raw);
+			? this.#edges.deliver(envelopeFrom, domain, recipients, raw, options)
+			: this.#direct.deliver(envelopeFrom, domain, recipients, raw, options);
 	}
 }

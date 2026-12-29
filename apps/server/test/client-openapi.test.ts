@@ -10,6 +10,7 @@ import { createDatabase, initializeDatabase } from "../src/database/database.ts"
 import { AliasRepository } from "../src/database/mail-routing-repository.ts";
 import { ServerSettingsRepository } from "../src/database/server-settings-repository.ts";
 import { SessionRepository } from "../src/database/session-repository.ts";
+import { SuppressionRepository } from "../src/database/suppression-repository.ts";
 import { VaultKeyRepository } from "../src/database/vault-key-repository.ts";
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
 import { WebhookRepository } from "../src/database/webhook-repository.ts";
@@ -53,6 +54,7 @@ describe("client OpenAPI document", () => {
 				mailboxStore: new ImapMailboxStore(database, objects, new EncryptedMessageStore(new MemoryBlobStore()), quota),
 				apiKeys,
 				aliases: new AliasRepository(database),
+				suppressions: new SuppressionRepository(database),
 				webhooks: new WebhookService(new WebhookRepository(database), new SecretCipher(new Uint8Array(32).fill(3))),
 			},
 		);
@@ -80,6 +82,7 @@ describe("client OpenAPI document", () => {
 		path
 			.replace(":id", path.includes("/mail/") ? "a".repeat(43) : "7c0e8c8e-3f5a-4a39-9f0e-2b1d1c0a9e11")
 			.replace(":address", "shop@example.com")
+			.replace(":email", "gone%40remote.example")
 			.replace(":index", "0");
 
 	test("every documented operation exists and needs the scope it names", async () => {

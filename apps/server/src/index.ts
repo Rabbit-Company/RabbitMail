@@ -78,8 +78,10 @@ import { VaultKeyRepository } from "./database/vault-key-repository.ts";
 import { AppPasswordRepository } from "./database/app-password-repository.ts";
 import { ApiKeyRepository } from "./database/api-key-repository.ts";
 import { DeliveryTrackingRepository } from "./database/delivery-tracking-repository.ts";
+import { SuppressionRepository } from "./database/suppression-repository.ts";
 import { WebhookRepository } from "./database/webhook-repository.ts";
 import { DeliveryTracking } from "./services/delivery-tracking.ts";
+import { MailReportReader } from "./services/mail-reports.ts";
 import { ReceivedMailWebhooks } from "./services/received-mail-webhooks.ts";
 import { WebhookService } from "./services/webhooks.ts";
 import { DmarcReportRepository } from "./database/dmarc-report-repository.ts";
@@ -212,6 +214,7 @@ const live = {
 	maxMessageBytes: config.smtpMaxMessageBytes,
 	imapSearchDays: config.imapSearchDays,
 	senderIcons: config.senderIconsEnabled,
+	requireOutboundTls: false,
 };
 let mailApps: MailApps | undefined;
 
@@ -220,6 +223,7 @@ async function refreshLiveSettings(): Promise<void> {
 	live.maxMessageBytes = settings.maxMessageBytes ?? config.smtpMaxMessageBytes;
 	live.imapSearchDays = settings.imapSearchDays ?? config.imapSearchDays;
 	live.senderIcons = settings.senderIcons ?? config.senderIconsEnabled;
+	live.requireOutboundTls = settings.requireOutboundTls ?? false;
 	await mailApps?.apply(settings);
 }
 
@@ -279,7 +283,8 @@ const serverAlerts = new ServerAlertMonitor(
 	}),
 	new ServerAlertRepository(database),
 );
-const deliveryTracking = new DeliveryTracking(new DeliveryTrackingRepository(database), webhooks);
+const suppressions = new SuppressionRepository(database);
+const deliveryTracking = new DeliveryTracking(new DeliveryTrackingRepository(database), webhooks, suppressions);
 const dmarcReports = new DmarcReportRepository(database);
 const dmarcCollector = new DmarcReportCollector(database, dmarcReports, (message) => console.warn(message));
 const mailUsage = new MailUsageRepository(database);
@@ -336,6 +341,7 @@ const inbound = guarded(
 	),
 );
 inbound.useReportCollector(dmarcCollector);
+inbound.useMailReports(new MailReportReader(deliveryTracking));
 
 const hostedMailboxes = new HostedMailboxRepository(database);
 const edges = new EdgeRepository(database, new SecretCipher(credentialKey));
@@ -412,7 +418,13 @@ const outboundMail = config.smtpOutboundEnabled
 			dkimKeys,
 			outboundRelay,
 			inboundDelivery,
-			{ serverName: config.smtpHostname, srs: senderRewriter, tracking: deliveryTracking, autocrypt: new AutocryptHeaders(openPgpKeys) },
+			{
+				serverName: config.smtpHostname,
+				srs: senderRewriter,
+				tracking: deliveryTracking,
+				autocrypt: new AutocryptHeaders(openPgpKeys),
+				requireTls: () => live.requireOutboundTls,
+			},
 		)
 	: undefined;
 const accounts = new AccountRepository(database);
@@ -580,7 +592,7 @@ const scheduledMail = new ScheduledMailService({
 	blobs,
 	cipher: new SecretCipher(credentialKey),
 	accounts,
-	sending: () => (outboundMail ? { outboundMail, sentMessages, mailUsage, mailQuota: quota } : undefined),
+	sending: () => (outboundMail ? { outboundMail, sentMessages, mailUsage, mailQuota: quota, suppressions } : undefined),
 	limit: scheduledLimit,
 	log: (message) => console.log(message),
 });
@@ -718,6 +730,7 @@ const app = createServerApp(config, {
 	apiKeys,
 	webhooks,
 	deliveryTracking,
+	suppressions,
 	admin: metricsAdmin,
 	metrics,
 	passkeys: new PasskeyService(new PasskeyRepository(database)),

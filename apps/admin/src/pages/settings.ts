@@ -98,6 +98,7 @@ export function settingsPage(): string {
       </section>
     </div>
     ${relayCard()}
+    ${outboundTlsCard()}
     ${metricsCard()}
     ${privacyCard()}
     ${twoFactorInProgress() ? "" : twoFactorCard()}
@@ -174,6 +175,27 @@ const METRIC_GROUP_TEXT: Record<MetricGroup, [string, string]> = {
 
 function metricsEndpoint(): string {
 	return `${state.serverUrl.replace(/\/+$/u, "")}/metrics`;
+}
+
+function outboundTlsCard(): string {
+	if (!state.settings) {
+		return "";
+	}
+
+	const required = state.settings.requireOutboundTls ?? false;
+	return `
+    <section class="card">
+      <h2>Outgoing mail encryption <span class="status ${required ? "status-good" : "status-warning"}">${required ? "TLS only" : "When offered"}</span></h2>
+      <p class="muted">RabbitMail encrypts the connection to another mail server whenever that server offers TLS, and follows the DANE and MTA-STS rules a domain publishes. Turn this on to never send mail without TLS.</p>
+      <form id="outbound-tls-form" class="form-stack">
+        <label class="checkbox-field">
+          <input name="requireOutboundTls" type="checkbox" ${required ? "checked" : ""} />
+          <span>Send mail to other servers only over TLS</span>
+        </label>
+        <p class="hint">Mail for a server that offers no TLS then returns to its sender instead of going out unencrypted. Edge servers that send mail have to run this RabbitMail version or a newer one. A relay always uses TLS.</p>
+        <button class="secondary-button" type="submit">Save</button>
+      </form>
+    </section>`;
 }
 
 function metricsCard(): string {
@@ -609,7 +631,7 @@ function apiTokenCard(): string {
 const SERVER_WEBHOOK_EVENTS: Record<string, { label: string; detail: string }> = {
 	mailboxes: { label: "Mailboxes", detail: "A mailbox is created or deleted" },
 	limits: { label: "Limits", detail: "A mailbox uses 90% of its storage or monthly sending" },
-	delivery: { label: "Delivery", detail: "Mail to a domain waits in the queue for an hour" },
+	delivery: { label: "Delivery", detail: "Mail to a domain waits in the queue for an hour, or a mailbox bounces or is reported too often" },
 	blocklists: { label: "Blocklists", detail: "A sending address or domain is listed" },
 	dns: { label: "DNS", detail: "A record of a verified domain is missing or wrong" },
 	certificates: { label: "Certificates", detail: "A certificate expires within 14 days or fails to renew" },
@@ -1124,6 +1146,17 @@ export function bindSettingsPage(root: HTMLElement): void {
 				? { confirm: { title: "Replace the metrics token?", message: "Collectors that use the old one stop working.", confirm: "Replace token" } }
 				: {},
 		),
+	);
+
+	onSubmit(root, "#outbound-tls-form", (data) =>
+		run(async () => {
+			if (!state.settings) {
+				return;
+			}
+
+			await updateServerSettings(state.serverUrl, { ...state.settings, requireOutboundTls: data.get("requireOutboundTls") === "on" });
+			return "Outgoing mail encryption saved";
+		}),
 	);
 
 	onSubmit(root, "#privacy-form", (data) =>

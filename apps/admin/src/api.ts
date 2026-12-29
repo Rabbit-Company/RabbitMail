@@ -341,6 +341,7 @@ export interface RuntimeServerSettings {
 	maxMessageBytes?: number;
 	imapSearchDays?: number;
 	senderIcons?: boolean;
+	requireOutboundTls?: boolean;
 	mailAppHost?: string;
 	mailAppsThroughEdges?: boolean;
 	automaticCertificate?: boolean;
@@ -1065,6 +1066,25 @@ export async function createMailbox(serverUrl: string, input: NewMailbox): Promi
 		body: JSON.stringify(input),
 	});
 	return response.invitation ?? null;
+}
+
+export interface SendingReputation {
+	days: number;
+	sent: number;
+	delivered: number;
+	bounced: number;
+	hardBounced: number;
+	complained: number;
+	suppressed: number;
+	hardBounceRate: number;
+	complaintRate: number;
+	hardBounceRateLimit: number;
+	complaintRateLimit: number;
+}
+
+export async function mailboxReputation(serverUrl: string, id: string): Promise<SendingReputation | null> {
+	const response = await request<{ reputation?: SendingReputation }>(serverUrl, `/api/v1/admin/mailboxes/${encodeURIComponent(id)}`);
+	return response.reputation ?? null;
 }
 
 export async function updateMailboxLimits(serverUrl: string, id: string, limits: MailboxLimits): Promise<void> {

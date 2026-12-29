@@ -1,6 +1,7 @@
 import { mailLog, type InboundEnvelope, type InboundHandler, type RecipientDecision, type SmtpReply } from "@rabbitmail/smtp";
 import { isReportAddress, type ReportCollector } from "../services/dmarc-reports.ts";
 import type { InboundMailDelivery } from "../services/inbound-mail-delivery.ts";
+import type { MailReportSink } from "../services/mail-reports.ts";
 import type { MailFilter, MailFilterVerdict } from "./mail-filter.ts";
 import type { MailAnalyzer, MessageAssessment } from "./mail-analyzer.ts";
 import { isSrsAddress } from "./srs.ts";
@@ -15,14 +16,14 @@ export class LocalInbound implements InboundHandler {
 	readonly #filter: MailFilter | undefined;
 	readonly #analyzer: MailAnalyzer | undefined;
 	readonly #source: string | undefined;
-	readonly #shared: { bounces?: BounceRelay; reports?: ReportCollector };
+	readonly #shared: { bounces?: BounceRelay; reports?: ReportCollector; feedback?: MailReportSink };
 
 	constructor(
 		delivery: InboundMailDelivery,
 		filter?: MailFilter,
 		analyzer?: MailAnalyzer,
 		source?: string,
-		shared: { bounces?: BounceRelay; reports?: ReportCollector } = {},
+		shared: { bounces?: BounceRelay; reports?: ReportCollector; feedback?: MailReportSink } = {},
 	) {
 		this.#delivery = delivery;
 		this.#filter = filter;
@@ -41,6 +42,10 @@ export class LocalInbound implements InboundHandler {
 
 	useReportCollector(collector: ReportCollector): void {
 		this.#shared.reports = collector;
+	}
+
+	useMailReports(reader: MailReportSink): void {
+		this.#shared.feedback = reader;
 	}
 
 	async acceptsRecipient(email: string): Promise<RecipientDecision> {
@@ -186,6 +191,12 @@ export class LocalInbound implements InboundHandler {
 				detail: failures.map((failure) => `${failure.email}: ${failure.reason ?? "unknown"}`).join(", "),
 			}),
 		});
+
+		if (delivered > 0 && !junk && this.#shared.feedback) {
+			await this.#shared.feedback.read(raw).catch((error: unknown) => {
+				console.error("Delivery report could not be read", error instanceof Error ? error.message : error);
+			});
+		}
 
 		if (failures.length === 0) {
 			return { code: 250, text: `2.0.0 Queued as ${result.id}` };

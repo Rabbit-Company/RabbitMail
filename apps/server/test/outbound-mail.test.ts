@@ -31,6 +31,9 @@ import { QuotaService } from "../src/services/quota-service.ts";
 import { SenderRewriter } from "../src/mail/srs.ts";
 import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
 import { DeliveryTracking, overallStatus } from "../src/services/delivery-tracking.ts";
+import { SuppressionRepository } from "../src/database/suppression-repository.ts";
+import { MailReportReader } from "../src/services/mail-reports.ts";
+import { sendNativeMessage } from "../src/services/native-send.ts";
 import { exportPublicKey, generateKey, readKey, summarize, wkdHash } from "@rabbitmail/openpgp";
 import { OpenPgpKeyRepository } from "../src/database/openpgp-key-repository.ts";
 import { AutocryptHeaders } from "../src/services/autocrypt.ts";
@@ -491,6 +494,256 @@ describe("native outbound mail", () => {
 		expect(await tracking.find(sender.id, trackingId)).toBeNull();
 	});
 
+	function tracked() {
+		const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+		const suppressions = new SuppressionRepository(database);
+		const tracking = new DeliveryTracking(
+			new DeliveryTrackingRepository(database),
+			{
+				emit: async (_accountId, type, data) => {
+					events.push({ type, data });
+				},
+			},
+			suppressions,
+		);
+		const outbound = new OutboundMailService(queue, blobs, cipher, mailboxes, dkimKeys, transport, local, { serverName: "mail.example.com", srs, tracking });
+		const send = (to: string[], trackingId?: string) =>
+			sendNativeMessage(sender, { to, subject: "News", text: "hello" }, { outboundMail: outbound, suppressions }, trackingId ? { trackingId } : {});
+		return { events, suppressions, tracking, outbound, send };
+	}
+
+	function bounceReport(messageId: string, recipient: string, status = "5.1.1", reply = "550 5.1.1 No such user here"): Uint8Array {
+		return new TextEncoder().encode(
+			[
+				"From: Mail Delivery Subsystem <mailer-daemon@mx.remote.example>",
+				"To: info@example.com",
+				"Subject: Undeliverable",
+				'Content-Type: multipart/report; report-type=delivery-status; boundary="dsn"',
+				"",
+				"--dsn",
+				"Content-Type: text/plain",
+				"",
+				"Delivery failed.",
+				"--dsn",
+				"Content-Type: message/delivery-status",
+				"",
+				"Reporting-MTA: dns; mx.remote.example",
+				"",
+				`Final-Recipient: rfc822; ${recipient}`,
+				"Action: failed",
+				`Status: ${status}`,
+				`Diagnostic-Code: smtp; ${reply}`,
+				"",
+				"--dsn",
+				"Content-Type: text/rfc822-headers",
+				"",
+				"From: info@example.com",
+				`Message-ID: ${messageId}`,
+				"",
+				"--dsn--",
+				"",
+			].join("\r\n"),
+		);
+	}
+
+	function complaintReport(messageId: string, recipient?: string): Uint8Array {
+		return new TextEncoder().encode(
+			[
+				"From: feedback@provider.example",
+				"To: info@example.com",
+				"Subject: Complaint",
+				'Content-Type: multipart/report; report-type=feedback-report; boundary="arf"',
+				"",
+				"--arf",
+				"Content-Type: message/feedback-report",
+				"",
+				"Feedback-Type: abuse",
+				"Version: 1",
+				...(recipient ? [`Original-Rcpt-To: ${recipient}`] : []),
+				"",
+				"--arf",
+				"Content-Type: message/rfc822",
+				"",
+				"From: info@example.com",
+				`Message-ID: ${messageId}`,
+				"",
+				"hello",
+				"--arf--",
+				"",
+			].join("\r\n"),
+		);
+	}
+
+	test("stops sending API mail to an address whose mailbox does not exist", async () => {
+		const { events, suppressions, tracking, outbound, send } = tracked();
+		transport.respond = (recipient) => (recipient.toLowerCase() === "gone@remote.example" ? "failed" : "delivered");
+		const first = crypto.randomUUID();
+
+		expect(await send(["Gone@remote.example", "friend@remote.example"], first)).toMatchObject({ ok: true, result: { rejected: [] } });
+		await outbound.runOnce();
+		expect((await suppressions.list(sender.id)).suppressions).toMatchObject([
+			{ email: "gone@remote.example", reason: "bounce", detail: "550 5.1.1 No such user" },
+		]);
+		expect((await suppressions.list(colleague.id)).total).toBe(0);
+
+		transport.calls.length = 0;
+		events.length = 0;
+		const second = crypto.randomUUID();
+		const outcome = await send(["gone@remote.example", "friend@remote.example"], second);
+		expect(outcome).toMatchObject({ ok: true, result: { accepted: ["friend@remote.example"], rejected: ["gone@remote.example"] } });
+		expect(events.map((event) => [event.type, event.data.to])).toEqual([["email.suppressed", "gone@remote.example"]]);
+		expect(String(events[0]?.data.detail)).toContain("its mailbox does not exist");
+		await outbound.runOnce();
+		expect(transport.calls.map((call) => call.recipients)).toEqual([["friend@remote.example"]]);
+		expect(transport.calls[0]?.raw).toContain("To: gone@remote.example, friend@remote.example");
+
+		const status = await tracking.find(sender.id, second);
+		expect(status?.recipients.map((recipient) => [recipient.email, recipient.status])).toEqual([
+			["friend@remote.example", "delivered"],
+			["gone@remote.example", "suppressed"],
+		]);
+		expect(overallStatus(status!)).toBe("partially_delivered");
+
+		expect(await send(["gone@remote.example"], crypto.randomUUID())).toEqual({
+			ok: false,
+			status: 422,
+			error: "gone@remote.example is on the suppression list of this mailbox",
+		});
+		expect(await send(["gone@remote.example", "GONE@remote.example"], crypto.randomUUID())).toMatchObject({ ok: false, status: 422 });
+
+		transport.calls.length = 0;
+		expect(await send(["gone@remote.example"])).toMatchObject({ ok: true, result: { accepted: ["gone@remote.example"] } });
+		await outbound.runOnce();
+		expect(transport.calls.map((call) => call.recipients)).toEqual([["gone@remote.example"]]);
+
+		expect(await suppressions.remove(sender.id, "GONE@remote.example")).toBe(true);
+		expect(await send(["gone@remote.example"], crypto.randomUUID())).toMatchObject({ ok: true, result: { rejected: [] } });
+	});
+
+	test("keeps sending to addresses that were refused for another reason", async () => {
+		const { suppressions, outbound, send } = tracked();
+		const details: Record<string, string> = {
+			"full@remote.example": "552 5.2.2 Mailbox is full",
+			"policy@remote.example": "550 5.7.1 Message refused as spam",
+		};
+		transport.deliver = async (_from, _domain, recipients) =>
+			recipients.map((recipient) => ({ recipient, status: "failed" as const, detail: details[recipient] ?? "550 refused" }));
+
+		await send(Object.keys(details), crypto.randomUUID());
+		await outbound.runOnce();
+		const id = (await queue.messageIds())[0];
+		expect(id).toBeUndefined();
+		expect((await suppressions.list(sender.id)).total).toBe(0);
+
+		const removed = crypto.randomUUID();
+		transport.deliver = async (_from, _domain, recipients) => recipients.map((recipient) => ({ recipient, status: "retry" as const, detail: "451 try later" }));
+		await send(["slow@remote.example"], removed);
+		await outbound.runOnce();
+		expect(await outbound.remove({ domain: "remote.example" })).toBe(1);
+		expect((await suppressions.list(sender.id)).total).toBe(0);
+	});
+
+	test("signs the feedback loop header that API mail carries", async () => {
+		const { outbound } = tracked();
+		const published = await dkimKeys.ensure(domainId);
+		const plain = await outbound.submit(sender.id, { to: ["friend@remote.example"], subject: "Plain", text: "hello" });
+		const api = await outbound.submit(
+			sender.id,
+			{
+				to: ["friend@remote.example"],
+				subject: "API",
+				text: "hello",
+				headers: { "X-CSA-Complaints": "csa-complaints@eco.de", "Feedback-ID": "news:shop", "List-Help": "<https://example.com/help>", "X-Campaign": "7" },
+			},
+			new Date(),
+			{ trackingId: crypto.randomUUID() },
+		);
+		const own = await outbound.submit(
+			sender.id,
+			{ to: ["friend@remote.example"], subject: "Own", text: "hello", headers: { "cfbl-address": "fbl@example.com; report=arf" } },
+			new Date(),
+			{ trackingId: crypto.randomUUID() },
+		);
+		const raw = api.raw.toString("latin1");
+		const signed = /\bh=([^;]+);/u.exec(raw.slice(0, raw.indexOf("\r\n\r\n")).replace(/\r\n[ \t]+/gu, ""))?.[1]?.toLowerCase() ?? "";
+
+		expect(plain.raw.toString("latin1")).not.toContain("CFBL-Address");
+		expect(raw).toContain("\r\nCFBL-Address: info@example.com; report=arf\r\n");
+		expect(raw).toContain("\r\nX-CSA-Complaints: csa-complaints@eco.de\r\n");
+		expect(signed.split(":")).toEqual(expect.arrayContaining(["cfbl-address", "x-csa-complaints", "feedback-id", "list-help", "from", "to", "date"]));
+		expect(signed.split(":")).not.toContain("x-campaign");
+		expect(verifyDkim(raw, published.publicKey).domain).toBe("example.com");
+		expect(() => verifyDkim(raw.replace("csa-complaints@eco.de", "other@eco.de"), published.publicKey)).toThrow();
+		expect(own.raw.toString("latin1").match(/^cfbl-address:/gimu)).toHaveLength(1);
+		expect(own.raw.toString("latin1")).toContain("fbl@example.com; report=arf");
+	});
+
+	test("follows mail after it was accepted through bounce and complaint reports", async () => {
+		const { events, suppressions, tracking, outbound, send } = tracked();
+		const reader = new MailReportReader(tracking);
+		const remote = new RemoteMailbox();
+		const inbound = new LocalInbound(remote);
+		inbound.useMailReports(reader);
+		const envelope = { sender: "", recipients: ["info@example.com"], remoteAddress: "192.0.2.10", helo: "mx.remote.example", secure: true };
+		const trackingId = crypto.randomUUID();
+		const outcome = await send(["old@remote.example", "reader@remote.example", "full@remote.example", "happy@remote.example"], trackingId);
+		const messageId = outcome.ok ? outcome.result.messageId : "";
+		await outbound.runOnce();
+		events.length = 0;
+
+		expect(await reader.read(bounceReport("<unknown@example.com>", "old@remote.example"))).toBe(0);
+		expect(await reader.read(bounceReport(messageId, "stranger@remote.example"))).toBe(0);
+		expect(events).toEqual([]);
+
+		expect(await inbound.receive(envelope, bounceReport(messageId, "old@remote.example"))).toMatchObject({ code: 250 });
+		expect(remote.received).toHaveLength(1);
+		expect(await reader.read(bounceReport(messageId, "old@remote.example"))).toBe(0);
+		expect(await reader.read(bounceReport(messageId, "full@remote.example", "5.2.2", "552 5.2.2 Mailbox is full"))).toBe(1);
+		expect(await reader.read(complaintReport(messageId, "reader@remote.example"))).toBe(1);
+		expect(await reader.read(complaintReport(messageId, "reader@remote.example"))).toBe(0);
+		expect(await reader.read(complaintReport(messageId))).toBe(0);
+
+		expect(events.map((event) => [event.type, event.data.to])).toEqual([
+			["email.bounced", "old@remote.example"],
+			["email.bounced", "full@remote.example"],
+			["email.complained", "reader@remote.example"],
+		]);
+		expect(events[0]?.data).toMatchObject({ id: trackingId, messageId, detail: "550 5.1.1 No such user here" });
+		expect((await tracking.find(sender.id, trackingId))?.recipients.map((recipient) => [recipient.email, recipient.status])).toEqual([
+			["full@remote.example", "bounced"],
+			["happy@remote.example", "delivered"],
+			["old@remote.example", "bounced"],
+			["reader@remote.example", "complained"],
+		]);
+		expect(
+			(await suppressions.list(sender.id)).suppressions.map((entry) => [entry.email, entry.reason]).sort(([left], [right]) => left!.localeCompare(right!)),
+		).toEqual([
+			["old@remote.example", "bounce"],
+			["reader@remote.example", "complaint"],
+		]);
+		expect(await tracking.reputation(sender.id)).toEqual({
+			days: 7,
+			sent: 4,
+			delivered: 2,
+			bounced: 2,
+			hardBounced: 1,
+			complained: 1,
+			suppressed: 0,
+			hardBounceRate: 0.25,
+			complaintRate: 0.5,
+			hardBounceRateLimit: 0.01,
+			complaintRateLimit: 0.003,
+		});
+		expect(await tracking.senders()).toEqual([sender.id]);
+
+		const single = crypto.randomUUID();
+		const alone = await send(["alias@remote.example"], single);
+		await outbound.runOnce();
+		expect(await reader.read(complaintReport(alone.ok ? alone.result.messageId : ""))).toBe(1);
+		expect(await reader.read(bounceReport(alone.ok ? alone.result.messageId : "", "forwarded@elsewhere.example"))).toBe(0);
+		expect((await suppressions.among(sender.id, ["alias@remote.example"]))[0]?.reason).toBe("complaint");
+	});
+
 	test("lets an administrator list, retry and remove queued mail", async () => {
 		const tracking = new DeliveryTracking(new DeliveryTrackingRepository(database), { emit: async () => undefined });
 		const outbound = new OutboundMailService(queue, blobs, cipher, mailboxes, dkimKeys, transport, local, { serverName: "mail.example.com", srs, tracking });
@@ -729,6 +982,104 @@ describe("native outbound mail", () => {
 				plain.listener.stop(true);
 				untrusted.listener.stop(true);
 			}
+		});
+
+		test("returns mail instead of sending it unencrypted when TLS is required", async () => {
+			const plain = await remoteServer(false);
+			const secure = await remoteServer(true);
+
+			try {
+				const fallback = await smtp(plain.listener.port).deliver("info@example.com", "remote.example", ["friend@remote.example"], plainMessage);
+				expect(fallback[0]?.status).toBe("delivered");
+				expect(plain.mailbox.received[0]?.envelope.secure).toBe(false);
+
+				const refused = await smtp(plain.listener.port).deliver("info@example.com", "remote.example", ["friend@remote.example"], plainMessage, {
+					requireTls: true,
+				});
+				expect(refused).toEqual([
+					{
+						recipient: "friend@remote.example",
+						status: "retry",
+						detail: "127.0.0.1: TLS is required for outgoing mail, 454 4.7.0 TLS is not available",
+					},
+				]);
+				expect(plain.mailbox.received).toHaveLength(1);
+
+				const commands: string[] = [];
+				const legacy = Bun.listen({
+					hostname: "127.0.0.1",
+					port: 0,
+					socket: {
+						open(socket) {
+							socket.write("220 old.remote.example ESMTP\r\n");
+						},
+						data(socket, data) {
+							for (const line of data.toString("latin1").split("\r\n").filter(Boolean)) {
+								const command = line.split(" ")[0]?.toUpperCase() ?? "";
+								commands.push(command);
+								socket.write(
+									command === "EHLO"
+										? "250-old.remote.example\r\n250 SIZE 1000000\r\n"
+										: command === "QUIT"
+											? "221 Bye\r\n"
+											: "502 5.5.1 Command not implemented\r\n",
+								);
+							}
+						},
+					},
+				});
+
+				try {
+					expect(await smtp(legacy.port).deliver("info@example.com", "remote.example", ["friend@remote.example"], plainMessage, { requireTls: true })).toEqual([
+						{
+							recipient: "friend@remote.example",
+							status: "failed",
+							detail: "remote.example does not accept encrypted connections, and this server sends mail only over TLS",
+						},
+					]);
+					expect(commands).not.toContain("MAIL");
+					expect(commands).not.toContain("DATA");
+				} finally {
+					legacy.stop(true);
+				}
+
+				const encrypted = await smtp(secure.listener.port).deliver("info@example.com", "remote.example", ["friend@remote.example"], plainMessage, {
+					requireTls: true,
+				});
+				expect(encrypted[0]?.status).toBe("delivered");
+				expect(secure.mailbox.received[0]?.envelope.secure).toBe(true);
+			} finally {
+				plain.listener.stop(true);
+				secure.listener.stop(true);
+			}
+		});
+
+		test("asks the transport for TLS only while the setting is on", async () => {
+			const seen: Array<boolean | undefined> = [];
+			let required = false;
+			const outbound = new OutboundMailService(
+				queue,
+				blobs,
+				cipher,
+				mailboxes,
+				dkimKeys,
+				{
+					deliver: async (_from, _domain, recipients, _raw, options) => {
+						seen.push(options?.requireTls);
+						return recipients.map((recipient) => ({ recipient, status: "delivered" as const, detail: "Accepted" }));
+					},
+				},
+				local,
+				{ serverName: "mail.example.com", srs, requireTls: () => required },
+			);
+
+			await outbound.submit(sender.id, { to: ["friend@remote.example"], subject: "One", text: "hello" });
+			await outbound.runOnce();
+			required = true;
+			await outbound.submit(sender.id, { to: ["friend@remote.example"], subject: "Two", text: "hello" });
+			await outbound.runOnce();
+
+			expect(seen).toEqual([undefined, true]);
 		});
 
 		test("delivers a signed message to a remote server over STARTTLS", async () => {

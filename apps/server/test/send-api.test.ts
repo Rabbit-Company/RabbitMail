@@ -16,6 +16,7 @@ import { resendTime } from "../src/routes/resend-api.ts";
 import { NativeSenderUnavailableError, type NativeMailSender, type NativeMailSubmission, type NativeMailSubmitter } from "../src/services/outbound-mail.ts";
 import { ScheduledMailService } from "../src/services/scheduled-mail.ts";
 import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
+import { SuppressionRepository } from "../src/database/suppression-repository.ts";
 import { DeliveryTracking } from "../src/services/delivery-tracking.ts";
 import type { SubmitOptions } from "../src/services/outbound-mail.ts";
 
@@ -48,12 +49,23 @@ class TestSubmitter implements NativeMailSubmitter {
 
 		this.submitted.push({ accountId, message });
 		const messageId = `<${crypto.randomUUID()}@example.com>`;
-		const queued = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])];
+		const skipped = new Set((options.suppressed ?? []).map((entry) => entry.email));
+		const queued = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].filter((recipient) => !skipped.has(recipient.toLowerCase()));
 
 		if (options.trackingId && this.tracking) {
 			const outboundId = crypto.randomUUID();
 			this.outbound.set(options.trackingId, outboundId);
-			await this.tracking.attach({ trackingId: options.trackingId, accountId, outboundId, headerMessageId: messageId, recipients: queued }, now);
+			await this.tracking.attach(
+				{
+					trackingId: options.trackingId,
+					accountId,
+					outboundId,
+					headerMessageId: messageId,
+					recipients: queued,
+					...(options.suppressed && { suppressed: options.suppressed }),
+				},
+				now,
+			);
 		}
 
 		return {
@@ -73,6 +85,7 @@ describe("HTTP send API", () => {
 	let submitter: TestSubmitter;
 	let scheduled: ScheduledMailService;
 	let tracking: DeliveryTracking;
+	let suppressions: SuppressionRepository;
 	let app: ReturnType<typeof createServerApp>;
 
 	beforeEach(async () => {
@@ -82,7 +95,8 @@ describe("HTTP send API", () => {
 		sessions = new SessionRepository(database);
 		apiKeys = new ApiKeyRepository(database);
 		submitter = new TestSubmitter();
-		tracking = new DeliveryTracking(new DeliveryTrackingRepository(database));
+		suppressions = new SuppressionRepository(database);
+		tracking = new DeliveryTracking(new DeliveryTrackingRepository(database), undefined, suppressions);
 		submitter.tracking = tracking;
 		scheduled = new ScheduledMailService({
 			repository: new ScheduledMessageRepository(database),
@@ -94,7 +108,16 @@ describe("HTTP send API", () => {
 		});
 		app = createServerApp(
 			{ allowedOrigins: [origin] },
-			{ accounts, sessions, apiKeys, outboundMail: submitter, scheduledMail: scheduled, deliveryTracking: tracking, maxMessageBytes: () => 2 * 1024 * 1024 },
+			{
+				accounts,
+				sessions,
+				apiKeys,
+				outboundMail: submitter,
+				scheduledMail: scheduled,
+				deliveryTracking: tracking,
+				suppressions,
+				maxMessageBytes: () => 2 * 1024 * 1024,
+			},
 		);
 	});
 
@@ -386,6 +409,173 @@ describe("HTTP send API", () => {
 		expect((await send(key, "DELETE", `/api/v1/emails/${id}`)).status).toBe(409);
 		expect((await send(other, "GET", `/api/v1/emails/${id}`)).status).toBe(404);
 		expect((await send(key, "GET", `/api/v1/emails/${crypto.randomUUID()}`)).status).toBe(404);
+	});
+
+	test("keeps a suppression list for each mailbox and leaves those addresses out", async () => {
+		const { key, cookie } = await createUser("dana@example.com");
+		const { key: other } = await createUser("lena@example.com");
+		type Listing = { suppressions: Array<{ email: string; reason: string; detail: string | null; createdAt: string }>; total: number };
+		const list = async (query = "", using = key) => (await (await send(using, "GET", `/api/v1/suppressions${query}`)).json()) as Listing;
+
+		expect(await list()).toEqual({ suppressions: [], total: 0 });
+
+		const added = await send(key, "POST", "/api/v1/suppressions", { email: "Old@Remote.example" });
+		expect(added.status).toBe(201);
+		expect(await added.json()).toMatchObject({ suppression: { email: "old@remote.example", reason: "manual", detail: null } });
+		expect((await send(key, "POST", "/api/v1/suppressions", { email: "old@remote.example" })).status).toBe(200);
+
+		for (const body of [{}, { email: "not an address" }, { email: "a@remote.example", reason: "bounce" }, { email: 5 }]) {
+			expect((await send(key, "POST", "/api/v1/suppressions", body)).status).toBe(400);
+		}
+
+		expect((await app.handle(new Request("http://localhost/api/v1/suppressions"))).status).toBe(401);
+		expect((await send("rm_wrong", "GET", "/api/v1/suppressions")).status).toBe(401);
+		const aliasKey = await app.handle(
+			new Request("http://localhost/api/v1/api-keys", {
+				method: "POST",
+				headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ label: "Sign-ups", scopes: ["aliases"] }),
+			}),
+		);
+		const { apiKey } = (await aliasKey.json()) as { apiKey: { secret: string } };
+		expect((await send(apiKey.secret, "GET", "/api/v1/suppressions")).status).toBe(403);
+		expect((await send(apiKey.secret, "GET", "/api/v1/reputation")).status).toBe(403);
+
+		const signedIn = await app.handle(new Request("http://localhost/api/v1/suppressions", { headers: { Cookie: cookie } }));
+		expect(((await signedIn.json()) as Listing).total).toBe(1);
+		const fromBrowser = await app.handle(
+			new Request("http://localhost/api/v1/suppressions", {
+				method: "POST",
+				headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ email: "second@remote.example" }),
+			}),
+		);
+		expect(fromBrowser.status).toBe(201);
+		const crossSite = await app.handle(
+			new Request("http://localhost/api/v1/suppressions", {
+				method: "POST",
+				headers: { Origin: "https://evil.example", Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ email: "third@remote.example" }),
+			}),
+		);
+		expect(crossSite.status).toBe(403);
+
+		const refused = await send(key, "POST", "/api/v1/emails", { to: "OLD@remote.example", subject: "Hi", text: "Hi" });
+		expect(refused.status).toBe(422);
+		expect(await refused.json()).toEqual({ error: "old@remote.example is on the suppression list of this mailbox" });
+		const all = await send(key, "POST", "/api/v1/emails", { to: "old@remote.example", cc: "second@remote.example", subject: "Hi", text: "Hi" });
+		expect(all.status).toBe(422);
+		expect(await all.json()).toEqual({ error: "Every recipient is on the suppression list of this mailbox" });
+		expect(submitter.submitted).toHaveLength(0);
+
+		const resend = await send(key, "POST", "/api/resend/emails", { from: "info@example.com", to: "old@remote.example", subject: "Hi", text: "Hi" });
+		expect(resend.status).toBe(422);
+		expect(await resend.json()).toMatchObject({ name: "validation_error", message: "old@remote.example is on the suppression list of this mailbox" });
+
+		const partial = await send(key, "POST", "/api/v1/emails", { to: ["old@remote.example", "new@remote.example"], subject: "Hi", text: "Hi" });
+		expect(partial.status).toBe(202);
+		const sent = (await partial.json()) as { id: string; accepted: string[]; rejected: string[] };
+		expect(sent.accepted).toEqual(["new@remote.example"]);
+		expect(sent.rejected).toEqual(["old@remote.example"]);
+		const status = (await (await send(key, "GET", `/api/v1/emails/${sent.id}`)).json()) as {
+			status: string;
+			recipients: Array<{ email: string; status: string; detail: string | null }>;
+		};
+		expect(status.recipients.map((recipient) => [recipient.email, recipient.status])).toEqual([
+			["new@remote.example", "queued"],
+			["old@remote.example", "suppressed"],
+		]);
+		expect(status.recipients[1]?.detail).toBe(`Not sent. The address was added to the suppression list on ${new Date().toISOString().slice(0, 10)}`);
+
+		expect((await send(other, "POST", "/api/v1/emails", { to: "old@remote.example", subject: "Hi", text: "Hi" })).status).toBe(202);
+		await tracking.record(submitter.outbound.get(sent.id)!, "new@remote.example", "bounced", 1, "550 5.1.1 No such user");
+
+		const listed = await list();
+		expect(listed.total).toBe(3);
+		expect(listed.suppressions.map((entry) => [entry.email, entry.reason])).toContainEqual(["new@remote.example", "bounce"]);
+		expect(listed.suppressions.find((entry) => entry.email === "new@remote.example")?.detail).toBe("550 5.1.1 No such user");
+		expect((await list("?search=SECOND")).suppressions.map((entry) => entry.email)).toEqual(["second@remote.example"]);
+		expect((await list("?search=%25")).total).toBe(0);
+		const page = await list("?limit=1&offset=1");
+		expect(page.total).toBe(3);
+		expect(page.suppressions).toHaveLength(1);
+		expect(await list("", other)).toEqual({ suppressions: [], total: 0 });
+
+		for (const query of ["?limit=0", "?limit=501", "?limit=ten", "?offset=-1"]) {
+			expect((await send(key, "GET", `/api/v1/suppressions${query}`)).status).toBe(400);
+		}
+
+		expect((await send(other, "DELETE", "/api/v1/suppressions/old%40remote.example")).status).toBe(404);
+		expect((await send(key, "DELETE", "/api/v1/suppressions/Old%40Remote.example")).status).toBe(204);
+		expect((await send(key, "DELETE", "/api/v1/suppressions/old%40remote.example")).status).toBe(404);
+		expect((await send(key, "DELETE", "/api/v1/suppressions/%E0%A4%A")).status).toBe(404);
+		expect((await send(key, "POST", "/api/v1/emails", { to: "old@remote.example", subject: "Hi", text: "Hi" })).status).toBe(202);
+	});
+
+	test("reports the bounce and complaint rates of a mailbox", async () => {
+		const { key } = await createUser("dana@example.com");
+		const { key: other } = await createUser("lena@example.com");
+		const recipients = ["a@remote.example", "b@remote.example", "c@remote.example", "d@remote.example"];
+		const sent = (await (await send(key, "POST", "/api/v1/emails", { to: recipients, subject: "Hi", text: "Hi" })).json()) as { id: string; messageId: string };
+		const outboundId = submitter.outbound.get(sent.id)!;
+
+		expect(await (await send(key, "GET", "/api/v1/reputation")).json()).toEqual({
+			days: 7,
+			sent: 0,
+			delivered: 0,
+			bounced: 0,
+			hardBounced: 0,
+			complained: 0,
+			suppressed: 0,
+			hardBounceRate: 0,
+			complaintRate: 0,
+			hardBounceRateLimit: 0.01,
+			complaintRateLimit: 0.003,
+		});
+
+		await tracking.record(outboundId, "a@remote.example", "delivered", 1, "250 OK");
+		await tracking.record(outboundId, "b@remote.example", "delivered", 1, "250 OK");
+		await tracking.record(outboundId, "c@remote.example", "bounced", 1, "550 5.1.1 No such user");
+		await tracking.record(outboundId, "d@remote.example", "bounced", 1, "550 5.7.1 Rejected as spam");
+		expect(await tracking.complained((await tracking.reported(sent.messageId))!, "b@remote.example")).toBe(true);
+		await send(key, "POST", "/api/v1/emails", { to: ["c@remote.example", "e@remote.example"], subject: "Again", text: "Hi" });
+
+		expect(await (await send(key, "GET", "/api/v1/reputation")).json()).toEqual({
+			days: 7,
+			sent: 4,
+			delivered: 2,
+			bounced: 2,
+			hardBounced: 1,
+			complained: 1,
+			suppressed: 1,
+			hardBounceRate: 0.25,
+			complaintRate: 0.5,
+			hardBounceRateLimit: 0.01,
+			complaintRateLimit: 0.003,
+		});
+		expect(await (await send(other, "GET", "/api/v1/reputation")).json()).toMatchObject({ sent: 0, complained: 0, hardBounceRate: 0 });
+	});
+
+	test("accepts the feedback and help headers and checks where List-Help points", async () => {
+		const { key } = await createUser("dana@example.com");
+		const message = { to: "a@remote.example", subject: "Hi", text: "Hi" };
+		const headers = {
+			"List-Help": "<https://example.com/help>, <mailto:help@example.com>",
+			"Feedback-ID": "campaign:customer:newsletter:example",
+			"CFBL-Address": "fbl@example.com; report=arf",
+			"CFBL-Feedback-ID": "111:222:333:example",
+			"X-CSA-Complaints": "csa-complaints@eco.de",
+		};
+
+		expect((await send(key, "POST", "/api/v1/emails", { ...message, headers })).status).toBe(202);
+		expect(submitter.submitted[0]?.message.headers).toEqual(headers);
+
+		for (const value of ["https://example.com/help", "<http://example.com/help>", "<ftp://example.com/help>", "<https://example.com/help>, <tel:123>", ""]) {
+			const response = await send(key, "POST", "/api/v1/emails", { ...message, headers: { "List-Help": value } });
+			expect(response.status).toBe(400);
+		}
+
+		expect(submitter.submitted).toHaveLength(1);
 	});
 
 	test("keeps the same id when a scheduled message is sent", async () => {

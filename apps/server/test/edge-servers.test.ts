@@ -80,13 +80,25 @@ async function send(port: number, recipient: string): Promise<string> {
 class RecordingTransport implements OutboundTransport {
 	readonly name: string;
 	recipients: string[] = [];
+	encrypted: string[] = [];
 
 	constructor(name: string) {
 		this.name = name;
 	}
 
-	async deliver(_from: string, _domain: string, recipients: string[]): Promise<OutboundRecipientResult[]> {
+	async deliver(
+		_from: string,
+		_domain: string,
+		recipients: string[],
+		_raw?: Uint8Array,
+		options?: { requireTls?: boolean },
+	): Promise<OutboundRecipientResult[]> {
 		this.recipients.push(...recipients);
+
+		if (options?.requireTls) {
+			this.encrypted.push(...recipients);
+		}
+
 		return recipients.map((recipient) => ({ recipient, status: "delivered", detail: `250 Accepted by ${this.name}` }));
 	}
 }
@@ -316,6 +328,70 @@ describe("edge servers", () => {
 		await manager.stop();
 		await manager.start();
 		expect(manager.sendThroughEdges).toBe(true);
+	});
+
+	test("requires TLS on the edge as well and waits for edges that are too old", async () => {
+		const direct = new RecordingTransport("home");
+		const remote = new RecordingTransport("edge");
+		const transport = new EdgeRoutedTransport(direct, manager);
+		const raw = new TextEncoder().encode("Subject: Hi\r\n\r\nHello\r\n");
+
+		await transport.deliver("a@example.com", "example.org", ["b@example.org"], raw, { requireTls: true });
+		expect(direct.encrypted).toEqual(["b@example.org"]);
+
+		expect((await call("PUT", "edges/settings", { sendThroughEdges: true, holdMail: false })).status).toBe(200);
+		const old = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: (request, server) =>
+				new URL(request.url).pathname === "/pair"
+					? Response.json({ hostname: "old.example.net", version: "0.14.0", protocol: 2 })
+					: server.upgrade(request)
+						? undefined
+						: new Response("Upgrade required", { status: 426 }),
+			websocket: {
+				message(socket, data) {
+					const frame = JSON.parse(String(data)) as { t: string; at?: number };
+
+					if (frame.t === "hello") {
+						socket.send(
+							JSON.stringify({
+								t: "ready",
+								protocol: 2,
+								hostname: "old.example.net",
+								version: "0.14.0",
+								startedAt: new Date().toISOString(),
+								outbound: true,
+								mailApps: false,
+								smtpTlsa: null,
+								daneManaged: false,
+								danePhase: "idle",
+							}),
+						);
+					} else if (frame.t === "ping") {
+						socket.send(JSON.stringify({ t: "pong", at: frame.at }));
+					}
+				},
+			},
+		});
+		stops.push(() => void old.stop(true));
+		const outdated = (await (await call("POST", "edges", { name: "", address: `ws://127.0.0.1:${old.port}`, pairingCode: newPairingCode() })).json()) as {
+			edge: { id: string };
+		};
+		await until(() => manager.status(outdated.edge.id).sendsMail);
+
+		expect(await transport.deliver("a@example.com", "example.org", ["c@example.org"], raw, { requireTls: true })).toEqual([
+			{ recipient: "c@example.org", status: "retry", detail: "The edge servers have to be updated before they can send mail only over TLS" },
+		]);
+
+		const { code, edge, address } = await startEdge(remote);
+		const created = (await (await call("POST", "edges", { name: "", address, pairingCode: code })).json()) as { edge: { id: string } };
+		await until(() => edge.linked && manager.status(created.edge.id).sendsMail);
+
+		expect(await transport.deliver("a@example.com", "example.org", ["d@example.org"], raw, { requireTls: true })).toEqual([
+			{ recipient: "d@example.org", status: "delivered", detail: "250 Accepted by edge (through mx1.example.net)" },
+		]);
+		expect(remote.encrypted).toEqual(["d@example.org"]);
 	});
 
 	test("lets edges hold sealed mail while this server is away", async () => {

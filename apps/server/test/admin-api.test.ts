@@ -358,9 +358,27 @@ describe("server administration API", () => {
 					defaultStorageLimitBytes: 5_368_709_120,
 					freeMonthlySendLimit: 250,
 					registrationRequiresInvite: false,
+					requireOutboundTls: true,
 				}),
 			}),
 		);
+		const invalid = await app.handle(
+			new Request("http://localhost/api/v1/admin/settings", {
+				method: "PUT",
+				headers: {
+					"Content-Type": "application/json",
+					Cookie: adminCookie,
+					Origin: allowedOrigin,
+				},
+				body: JSON.stringify({
+					defaultStorageLimitBytes: 5_368_709_120,
+					freeMonthlySendLimit: 250,
+					registrationRequiresInvite: false,
+					requireOutboundTls: "yes",
+				}),
+			}),
+		);
+		expect(invalid.status).toBe(400);
 		const response = await app.handle(
 			new Request("http://localhost/api/v1/admin/settings", {
 				headers: { Cookie: adminCookie },
@@ -371,6 +389,7 @@ describe("server administration API", () => {
 				defaultStorageLimitBytes: number;
 				freeMonthlySendLimit: number;
 				registrationRequiresInvite: boolean;
+				requireOutboundTls?: boolean;
 			};
 		};
 
@@ -380,6 +399,7 @@ describe("server administration API", () => {
 			defaultStorageLimitBytes: 5_368_709_120,
 			freeMonthlySendLimit: 250,
 			registrationRequiresInvite: false,
+			requireOutboundTls: true,
 			...SECURITY_LOG_DEFAULTS,
 		});
 	});

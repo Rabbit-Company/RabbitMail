@@ -5,7 +5,8 @@ import type { SecretCipher } from "../auth/secret-cipher.ts";
 import type { Webhook, WebhookEvent, WebhookRepository } from "../database/webhook-repository.ts";
 import { pinnedLookup } from "../mail/unsubscribe.ts";
 
-export type WebhookEventType = "email.delivered" | "email.delivery_delayed" | "email.bounced" | "email.received" | "webhook.test";
+export type WebhookEventType =
+	"email.delivered" | "email.delivery_delayed" | "email.bounced" | "email.suppressed" | "email.complained" | "email.received" | "webhook.test";
 
 export interface CreatedWebhook<Event extends string = WebhookEvent> extends Webhook<Event> {
 	secret: string;

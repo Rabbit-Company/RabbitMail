@@ -28,6 +28,9 @@ import { VaultKeyRepository } from "../src/database/vault-key-repository.ts";
 import { VaultObjectRepository } from "../src/database/vault-object-repository.ts";
 import { ImapMailboxStore } from "../src/imap/mailbox-store.ts";
 import { AccountRemoval } from "../src/services/account-removal.ts";
+import { DeliveryTrackingRepository } from "../src/database/delivery-tracking-repository.ts";
+import { SuppressionRepository } from "../src/database/suppression-repository.ts";
+import { DeliveryTracking } from "../src/services/delivery-tracking.ts";
 import { EncryptedMessageStore } from "../src/services/encrypted-message-store.ts";
 import { EncryptedInboundMailDelivery } from "../src/services/inbound-mail-delivery.ts";
 import { QuotaService } from "../src/services/quota-service.ts";
@@ -148,6 +151,7 @@ describe("account management", () => {
 				domainAccess: new DomainAccessRepository(database),
 				licenses: new LicenseRepository(database),
 				domainSetups: new DomainSetupRepository(database),
+				deliveryTracking: new DeliveryTracking(new DeliveryTrackingRepository(database), undefined, new SuppressionRepository(database)),
 			},
 		);
 	});
@@ -406,9 +410,21 @@ describe("account management", () => {
 
 		const single = await call("GET", `/api/v1/admin/mailboxes/${mailbox.id}`, adminCookie);
 		expect(single.status).toBe(200);
-		expect(((await single.json()) as { mailbox: { email: string; limits: typeof unlimited } }).mailbox).toEqual(
-			expect.objectContaining({ email: "new@example.com", limits: unlimited }),
-		);
+		const detail = (await single.json()) as { mailbox: { email: string; limits: typeof unlimited }; reputation: Record<string, number> };
+		expect(detail.mailbox).toEqual(expect.objectContaining({ email: "new@example.com", limits: unlimited }));
+		expect(detail.reputation).toEqual({
+			days: 7,
+			sent: 0,
+			delivered: 0,
+			bounced: 0,
+			hardBounced: 0,
+			complained: 0,
+			suppressed: 0,
+			hardBounceRate: 0,
+			complaintRate: 0,
+			hardBounceRateLimit: 0.01,
+			complaintRateLimit: 0.003,
+		});
 		expect((await call("GET", "/api/v1/admin/mailboxes/missing", adminCookie)).status).toBe(404);
 		expect((await call("GET", `/api/v1/admin/mailboxes/${mailbox.id}`, "")).status).toBe(401);
 

@@ -15,9 +15,12 @@ import {
 	CHUNK_BYTES,
 	EDGE_LINK_PATH,
 	EDGE_PAIR_PATH,
+	EDGE_FEATURE_REQUIRE_TLS,
+	EDGE_FEATURES_HEADER,
 	EDGE_PROTOCOL_VERSION,
 	MAX_LINK_BACKLOG_BYTES,
 	chunkFrame,
+	edgeFeatures,
 	pairingDigest,
 	TRANSFER_ID_BYTES,
 	parseHomeFrame,
@@ -54,6 +57,7 @@ export interface EdgeLinkServerOptions {
 
 interface LinkData {
 	authenticated: true;
+	requireTls: boolean;
 }
 
 interface OutgoingTransfer {
@@ -61,6 +65,7 @@ interface OutgoingTransfer {
 	domain: string;
 	recipients: string[];
 	size: number;
+	requireTls: boolean;
 	received: number;
 	chunks: Uint8Array[];
 	refusal: string | null;
@@ -229,7 +234,10 @@ export class EdgeLinkServer implements InboundHandler {
 					});
 				}
 
-				return server.upgrade(request, { data: { authenticated: true } }) ? undefined : new Response("Upgrade required", { status: 426 });
+				const features = edgeFeatures(request.headers.get(EDGE_FEATURES_HEADER));
+				return server.upgrade(request, { data: { authenticated: true, requireTls: features.has(EDGE_FEATURE_REQUIRE_TLS) } })
+					? undefined
+					: new Response("Upgrade required", { status: 426 });
 			},
 			websocket: {
 				maxPayloadLength: CHUNK_BYTES + TRANSFER_ID_BYTES + 1024,
@@ -316,6 +324,7 @@ export class EdgeLinkServer implements InboundHandler {
 					smtpTlsa: this.#options.tls ? smtpTlsaDigest(this.#options.tls.cert) : null,
 					daneManaged: this.#options.daneManaged ?? false,
 					danePhase: this.#options.danePhase?.() ?? "idle",
+					...(socket.data.requireTls && { requireTls: true }),
 				});
 				this.#inFlight = null;
 				this.#directory = null;
@@ -377,6 +386,7 @@ export class EdgeLinkServer implements InboundHandler {
 					domain: frame.domain,
 					recipients: frame.recipients,
 					size: frame.size,
+					requireTls: frame.requireTls === true,
 					received: 0,
 					chunks: [],
 					refusal: this.#refusal(),
@@ -531,7 +541,13 @@ export class EdgeLinkServer implements InboundHandler {
 			this.#sending += 1;
 
 			try {
-				results = await this.#options.outbound.deliver(transfer.from, transfer.domain, transfer.recipients, raw);
+				results = await this.#options.outbound.deliver(
+					transfer.from,
+					transfer.domain,
+					transfer.recipients,
+					raw,
+					transfer.requireTls ? { requireTls: true } : undefined,
+				);
 			} catch (error) {
 				const detail = error instanceof Error ? error.message : "Delivery failed";
 				results = transfer.recipients.map((recipient) => ({ recipient, status: "retry", detail }));

@@ -38,6 +38,11 @@ export const CLIENT_API_TAGS = [
 			"The same endpoints and fields as Resend under /api/resend, so Resend SDKs work by changing the base URL. Errors use Resend's format. Needs the send scope",
 	},
 	{ name: "Mail", description: "Read and file the mail of a standard mailbox. Zero-access mailboxes refuse these requests. Needs mail:read or mail:write" },
+	{
+		name: "Suppression list",
+		description:
+			"Addresses the sending API no longer sends to, because their mailbox does not exist or the recipient reported a message as unwanted. Needs the send scope",
+	},
 	{ name: "Aliases", description: "Create private aliases and turn them off. Needs the aliases scope" },
 	{ name: "Webhooks", description: "Register addresses that RabbitMail calls when mail is delivered or arrives. Needs the webhooks scope" },
 ];
@@ -50,7 +55,7 @@ export const CLIENT_API_OPERATIONS: readonly ClientOperation[] = [
 		tag: "Sending",
 		summary: "Send a message now or at a set time",
 		description:
-			"from must be the mailbox or one of its aliases and is the mailbox when left out. Messages count toward the sending limits and a copy is saved in Sent. With scheduledAt the message waits on the server and the answer is 201 instead of 202.",
+			"from must be the mailbox or one of its aliases and is the mailbox when left out. Messages count toward the sending limits and a copy is saved in Sent. With scheduledAt the message waits on the server and the answer is 201 instead of 202. Recipients on the suppression list are left out and named in rejected.",
 		headers: [
 			{
 				name: "Idempotency-Key",
@@ -64,7 +69,7 @@ export const CLIENT_API_OPERATIONS: readonly ClientOperation[] = [
 		errors: {
 			"409": "A request with this Idempotency-Key is still running",
 			"413": "The message is too large",
-			"422": "This Idempotency-Key was used for a different request",
+			"422": "This Idempotency-Key was used for a different request, or every recipient is on the suppression list",
 		},
 	},
 	{
@@ -317,6 +322,50 @@ export const CLIENT_API_OPERATIONS: readonly ClientOperation[] = [
 	},
 	{
 		method: "GET",
+		path: "/api/v1/suppressions",
+		scope: "send",
+		tag: "Suppression list",
+		summary: "List suppressed addresses",
+		description: "Newest first.",
+		query: [
+			{ name: "search", schema: string({ maxLength: 320 }), description: "Only addresses that contain this text" },
+			{ name: "limit", schema: integer({ minimum: 1, maximum: 500 }), description: "Addresses on a page, 100 when left out" },
+			{ name: "offset", schema: integer({ minimum: 0 }), description: "Addresses to skip" },
+		],
+		response: object({ suppressions: array(ref("Suppression")), total: integer({ minimum: 0 }) }),
+	},
+	{
+		method: "POST",
+		path: "/api/v1/suppressions",
+		scope: "send",
+		tag: "Suppression list",
+		summary: "Suppress an address",
+		description: "For addresses that unsubscribed elsewhere. The answer is 200 when the address was on the list already.",
+		body: input({ email: string({ format: "email" }) }),
+		status: 201,
+		response: object({ suppression: ref("Suppression") }),
+		errors: { "409": "The mailbox already holds 100,000 suppressed addresses" },
+	},
+	{
+		method: "DELETE",
+		path: "/api/v1/suppressions/:email",
+		scope: "send",
+		tag: "Suppression list",
+		summary: "Send to an address again",
+		status: 204,
+		response: null,
+	},
+	{
+		method: "GET",
+		path: "/api/v1/reputation",
+		scope: "send",
+		tag: "Suppression list",
+		summary: "Show the bounce and complaint rates of the last seven days",
+		description: "Counts mail sent through the API. Receiving servers start to distrust a sender above 1% hard bounces or 0.3% complaints.",
+		response: ref("Reputation"),
+	},
+	{
+		method: "GET",
 		path: "/api/v1/webhooks",
 		scope: "webhooks",
 		tag: "Webhooks",
@@ -377,7 +426,7 @@ const schemas: Record<string, Schema> = {
 				type: "object",
 				additionalProperties: string(),
 				description:
-					"Up to 20 X- headers or List-Unsubscribe, List-Unsubscribe-Post, List-Id, Auto-Submitted and Precedence. In-Reply-To and References are read as inReplyTo and references",
+					"Up to 20 X- headers or List-Unsubscribe, List-Unsubscribe-Post, List-Id, List-Help, Feedback-ID, CFBL-Address, CFBL-Feedback-ID, Auto-Submitted and Precedence. In-Reply-To and References are read as inReplyTo and references",
 			},
 			inReplyTo: string({
 				description: "Message-ID of the message this answers, with or without angle brackets. Mail apps then show the reply in the same conversation",
@@ -418,7 +467,7 @@ const schemas: Record<string, Schema> = {
 		recipients: array(
 			object({
 				email: string({ format: "email" }),
-				status: string({ enum: ["queued", "deferred", "delivered", "bounced"] }),
+				status: string({ enum: ["queued", "deferred", "delivered", "bounced", "suppressed", "complained"] }),
 				attempts: integer(),
 				detail: nullable(string()),
 				updatedAt: time,
@@ -494,8 +543,27 @@ const schemas: Record<string, Schema> = {
 		lastAttemptAt: nullable(time),
 		lastResult: nullable(string()),
 	}),
+	Suppression: object({
+		email: string({ format: "email" }),
+		reason: string({ enum: ["bounce", "complaint", "manual"] }),
+		detail: nullable(string()),
+		createdAt: time,
+	}),
+	Reputation: object({
+		days: integer({ minimum: 1 }),
+		sent: integer({ minimum: 0, description: "Recipients a receiving server answered for" }),
+		delivered: integer({ minimum: 0 }),
+		bounced: integer({ minimum: 0 }),
+		hardBounced: integer({ minimum: 0, description: "Bounces because the mailbox does not exist" }),
+		complained: integer({ minimum: 0 }),
+		suppressed: integer({ minimum: 0, description: "Recipients left out because they were on the suppression list" }),
+		hardBounceRate: { type: "number", minimum: 0, maximum: 1 },
+		complaintRate: { type: "number", minimum: 0, maximum: 1 },
+		hardBounceRateLimit: { type: "number", description: "The hard bounce rate above which the administrator is warned" },
+		complaintRateLimit: { type: "number", description: "The complaint rate above which the administrator is warned" },
+	}),
 	DeliveryEvent: object({
-		type: string({ enum: ["email.delivered", "email.delivery_delayed", "email.bounced"] }),
+		type: string({ enum: ["email.delivered", "email.delivery_delayed", "email.bounced", "email.suppressed", "email.complained"] }),
 		timestamp: time,
 		data: object({ id: trackingId, messageId: string(), to: string({ format: "email" }), attempts: integer(), detail: string() }, ["detail"]),
 	}),
@@ -633,7 +701,21 @@ export function clientOpenApi(version: string): Schema {
 				"RabbitMail keeps trying for three days. Needs the delivery event.",
 				ref("DeliveryEvent"),
 			),
-			"email.bounced": webhookOperation("A message was refused or every attempt failed", "Needs the delivery event.", ref("DeliveryEvent")),
+			"email.bounced": webhookOperation(
+				"A message was refused, every attempt failed, or the receiving server returned it later",
+				"Needs the delivery event.",
+				ref("DeliveryEvent"),
+			),
+			"email.suppressed": webhookOperation(
+				"A recipient was left out because the address is on the suppression list",
+				"Needs the delivery event.",
+				ref("DeliveryEvent"),
+			),
+			"email.complained": webhookOperation(
+				"A recipient reported the message as unwanted",
+				"Comes from the feedback loop reports of the recipient's mail provider. The address is added to the suppression list. Needs the delivery event.",
+				ref("DeliveryEvent"),
+			),
 			"email.received": webhookOperation(
 				"A message arrived in the mailbox",
 				"Sent for every message, also through aliases and when it is filed in Junk. mailId opens it with the mail API. Zero-access mailboxes send message as null. Needs the received event.",

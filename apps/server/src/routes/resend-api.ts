@@ -211,6 +211,10 @@ function lastEvent(message: TrackedMessage): string {
 			return "delivery_delayed";
 		case "bounced":
 			return "bounced";
+		case "suppressed":
+			return "suppressed";
+		case "complained":
+			return "complained";
 		default:
 			return "sent";
 	}

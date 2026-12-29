@@ -1,5 +1,5 @@
 import { EdgeLinkClient, EdgeOfflineError, type EdgeEvent, type EdgeHolding, type EdgeStatus, type MailAppService } from "@rabbitmail/edge-link";
-import type { InboundHandler, OutboundRecipientResult, OutboundTransport } from "@rabbitmail/smtp";
+import type { InboundHandler, OutboundDeliveryOptions, OutboundRecipientResult, OutboundTransport } from "@rabbitmail/smtp";
 import { EMPTY_EDGE_TRAFFIC, type EdgeHoldingKeys, type EdgeRepository, type EdgeServer, type EdgeTraffic } from "../database/edge-repository.ts";
 import type { LocalInbound } from "../mail/local-inbound.ts";
 
@@ -34,6 +34,7 @@ function today(): string {
 }
 
 const NO_EDGE_ONLINE = "No edge server is online to send through";
+const EDGE_TOO_OLD_FOR_TLS = "The edge servers have to be updated before they can send mail only over TLS";
 
 export class EdgeManager implements OutboundTransport {
 	readonly #edges: EdgeRepository;
@@ -190,9 +191,16 @@ export class EdgeManager implements OutboundTransport {
 		return [...this.#clients.values()].filter((client) => client.status.state === "online" && client.status.sendsMail).length;
 	}
 
-	async deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
-		const candidates = [...this.#clients.entries()]
-			.filter(([, client]) => client.status.state === "online" && client.status.sendsMail)
+	async deliver(
+		envelopeFrom: string,
+		domain: string,
+		recipients: string[],
+		raw: Uint8Array,
+		options: OutboundDeliveryOptions = {},
+	): Promise<OutboundRecipientResult[]> {
+		const online = [...this.#clients.entries()].filter(([, client]) => client.status.state === "online" && client.status.sendsMail);
+		const candidates = online
+			.filter(([, client]) => !options.requireTls || client.canRequireTls)
 			.sort(
 				([, left], [, right]) =>
 					left.sendsInFlight - right.sendsInFlight || (left.status.latencyMs ?? Number.MAX_SAFE_INTEGER) - (right.status.latencyMs ?? Number.MAX_SAFE_INTEGER),
@@ -202,7 +210,7 @@ export class EdgeManager implements OutboundTransport {
 			let results: OutboundRecipientResult[];
 
 			try {
-				results = await client.send(envelopeFrom, domain, recipients, raw);
+				results = await client.send(envelopeFrom, domain, recipients, raw, options);
 			} catch (error) {
 				if (error instanceof EdgeOfflineError) {
 					continue;
@@ -218,7 +226,8 @@ export class EdgeManager implements OutboundTransport {
 			}));
 		}
 
-		return recipients.map((recipient) => ({ recipient, status: "retry", detail: NO_EDGE_ONLINE }));
+		const detail = online.length > candidates.length && candidates.length === 0 ? EDGE_TOO_OLD_FOR_TLS : NO_EDGE_ONLINE;
+		return recipients.map((recipient) => ({ recipient, status: "retry", detail }));
 	}
 
 	#recordSend(edgeId: string, results: OutboundRecipientResult[]): void {

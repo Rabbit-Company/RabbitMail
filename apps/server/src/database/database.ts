@@ -1648,6 +1648,24 @@ async function addSingleSignOn(database: SQL): Promise<void> {
   `;
 }
 
+async function addSuppressionList(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_suppressions (
+      account_id VARCHAR(64) NOT NULL,
+      recipient VARCHAR(320) NOT NULL,
+      reason VARCHAR(16) NOT NULL,
+      detail VARCHAR(500),
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, recipient),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_tracked_messages_header
+    ON rabbitmail_tracked_messages (header_message_id)
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1693,6 +1711,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 42, name: "API key limits", apply: addApiKeyLimits },
 	{ version: 43, name: "admin webhooks", apply: addAdminWebhooks },
 	{ version: 44, name: "single sign-on", apply: addSingleSignOn },
+	{ version: 45, name: "suppression list", apply: addSuppressionList },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

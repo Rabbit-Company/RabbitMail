@@ -31,6 +31,7 @@ export interface NativeMailSubmitter {
 
 export interface SubmitOptions {
 	trackingId?: string;
+	suppressed?: Array<{ email: string; detail: string }>;
 }
 
 export class NativeSenderUnavailableError extends Error {
@@ -49,6 +50,7 @@ export interface OutboundMailOptions {
 	srs?: SenderRewriter;
 	tracking?: DeliveryTracker;
 	autocrypt?: AutocryptHeaderSource;
+	requireTls?: () => boolean;
 }
 
 export const QUEUE_REMOVED_DETAIL = "Removed from the queue by an administrator";
@@ -185,9 +187,12 @@ export class OutboundMailService implements NativeMailSubmitter {
 			console.error("Autocrypt header could not be built", error);
 			return null;
 		});
+		const skipped = new Set((options.suppressed ?? []).map((entry) => entry.email.toLowerCase()));
+		const recipients = outgoingRecipients(message).filter((recipient) => !skipped.has(recipient.toLowerCase()));
+		const reported = Object.keys(message.headers ?? {}).some((name) => name.toLowerCase() === "cfbl-address");
 		const composed = await composeRawMail(
 			{ email: sender.email, displayName: message.fromName ?? sender.displayName },
-			message,
+			options.trackingId && !reported ? { ...message, headers: { ...message.headers, "CFBL-Address": `${sender.email}; report=arf` } } : message,
 			now,
 			{
 				domainName: sender.domainName,
@@ -198,7 +203,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 		);
 
 		try {
-			await this.#enqueue(sender, composed.messageId, outgoingRecipients(message), composed.raw, now, sender.email, options.trackingId);
+			await this.#enqueue(sender, composed.messageId, recipients, composed.raw, now, sender.email, options.trackingId, options.suppressed);
 		} catch (error) {
 			composed.raw.fill(0);
 			throw error;
@@ -206,7 +211,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 
 		return {
 			messageId: composed.messageId,
-			queued: outgoingRecipients(message),
+			queued: recipients,
 			raw: composed.raw,
 			sentAt: composed.sentAt,
 		};
@@ -262,6 +267,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 		now: Date,
 		envelopeFrom = sender.email,
 		trackingId?: string,
+		suppressed?: Array<{ email: string; detail: string }>,
 	): Promise<string> {
 		const id = crypto.randomUUID();
 		const encrypted = await this.#cipher.encrypt(`outbound:${id}`, raw);
@@ -269,7 +275,10 @@ export class OutboundMailService implements NativeMailSubmitter {
 		const tracking = trackingId ? this.#options.tracking : undefined;
 
 		try {
-			await tracking?.attach({ trackingId: trackingId!, accountId: sender.id, outboundId: id, headerMessageId, recipients }, now);
+			await tracking?.attach(
+				{ trackingId: trackingId!, accountId: sender.id, outboundId: id, headerMessageId, recipients, ...(suppressed && { suppressed }) },
+				now,
+			);
 		} catch (error) {
 			await this.#blobs.delete(outboundBlobKey(id)).catch(() => undefined);
 			throw error;
@@ -534,6 +543,7 @@ export class OutboundMailService implements NativeMailSubmitter {
 				domain,
 				deliveries.map((delivery) => delivery.recipient),
 				raw,
+				this.#options.requireTls?.() ? { requireTls: true } : undefined,
 			);
 			return deliveries.map((delivery) => {
 				const result = results.find((entry) => entry.recipient === delivery.recipient);

@@ -233,20 +233,20 @@ curl https://mail.example.com/api/v1/emails \
 
 `POST /api/v1/emails` accepts these fields:
 
-| Field         | Meaning                                                                                                                                                                                                                                      |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `from`        | `address` or `Name <address>`. The address must be the mailbox or one of its aliases. Without it the mailbox address is used.                                                                                                                |
-| `to`          | Required. One address or a list.                                                                                                                                                                                                             |
-| `cc`, `bcc`   | One address or a list.                                                                                                                                                                                                                       |
-| `replyTo`     | One address or a list of up to 10.                                                                                                                                                                                                           |
-| `subject`     | Required.                                                                                                                                                                                                                                    |
-| `text`        | Plain text body. When only `html` is given, the text is made from it.                                                                                                                                                                        |
-| `html`        | HTML body. Give `text`, `html` or both.                                                                                                                                                                                                      |
-| `headers`     | Up to 20 extra headers. Names must start with `X-` or be `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `Auto-Submitted` or `Precedence`.                                                                                           |
-| `attachments` | A list of `{ "filename", "content", "contentType", "contentId" }`. `content` is Base64. Without `contentType` it is guessed from the file name. With `contentId` the file is an inline image that the HTML shows with `<img src="cid:...">`. |
-| `inReplyTo`   | The Message-ID of the message this answers, with or without angle brackets. Mail apps then show the reply in the same conversation.                                                                                                          |
-| `references`  | The Message-IDs of the conversation, oldest first, as a list or separated by spaces. Without it `inReplyTo` is used.                                                                                                                         |
-| `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                                                                                                              |
+| Field         | Meaning                                                                                                                                                                                                                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`        | `address` or `Name <address>`. The address must be the mailbox or one of its aliases. Without it the mailbox address is used.                                                                                                                                                            |
+| `to`          | Required. One address or a list.                                                                                                                                                                                                                                                         |
+| `cc`, `bcc`   | One address or a list.                                                                                                                                                                                                                                                                   |
+| `replyTo`     | One address or a list of up to 10.                                                                                                                                                                                                                                                       |
+| `subject`     | Required.                                                                                                                                                                                                                                                                                |
+| `text`        | Plain text body. When only `html` is given, the text is made from it.                                                                                                                                                                                                                    |
+| `html`        | HTML body. Give `text`, `html` or both.                                                                                                                                                                                                                                                  |
+| `headers`     | Up to 20 extra headers. Names must start with `X-` or be `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, `List-Help`, `Feedback-ID`, `CFBL-Address`, `CFBL-Feedback-ID`, `Auto-Submitted` or `Precedence`. `List-Help` takes `mailto:` and `https:` addresses in angle brackets. |
+| `attachments` | A list of `{ "filename", "content", "contentType", "contentId" }`. `content` is Base64. Without `contentType` it is guessed from the file name. With `contentId` the file is an inline image that the HTML shows with `<img src="cid:...">`.                                             |
+| `inReplyTo`   | The Message-ID of the message this answers, with or without angle brackets. Mail apps then show the reply in the same conversation.                                                                                                                                                      |
+| `references`  | The Message-IDs of the conversation, oldest first, as a list or separated by spaces. Without it `inReplyTo` is used.                                                                                                                                                                     |
+| `scheduledAt` | An ISO 8601 time with a time zone, up to 366 days ahead. The message is stored encrypted and sent at that time.                                                                                                                                                                          |
 
 A message sent right away returns `202` with `{ "id", "messageId", "status": "queued", "accepted", "rejected" }`. `messageId` is the `Message-ID` header of the message. A scheduled message returns `201` with `{ "id", "status": "scheduled", "scheduledAt" }`. Errors return a status code and `{ "error" }`. Unknown fields are refused so a typo does not go unnoticed.
 
@@ -267,7 +267,52 @@ Once a message is sent, scheduled or not, the same id shows its delivery for 30 
 }
 ```
 
-A recipient is `queued` until the first attempt, `deferred` while the receiving server asks RabbitMail to try again later, then `delivered` or `bounced`. A deferred message is retried for up to three days. The message status is `queued` or `deferred` while any recipient still is, then `delivered`, `bounced` or `partially_delivered`. A sent message can no longer be moved or cancelled, so `PATCH` and `DELETE` return `409`.
+A recipient is `queued` until the first attempt, `deferred` while the receiving server asks RabbitMail to try again later, then `delivered` or `bounced`. A deferred message is retried for up to three days. A recipient that was `delivered` turns `bounced` when the receiving server returns the message later, and `complained` when the recipient reports it as unwanted. A recipient on the [suppression list](#suppression-list) is `suppressed` and nothing is sent to it. The message status is `queued` or `deferred` while any recipient still is, then `delivered`, `bounced` or `partially_delivered`. A sent message can no longer be moved or cancelled, so `PATCH` and `DELETE` return `409`.
+
+The DKIM signature covers the `List-` headers, `Feedback-ID`, `CFBL-Address`, `CFBL-Feedback-ID` and `X-CSA-Complaints` when a message has them, as mail providers and the Certified Senders Alliance ask.
+
+### Suppression list
+
+Mail to addresses that do not exist makes receiving servers distrust everything a mailbox sends. Each mailbox therefore has a suppression list, and the sending API sends nothing to an address on it. An address is added when:
+
+- the receiving server answers that the mailbox does not exist, right away or in a bounce report that arrives later
+- the domain of the address does not exist or accepts no mail
+- the recipient reports a message as unwanted and their mail provider passes that on
+
+A full mailbox, a refusal for policy reasons, a delivery that ran out of time and a message an administrator removed from the queue never add an address.
+
+A later message through the API leaves a suppressed recipient out and still goes to the others. The address is named in `rejected`, shows as `suppressed` under `GET /api/v1/emails/{id}` and sends an `email.suppressed` event. When every recipient is suppressed, the request returns `422` and nothing is sent. Mail written in the web client or sent by a mail app is never held back.
+
+The owner sees and changes the list in the web client and the apps, under Settings, Import and apps, below the webhooks. The same place shows how many recipients of the last seven days had no mailbox or reported the mail, next to the limits that follow below.
+
+| Request                               | Does                                                                                                             |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/suppressions`            | Lists the addresses, newest first, with `reason`, `detail` and `createdAt`. Takes `search`, `limit` and `offset` |
+| `POST /api/v1/suppressions`           | Adds `{ "email" }`, for people who unsubscribed somewhere else                                                   |
+| `DELETE /api/v1/suppressions/{email}` | Removes an address, so mail goes to it again                                                                     |
+| `GET /api/v1/reputation`              | Shows what happened to the mail of the last seven days                                                           |
+
+`reason` is `bounce`, `complaint` or `manual`. All four requests need a key that can send mail.
+
+```json
+{
+	"days": 7,
+	"sent": 12480,
+	"delivered": 12391,
+	"bounced": 89,
+	"hardBounced": 61,
+	"complained": 9,
+	"suppressed": 240,
+	"hardBounceRate": 0.00489,
+	"complaintRate": 0.00073,
+	"hardBounceRateLimit": 0.01,
+	"complaintRateLimit": 0.003
+}
+```
+
+`hardBounced` counts the bounces that added an address to the list. Many mail providers start to distrust a sender above a hard bounce rate of `0.01` or a complaint rate of `0.003`, which are the limits the Certified Senders Alliance uses too. The answer repeats them as `hardBounceRateLimit` and `complaintRateLimit`.
+
+To learn about complaints, every message sent through the API carries a `CFBL-Address` header (RFC 9477) that names the sending address. Mail providers that take part send their complaint reports there. RabbitMail reads those reports and bounce reports when they arrive in the mailbox, and leaves them in the inbox. A `CFBL-Address` header of your own sends the reports elsewhere, and RabbitMail then learns nothing from them. Large providers such as Gmail and Outlook.com report complaints only in their own dashboards.
 
 ### Resend compatible API
 
@@ -298,15 +343,17 @@ An app that only has a field for the Resend key and always calls `api.resend.com
 
 Instead of asking for the status, a program can be told. Add the address of your endpoint under Settings, Import and apps, API keys, Webhooks, choose its events, and copy the signing secret that is shown once. A mailbox can have five webhooks. Test sends a `webhook.test` event right away and shows the answer.
 
-Each webhook gets the events it was created with. Delivery of mail sent through the API sends the three events below, and Incoming mail sends [`email.received`](#incoming-mail). Webhooks made before incoming mail events existed only get delivery events. `POST /api/v1/webhooks` takes `{ "url", "events" }`, where `events` is a list of `delivery`, `received` or both, and is `["delivery"]` when left out. `GET /api/v1/webhooks` lists them, `POST /api/v1/webhooks/{id}/test` sends a test event and `DELETE /api/v1/webhooks/{id}` removes one. A key with Manage webhooks can call all of them, so a program can register its own webhook.
+Each webhook gets the events it was created with. Delivery of mail sent through the API sends the events below, and Incoming mail sends [`email.received`](#incoming-mail). Webhooks made before incoming mail events existed only get delivery events. `POST /api/v1/webhooks` takes `{ "url", "events" }`, where `events` is a list of `delivery`, `received` or both, and is `["delivery"]` when left out. `GET /api/v1/webhooks` lists them, `POST /api/v1/webhooks/{id}/test` sends a test event and `DELETE /api/v1/webhooks/{id}` removes one. A key with Manage webhooks can call all of them, so a program can register its own webhook.
 
 For delivery, RabbitMail sends a `POST` with a JSON body for each recipient of a message sent through the API:
 
-| Event                    | Sent when                                                              |
-| ------------------------ | ---------------------------------------------------------------------- |
-| `email.delivered`        | The receiving server accepted the message                              |
-| `email.delivery_delayed` | The first attempt was deferred. RabbitMail keeps trying for three days |
-| `email.bounced`          | The message was refused, or every attempt failed                       |
+| Event                    | Sent when                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `email.delivered`        | The receiving server accepted the message                                                |
+| `email.delivery_delayed` | The first attempt was deferred. RabbitMail keeps trying for three days                   |
+| `email.bounced`          | The message was refused, every attempt failed, or the receiving server returned it later |
+| `email.suppressed`       | The recipient was left out because the address is on the suppression list                |
+| `email.complained`       | The recipient reported the message as unwanted                                           |
 
 ```json
 {

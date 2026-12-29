@@ -17,6 +17,7 @@ import {
 import {
 	addressDigest,
 	deniedAddress,
+	EDGE_PROTOCOL_VERSION,
 	EdgeLinkClient,
 	EdgeLinkServer,
 	EdgeOfflineError,
@@ -55,12 +56,12 @@ class HomeInbound implements InboundHandler {
 }
 
 class RecordingTransport implements OutboundTransport {
-	deliveries: Array<{ from: string; domain: string; recipients: string[]; raw: string }> = [];
+	deliveries: Array<{ from: string; domain: string; recipients: string[]; raw: string; requireTls: boolean }> = [];
 	hold: Promise<void> | null = null;
 
-	async deliver(from: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
+	async deliver(from: string, domain: string, recipients: string[], raw: Uint8Array, options?: { requireTls?: boolean }): Promise<OutboundRecipientResult[]> {
 		await this.hold;
-		this.deliveries.push({ from, domain, recipients, raw: new TextDecoder().decode(raw) });
+		this.deliveries.push({ from, domain, recipients, raw: new TextDecoder().decode(raw), requireTls: options?.requireTls === true });
 		return recipients.map((recipient) =>
 			recipient.startsWith("gone@")
 				? { recipient, status: "failed", detail: "550 5.1.1 No such user\r\nInjected: header" }
@@ -350,6 +351,97 @@ describe("edge link", () => {
 		expect(client.sendsInFlight).toBe(0);
 	});
 
+	test("tells the edge when a delivery has to be encrypted", async () => {
+		const outbound = new RecordingTransport();
+		const { edge, connect } = await setup({ outbound });
+		const client = connect();
+		await until(() => edge.linked && client.status.state === "online");
+		const raw = new TextEncoder().encode("Subject: Out\r\n\r\nhello\r\n");
+
+		expect(client.canRequireTls).toBe(true);
+		await client.send("alice@example.com", "example.org", ["bob@example.org"], raw);
+		await client.send("alice@example.com", "example.org", ["bob@example.org"], raw, { requireTls: true });
+		expect(outbound.deliveries.map((delivery) => delivery.requireTls)).toEqual([false, true]);
+	});
+
+	test("announces the TLS requirement only to a server that asks for it", async () => {
+		const { code, edge, address } = await setup({ outbound: new RecordingTransport() });
+		const ready = (features?: string) =>
+			new Promise<Record<string, unknown>>((resolve, reject) => {
+				const socket = new WebSocket(`${address}/link`, {
+					headers: { Authorization: `Bearer ${code}`, ...(features !== undefined && { "RabbitMail-Link-Features": features }) },
+				} as unknown as string[]);
+				socket.addEventListener("open", () =>
+					socket.send(JSON.stringify({ t: "hello", protocol: EDGE_PROTOCOL_VERSION, server: "home.example.com", maxMessageBytes: 1024 })),
+				);
+				socket.addEventListener("message", (event) => {
+					const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+
+					if (frame.t === "ready") {
+						socket.close();
+						resolve(frame);
+					}
+				});
+				socket.addEventListener("error", () => reject(new Error("The link failed")));
+			});
+
+		const older = await ready();
+		expect(Object.keys(older)).not.toContain("requireTls");
+		expect(older.outbound).toBe(true);
+		await until(() => !edge.linked);
+		expect(Object.keys(await ready("something-else"))).not.toContain("requireTls");
+		await until(() => !edge.linked);
+		expect((await ready("something-else, Require-TLS")).requireTls).toBe(true);
+	});
+
+	test("knows that an edge from before the TLS requirement cannot enforce it", async () => {
+		const old = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("Upgrade required", { status: 426 })),
+			websocket: {
+				message(socket, data) {
+					const frame = JSON.parse(String(data)) as { t: string; at?: number };
+
+					if (frame.t === "hello") {
+						socket.send(
+							JSON.stringify({
+								t: "ready",
+								protocol: EDGE_PROTOCOL_VERSION,
+								hostname: "old.example.net",
+								version: "0.14.0",
+								startedAt: new Date().toISOString(),
+								outbound: true,
+								mailApps: false,
+								smtpTlsa: null,
+								daneManaged: false,
+								danePhase: "idle",
+							}),
+						);
+					} else if (frame.t === "ping") {
+						socket.send(JSON.stringify({ t: "pong", at: frame.at }));
+					}
+				},
+			},
+		});
+		cleanup.push(() => void old.stop(true));
+		const client = new EdgeLinkClient({
+			url: `ws://127.0.0.1:${old.port}`,
+			pairingCode: newPairingCode(),
+			serverName: "home.example.com",
+			maxMessageBytes: () => 512 * 1024,
+			maxRecipients: 10,
+			inbound: new HomeInbound(),
+			pingIntervalMs: 100,
+			retryDelaysMs: [20],
+		}).start();
+		cleanup.push(() => client.stop());
+		await until(() => client.status.state === "online");
+
+		expect(client.status.sendsMail).toBe(true);
+		expect(client.canRequireTls).toBe(false);
+	});
+
 	test("asks the home server to retry when an edge cannot send", async () => {
 		const quiet = await setup();
 		const client = quiet.connect();
@@ -519,6 +611,11 @@ describe("edge link", () => {
 		const ready = { t: "ready", protocol: 1, hostname: "mx.example.org", version: "test", startedAt: new Date().toISOString(), outbound: true, mailApps: true };
 		expect(parseEdgeFrame(JSON.stringify({ ...ready, smtpTlsa: "a".repeat(64) }), 10)).not.toBeNull();
 		expect(parseEdgeFrame(JSON.stringify({ ...ready, smtpTlsa: "bad" }), 10)).toBeNull();
+		expect(parseEdgeFrame(JSON.stringify({ ...ready, smtpTlsa: null, daneManaged: false, danePhase: "idle", requireTls: true }), 10)).toMatchObject({
+			requireTls: true,
+		});
+		expect(parseEdgeFrame(JSON.stringify({ ...ready, smtpTlsa: null, daneManaged: false, danePhase: "idle", requireTls: 1 }), 10)).toBeNull();
+		expect(parseEdgeFrame(JSON.stringify({ ...ready, requireTls: true }), 10)).toBeNull();
 		const envelope = { sender: "a@b.c", recipients: ["d@e.f"], remoteAddress: "192.0.2.1", helo: "x", secure: true };
 
 		expect(parseEdgeFrame(JSON.stringify({ t: "message", id, envelope, size: 10 }), 10)).not.toBeNull();
@@ -554,6 +651,8 @@ describe("edge link", () => {
 		const send = { t: "send", id, from: "a@example.com", domain: "example.org", recipients: ["b@example.org"], size: 10 };
 
 		expect(parseHomeFrame(JSON.stringify(send))).not.toBeNull();
+		expect(parseHomeFrame(JSON.stringify({ ...send, requireTls: true }))).toMatchObject({ requireTls: true });
+		expect(parseHomeFrame(JSON.stringify({ ...send, requireTls: "yes" }))).toBeNull();
 		expect(parseHomeFrame(JSON.stringify({ ...send, from: "" }))).not.toBeNull();
 		expect(parseHomeFrame(JSON.stringify({ ...send, recipients: ["b@example.org", "c@elsewhere.net"] }))).toBeNull();
 		expect(parseHomeFrame(JSON.stringify({ ...send, recipients: [] }))).toBeNull();

@@ -21,6 +21,8 @@ import { registerMailApiRoutes } from "./routes/mail-api.ts";
 import { registerClientOpenApiRoute } from "./routes/client-openapi.ts";
 import { registerResendApiRoutes, RESEND_PREFIX, resendNotFound } from "./routes/resend-api.ts";
 import { registerWebhookRoutes, type WebhookServices } from "./routes/webhooks.ts";
+import { registerSuppressionRoutes } from "./routes/suppressions.ts";
+import type { SuppressionRepository } from "./database/suppression-repository.ts";
 import type { DeliveryTracking } from "./services/delivery-tracking.ts";
 import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
 import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
@@ -91,7 +93,7 @@ export function createServerApp(
 				NativeMailServices &
 				AppPasswordServices &
 				ApiKeyServices &
-				WebhookServices & { deliveryTracking: DeliveryTracking } & MailboxServices &
+				WebhookServices & { deliveryTracking: DeliveryTracking; suppressions: SuppressionRepository } & MailboxServices &
 				ReminderServices &
 				TransportSecurityServices &
 				MailRoutingServices &
@@ -583,6 +585,23 @@ export function createServerApp(
 					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
 				},
 				{ ...services, webhooks: services.webhooks, ...(services.apiKeys && { apiKeys: services.apiKeys }) },
+			);
+		}
+
+		if (services.suppressions) {
+			registerSuppressionRoutes(
+				app,
+				{
+					allowedOrigins: clientOrigins,
+					sessionCookieSecure: config.sessionCookieSecure ?? false,
+					sessionCookieSameSite: config.sessionCookieSameSite ?? "Lax",
+				},
+				{
+					...services,
+					suppressions: services.suppressions,
+					...(services.deliveryTracking && { deliveryTracking: services.deliveryTracking }),
+					...(services.apiKeys && { apiKeys: services.apiKeys }),
+				},
 			);
 		}
 

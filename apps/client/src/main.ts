@@ -252,6 +252,12 @@ import {
 	type Webhook,
 	type CreatedWebhook,
 	type WebhookEvent,
+	listSuppressions,
+	addSuppression,
+	removeSuppression,
+	sendingReputation,
+	type Suppression,
+	type SendingReputation,
 	fetchVaultKey,
 	nativeMailStatus,
 	sendNativeMail,
@@ -970,6 +976,14 @@ const sendApi = fresh({
 	webhookUrl: "",
 	webhookEvents: ["delivery"] as WebhookEvent[],
 	createdWebhook: null as CreatedWebhook | null,
+	suppressionsShown: false,
+	suppressions: [] as Suppression[],
+	suppressionTotal: 0,
+	suppressionSearch: "",
+	suppressionSearched: "",
+	suppressionPage: 0,
+	suppressionEmail: "",
+	reputation: null as SendingReputation | null,
 	busy: false,
 	message: "",
 	error: "",
@@ -5977,6 +5991,7 @@ function sendApiSection(): string {
       ${sendApi.created ? `<div class="invitation-secret"><div><strong>Copy this API key now</strong><span>It is shown only once, for ${escape(sendApi.created.label)}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">Copy</button></div>` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>API key</th><th>Can</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
       ${webhooksPart()}
+      ${suppressionsPart()}
     </section>`;
 }
 
@@ -6000,7 +6015,7 @@ function webhooksPart(): string {
 
 	return `
       <h4 class="send-api-subheading">Webhooks</h4>
-      <p class="domain-help">RabbitMail calls these addresses when a message sent through the API is delivered, delayed or bounced, or when new mail arrives, as you choose for each webhook. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.</p>
+      <p class="domain-help">RabbitMail calls these addresses when a message sent through the API is delivered, delayed, bounced, reported as unwanted or left out because of the suppression list, or when new mail arrives, as you choose for each webhook. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.</p>
       <p class="domain-help">${
 				state.auth.account?.mode === "zero-access"
 					? "For incoming mail this zero-access mailbox only sends who the message is from and to, the folder, the size and the time. The subject, the text and the attachments stay encrypted."
@@ -6016,6 +6031,163 @@ function webhooksPart(): string {
       </form>
       ${sendApi.createdWebhook ? `<div class="invitation-secret"><div><strong>Copy this signing secret now</strong><span>It is shown only once</span></div><code>${escape(sendApi.createdWebhook.secret)}</code><button type="button" data-action="copy-webhook-secret">Copy</button></div>` : ""}
       ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Webhook</th><th>Last call</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
+}
+
+const SUPPRESSION_PAGE = 10;
+const SUPPRESSION_REASONS: Record<Suppression["reason"], string> = {
+	bounce: "Mailbox does not exist",
+	complaint: "Reported as unwanted",
+	manual: "Added by hand",
+};
+
+function percentText(value: number): string {
+	const percent = value * 100;
+	return `${Number(percent.toFixed(percent >= 10 ? 0 : percent >= 1 ? 1 : 2))}%`;
+}
+
+function reputationPart(reputation: SendingReputation): string {
+	const tile = (label: string, value: string, note: string, high = false) =>
+		`<div class="send-api-stat${high ? " send-api-stat-high" : ""}"><span>${escape(label)}</span><strong>${escape(value)}</strong><small>${escape(note)}</small></div>`;
+	const bounceLimit = reputation.hardBounceRateLimit ?? 0.01;
+	const complaintLimit = reputation.complaintRateLimit ?? 0.003;
+	const count = (value: number) => value.toLocaleString();
+	return `
+      <div class="send-api-stats" role="group" aria-label="Mail sent through the API in the last ${reputation.days} days">
+        ${tile("Sent", count(reputation.sent), `Last ${reputation.days} days`)}
+        ${tile("Mailbox does not exist", percentText(reputation.hardBounceRate), `${count(reputation.hardBounced)} of ${count(reputation.sent)}, keep under ${percentText(bounceLimit)}`, reputation.hardBounceRate > bounceLimit)}
+        ${tile("Reported as unwanted", percentText(reputation.complaintRate), `${count(reputation.complained)} of ${count(reputation.delivered)}, keep under ${percentText(complaintLimit)}`, reputation.complaintRate > complaintLimit)}
+        ${tile("Left out", count(reputation.suppressed), "Recipients on the list below")}
+      </div>`;
+}
+
+function suppressionsPart(): string {
+	if (!sendApi.suppressionsShown) {
+		return "";
+	}
+
+	const rows = sendApi.suppressions
+		.map(
+			(item) => `
+    <tr>
+      <td><strong class="webhook-url">${escape(item.email)}</strong><small>Added ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td>${escape(SUPPRESSION_REASONS[item.reason] ?? item.reason)}${item.detail && item.reason === "bounce" ? `<small class="webhook-url">${escape(item.detail)}</small>` : ""}</td>
+      <td><button type="button" class="table-action" data-action="remove-suppression" data-suppression="${escape(item.email)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></td>
+    </tr>`,
+		)
+		.join("");
+	const searched = sendApi.suppressionSearched;
+	const searchable = sendApi.suppressionTotal > SUPPRESSION_PAGE || searched !== "";
+	const first = sendApi.suppressionPage * SUPPRESSION_PAGE;
+	const last = first + sendApi.suppressions.length;
+	const pages = Math.ceil(sendApi.suppressionTotal / SUPPRESSION_PAGE);
+
+	return `
+      <h4 class="send-api-subheading">Suppression list</h4>
+      <p class="domain-help">Mail sent through the API leaves these addresses out. RabbitMail adds an address when its mailbox does not exist or when the recipient reports a message as unwanted, because sending there again harms how other mail servers treat this mailbox. Remove an address to send to it again. Mail written in RabbitMail itself is not affected.</p>
+      ${sendApi.reputation ? reputationPart(sendApi.reputation) : ""}
+      <form class="license-redeem-form" data-form="suppression">
+        <label for="suppression-email"><span>Address to leave out</span><input id="suppression-email" name="suppression-email" data-input="suppression-email" type="email" value="${escape(sendApi.suppressionEmail)}" placeholder="name@example.com" maxlength="320" autocomplete="off" required></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Add</button>
+      </form>
+      ${
+				searchable
+					? `<form class="license-redeem-form send-api-search" data-form="suppression-search">
+        <label for="suppression-search"><span>Find an address</span><input id="suppression-search" name="suppression-search" data-input="suppression-search" type="search" value="${escape(sendApi.suppressionSearch)}" placeholder="Part of an address" maxlength="320" autocomplete="off"></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Find</button>
+      </form>`
+					: ""
+			}
+      ${
+				rows
+					? `<div class="domain-table-wrap"><table class="domain-table suppression-table"><thead><tr><th>Address</th><th>Why</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: `<p class="domain-help">${searched ? `No address on the list contains ${escape(searched)}.` : "No address is on the list."}</p>`
+			}
+      ${
+				pages > 1
+					? `<nav class="send-api-pages" aria-label="Pages of the suppression list">
+        <span>${(first + 1).toLocaleString()} to ${last.toLocaleString()} of ${sendApi.suppressionTotal.toLocaleString()}</span>
+        <div>
+          <button type="button" class="secondary-button" data-action="suppression-page" data-page="${sendApi.suppressionPage - 1}" ${sendApi.busy || sendApi.suppressionPage === 0 ? "disabled" : ""}>Previous</button>
+          <button type="button" class="secondary-button" data-action="suppression-page" data-page="${sendApi.suppressionPage + 1}" ${sendApi.busy || sendApi.suppressionPage >= pages - 1 ? "disabled" : ""}>Next</button>
+        </div>
+      </nav>`
+					: ""
+			}`;
+}
+
+async function loadSuppressions(): Promise<void> {
+	try {
+		const list = (page: number) =>
+			listSuppressions(state.auth.serverUrl, { search: sendApi.suppressionSearched, limit: SUPPRESSION_PAGE, offset: page * SUPPRESSION_PAGE });
+		let [page, reputation] = await Promise.all([list(sendApi.suppressionPage), sendingReputation(state.auth.serverUrl).catch(() => null)]);
+		const lastPage = Math.max(0, Math.ceil(page.total / SUPPRESSION_PAGE) - 1);
+
+		if (sendApi.suppressionPage > lastPage) {
+			sendApi.suppressionPage = lastPage;
+			page = await list(lastPage);
+		}
+
+		sendApi.suppressions = page.suppressions;
+		sendApi.suppressionTotal = page.total;
+		sendApi.reputation = reputation;
+		sendApi.suppressionsShown = true;
+	} catch (error) {
+		if (sendApi.suppressionsShown) {
+			sendApi.error = error instanceof Error ? error.message : "The suppression list could not be loaded";
+		}
+	}
+}
+
+async function changeSuppressions(work: () => Promise<void>, failure: string): Promise<void> {
+	if (sendApi.busy) {
+		return;
+	}
+
+	sendApi.busy = true;
+	sendApi.error = "";
+	render();
+
+	try {
+		await work();
+	} catch (error) {
+		sendApi.error = error instanceof Error ? error.message : failure;
+	} finally {
+		sendApi.busy = false;
+		render();
+	}
+}
+
+function submitSuppression(): Promise<void> {
+	return changeSuppressions(async () => {
+		const added = await addSuppression(state.auth.serverUrl, sendApi.suppressionEmail.trim());
+		sendApi.suppressionEmail = "";
+		sendApi.suppressionPage = 0;
+		sendApi.message = `${added.email} is on the suppression list`;
+		await loadSuppressions();
+	}, "The address could not be added");
+}
+
+function searchSuppressions(): Promise<void> {
+	return changeSuppressions(async () => {
+		sendApi.suppressionSearched = sendApi.suppressionSearch.trim();
+		sendApi.suppressionPage = 0;
+		await loadSuppressions();
+	}, "The suppression list could not be searched");
+}
+
+function showSuppressionPage(page: number): Promise<void> {
+	return changeSuppressions(async () => {
+		sendApi.suppressionPage = Math.max(0, page);
+		await loadSuppressions();
+	}, "The page could not be loaded");
+}
+
+function dropSuppression(email: string): Promise<void> {
+	return changeSuppressions(async () => {
+		await removeSuppression(state.auth.serverUrl, email);
+		sendApi.message = `${email} can receive API mail again`;
+		await loadSuppressions();
+	}, "The address could not be removed");
 }
 
 async function submitWebhook(): Promise<void> {
@@ -6092,7 +6264,7 @@ async function removeWebhook(id: string): Promise<void> {
 
 async function loadSendApi(): Promise<void> {
 	try {
-		[sendApi.items, sendApi.webhooks] = await Promise.all([listApiKeys(state.auth.serverUrl), listWebhooks(state.auth.serverUrl)]);
+		[sendApi.items, sendApi.webhooks] = await Promise.all([listApiKeys(state.auth.serverUrl), listWebhooks(state.auth.serverUrl), loadSuppressions()]);
 		sendApi.error = "";
 	} catch (error) {
 		sendApi.error = error instanceof Error ? error.message : "API keys could not be loaded";
@@ -10894,6 +11066,14 @@ function resetDomainManagement(): void {
 	sendApi.webhooks = [];
 	sendApi.webhookUrl = "";
 	sendApi.createdWebhook = null;
+	sendApi.suppressionsShown = false;
+	sendApi.suppressions = [];
+	sendApi.suppressionTotal = 0;
+	sendApi.suppressionSearch = "";
+	sendApi.suppressionSearched = "";
+	sendApi.suppressionPage = 0;
+	sendApi.suppressionEmail = "";
+	sendApi.reputation = null;
 	sendApi.error = "";
 	state.domainManagement.open = false;
 	state.domainManagement.loading = false;
@@ -12898,6 +13078,12 @@ root.addEventListener("click", (event) => {
 	} else if (action === "delete-webhook" && actionable.dataset.webhook) {
 		void removeWebhook(actionable.dataset.webhook);
 		return;
+	} else if (action === "remove-suppression" && actionable.dataset.suppression) {
+		void dropSuppression(actionable.dataset.suppression);
+		return;
+	} else if (action === "suppression-page" && actionable.dataset.page) {
+		void showSuppressionPage(Number(actionable.dataset.page));
+		return;
 	} else if (action === "open-api-reference") {
 		window.open(apiReferenceUrl(), "_blank", "noopener,noreferrer");
 		return;
@@ -13521,6 +13707,10 @@ root.addEventListener("input", (event) => {
 		sendApi.addresses = input.value;
 	} else if (name === "webhook-url") {
 		sendApi.webhookUrl = input.value;
+	} else if (name === "suppression-email") {
+		sendApi.suppressionEmail = input.value;
+	} else if (name === "suppression-search") {
+		sendApi.suppressionSearch = input.value;
 	} else if (name === "webhook-event") {
 		const event = input.value === "received" ? "received" : "delivery";
 		const others = sendApi.webhookEvents.filter((item) => item !== event);
@@ -13641,6 +13831,10 @@ root.addEventListener("submit", (event) => {
 		void submitApiKey();
 	} else if (form.dataset.form === "webhook") {
 		void submitWebhook();
+	} else if (form.dataset.form === "suppression") {
+		void submitSuppression();
+	} else if (form.dataset.form === "suppression-search") {
+		void searchSuppressions();
 	} else if (form.dataset.form === "license") {
 		void submitDomainLicense();
 	} else if (form.dataset.form === "domain-manager-invitation") {

@@ -1,5 +1,12 @@
 import { isIP } from "node:net";
-import { SmtpRelayTransport, type OutboundRecipientResult, type OutboundTransport, type ResolvedMailHost, type SmtpRelaySecurity } from "@rabbitmail/smtp";
+import {
+	SmtpRelayTransport,
+	type OutboundDeliveryOptions,
+	type OutboundRecipientResult,
+	type OutboundTransport,
+	type ResolvedMailHost,
+	type SmtpRelaySecurity,
+} from "@rabbitmail/smtp";
 import { DEFAULT_RELAY_SETTINGS, type RelayRepository, type RelaySettings } from "../database/relay-repository.ts";
 import { isSrsAddress } from "../mail/srs.ts";
 
@@ -197,13 +204,19 @@ export class OutboundRelay implements OutboundTransport {
 		return await this.#transport(settings).verify();
 	}
 
-	async deliver(envelopeFrom: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
+	async deliver(
+		envelopeFrom: string,
+		domain: string,
+		recipients: string[],
+		raw: Uint8Array,
+		options?: OutboundDeliveryOptions,
+	): Promise<OutboundRecipientResult[]> {
 		const relay = await this.#current();
 
 		if (relay.transport && (relay.settings.relayForwarded || sentByMailbox(envelopeFrom))) {
 			return await relay.transport.deliver(envelopeFrom, domain, recipients, raw);
 		}
 
-		return await this.#fallback.deliver(envelopeFrom, domain, recipients, raw);
+		return await this.#fallback.deliver(envelopeFrom, domain, recipients, raw, options);
 	}
 }

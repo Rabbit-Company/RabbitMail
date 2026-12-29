@@ -4,6 +4,18 @@ import type { InboundEnvelope, OutboundRecipientResult, RecipientDecision } from
 export const EDGE_PROTOCOL_VERSION = 2;
 export const EDGE_LINK_PATH = "/link";
 export const EDGE_PAIR_PATH = "/pair";
+export const EDGE_FEATURES_HEADER = "RabbitMail-Link-Features";
+export const EDGE_FEATURE_REQUIRE_TLS = "require-tls";
+
+export function edgeFeatures(header: string | null): Set<string> {
+	return new Set(
+		(header ?? "")
+			.slice(0, 1024)
+			.split(",")
+			.map((feature) => feature.trim().toLowerCase())
+			.filter((feature) => /^[a-z0-9-]{1,32}$/u.test(feature)),
+	);
+}
 export const EDGE_LINK_PORT = 8025;
 export const CHUNK_BYTES = 256 * 1024;
 export const TRANSFER_ID_BYTES = 16;
@@ -33,7 +45,7 @@ export type HomeFrame =
 	| { t: "message-reply"; id: string; code: number; text: string }
 	| { t: "stats-ack"; seq: number }
 	| { t: "ping"; at: number }
-	| { t: "send"; id: string; from: string; domain: string; recipients: string[]; size: number }
+	| { t: "send"; id: string; from: string; domain: string; recipients: string[]; size: number; requireTls?: boolean }
 	| { t: "send-end"; id: string }
 	| RelayFrame
 	| { t: "relay"; enabled: boolean }
@@ -53,6 +65,7 @@ export type EdgeFrame =
 			smtpTlsa?: string | null;
 			daneManaged?: boolean;
 			danePhase?: "idle" | "publishing" | "waiting" | "cleaning" | "error";
+			requireTls?: boolean;
 	  }
 	| { t: "dane-phase"; phase: "idle" | "publishing" | "waiting" | "cleaning" | "error" }
 	| RelayFrame
@@ -183,7 +196,8 @@ export function parseHomeFrame(raw: string): HomeFrame | null {
 		case "ping":
 			return exactKeys(frame, ["t", "at"]) && count(frame.at) ? (frame as HomeFrame) : null;
 		case "send":
-			return exactKeys(frame, ["t", "id", "from", "domain", "recipients", "size"]) &&
+			return (exactKeys(frame, ["t", "id", "from", "domain", "recipients", "size"]) ||
+				(exactKeys(frame, ["t", "id", "from", "domain", "recipients", "size", "requireTls"]) && typeof frame.requireTls === "boolean")) &&
 				validTransferId(frame.id) &&
 				address(frame.from, true) &&
 				domainName(frame.domain) &&
@@ -284,7 +298,20 @@ export function parseEdgeFrame(raw: string, maxRecipients: number): EdgeFrame | 
 			return (exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps"]) ||
 				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa"]) ||
 				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa", "daneManaged"]) ||
-				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa", "daneManaged", "danePhase"])) &&
+				exactKeys(frame, ["t", "protocol", "hostname", "version", "startedAt", "outbound", "mailApps", "smtpTlsa", "daneManaged", "danePhase"]) ||
+				exactKeys(frame, [
+					"t",
+					"protocol",
+					"hostname",
+					"version",
+					"startedAt",
+					"outbound",
+					"mailApps",
+					"smtpTlsa",
+					"daneManaged",
+					"danePhase",
+					"requireTls",
+				])) &&
 				count(frame.protocol) &&
 				text(frame.hostname, 253) &&
 				text(frame.version, 64) &&
@@ -293,6 +320,7 @@ export function parseEdgeFrame(raw: string, maxRecipients: number): EdgeFrame | 
 				typeof frame.mailApps === "boolean" &&
 				(frame.smtpTlsa === undefined || frame.smtpTlsa === null || (typeof frame.smtpTlsa === "string" && /^[a-f0-9]{64}$/u.test(frame.smtpTlsa))) &&
 				(frame.daneManaged === undefined || typeof frame.daneManaged === "boolean") &&
+				(frame.requireTls === undefined || typeof frame.requireTls === "boolean") &&
 				(frame.danePhase === undefined || ["idle", "publishing", "waiting", "cleaning", "error"].includes(frame.danePhase as string))
 				? (frame as EdgeFrame)
 				: null;

@@ -3,12 +3,14 @@ import {
 	createMailbox,
 	deleteMailbox,
 	disableMailboxTwoFactor,
+	mailboxReputation,
 	removeMailboxAlias,
 	resetMailboxPassword,
 	revokeInvitation,
 	setMailboxEnabled,
 	updateMailboxLimits,
 	type AdminMailbox,
+	type SendingReputation,
 } from "../api.ts";
 import { escapeHtml, formatBytes, formatCount, formatDate, usageBar } from "../format.ts";
 import { rerender, run, state } from "../state.ts";
@@ -341,6 +343,7 @@ export function mailboxPage(id: string): string {
       ${statTile("Hourly send limit", mailbox.effectiveLimits.hourlySendLimit > 0 ? formatCount(mailbox.effectiveLimits.hourlySendLimit) : "No limit")}
       ${statTile("Two-factor sign-in", mailbox.twoFactor ? "On" : "Off")}
     </div>
+    <section class="card" data-mailbox-reputation hidden></section>
     ${periodFilter()}
     ${chartCard("Activity")}
     ${domain ? aliasCard(mailbox, domain.name) : ""}
@@ -389,6 +392,34 @@ export function mailboxPage(id: string): string {
   `;
 }
 
+function percentText(value: number): string {
+	const percent = value * 100;
+	return `${Number(percent.toFixed(percent >= 10 ? 0 : percent >= 1 ? 1 : 2))}%`;
+}
+
+function reputationCard(reputation: SendingReputation): string {
+	const high = reputation.hardBounceRate > reputation.hardBounceRateLimit || reputation.complaintRate > reputation.complaintRateLimit;
+	return `
+      <h2>Mail sent through the API <span class="status ${high ? "status-warning" : "status-good"}">${high ? "Above a limit" : "Within the limits"}</span></h2>
+      <p class="muted">The last ${reputation.days} days. Mail providers start to distrust a sender whose mail often goes to addresses that do not exist or is reported as unwanted. A server webhook for Delivery warns you once a mailbox is above a limit after 100 recipients.</p>
+      <div class="stat-grid">
+        ${statTile("Recipients", formatCount(reputation.sent))}
+        ${statTile("Mailbox does not exist", percentText(reputation.hardBounceRate), `${formatCount(reputation.hardBounced)} recipients, limit ${percentText(reputation.hardBounceRateLimit)}`)}
+        ${statTile("Reported as unwanted", percentText(reputation.complaintRate), `${formatCount(reputation.complained)} recipients, limit ${percentText(reputation.complaintRateLimit)}`)}
+        ${statTile("Left out", formatCount(reputation.suppressed), "Recipients on the mailbox's suppression list")}
+      </div>`;
+}
+
+async function showReputation(root: HTMLElement, id: string): Promise<void> {
+	const card = root.querySelector<HTMLElement>("[data-mailbox-reputation]");
+	const reputation = card ? await mailboxReputation(state.serverUrl, id).catch(() => null) : null;
+
+	if (card?.isConnected && reputation && reputation.sent + reputation.suppressed > 0) {
+		card.innerHTML = reputationCard(reputation);
+		card.hidden = false;
+	}
+}
+
 export function bindMailboxPage(root: HTMLElement, id: string): void {
 	bindCommon(root);
 	const mailbox = state.mailboxes.find((candidate) => candidate.id === id);
@@ -397,6 +428,7 @@ export function bindMailboxPage(root: HTMLElement, id: string): void {
 		return;
 	}
 
+	void showReputation(root, id);
 	bindActivity(root, { kind: "mailbox", id });
 	onSubmit(root, "#limits-form", async (data) => {
 		await run(async () => {

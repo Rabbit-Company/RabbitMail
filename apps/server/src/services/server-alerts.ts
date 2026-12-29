@@ -4,6 +4,7 @@ import type { QueueSummary } from "../database/outbound-queue-repository.ts";
 import type { ServerAlertRepository } from "../database/server-alert-repository.ts";
 import type { WebhookTables } from "../database/webhook-repository.ts";
 import type { BlocklistReport } from "./blocklists.ts";
+import { COMPLAINT_RATE_LIMIT, HARD_BOUNCE_RATE_LIMIT, type SendingReputation } from "./delivery-tracking.ts";
 import type { WebhookService } from "./webhooks.ts";
 
 export const ADMIN_WEBHOOK_EVENTS = ["mailboxes", "limits", "delivery", "blocklists", "dns", "certificates", "edges"] as const;
@@ -15,6 +16,8 @@ export type AdminWebhookEventType =
 	| "mailbox.deleted"
 	| "mailbox.storage_near_limit"
 	| "mailbox.sending_near_limit"
+	| "mailbox.bounce_rate_high"
+	| "mailbox.complaint_rate_high"
 	| "delivery.failing"
 	| "blocklist.listed"
 	| "domain.dns_failing"
@@ -36,6 +39,8 @@ const GROUPS: Record<AdminWebhookEventType, AdminWebhookEvent> = {
 	"mailbox.deleted": "mailboxes",
 	"mailbox.storage_near_limit": "limits",
 	"mailbox.sending_near_limit": "limits",
+	"mailbox.bounce_rate_high": "delivery",
+	"mailbox.complaint_rate_high": "delivery",
 	"delivery.failing": "delivery",
 	"blocklist.listed": "blocklists",
 	"domain.dns_failing": "dns",
@@ -65,6 +70,7 @@ export const NEAR_LIMIT_RATIO = 0.9;
 export const DELIVERY_FAILING_AFTER_MS = 60 * 60_000;
 export const CERTIFICATE_WARNING_MS = 14 * 24 * 60 * 60_000;
 export const EDGE_OFFLINE_AFTER_MS = 10 * 60_000;
+export const REPUTATION_MIN_SENT = 100;
 const FIVE_MINUTES = 5 * 60_000;
 const FIFTEEN_MINUTES = 15 * 60_000;
 const SIX_HOURS = 6 * 60 * 60_000;
@@ -103,6 +109,50 @@ export function sendingAlerts(mailboxes: AdminMailbox[], now: Date): AlertCondit
 				sent: mailbox.sentThisMonth,
 				limit: mailbox.effectiveLimits.monthlySendLimit,
 				percent: percent(mailbox.sentThisMonth, mailbox.effectiveLimits.monthlySendLimit),
+			},
+		}));
+}
+
+export interface MailboxReputation {
+	mailboxId: string;
+	email: string;
+	reputation: SendingReputation;
+}
+
+function ratePercent(value: number): number {
+	return Math.round(value * 10_000) / 100;
+}
+
+export function bounceRateAlerts(mailboxes: MailboxReputation[]): AlertCondition[] {
+	return mailboxes
+		.filter(({ reputation }) => reputation.sent >= REPUTATION_MIN_SENT && reputation.hardBounceRate > HARD_BOUNCE_RATE_LIMIT)
+		.map(({ mailboxId, email, reputation }) => ({
+			key: `bounce-rate:${mailboxId}`,
+			data: {
+				mailboxId,
+				email,
+				days: reputation.days,
+				sent: reputation.sent,
+				hardBounced: reputation.hardBounced,
+				percent: ratePercent(reputation.hardBounceRate),
+				limitPercent: ratePercent(HARD_BOUNCE_RATE_LIMIT),
+			},
+		}));
+}
+
+export function complaintRateAlerts(mailboxes: MailboxReputation[]): AlertCondition[] {
+	return mailboxes
+		.filter(({ reputation }) => reputation.sent >= REPUTATION_MIN_SENT && reputation.complaintRate > COMPLAINT_RATE_LIMIT)
+		.map(({ mailboxId, email, reputation }) => ({
+			key: `complaint-rate:${mailboxId}`,
+			data: {
+				mailboxId,
+				email,
+				days: reputation.days,
+				delivered: reputation.delivered,
+				complained: reputation.complained,
+				percent: ratePercent(reputation.complaintRate),
+				limitPercent: ratePercent(COMPLAINT_RATE_LIMIT),
 			},
 		}));
 }
@@ -219,6 +269,7 @@ export interface ServerAlertSources {
 	dns?: () => Promise<DomainDnsProblem[]>;
 	certificates?: () => CertificateCheck[];
 	edges?: () => Promise<EdgeCheck[]>;
+	reputation?: () => Promise<MailboxReputation[]>;
 }
 
 export function serverAlertSources(sources: ServerAlertSources): ServerAlertSource[] {
@@ -238,6 +289,22 @@ export function serverAlertSources(sources: ServerAlertSources): ServerAlertSour
 		result.push(
 			{ event: "mailbox.storage_near_limit", everyMs: FIFTEEN_MINUTES, collect: async (now) => storageAlerts(await mailboxes(now)) },
 			{ event: "mailbox.sending_near_limit", everyMs: FIFTEEN_MINUTES, collect: async (now) => sendingAlerts(await mailboxes(now), now) },
+		);
+	}
+
+	if (sources.reputation) {
+		const load = sources.reputation;
+		let cached: { at: number; value: Promise<MailboxReputation[]> } | null = null;
+		const reputation = (now: Date) => {
+			if (cached?.at !== now.valueOf()) {
+				cached = { at: now.valueOf(), value: load() };
+			}
+
+			return cached.value;
+		};
+		result.push(
+			{ event: "mailbox.bounce_rate_high", everyMs: FIFTEEN_MINUTES, collect: async (now) => bounceRateAlerts(await reputation(now)) },
+			{ event: "mailbox.complaint_rate_high", everyMs: FIFTEEN_MINUTES, collect: async (now) => complaintRateAlerts(await reputation(now)) },
 		);
 	}
 

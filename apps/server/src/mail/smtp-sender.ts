@@ -33,9 +33,63 @@ export interface MailSigningKey {
 
 export type MailIdentity = Pick<MailAccount, "email" | "displayName">;
 
+export const DKIM_SIGNED_HEADERS = [
+	"From",
+	"Sender",
+	"Reply-To",
+	"Subject",
+	"Date",
+	"Message-ID",
+	"To",
+	"Cc",
+	"MIME-Version",
+	"Content-Type",
+	"Content-Transfer-Encoding",
+	"Content-ID",
+	"Content-Description",
+	"Resent-Date",
+	"Resent-From",
+	"Resent-Sender",
+	"Resent-To",
+	"Resent-Cc",
+	"Resent-Message-ID",
+	"In-Reply-To",
+	"References",
+	"List-Id",
+	"List-Help",
+	"List-Unsubscribe",
+	"List-Unsubscribe-Post",
+	"List-Subscribe",
+	"List-Post",
+	"List-Owner",
+	"List-Archive",
+	"Feedback-ID",
+	"CFBL-Address",
+	"CFBL-Feedback-ID",
+	"X-CSA-Complaints",
+].join(":");
+
 export interface ComposeOptions {
 	keepBcc?: boolean;
 	autocrypt?: string;
+}
+
+function withHeaderNames(raw: Buffer, names: string[]): Buffer {
+	const end = raw.indexOf("\r\n\r\n");
+
+	if (names.length === 0 || end < 0) {
+		return raw;
+	}
+
+	let head = raw.subarray(0, end).toString("latin1");
+
+	for (const name of names) {
+		head = head.replace(new RegExp(`^${name.replace(/[^A-Za-z0-9-]/gu, "")}:`, "gimu"), `${name}:`);
+	}
+
+	const result = Buffer.concat([Buffer.from(head, "latin1"), raw.subarray(end)]);
+	raw.fill(0);
+	return result;
 }
 
 export async function composeRawMail(
@@ -58,6 +112,7 @@ export async function composeRawMail(
 				domainName: signingKey.domainName,
 				keySelector: signingKey.selector,
 				privateKey: signingKey.privateKey,
+				headerFieldNames: DKIM_SIGNED_HEADERS,
 			},
 		}),
 	});
@@ -103,7 +158,7 @@ export async function composeRawMail(
 
 		return {
 			messageId: compiled.messageId,
-			raw: compiled.message,
+			raw: withHeaderNames(compiled.message, Object.keys(message.headers ?? {})),
 			sentAt: sentAt.toISOString(),
 		};
 	} finally {
@@ -173,9 +228,10 @@ async function composeEncryptedMail(
 		root.build((error, built) => (error ? reject(error) : resolve(built)));
 	});
 
+	const signed = signingKey ? await signRawMail(raw, signingKey) : raw;
 	return {
 		messageId,
-		raw: signingKey ? await signRawMail(raw, signingKey) : raw,
+		raw: withHeaderNames(signed, Object.keys(message.headers ?? {})),
 		sentAt: sentAt.toISOString(),
 	};
 }
@@ -189,6 +245,7 @@ export async function signRawMail(raw: Uint8Array, signingKey: MailSigningKey): 
 			domainName: signingKey.domainName,
 			keySelector: signingKey.selector,
 			privateKey: signingKey.privateKey,
+			headerFieldNames: DKIM_SIGNED_HEADERS,
 		},
 	});
 

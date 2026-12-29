@@ -13,6 +13,7 @@ export interface RuntimeServerSettings {
 	maxMessageBytes?: number;
 	imapSearchDays?: number;
 	senderIcons?: boolean;
+	requireOutboundTls?: boolean;
 	mailAppHost?: string;
 	mailAppsThroughEdges?: boolean;
 	automaticCertificate?: boolean;
@@ -66,6 +67,7 @@ const KNOWN_SETTINGS = [
 	"maxMessageBytes",
 	"imapSearchDays",
 	"senderIcons",
+	"requireOutboundTls",
 	"mailAppHost",
 	"mailAppsThroughEdges",
 	"automaticCertificate",
@@ -113,6 +115,7 @@ function validSettings(value: unknown): value is RuntimeServerSettings {
 		integerWithin(record.mailTraceRows, ...MAIL_TRACE_LIMITS.mailTraceRows) &&
 		optionalBoolean(record.signInAlerts) &&
 		optionalBoolean(record.senderIcons) &&
+		optionalBoolean(record.requireOutboundTls) &&
 		optionalBoolean(record.mailAppsThroughEdges) &&
 		optionalBoolean(record.automaticCertificate) &&
 		(record.mailAppHost === undefined || record.mailAppHost === "" || publicHostname(record.mailAppHost)) &&

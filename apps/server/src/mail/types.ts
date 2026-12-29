@@ -59,7 +59,17 @@ export const MAX_OUTGOING_ATTACHMENTS = 50;
 export const MAX_OUTGOING_RECIPIENTS = 500;
 export const MAX_REPLY_TO = 10;
 export const MAX_CUSTOM_HEADERS = 20;
-const CUSTOM_HEADER_NAMES = new Set(["list-unsubscribe", "list-unsubscribe-post", "list-id", "auto-submitted", "precedence"]);
+const CUSTOM_HEADER_NAMES = new Set([
+	"list-unsubscribe",
+	"list-unsubscribe-post",
+	"list-id",
+	"list-help",
+	"feedback-id",
+	"cfbl-address",
+	"cfbl-feedback-id",
+	"auto-submitted",
+	"precedence",
+]);
 const RESERVED_HEADER = /^x-(?:spam|rspamd|virus|rabbitmail)/iu;
 
 export class MessageTooLargeError extends TypeError {
@@ -136,6 +146,14 @@ function email(value: unknown, path: string): string {
 	return result;
 }
 
+export function recipientAddress(value: unknown): string | null {
+	try {
+		return email(value, "email");
+	} catch {
+		return null;
+	}
+}
+
 function displayName(value: unknown, path: string): string {
 	const result = singleLineText(value, 1, 200, path);
 
@@ -144,6 +162,11 @@ function displayName(value: unknown, path: string): string {
 	}
 
 	return result;
+}
+
+function listHelpTargets(value: string): boolean {
+	const targets = value.split(",").map((entry) => entry.trim());
+	return targets.length > 0 && targets.every((target) => /^<(?:mailto:[^<>\s@]+@[^<>\s@]+|https:\/\/[^<>\s]+)>$/iu.test(target));
 }
 
 function customHeaders(value: unknown, path: string): Record<string, string> {
@@ -165,7 +188,7 @@ function customHeaders(value: unknown, path: string): Record<string, string> {
 
 		if (!/^[A-Za-z0-9-]{1,64}$/u.test(name) || !(CUSTOM_HEADER_NAMES.has(lower) || lower.startsWith("x-")) || RESERVED_HEADER.test(name)) {
 			throw new TypeError(
-				`${path}.${name} is not a header that can be set. Use X- headers, List-Unsubscribe, List-Unsubscribe-Post, List-Id, Auto-Submitted or Precedence`,
+				`${path}.${name} is not a header that can be set. Use X- headers, List-Unsubscribe, List-Unsubscribe-Post, List-Id, List-Help, Feedback-ID, CFBL-Address, CFBL-Feedback-ID, Auto-Submitted or Precedence`,
 			);
 		}
 
@@ -175,6 +198,10 @@ function customHeaders(value: unknown, path: string): Record<string, string> {
 
 		if (typeof headerValue !== "string" || headerValue.length > 998 || /[\u0000-\u0008\u000a-\u001f\u007f]/u.test(headerValue)) {
 			throw new TypeError(`${path}.${name} must be a single line of at most 998 characters`);
+		}
+
+		if (lower === "list-help" && !listHelpTargets(headerValue)) {
+			throw new TypeError(`${path}.${name} must list mailto: or https: addresses in angle brackets, such as <https://example.com/help>`);
 		}
 
 		seen.add(lower);

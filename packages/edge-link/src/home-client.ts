@@ -7,6 +7,8 @@ import {
 	DIRECTORY_PART_SIZE,
 	MAX_DIRECTORY_PARTS,
 	addressDigest,
+	EDGE_FEATURE_REQUIRE_TLS,
+	EDGE_FEATURES_HEADER,
 	EDGE_PAIR_PATH,
 	EDGE_PROTOCOL_VERSION,
 	chunkFrame,
@@ -114,6 +116,7 @@ export class EdgeLinkClient {
 	#directoryVersion: string | null = null;
 	#queueKey: string | null | undefined = undefined;
 	readonly #salt = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+	#canRequireTls = false;
 	#status: EdgeStatus = {
 		state: "offline",
 		hostname: null,
@@ -143,7 +146,11 @@ export class EdgeLinkClient {
 		return this.#sends.size;
 	}
 
-	async send(from: string, domain: string, recipients: string[], raw: Uint8Array): Promise<OutboundRecipientResult[]> {
+	get canRequireTls(): boolean {
+		return this.#canRequireTls;
+	}
+
+	async send(from: string, domain: string, recipients: string[], raw: Uint8Array, options: { requireTls?: boolean } = {}): Promise<OutboundRecipientResult[]> {
 		const socket = this.#socket;
 
 		if (!socket || socket.readyState !== WebSocket.OPEN || this.#status.state !== "online" || !this.#status.sendsMail) {
@@ -156,7 +163,7 @@ export class EdgeLinkClient {
 			this.#sends.set(id, { recipients, resolve, timer });
 		});
 
-		this.#send({ t: "send", id, from, domain, recipients, size: raw.byteLength });
+		this.#send({ t: "send", id, from, domain, recipients, size: raw.byteLength, ...(options.requireTls && { requireTls: true }) });
 
 		for (let offset = 0; offset < raw.byteLength; offset += CHUNK_BYTES) {
 			socket.send(chunkFrame(id, raw.subarray(offset, offset + CHUNK_BYTES)));
@@ -308,7 +315,7 @@ export class EdgeLinkClient {
 
 		this.#setStatus({ state: "connecting" });
 		const socket = new LinkSocket(this.#url.toString(), {
-			headers: { Authorization: `Bearer ${this.#options.pairingCode}` },
+			headers: { Authorization: `Bearer ${this.#options.pairingCode}`, [EDGE_FEATURES_HEADER]: EDGE_FEATURE_REQUIRE_TLS },
 			...(this.#options.tls && { tls: this.#options.tls }),
 		});
 		socket.binaryType = "arraybuffer";
@@ -428,6 +435,7 @@ export class EdgeLinkClient {
 
 				this.#attempt = 0;
 				this.#lastPong = Date.now();
+				this.#canRequireTls = frame.requireTls === true;
 				this.#setStatus({
 					state: "online",
 					hostname: frame.hostname,

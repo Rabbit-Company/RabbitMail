@@ -35,7 +35,8 @@ import { adminTokenView, bearerToken, type AdminTokenService } from "../services
 import type { AdminToken } from "../database/admin-token-repository.ts";
 import { registerAdminTokenRoutes } from "./admin-tokens.ts";
 import { registerAdminWebhookRoutes } from "./admin-webhooks.ts";
-import { serverAlertSources, type DomainDnsProblem, type ServerAlertMonitor } from "../services/server-alerts.ts";
+import type { DeliveryTracking } from "../services/delivery-tracking.ts";
+import { serverAlertSources, type DomainDnsProblem, type MailboxReputation, type ServerAlertMonitor } from "../services/server-alerts.ts";
 import type { MetricsService } from "../services/metrics.ts";
 import { registerMailAppsRoutes } from "./mail-apps.ts";
 import type { MailApps } from "../services/mail-apps.ts";
@@ -128,6 +129,7 @@ export interface AdminServices {
 	outboundQueue?: Pick<OutboundMailService, "queue" | "retry" | "remove">;
 	blocklists?: BlocklistMonitor;
 	serverAlerts?: ServerAlertMonitor;
+	deliveryTracking?: Pick<DeliveryTracking, "senders" | "reputation">;
 	metrics?: MetricsService;
 	passkeys?: PasskeyService;
 	adminTokens?: AdminTokenService;
@@ -852,7 +854,8 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			return context.json({ error: "Mailbox not found" }, 404);
 		}
 
-		return context.json({ mailbox }, 200, { "Cache-Control": "no-store" });
+		const reputation = await services.deliveryTracking?.reputation(mailbox.id);
+		return context.json({ mailbox, ...(reputation && { reputation }) }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.post("/api/v1/admin/mailboxes", async (context) => {
@@ -1972,6 +1975,7 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 		const blocklists = services.blocklists;
 		const edgeServers = services.edges;
 		const edgeManager = services.edgeManager;
+		const tracking = services.deliveryTracking;
 		registerAdminWebhookRoutes(app, {
 			authorize: (context) => authorizeAdmin(context, config, services),
 			authorizeMutation: authorizedMutation,
@@ -1982,6 +1986,28 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 				mailboxes: async () => services.admin.listMailboxes(await limitDefaults()),
 				...(outboundQueue && { queue: async () => (await outboundQueue.queue("", 1)).summary }),
 				...(blocklists && { blocklists: () => blocklists.report() }),
+				...(tracking && {
+					reputation: async () => {
+						const senders = await tracking.senders();
+
+						if (senders.length === 0) {
+							return [];
+						}
+
+						const emails = new Map((await services.admin.listMailboxes(await limitDefaults())).map((mailbox) => [mailbox.id, mailbox.email]));
+						const result: MailboxReputation[] = [];
+
+						for (const mailboxId of senders) {
+							const email = emails.get(mailboxId);
+
+							if (email) {
+								result.push({ mailboxId, email, reputation: await tracking.reputation(mailboxId) });
+							}
+						}
+
+						return result;
+					},
+				}),
 				certificates: () => {
 					const automatic = services.mailApps?.certificateStatus();
 					const own = services.ownCertificateExpiresAt?.() ?? null;
