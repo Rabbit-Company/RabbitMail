@@ -38,7 +38,8 @@ import { registerAdminWebhookRoutes } from "./admin-webhooks.ts";
 import type { DeliveryTracking } from "../services/delivery-tracking.ts";
 import { serverAlertSources, type DomainDnsProblem, type MailboxReputation, type ServerAlertMonitor } from "../services/server-alerts.ts";
 import type { MetricsService } from "../services/metrics.ts";
-import { registerMailAppsRoutes } from "./mail-apps.ts";
+import { registerMailAppsRoutes, registerWebCertificateRoutes } from "./mail-apps.ts";
+import type { WebCertificates } from "../services/web-certificates.ts";
 import type { MailApps } from "../services/mail-apps.ts";
 import type { SpamSettingsRepository } from "../database/spam-settings-repository.ts";
 import { SECURITY_LOG_DEFAULTS, type ServerSettingsRepository } from "../database/server-settings-repository.ts";
@@ -122,6 +123,7 @@ export interface AdminServices {
 	accountTwoFactor?: AccountTwoFactorRepository;
 	spamFilterConnected?: boolean;
 	mailApps?: MailApps;
+	webCertificates?: WebCertificates;
 	ownCertificateExpiresAt?: () => string | null;
 	settingsChanged?: () => Promise<void>;
 	securityLog?: SecurityLog;
@@ -1820,6 +1822,12 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			ownCertificateExpiresAt: services.ownCertificateExpiresAt ?? (() => null),
 		});
 	}
+
+	registerWebCertificateRoutes(app, {
+		authorize: (context) => authorizeAdmin(context, config, services),
+		authorizeMutation: authorizedMutation,
+		webCertificates: services.webCertificates,
+	});
 
 	if (services.spamSettings) {
 		registerSpamRoutes(app, {

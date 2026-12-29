@@ -527,6 +527,21 @@ const schemas: Record<string, Schema> = {
 		),
 		ownCertificateExpiresAt: nullable(time),
 	}),
+	WebCertificates: object({
+		enabled: boolean,
+		certificates: array(
+			object({
+				hostname: string(),
+				state: string({
+					enum: ["waiting", "working", "ready", "failed"],
+					description: "waiting means the name has no DNS record yet, working that a certificate is being requested",
+				}),
+				notAfter: nullable(time),
+				error: nullable(string()),
+				nextAttemptAt: nullable(time),
+			}),
+		),
+	}),
 	MetricsView: object(
 		{
 			metrics: object({
@@ -895,6 +910,11 @@ const OPERATIONS: Record<string, Operation> = {
 	"GET /api/v1/admin/spam": { summary: "Spam filter settings", response: ref("SpamView") },
 	"GET /api/v1/admin/relay": { summary: "Outgoing mail relay. The password is never returned", response: ref("RelayView") },
 	"GET /api/v1/admin/mail-apps": { summary: "Host name and certificate for IMAP and SMTP", response: object({ mailApps: ref("MailApps") }) },
+	"GET /api/v1/admin/web-certificates": {
+		summary: "Certificates of the built-in HTTPS listener",
+		description: "enabled is false when RabbitMail runs behind a reverse proxy, and the list is then empty.",
+		response: object({ webCertificates: ref("WebCertificates") }),
+	},
 	"GET /api/v1/admin/metrics": { summary: "Metrics settings", response: ref("MetricsView") },
 	"PUT /api/v1/admin/settings": {
 		summary: "Replace the server settings",
@@ -907,6 +927,12 @@ const OPERATIONS: Record<string, Operation> = {
 		status: 202,
 		response: object({ mailApps: ref("MailApps") }),
 		conflict: "Automatic certificates are turned off",
+	},
+	"POST /api/v1/admin/web-certificates/retry": {
+		summary: "Try the failed and waiting web certificates again now",
+		status: 202,
+		response: object({ webCertificates: ref("WebCertificates") }),
+		conflict: "Built-in HTTPS is turned off",
 	},
 	"GET /api/v1/admin/webhooks": {
 		summary: "Server webhooks",

@@ -3,7 +3,7 @@ import { cors } from "@rabbit-company/web-middleware/cors";
 import { logger } from "@rabbit-company/web-middleware/logger";
 import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
 import { bodyLimit } from "@rabbit-company/web-middleware/body-limit";
-import { getClientIp, ipExtract } from "@rabbit-company/web-middleware/ip-extract";
+import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
 import type { ServerConfig } from "./config.ts";
 import { DEVICE_HEADER, NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, SESSION_SLOT_HEADER, type AuthServices } from "./routes/auth.ts";
 import { registerAuditTrail } from "./routes/audit.ts";
@@ -25,6 +25,7 @@ import { registerSuppressionRoutes } from "./routes/suppressions.ts";
 import type { SuppressionRepository } from "./database/suppression-repository.ts";
 import type { DeliveryTracking } from "./services/delivery-tracking.ts";
 import { registerCertificateChallengeRoute } from "./routes/mail-apps.ts";
+import { clientAddress } from "./services/client-address.ts";
 import { registerVaultKeyRoutes } from "./routes/vault-key.ts";
 import { registerMailboxRoutes, type MailboxServices } from "./routes/mailbox.ts";
 import { registerReminderRoutes, type ReminderServices } from "./routes/reminders.ts";
@@ -75,6 +76,8 @@ type AppConfig = Pick<ServerConfig, "allowedOrigins"> &
 			| "clientDirectory"
 			| "adminDirectory"
 			| "trustedProxies"
+			| "proxyPreset"
+			| "https"
 			| "credentialRateLimit"
 			| "credentialRateWindowSeconds"
 		>
@@ -132,17 +135,7 @@ export function createServerApp(
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 		}),
 	);
-	app.use(
-		ipExtract(
-			config.trustedProxies && config.trustedProxies.length > 0
-				? {
-						trustProxy: true,
-						trustedProxies: config.trustedProxies,
-						trustedHeaders: ["x-forwarded-for"],
-					}
-				: "direct",
-		),
-	);
+	app.use(clientAddress(config));
 
 	app.use(
 		"/api/*",
@@ -769,8 +762,8 @@ export function createServerApp(
 		);
 	}
 
-	if (services?.mailApps) {
-		registerCertificateChallengeRoute(app, services.mailApps);
+	if (services?.mailApps || services?.webCertificates) {
+		registerCertificateChallengeRoute(app, services.mailApps, services.webCertificates);
 	}
 
 	if (services?.domains && services.mtaStsSettings && services.tlsReports) {

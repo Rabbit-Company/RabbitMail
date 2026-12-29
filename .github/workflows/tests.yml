@@ -44,8 +44,8 @@ jobs:
 
       - name: Check deployment files
         run: |
-          docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet
-          docker compose --env-file deploy/edge/.env.example -f deploy/edge/docker-compose.yml config --quiet
+          MAIL_HOSTNAME=mail.example.com docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet
+          EDGE_HOSTNAME=mx1.example.com docker compose --env-file deploy/edge/.env.example -f deploy/edge/docker-compose.yml config --quiet
 
   deployment:
     runs-on: ubuntu-24.04
@@ -65,7 +65,9 @@ jobs:
           mkdir "$RUNNER_TEMP/certs"
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=mail.example.com" -keyout "$RUNNER_TEMP/certs/privkey.pem" -out "$RUNNER_TEMP/certs/fullchain.pem"
           chmod 644 "$RUNNER_TEMP/certs/privkey.pem"
-          sed "s|^TLS_DIRECTORY=.*|TLS_DIRECTORY=$RUNNER_TEMP/certs|" deploy/.env.example > deploy/.env
+          grep -Ev '^(MAIL_HOSTNAME|HTTPS_BIND|HTTP_REDIRECT_BIND)=' deploy/.env.example > deploy/.env
+          echo "MAIL_HOSTNAME=mail.example.com" >> deploy/.env
+          echo "TLS_DIRECTORY=$RUNNER_TEMP/certs" >> deploy/.env
 
       - name: Start every service
         working-directory: deploy

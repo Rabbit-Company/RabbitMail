@@ -1,5 +1,6 @@
 import { LETS_ENCRYPT_DIRECTORY } from "@rabbitmail/acme";
 import { parseDaneDnsConfig, parseDnsServer, type DaneDnsConfig, type DnsServer } from "@rabbitmail/smtp";
+import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { isClusterAddress, readClusterSettings, readSharedSettings, type SharedStorage } from "./cluster/settings.ts";
 function publicUrl(value: string | undefined, hostname: string): string {
@@ -17,6 +18,50 @@ function publicUrl(value: string | undefined, hostname: string): string {
 	}
 
 	return url.origin + url.pathname.replace(/\/+$/u, "");
+}
+
+export const PROXY_PRESETS = ["cloudflare", "gcp", "aws", "azure", "vercel", "nginx", "burrowgate"] as const;
+export type ProxyPreset = (typeof PROXY_PRESETS)[number];
+
+export interface HttpsSettings {
+	host: string;
+	port: number;
+	publicPort: number;
+	redirectPort: number | null;
+	http2: boolean;
+	trustedProxies: string[];
+}
+
+export function proxyPreset(name: string, value: string | undefined): ProxyPreset | null {
+	const preset = value?.trim().toLowerCase();
+
+	if (!preset) {
+		return null;
+	}
+
+	if (!(PROXY_PRESETS as readonly string[]).includes(preset)) {
+		throw new Error(`${name} must be one of ${PROXY_PRESETS.join(", ")}`);
+	}
+
+	return preset as ProxyPreset;
+}
+
+export function proxyAddresses(name: string, value: string | undefined): string[] {
+	const addresses = (value ?? "")
+		.split(",")
+		.map((entry) => entry.trim().toLowerCase())
+		.filter(Boolean);
+
+	for (const address of addresses) {
+		const [host = "", prefix, ...rest] = address.split("/");
+		const family = isIP(host);
+
+		if (family === 0 || rest.length > 0 || (prefix !== undefined && (!/^\d{1,3}$/u.test(prefix) || Number(prefix) > (family === 4 ? 32 : 128)))) {
+			throw new Error(`${name}: ${address} is not an address or a network such as 10.0.0.5 or 2001:db8::/32`);
+		}
+	}
+
+	return addresses;
 }
 
 export interface ClusterSettings {
@@ -88,6 +133,8 @@ export interface ServerConfig {
 	publicUrl: string;
 	adminDirectory: string | undefined;
 	trustedProxies: string[];
+	proxyPreset: ProxyPreset | null;
+	https: HttpsSettings | undefined;
 	credentialRateLimit: number;
 	credentialRateWindowSeconds: number;
 	proxyProtocolTrusted: string[];
@@ -194,6 +241,27 @@ function integerSetting(name: string, fallback: number, minimum: number, maximum
 	}
 
 	return value;
+}
+
+function httpsSettings(hostname: string): HttpsSettings | undefined {
+	if (optional("RABBITMAIL_HTTPS_PORT") === undefined) {
+		return undefined;
+	}
+
+	if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/u.test(hostname)) {
+		throw new Error("RABBITMAIL_HTTPS_PORT needs RABBITMAIL_SMTP_HOSTNAME to be the public name of this server");
+	}
+
+	const port = integerSetting("RABBITMAIL_HTTPS_PORT", 443, 1, 65535);
+
+	return {
+		host: optional("RABBITMAIL_HTTPS_HOST") ?? "0.0.0.0",
+		port,
+		publicPort: integerSetting("RABBITMAIL_HTTPS_PUBLIC_PORT", port, 1, 65535),
+		redirectPort: optional("RABBITMAIL_HTTP_REDIRECT_PORT") === undefined ? null : integerSetting("RABBITMAIL_HTTP_REDIRECT_PORT", 80, 1, 65535),
+		http2: booleanSetting("RABBITMAIL_HTTPS_HTTP2", true),
+		trustedProxies: proxyAddresses("RABBITMAIL_HTTPS_TRUSTED_PROXIES", optional("RABBITMAIL_HTTPS_TRUSTED_PROXIES")),
+	};
 }
 
 function clusterDirectory(credentialKeyPath: string): string {
@@ -351,6 +419,8 @@ function baseConfig() {
 			.split(",")
 			.map((proxy) => proxy.trim())
 			.filter(Boolean),
+		proxyPreset: proxyPreset("RABBITMAIL_PROXY_PRESET", optional("RABBITMAIL_PROXY_PRESET")),
+		https: httpsSettings(smtpHostname),
 		proxyProtocolTrusted: (optional("RABBITMAIL_PROXY_PROTOCOL_TRUSTED") ?? "")
 			.split(",")
 			.map((proxy) => proxy.trim())

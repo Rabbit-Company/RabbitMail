@@ -954,6 +954,27 @@ export async function retryCertificate(serverUrl: string): Promise<void> {
 	await request(serverUrl, "/api/v1/admin/mail-apps/certificate", { method: "POST" });
 }
 
+export interface WebCertificate {
+	hostname: string;
+	state: "waiting" | "working" | "ready" | "failed";
+	notAfter: string | null;
+	error: string | null;
+	nextAttemptAt: string | null;
+}
+
+export interface WebCertificatesView {
+	enabled: boolean;
+	certificates: WebCertificate[];
+}
+
+export async function webCertificates(serverUrl: string): Promise<WebCertificatesView> {
+	return (await request<{ webCertificates: WebCertificatesView }>(serverUrl, "/api/v1/admin/web-certificates")).webCertificates;
+}
+
+export async function retryWebCertificates(serverUrl: string): Promise<WebCertificatesView> {
+	return (await request<{ webCertificates: WebCertificatesView }>(serverUrl, "/api/v1/admin/web-certificates/retry", { method: "POST" })).webCertificates;
+}
+
 export async function domainManagerInvitations(serverUrl: string): Promise<DomainManagerInvitation[]> {
 	const response = await request<{ licenses: DomainManagerInvitation[] }>(serverUrl, "/api/v1/admin/domain-manager-invitations");
 	return response.licenses;

@@ -128,7 +128,9 @@ import { CalendarRepository } from "./database/calendar-repository.ts";
 import { certificateInfo } from "@rabbitmail/acme";
 import type { MailAppService } from "@rabbitmail/edge-link";
 import { CertificateRepository } from "./database/certificate-repository.ts";
-import { MailApps } from "./services/mail-apps.ts";
+import { MailApps, publicHostname } from "./services/mail-apps.ts";
+import { WebCertificates } from "./services/web-certificates.ts";
+import { WebListener } from "./services/web-listener.ts";
 import { MetricsService } from "./services/metrics.ts";
 import { MetricsSettingsRepository } from "./database/metrics-settings-repository.ts";
 import { PasskeyRepository } from "./database/passkey-repository.ts";
@@ -215,6 +217,7 @@ const live = {
 	imapSearchDays: config.imapSearchDays,
 	senderIcons: config.senderIconsEnabled,
 	requireOutboundTls: false,
+	certificateEmail: undefined as string | undefined,
 };
 let mailApps: MailApps | undefined;
 
@@ -224,6 +227,7 @@ async function refreshLiveSettings(): Promise<void> {
 	live.imapSearchDays = settings.imapSearchDays ?? config.imapSearchDays;
 	live.senderIcons = settings.senderIcons ?? config.senderIconsEnabled;
 	live.requireOutboundTls = settings.requireOutboundTls ?? false;
+	live.certificateEmail = settings.certificateEmail || undefined;
 	await mailApps?.apply(settings);
 }
 
@@ -384,15 +388,30 @@ const endpointMonitor = new PublicEndpointMonitor(
 );
 if (config.daneDns && !config.dnssecResolver) throw new Error("RABBITMAIL_DNSSEC_RESOLVER is required for automatic DANE DNS updates");
 const directDaneRotation = config.daneDns && config.dnssecResolver ? createDaneRotation(config.smtpHostname, config.dnssecResolver, config.daneDns) : null;
+const certificates = new CertificateRepository(database, new SecretCipher(credentialKey));
+const acmeCa = config.acmeCaPath ? await Bun.file(config.acmeCaPath).text() : undefined;
 mailApps = new MailApps({
 	defaultHost: config.smtpHostname,
 	directoryUrl: config.acmeDirectory,
-	store: new CertificateRepository(database, new SecretCipher(credentialKey)),
+	store: certificates,
 	...(directDaneRotation && { daneRotation: directDaneRotation }),
 	edges: edgeManager,
-	...(config.acmeCaPath && { ca: await Bun.file(config.acmeCaPath).text() }),
+	...(acmeCa && { ca: acmeCa }),
 	log: (message) => console.log(message),
 });
+let webListener: WebListener | undefined;
+const webCertificates = config.https
+	? new WebCertificates({
+			hostnames: [config.smtpHostname, new URL(config.publicUrl).hostname].filter(publicHostname),
+			domains: async () => (await hostedDomains.list()).filter((domain) => domain.verifiedAt).map((domain) => domain.name),
+			store: certificates,
+			directoryUrl: config.acmeDirectory,
+			email: () => live.certificateEmail,
+			...(acmeCa && { ca: acmeCa }),
+			changed: () => (cluster ? cluster.refreshWeb() : void webListener?.refresh()),
+			log: (message) => console.log(message),
+		})
+	: undefined;
 await refreshLiveSettings();
 const outboundRelay = new OutboundRelay(
 	new RelayRepository(database, new SecretCipher(credentialKey)),
@@ -718,6 +737,7 @@ const app = createServerApp(config, {
 	allowPrivateKeyServers: config.allowPrivateMailServers,
 	senderIconsEnabled: () => live.senderIcons,
 	mailApps,
+	...(webCertificates && { webCertificates }),
 	ownCertificateExpiresAt: () => (smtpTls ? certificateInfo(smtpTls.cert).notAfter.toISOString() : null),
 	settingsChanged: refreshLiveSettings,
 	mailQuota: quota,
@@ -769,18 +789,26 @@ setInterval(() => {
 }, 60 * 1000).unref();
 
 if (!cluster) {
-	const server = Bun.serve({
-		hostname: config.host,
-		port: config.port,
-		fetch(request, bunServer) {
-			if (new URL(request.url).pathname === LIVE_EVENTS_PATH) {
-				bunServer.timeout(request, 0);
-			}
+	const serve = (request: Request, bunServer: ReturnType<typeof Bun.serve>): Response | Promise<Response> => {
+		if (new URL(request.url).pathname === LIVE_EVENTS_PATH) {
+			bunServer.timeout(request, 0);
+		}
 
-			return app.handleBun(request, bunServer);
-		},
-	});
+		return app.handleBun(request, bunServer);
+	};
+	const server = Bun.serve({ hostname: config.host, port: config.port, fetch: serve });
 	console.log(`RabbitMail Server listening on http://${server.hostname}:${server.port}`);
+
+	if (config.https) {
+		webListener = new WebListener({
+			...config.https,
+			primary: config.smtpHostname,
+			fetch: serve,
+			certificates,
+			log: (message) => console.log(message),
+		});
+		await webListener.start();
+	}
 }
 
 reminders.start();
@@ -941,6 +969,7 @@ mailApps.usePorts(mailAppPorts);
 cluster?.activate({ fetch: (request, bunServer) => app.handleBun(request, bunServer), services: clusterServices });
 listenersReady();
 endpointMonitor.start();
+void webCertificates?.start();
 
 if (config.smtpHostname !== "localhost" || edgeManager.hostnames().length > 0) {
 	for (const host of mailExchangeHosts(config.smtpHostname, edgeManager.hostnames())) {
@@ -986,6 +1015,8 @@ async function shutdown(signal: string, code = 0): Promise<void> {
 	}
 
 	mailApps?.stop();
+	webCertificates?.stop();
+	await webListener?.stop();
 	webhooks.stop();
 	serverAlerts.stop();
 	serverAlerts.webhooks.stop();

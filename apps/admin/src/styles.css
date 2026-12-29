@@ -1564,6 +1564,31 @@ td small {
 	gap: 12px;
 }
 
+.card-pages {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-top: 12px;
+}
+
+.card-pages div {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.web-certificates code {
+	overflow-wrap: anywhere;
+}
+
+.web-certificates td:last-child,
+.web-certificates th:last-child {
+	width: 1%;
+	white-space: nowrap;
+}
+
 .manage-section {
 	border-top: 1px solid var(--line);
 	padding-top: 14px;

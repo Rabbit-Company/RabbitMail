@@ -124,6 +124,7 @@ const ADMIN_RULES: AuditRule[] = [
 	rule("DELETE", "/api/v1/admin/edges/:id", "Removed an edge server"),
 	rule("PUT", "/api/v1/admin/spam", "Changed spam settings"),
 	rule("POST", "/api/v1/admin/mail-apps/certificate", "Requested a certificate for mail apps"),
+	rule("POST", "/api/v1/admin/web-certificates/retry", "Tried the web certificates again"),
 	rule("PUT", "/api/v1/admin/relay", "Changed the outgoing mail relay"),
 	rule("PUT", "/api/v1/admin/metrics", "Changed metrics settings"),
 	rule("POST", "/api/v1/admin/webhooks", "Added a server webhook"),

@@ -6,11 +6,13 @@ This guide covers a Docker Compose installation, network setup, backups, edge se
 
 The release asset `rabbitmail-server-deploy.zip` contains `docker-compose.yml` and `.env.example`. The Compose file pulls RabbitMail Server with its web client and administration console, rspamd and Redis for spam filtering, and Unbound for DNS. All service configuration is included in the published images.
 
-HTTPS is left to your own reverse proxy. RabbitMail serves plain HTTP on the address in `HTTP_BIND`, which defaults to `127.0.0.1:3000`, and the proxy forwards `https://MAIL_HOSTNAME/` to it. The proxy must pass the original `Host` header and set `X-Forwarded-For`. No path rewriting is needed. The web client is served at `/`, the administration console at `/admin/`, and the API under `/api/`. Apps keep a long lived connection to `/api/v1/events` for instant updates. The server sends a keepalive every 15 seconds and the header `X-Accel-Buffering: no`, so the proxy must not buffer responses and its read timeout must be longer than 15 seconds. The defaults of nginx and Caddy work.
+The web client and the console need HTTPS, and there are two ways to get it. With [built-in HTTPS](#built-in-https), which `.env.example` turns on, RabbitMail answers on ports 443 and 80 itself and gets its certificates from Let's Encrypt. Nothing else has to be installed.
+
+With your own reverse proxy, RabbitMail serves plain HTTP on the address in `HTTP_BIND`, which defaults to `127.0.0.1:3000`, and the proxy forwards `https://MAIL_HOSTNAME/` to it. Put a `#` in front of `HTTPS_BIND` and `HTTP_REDIRECT_BIND` in `.env` for this. The proxy must pass the original `Host` header and set `X-Forwarded-For`. No path rewriting is needed. The web client is served at `/`, the administration console at `/admin/`, and the API under `/api/`. Apps keep a long lived connection to `/api/v1/events` for instant updates. The server sends a keepalive every 15 seconds and the header `X-Accel-Buffering: no`, so the proxy must not buffer responses and its read timeout must be longer than 15 seconds. The defaults of nginx and Caddy work.
 
 SMTP and IMAP do not go through the proxy. RabbitMail handles TLS for them itself and gets the certificate from Let's Encrypt once you turn that on under Mail apps in the console. See [Certificate for mail apps](#certificate-for-mail-apps). Until then the server runs, but IMAP and STARTTLS stay closed.
 
-For direct mail delivery, the server needs a public IPv4 address with ports 25, 465, 587, and 993 open in addition to the proxy's own ports, a DNS A record for the mail hostname, and reverse DNS for the address pointing back to the same hostname. Many hosting providers block outgoing port 25 until asked. Unbound also needs outgoing port 53 over UDP and TCP to ask the root and domain name servers directly. No further incoming ports are needed. An [edge server](#edge-servers) can receive mail when the main server cannot expose port 25.
+For direct mail delivery, the server needs a public IPv4 address with ports 25, 465, 587, and 993 open in addition to ports 80 and 443 for the web, a DNS A record for the mail hostname, and reverse DNS for the address pointing back to the same hostname. Many hosting providers block outgoing port 25 until asked. Unbound also needs outgoing port 53 over UDP and TCP to ask the root and domain name servers directly. No further incoming ports are needed. An [edge server](#edge-servers) can receive mail when the main server cannot expose port 25.
 
 Download the archive from the latest release and extract it into a new folder. This needs `curl` and `unzip`.
 
@@ -21,7 +23,7 @@ cd rabbitmail
 mv .env.example .env
 ```
 
-Set `MAIL_HOSTNAME` in `.env` to the mail hostname, for example `mail.example.com`. That is the only value you have to change. The [settings in `.env`](#settings-in-env) are explained below.
+Set `MAIL_HOSTNAME` in `.env` to the mail hostname, for example `mail.example.com`. That is the only value you have to fill in, and Docker Compose refuses to start while it is empty. The file explains every other setting, and each one is switched off with a `#` in front of it until you need it. The [settings in `.env`](#settings-in-env) are also listed below.
 
 ```sh
 docker compose config --quiet
@@ -30,34 +32,76 @@ docker compose up -d
 docker compose logs rabbitmail
 ```
 
-The log shows the initial administrator password once. Sign in at `https://MAIL_HOSTNAME/admin/` to set up everything else.
+The log shows the initial administrator password once. Sign in at `https://MAIL_HOSTNAME/admin/` to set up everything else. With built-in HTTPS the log also says when the certificate arrived, usually within a minute.
+
+### Built-in HTTPS
+
+Set `HTTPS_BIND=443` and `HTTP_REDIRECT_BIND=80` in `.env`, which is how `.env.example` comes. RabbitMail then answers HTTPS itself, with HTTP/2, and sends plain HTTP on port 80 on to HTTPS. Using it accepts the Let's Encrypt terms of service.
+
+It gets one certificate for `MAIL_HOSTNAME` and one for each of `mta-sts.<domain>`, `autoconfig.<domain>` and `openpgpkey.<domain>` of every verified domain, so MTA-STS, mail app setup and Web Key Directory work without any proxy configuration. A name gets its certificate once it has a DNS record, and RabbitMail looks for new names every two minutes. Each certificate is stored encrypted in the database and renewed when Let's Encrypt suggests, usually a month before it expires. A new certificate is used at once, without a restart and without closing open connections.
+
+Let's Encrypt checks each name over port 80, so ports 80 and 443 of every name have to reach this server. Settings in the console shows every name with its certificate, why a request failed, and a button to try again. The email address under Mail apps, if you set one, is also used for these certificates.
+
+Visitors connect directly, so RabbitMail takes their address from the connection and ignores forwarding headers. The default of `TRUSTED_PROXIES` does not apply to built-in HTTPS. When the name goes through the Cloudflare proxy, set `PROXY_PRESET=cloudflare`, and RabbitMail takes the visitor address from Cloudflare. For any other proxy in front of built-in HTTPS, set `TRUSTED_PROXIES` to its addresses. See [Proxies and the visitor address](#proxies-and-the-visitor-address).
+
+In a [cluster](#cluster) every server answers HTTPS. The leader requests the certificates and the others receive them with the rest of the database, and pass the checks of Let's Encrypt on to the leader.
+
+To move to your own reverse proxy later, put a `#` in front of both settings and run `docker compose up -d`. The plain HTTP address in `HTTP_BIND` is there in both cases.
+
+### Proxies and the visitor address
+
+RabbitMail needs the real address of each visitor for the sign-in limit, the security log and API tokens that are limited to addresses. Two settings in `.env` tell it which proxies to believe.
+
+`TRUSTED_PROXIES` lists the addresses or networks of the proxies. The default, `172.30.25.1`, is the address a proxy on the Docker host appears to come from when it connects to `HTTP_BIND`. Change it when the proxy runs elsewhere, for example in another container. If it is wrong, every visitor shares one sign-in limit, or a visitor can evade the limit by forging the header. Built-in HTTPS uses the list only when you set it yourself, because visitors connect to that port directly.
+
+`PROXY_PRESET` names the kind of proxy, which decides the header the address is read from. Without it RabbitMail reads `X-Forwarded-For`.
+
+| Value          | Header that is read                                           |
+| -------------- | ------------------------------------------------------------- |
+| empty          | `X-Forwarded-For`                                             |
+| `burrowgate`   | `X-BurrowGate-Client-IP`, then `X-Real-IP`                    |
+| `nginx`        | `X-Real-IP`, then `X-Forwarded-For`                           |
+| `aws`, `azure` | `X-Forwarded-For` as those load balancers write it            |
+| `vercel`       | `X-Forwarded-For`, `X-Real-IP`, then `X-Vercel-Forwarded-For` |
+| `cloudflare`   | `CF-Connecting-IP`, then `X-Forwarded-For`                    |
+| `gcp`          | `X-Forwarded-For` as the Google Cloud load balancer writes it |
+
+A header is believed only from an address in `TRUSTED_PROXIES`. `cloudflare` and `gcp` are the exception. They are known by their own addresses, which are used where no address is listed, so built-in HTTPS behind Cloudflare needs only `PROXY_PRESET=cloudflare`. Any other preset without a listed address believes nobody.
 
 ### Settings in .env
 
-The `.env` file holds only what has to be known before the server starts or what other containers need. Everything else is in the administration console.
+The `.env` file holds only what has to be known before the server starts or what other containers need. Everything else is in the administration console. In `.env.example` only `MAIL_HOSTNAME` and `RABBITMAIL_VERSION` are set. Every other setting is there with an explanation and a `#` in front of it, which leaves it at its default. Remove the `#` to change one.
+
+These are the settings most installations look at.
 
 | Setting                | Purpose                                                                                                        |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `RABBITMAIL_VERSION`   | Release to run                                                                                                 |
 | `MAIL_HOSTNAME`        | Public name of the server. The web client opens at this name                                                   |
+| `HTTPS_BIND`           | Address and port on the host for [built-in HTTPS](#built-in-https). Empty turns it off                         |
+| `HTTP_REDIRECT_BIND`   | Address and port on the host for plain HTTP, which answers Let's Encrypt and redirects to HTTPS                |
 | `HTTP_BIND`            | Address and port on the host that the reverse proxy connects to                                                |
-| `TRUSTED_PROXIES`      | Address of the reverse proxy as RabbitMail sees it                                                             |
+| `TRUSTED_PROXIES`      | Addresses of the proxies in front of RabbitMail, as RabbitMail sees them                                       |
+| `PROXY_PRESET`         | Kind of proxy, which decides the header the visitor address is read from. Empty reads `X-Forwarded-For`        |
 | `COMPOSE_PROFILES`     | `antivirus` adds the ClamAV container. Empty leaves it out                                                     |
 | `UNBOUND_FORWARD_ADDR` | IPv4 address of a DNS resolver to use. Empty asks the domain name servers directly                             |
 | `TLS_DIRECTORY`        | Directory on the host with your own certificate. Empty when RabbitMail gets the certificate from Let's Encrypt |
 
-These can be added when needed. The Compose file has a default for each.
+These are for special setups. The Compose file has a default for each.
 
-| Setting                                                                                                               | Default                                      | Purpose                                                                                                             |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `TLS_CERT_FILE`, `TLS_KEY_FILE`                                                                                       | `fullchain.pem`, `privkey.pem`               | File names inside `TLS_DIRECTORY`                                                                                   |
-| `PROXY_PROTOCOL_TRUSTED`                                                                                              | none                                         | Load balancers in front of the mail ports                                                                           |
-| `RABBITMAIL_MEMORY_LIMIT`, `RSPAMD_MEMORY_LIMIT`, `UNBOUND_MEMORY_LIMIT`, `REDIS_MEMORY_LIMIT`, `CLAMAV_MEMORY_LIMIT` | `2g`, `1g`, `384m`, `512m`, `3g`             | Memory limit of each container                                                                                      |
-| `STORAGE_DRIVER`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`                 | `filesystem`, none, none, `auto`, none, none | Where stored mail goes. See [Store mail in Cloudflare R2](#store-mail-in-cloudflare-r2)                             |
-| `PUBLIC_URL`                                                                                                          | `https://MAIL_HOSTNAME`                      | Address of the web client in links to password-protected messages. Set it when the web client opens at another name |
-| `RSPAMD_TIMEOUT_MS`                                                                                                   | `50000`                                      | How long a message may take to scan                                                                                 |
-| `COMPOSE_PROJECT_NAME`                                                                                                | the directory name                           | Prefix of the container and volume names. Changing it starts with empty volumes                                     |
-| `CLUSTER`, `CLUSTER_ADDRESS`, `CLUSTER_BIND`, `CLUSTER_JOIN`, `CLUSTER_NAME`                                          | none, none, `8026`, none, none               | For a [cluster](#cluster). The console sets most of this for you                                                    |
+| Setting                                                                                                                                                                 | Default                                      | Purpose                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE`                                                                                                                                         | `fullchain.pem`, `privkey.pem`               | File names inside `TLS_DIRECTORY`                                                                                               |
+| `HTTPS_PUBLIC_PORT`                                                                                                                                                     | `443`                                        | Port visitors use for [built-in HTTPS](#built-in-https), for the redirect from plain HTTP                                       |
+| `PROXY_PROTOCOL_TRUSTED`                                                                                                                                                | none                                         | Load balancers in front of the mail ports                                                                                       |
+| `RABBITMAIL_MEMORY_LIMIT`, `RSPAMD_MEMORY_LIMIT`, `UNBOUND_MEMORY_LIMIT`, `REDIS_MEMORY_LIMIT`, `CLAMAV_MEMORY_LIMIT`                                                   | `2g`, `1g`, `384m`, `512m`, `3g`             | Memory limit of each container                                                                                                  |
+| `STORAGE_DRIVER`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`                                                                   | `filesystem`, none, none, `auto`, none, none | Where stored mail goes. See [Store mail in Cloudflare R2](#store-mail-in-cloudflare-r2)                                         |
+| `PUBLIC_URL`                                                                                                                                                            | `https://MAIL_HOSTNAME`                      | Address of the web client in links to password-protected messages. Set it when the web client opens at another name             |
+| `RSPAMD_TIMEOUT_MS`                                                                                                                                                     | `50000`                                      | How long a message may take to scan                                                                                             |
+| `SMTP_MESSAGES_PER_IP_PER_MINUTE`, `SMTP_MESSAGES_PER_RECIPIENT_PER_MINUTE`                                                                                             | `300`, `300`                                 | Messages another mail server may try to deliver in a minute, for each sending address and each recipient. `0` turns a limit off |
+| `DANE_DNS_PROVIDER`, `DANE_CLOUDFLARE_ZONE_ID`, `DANE_CLOUDFLARE_API_TOKEN`, `DANE_RFC2136_SERVER`, `DANE_RFC2136_ZONE`, `DANE_RFC2136_KEY_FILE`, `DANE_TSIG_DIRECTORY` | none, except `./dane-tsig` for the last      | Automatic TLSA records. See [Transport security and mail app setup](#transport-security-and-mail-app-setup)                     |
+| `COMPOSE_PROJECT_NAME`                                                                                                                                                  | the directory name                           | Prefix of the container and volume names. Changing it starts with empty volumes                                                 |
+| `CLUSTER`, `CLUSTER_ADDRESS`, `CLUSTER_BIND`, `CLUSTER_JOIN`, `CLUSTER_NAME`                                                                                            | none, none, `8026`, none, none               | For a [cluster](#cluster). The console sets most of this for you                                                                |
 
 ### Store mail in Cloudflare R2
 
@@ -87,7 +131,7 @@ R2 is not a backup. A deleted or overwritten file is gone there too. With R2, th
 
 Open Mail apps in the console and turn on Get and renew the certificate automatically. RabbitMail requests a certificate for the mail app host name, stores it encrypted in the database, and renews it when Let's Encrypt suggests, usually a month before it expires. The page shows when it is valid until, or why a request failed.
 
-Let's Encrypt checks the name over port 80. When mail apps connect through edge servers, the edge servers answer the check and the main server needs no open port. Without edge servers, `http://` plus the host name and `/.well-known/acme-challenge/` must reach RabbitMail through your reverse proxy. Proxies that get their own certificates, such as BurrowGate, answer every request under that path themselves and never pass it on, so the check fails with a 404. Use a separate name for mail apps that points to an edge server instead.
+Let's Encrypt checks the name over port 80. When mail apps connect through edge servers, the edge servers answer the check and the main server needs no open port. With built-in HTTPS, RabbitMail answers the check on port 80 itself. With your own reverse proxy and no edge servers, `http://` plus the host name and `/.well-known/acme-challenge/` must reach RabbitMail through the proxy. Proxies that get their own certificates, such as BurrowGate, answer every request under that path themselves and never pass it on, so the check fails with a 404. Use a separate name for mail apps that points to an edge server instead.
 
 You can use your own certificate instead. Leave the automatic certificate off, set `TLS_DIRECTORY` to the host directory that holds it, and set `TLS_CERT_FILE` and `TLS_KEY_FILE` if the files have other names. The directory is mounted read-only, and the container runs as user 1000, which must be able to read the private key. RabbitMail reads the files again every minute, so a renewal needs no restart. If the files are symlinks, mount a parent directory that contains their targets.
 
@@ -101,7 +145,7 @@ This setup keeps the address of a home server out of DNS and mail headers, while
 | Incoming and outgoing mail | Other mail server, edge server, RabbitMail                             |
 | Mail apps                  | Phone or computer, edge server, RabbitMail                             |
 
-1. In Cloudflare, add the record for `MAIL_HOSTNAME` with the proxy turned on. Point your reverse proxy at the address in `HTTP_BIND`, and let it take the visitor address from Cloudflare. In BurrowGate, choose the Cloudflare preset for the site.
+1. In Cloudflare, add the record for `MAIL_HOSTNAME` with the proxy turned on. Put a `#` in front of `HTTPS_BIND` and `HTTP_REDIRECT_BIND` in `.env`, point your reverse proxy at the address in `HTTP_BIND`, and let it take the visitor address from Cloudflare. In BurrowGate, choose the Cloudflare preset for the site.
 2. Allow ports 80 and 443 on your router only from [Cloudflare's addresses](https://www.cloudflare.com/ips/). Do this only when every site behind that router uses Cloudflare. Do not forward ports 25, 465, 587 or 993 to the home server.
 3. Set up the edge servers and add them in the console under Edge servers. Turn on sending through them.
 4. Choose a separate name for mail apps, such as `imap.example.com`. With one edge server, add a CNAME record to its host name. With several, add an A and an AAAA record for each of them. Set these records to DNS only in Cloudflare.
@@ -112,8 +156,6 @@ This setup keeps the address of a home server out of DNS and mail headers, while
 Some connections still start at home. DNS lookups go out from Unbound unless `UNBOUND_FORWARD_ADDR` names a resolver. Connected calendars, mail imports, connected provider accounts and message summaries contact the provider that was entered for them. The edge servers know the home address as well, because RabbitMail connects to them. If the address was public in DNS before, it can still be found in DNS history, so ask your provider for a new one.
 
 A web request is limited to 100 MB on Cloudflare's free plan. Cloudflare can read the traffic between the browser and the web client, as any proxy that ends HTTPS can. Stored mail in a zero-access mailbox passes through it encrypted, but a message you send to another provider does not, and the proxy also delivers the web client itself.
-
-`TRUSTED_PROXIES` lists the addresses or networks whose `X-Forwarded-For` header RabbitMail trusts. The default, `172.30.25.1`, is the address a proxy on the Docker host appears to come from. Change it when the proxy runs elsewhere, for example in another container. If it is wrong, every visitor shares one sign-in rate limit, or a visitor can evade the limit by forging the header.
 
 The `rabbitmail-data` Docker volume holds the database, encrypted blobs, and `credential.key`. Losing `credential.key` makes standard mailboxes, DKIM keys, queued mail, and stored provider passwords unreadable. The backup command below saves all three together.
 
@@ -131,9 +173,9 @@ Outside Docker, `RABBITMAIL_CLIENT_DIR` and `RABBITMAIL_ADMIN_DIR` make the serv
 RabbitMail needs only the two files from the release package, so it can be set up from the DockerManager web page.
 
 1. Create a stack named `rabbitmail`. Paste `docker-compose.yml` as the Compose file and `.env.example` as the `.env` file.
-2. Set `MAIL_HOSTNAME` in the `.env` file. If the reverse proxy runs on another machine, also set `HTTP_BIND` to an address it can reach, such as `192.168.1.10:3000`, and `TRUSTED_PROXIES` to the address of the proxy.
+2. Set `MAIL_HOSTNAME` in the `.env` file. To use your own reverse proxy, put a `#` in front of `HTTPS_BIND` and `HTTP_REDIRECT_BIND`. If the proxy runs on another machine, also set `HTTP_BIND` to an address it can reach, such as `192.168.1.10:3000`, and `TRUSTED_PROXIES` to the address of the proxy.
 3. Deploy the stack and open the logs of the `rabbitmail` container. They show the first administrator password once.
-4. Point your reverse proxy at the address in `HTTP_BIND` and open `https://MAIL_HOSTNAME/admin/`.
+4. Open `https://MAIL_HOSTNAME/admin/`. With your own reverse proxy, point it at the address in `HTTP_BIND` first.
 5. Open Mail apps in the console and turn on the automatic certificate.
 
 An edge server can be a second stack on its VPS, with the two files from `rabbitmail-edge-deploy.zip`.
@@ -242,7 +284,7 @@ cd rabbitmail-edge
 mv .env.example .env
 ```
 
-Set `EDGE_HOSTNAME` in `.env`. The edge needs Docker 27 or newer, because its network uses IPv6 so that senders reaching it over IPv6 keep their real address. With older versions, Docker would hand those connections to the edge under its own address, and SPF checks would see the wrong sender. Then start the published image:
+Set `EDGE_HOSTNAME` in `.env`. That is the only value you have to fill in, and the file explains the others. The edge needs Docker 27 or newer, because its network uses IPv6 so that senders reaching it over IPv6 keep their real address. With older versions, Docker would hand those connections to the edge under its own address, and SPF checks would see the wrong sender. Then start the published image:
 
 ```sh
 docker compose pull
@@ -355,6 +397,25 @@ Mail forwarded to outside addresses keeps its original sender, and returned boun
 Bounces that arrive after a sending service accepted a message go to that service, not to RabbitMail, and most services show them in their own dashboard. A recipient the relay refuses at once still produces a bounce message in the sender's inbox. When the relay is unreachable or refuses the password, mail stays in the outgoing queue and is retried as usual for up to three days.
 
 The database schema is versioned. On start the server applies any migrations that are newer than the database, each one in its own transaction, so a failed migration leaves the database as it was. It refuses to start against a database that is newer than the server. In a cluster every server applies them on its own when it starts.
+
+### Change the mail hostname
+
+Change `MAIL_HOSTNAME` in `.env` and run `docker compose up -d`. In a cluster, change it on every server. Mailboxes, stored mail, DKIM keys and the outgoing queue belong to the domains and not to the server name, so they stay as they are.
+
+RabbitMail takes care of its own certificates. With built-in HTTPS it requests a certificate for the new name and removes the old one, and for about a minute after the restart browsers still see the old certificate. The automatic certificate for mail apps is requested again as well, unless you set a separate name under Mail apps, which stays. A certificate of your own in `TLS_DIRECTORY` has to be replaced by you.
+
+These follow the name and need your attention:
+
+- Publish an A record for the new name, and an AAAA record where you have one, and point the reverse DNS of the server's address at it.
+- Open each domain page in the console and publish the records it now shows. The MX record changes, the `_mta-sts` id changes with it, and so do the records for mail apps and a TLSA record you publish by hand.
+- Mail apps that connect to the old name need the new one, unless you use a separate name for mail apps.
+- Passkeys are tied to the address of the web client and no longer work at the new one. People sign in with their password and add a passkey again. A zero-access mailbox needs its master password for that.
+- Update the redirect address at your single sign-on provider. It is built from the public address of the web client.
+- The RabbitMail apps for desktop and phone have to be signed in again at the new address.
+
+Everyone is signed out once, because a session belongs to the address it started at. Links to password-protected messages that were sent before the change still point at the old name.
+
+If the first start happened with a wrong name, only the name has to be corrected. Nothing was tied to it. The first administrator password was printed during that first start, and Docker discards that log when the container is created again, so run `docker compose exec rabbitmail bun run admin reset` if you did not note it.
 
 ## Operation
 

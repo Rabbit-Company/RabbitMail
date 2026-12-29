@@ -164,20 +164,22 @@ For graphs in Prometheus or Grafana, the [metrics endpoint](administration.md#me
 
 ### Settings
 
-| Method   | Path                     | Scope            | Body                                                                                                          |
-| -------- | ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| `GET`    | `/settings`              | `settings:read`  |                                                                                                               |
-| `GET`    | `/spam`                  | `settings:read`  |                                                                                                               |
-| `GET`    | `/relay`                 | `settings:read`  | The relay password is never returned                                                                          |
-| `GET`    | `/mail-apps`             | `settings:read`  |                                                                                                               |
-| `GET`    | `/metrics`               | `settings:read`  |                                                                                                               |
-| `PUT`    | `/settings`              | `settings:write` | The whole `settings` object from `GET /settings` with your changes. Fields left out go back to their defaults |
-| `POST`   | `/mail-apps/certificate` | `settings:write` | No body. Requests a new certificate for mail apps                                                             |
-| `PUT`    | `/metrics`               | `settings:write` | `{ "enabled", "requireToken", "groups" }`                                                                     |
-| `GET`    | `/webhooks`              | `settings:read`  | Server webhooks, see below                                                                                    |
-| `POST`   | `/webhooks`              | `settings:write` | `{ "url", "events" }`. Returns the signing `secret` once                                                      |
-| `POST`   | `/webhooks/:id/test`     | `settings:write` | No body. Sends a `webhook.test` event and returns `{ "ok", "result" }`                                        |
-| `DELETE` | `/webhooks/:id`          | `settings:write` |                                                                                                               |
+| Method   | Path                      | Scope            | Body                                                                                                          |
+| -------- | ------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/settings`               | `settings:read`  |                                                                                                               |
+| `GET`    | `/spam`                   | `settings:read`  |                                                                                                               |
+| `GET`    | `/relay`                  | `settings:read`  | The relay password is never returned                                                                          |
+| `GET`    | `/mail-apps`              | `settings:read`  |                                                                                                               |
+| `GET`    | `/web-certificates`       | `settings:read`  | Certificates of built-in HTTPS. `enabled` is false behind a reverse proxy                                     |
+| `GET`    | `/metrics`                | `settings:read`  |                                                                                                               |
+| `PUT`    | `/settings`               | `settings:write` | The whole `settings` object from `GET /settings` with your changes. Fields left out go back to their defaults |
+| `POST`   | `/mail-apps/certificate`  | `settings:write` | No body. Requests a new certificate for mail apps                                                             |
+| `POST`   | `/web-certificates/retry` | `settings:write` | No body. Tries failed and waiting web certificates again                                                      |
+| `PUT`    | `/metrics`                | `settings:write` | `{ "enabled", "requireToken", "groups" }`                                                                     |
+| `GET`    | `/webhooks`               | `settings:read`  | Server webhooks, see below                                                                                    |
+| `POST`   | `/webhooks`               | `settings:write` | `{ "url", "events" }`. Returns the signing `secret` once                                                      |
+| `POST`   | `/webhooks/:id/test`      | `settings:write` | No body. Sends a `webhook.test` event and returns `{ "ok", "result" }`                                        |
+| `DELETE` | `/webhooks/:id`           | `settings:write` |                                                                                                               |
 
 ## Server webhooks
 

@@ -12,11 +12,15 @@ import { SqliteLogStore } from "@rabbit-company/cluster/sqlite";
 import { addressMatcher } from "@rabbitmail/smtp";
 import type { BlobStore } from "@rabbitmail/storage";
 import { Web } from "@rabbit-company/web";
-import { getClientIp, ipExtract } from "@rabbit-company/web-middleware/ip-extract";
+import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
 import { loadOrCreateCredentialKey, writeCredentialKey } from "../auth/credential-cipher.ts";
+import { SecretCipher } from "../auth/secret-cipher.ts";
 import { filesystemStoragePath, type ClusterSettings, type ServerConfig } from "../config.ts";
+import { CertificateRepository } from "../database/certificate-repository.ts";
 import { createDatabase, initializeDatabase, sqliteFilename } from "../database/database.ts";
 import { LIVE_EVENTS_PATH } from "../routes/events.ts";
+import { clientAddress } from "../services/client-address.ts";
+import { WebListener } from "../services/web-listener.ts";
 import { ClusterBlobStore } from "./blob-store.ts";
 import { readSharedSettings, sharedSettings, writeClusterSettings, writeSharedSettings, type SharedSettings, type SharedStorage } from "./settings.ts";
 import { RESTART_EXIT_CODE } from "./supervisor.ts";
@@ -234,6 +238,7 @@ export class ClusterRuntime {
 	#application: ClusterApplication | undefined;
 	#server: ReturnType<typeof Bun.serve> | undefined;
 	#door: ReturnType<typeof Bun.serve> | undefined;
+	#web: WebListener | undefined;
 	#ticker: ReturnType<typeof setInterval> | undefined;
 	#watcher: ReturnType<typeof setInterval> | undefined;
 	#flusher: ReturnType<typeof setInterval> | undefined;
@@ -286,13 +291,7 @@ export class ClusterRuntime {
 			},
 		});
 		this.#front = new Web();
-		this.#front.use(
-			ipExtract(
-				parts.config.trustedProxies.length > 0
-					? { trustProxy: true, trustedProxies: parts.config.trustedProxies, trustedHeaders: ["x-forwarded-for"] }
-					: "direct",
-			),
-		);
+		this.#front.use(clientAddress(parts.config));
 		this.#front.use(async (context) => await this.#forward(context.req, getClientIp(context)));
 	}
 
@@ -427,6 +426,10 @@ export class ClusterRuntime {
 			if (attempt % 20 === 19) console.warn("RabbitMail cluster is still waiting for another server to hand over the credential key");
 			await sleep(500);
 		}
+	}
+
+	refreshWeb(): void {
+		void this.#web?.refresh();
 	}
 
 	get leading(): boolean {
@@ -592,6 +595,7 @@ export class ClusterRuntime {
 		for (const gate of this.#gates) gate.close();
 		this.#tunnel.stop();
 		await this.#server?.stop(true);
+		await this.#web?.stop();
 		await this.#door?.stop(true);
 		await this.#blobs?.stop().catch(() => undefined);
 		if (this.#ticker) clearInterval(this.#ticker);
@@ -637,15 +641,24 @@ export class ClusterRuntime {
 			this.#gates.push(gate);
 		}
 
-		this.#server = Bun.serve({
-			hostname: config.host,
-			port: config.port,
-			fetch: (request, server) => {
-				if (new URL(request.url).pathname === LIVE_EVENTS_PATH) server.timeout(request, 0);
-				return this.#application ? this.#handle(request, server) : this.#front.handleBun(request, server);
-			},
-		});
+		const serve = (request: Request, server: ReturnType<typeof Bun.serve>): Response | Promise<Response> => {
+			if (new URL(request.url).pathname === LIVE_EVENTS_PATH) server.timeout(request, 0);
+			return this.#application ? this.#handle(request, server) : this.#front.handleBun(request, server);
+		};
+		this.#server = Bun.serve({ hostname: config.host, port: config.port, fetch: serve });
 		console.log(`RabbitMail Server listening on http://${this.#server.hostname}:${this.#server.port}`);
+
+		if (config.https) {
+			this.#web = new WebListener({
+				...config.https,
+				primary: config.smtpHostname,
+				fetch: serve,
+				certificates: new CertificateRepository(this.database, new SecretCipher(this.credentialKey)),
+				log: (message) => console.log(message),
+			});
+			await this.#web.start();
+		}
+
 		this.#watcher = setInterval(() => void this.#watch().catch(() => undefined), 2000);
 		this.#watcher.unref();
 		this.#flusher = setInterval(() => void this.#flush(), 25);

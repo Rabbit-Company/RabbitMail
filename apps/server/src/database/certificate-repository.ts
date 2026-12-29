@@ -5,6 +5,11 @@ import type { SecretCipher } from "../auth/secret-cipher.ts";
 const CERTIFICATE = "mail-apps";
 const PENDING_CERTIFICATE = "mail-apps-pending";
 const ACCOUNT = "acme-account";
+const WEB = "web:";
+
+export interface WebCertificate extends CertificateMaterial {
+	hostname: string;
+}
 
 export class CertificateRepository implements CertificateStore {
 	readonly #database: SQL;
@@ -71,5 +76,50 @@ export class CertificateRepository implements CertificateStore {
 
 	saveAccount(account: StoredAcmeAccount): Promise<void> {
 		return this.#save(ACCOUNT, account);
+	}
+
+	webStore(hostname: string): CertificateStore {
+		const id = `${WEB}${hostname}`;
+
+		return {
+			loadCertificate: () => this.#load<CertificateMaterial>(id),
+			saveCertificate: (material) => this.#save(id, { cert: material.cert, key: material.key }),
+			loadAccount: () => this.loadAccount(),
+			saveAccount: (account) => this.saveAccount(account),
+		};
+	}
+
+	async webHostnames(): Promise<string[]> {
+		const rows = await this.#database<Array<{ id: string }>>`
+      SELECT id FROM rabbitmail_certificates WHERE id LIKE ${`${WEB}%`} ORDER BY id
+    `;
+
+		return rows.map((row) => row.id.slice(WEB.length));
+	}
+
+	async webMark(): Promise<string> {
+		const rows = await this.#database<Array<{ id: string; updated_at: string }>>`
+      SELECT id, updated_at FROM rabbitmail_certificates WHERE id LIKE ${`${WEB}%`} ORDER BY id
+    `;
+
+		return rows.map((row) => `${row.id} ${row.updated_at}`).join("\n");
+	}
+
+	async webCertificates(): Promise<WebCertificate[]> {
+		const certificates: WebCertificate[] = [];
+
+		for (const hostname of await this.webHostnames()) {
+			const material = await this.#load<CertificateMaterial>(`${WEB}${hostname}`).catch(() => null);
+
+			if (material) {
+				certificates.push({ hostname, cert: material.cert, key: material.key });
+			}
+		}
+
+		return certificates;
+	}
+
+	removeWeb(hostname: string): Promise<void> {
+		return this.#delete(`${WEB}${hostname}`);
 	}
 }

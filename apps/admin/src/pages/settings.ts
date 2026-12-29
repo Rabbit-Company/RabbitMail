@@ -11,6 +11,7 @@ import {
 	createSsoProvider,
 	linkAdminSso,
 	removeSsoProvider,
+	retryWebCertificates,
 	unlinkAdminSso,
 	updateSsoProvider,
 	type SsoAudience,
@@ -27,9 +28,12 @@ import {
 	updateMetricsSettings,
 	updateRelaySettings,
 	updateServerSettings,
+	webCertificates,
 	type MetricGroup,
 	type MetricsView,
 	type RelayInput,
+	type WebCertificate,
+	type WebCertificatesView,
 } from "../api.ts";
 import { bytesToGib, escapeHtml, formatCount, formatDate, gibToBytes } from "../format.ts";
 import { errorMessage, notify, reload, rerender, run, state } from "../state.ts";
@@ -99,6 +103,7 @@ export function settingsPage(): string {
     </div>
     ${relayCard()}
     ${outboundTlsCard()}
+    <section class="card" data-web-certificates hidden></section>
     ${metricsCard()}
     ${privacyCard()}
     ${twoFactorInProgress() ? "" : twoFactorCard()}
@@ -196,6 +201,132 @@ function outboundTlsCard(): string {
         <button class="secondary-button" type="submit">Save</button>
       </form>
     </section>`;
+}
+
+const WEB_CERTIFICATE_PAGE = 10;
+const WEB_CERTIFICATE_REFRESH_MS = 4000;
+const WEB_CERTIFICATE_ORDER: Record<WebCertificate["state"], number> = { failed: 0, waiting: 1, working: 2, ready: 3 };
+
+function webCertificateState(certificate: WebCertificate): string {
+	switch (certificate.state) {
+		case "ready":
+			return `<span class="status status-good">Valid</span>`;
+		case "failed":
+			return `<span class="status status-critical">Failed</span>`;
+		case "waiting":
+			return `<span class="status status-warning">No DNS record</span>`;
+		default:
+			return `<span class="status status-warning">Requesting</span>`;
+	}
+}
+
+function webCertificateDetail(certificate: WebCertificate): string {
+	switch (certificate.state) {
+		case "ready":
+			return `Valid until ${escapeHtml(formatDate(certificate.notAfter ?? ""))}`;
+		case "failed":
+			return `${escapeHtml(certificate.error ?? "Unknown error")}${certificate.nextAttemptAt ? `. Next attempt at ${escapeHtml(new Date(certificate.nextAttemptAt).toLocaleTimeString())}` : ""}`;
+		case "waiting":
+			return "Add the DNS record for this name from the domain page. RabbitMail asks for the certificate once the name points here";
+		default:
+			return "Let's Encrypt is checking the name. This usually takes less than a minute";
+	}
+}
+
+function webCertificatesCard(view: WebCertificatesView, page: number): string {
+	const certificates = [...view.certificates].sort((left, right) => WEB_CERTIFICATE_ORDER[left.state] - WEB_CERTIFICATE_ORDER[right.state]);
+	const failed = certificates.filter((certificate) => certificate.state === "failed").length;
+	const pending = certificates.filter((certificate) => certificate.state === "waiting" || certificate.state === "working").length;
+	const pages = Math.max(1, Math.ceil(certificates.length / WEB_CERTIFICATE_PAGE));
+	const current = Math.min(page, pages - 1);
+	const first = current * WEB_CERTIFICATE_PAGE;
+	const shown = certificates.slice(first, first + WEB_CERTIFICATE_PAGE);
+	const status =
+		failed > 0
+			? `<span class="status status-critical">${formatCount(failed)} failed</span>`
+			: pending > 0
+				? `<span class="status status-warning">${formatCount(pending)} pending</span>`
+				: `<span class="status status-good">All valid</span>`;
+	const rows = shown
+		.map(
+			(certificate) =>
+				`<tr><td><code>${escapeHtml(certificate.hostname)}</code><small>${webCertificateDetail(certificate)}</small></td><td>${webCertificateState(certificate)}</td></tr>`,
+		)
+		.join("");
+
+	return `
+      <h2>HTTPS for the web interface ${status}</h2>
+      <p class="muted">RabbitMail answers HTTPS itself. It gets a certificate from Let's Encrypt for its own name and for the mta-sts, autoconfig and openpgpkey names of every verified domain, and renews each one before it expires.</p>
+      <div class="table-wrap"><table class="web-certificates"><thead><tr><th>Name</th><th>Certificate</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${
+				pages > 1 || failed + pending > 0
+					? `<nav class="card-pages" aria-label="Pages of web certificates">
+        <span class="muted">${formatCount(first + 1)} to ${formatCount(first + shown.length)} of ${formatCount(certificates.length)}</span>
+        <div>
+          ${failed + pending > 0 ? `<button class="secondary-button" type="button" data-retry-web-certificates>Try again now</button>` : ""}
+          ${
+						pages > 1
+							? `<button class="secondary-button" type="button" data-web-certificate-page="${current - 1}" ${current === 0 ? "disabled" : ""}>Previous</button>
+          <button class="secondary-button" type="button" data-web-certificate-page="${current + 1}" ${current >= pages - 1 ? "disabled" : ""}>Next</button>`
+							: ""
+					}
+        </div>
+      </nav>`
+					: ""
+			}`;
+}
+
+async function showWebCertificates(root: HTMLElement): Promise<void> {
+	const card = root.querySelector<HTMLElement>("[data-web-certificates]");
+	let view = card ? await webCertificates(state.serverUrl).catch(() => null) : null;
+	let page = 0;
+
+	if (!card || !view?.enabled) {
+		return;
+	}
+
+	const draw = (): void => {
+		if (!view) {
+			return;
+		}
+
+		card.innerHTML = webCertificatesCard(view, page);
+		card.hidden = false;
+
+		for (const button of card.querySelectorAll<HTMLButtonElement>("[data-web-certificate-page]")) {
+			button.addEventListener("click", () => {
+				page = Number(button.dataset.webCertificatePage);
+				draw();
+			});
+		}
+
+		card.querySelector("[data-retry-web-certificates]")?.addEventListener("click", () =>
+			run(async () => {
+				view = await retryWebCertificates(state.serverUrl);
+				draw();
+				return "Trying the certificates again";
+			}),
+		);
+	};
+
+	draw();
+	const timer = setInterval(async () => {
+		if (!card.isConnected) {
+			clearInterval(timer);
+			return;
+		}
+
+		if (document.hidden || !view?.certificates.some((certificate) => certificate.state === "working")) {
+			return;
+		}
+
+		const next = await webCertificates(state.serverUrl).catch(() => null);
+
+		if (next && card.isConnected && JSON.stringify(next) !== JSON.stringify(view)) {
+			view = next;
+			draw();
+		}
+	}, WEB_CERTIFICATE_REFRESH_MS);
 }
 
 function metricsCard(): string {
@@ -790,6 +921,7 @@ function twoFactorCard(): string {
 
 export function bindSettingsPage(root: HTMLElement): void {
 	bindCommon(root);
+	void showWebCertificates(root);
 
 	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-theme-choice]")) {
 		button.addEventListener("click", () => {
