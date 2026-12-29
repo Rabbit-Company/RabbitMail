@@ -11,6 +11,7 @@ import { bindSharedPage, sharedPage } from "./pages/shared.ts";
 import { bindDashboardPage, dashboardPage } from "./pages/dashboard.ts";
 import { bindDomainPage, bindDomainsPage, domainPage, domainsPage } from "./pages/domains.ts";
 import { bindEdgePage, bindEdgesPage, edgePage, edgesPage } from "./pages/edges.ts";
+import { bindClusterPage, clusterPage } from "./pages/cluster.ts";
 import { bindHostingPage, hostingPage } from "./pages/hosting.ts";
 import { bindMailboxPage, bindMailboxesPage, mailboxPage, mailboxesPage } from "./pages/mailboxes.ts";
 import { bindMailAppsPage, mailAppsPage } from "./pages/mail-apps.ts";
@@ -41,6 +42,7 @@ const NAVIGATION = [
 	{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes", icon: "inbox" },
 	{ section: "shared", href: "#/shared", label: "Shared mailboxes", icon: "users" },
 	{ section: "edges", href: "#/edges", label: "Edge servers", icon: "server" },
+	{ section: "cluster", href: "#/cluster", label: "Cluster", icon: "network" },
 	{ section: "outgoing", href: "#/outgoing", label: "Outgoing mail", icon: "send" },
 	{ section: "trace", href: "#/trace", label: "Mail trace", icon: "route" },
 	{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps", icon: "phone" },
@@ -65,6 +67,8 @@ function route(): Route {
 			return { section, view: sharedPage, bind: bindSharedPage };
 		case "edges":
 			return id ? { section, view: () => edgePage(id), bind: (element) => bindEdgePage(element, id) } : { section, view: edgesPage, bind: bindEdgesPage };
+		case "cluster":
+			return { section, view: clusterPage, bind: bindClusterPage };
 		case "mail-apps":
 			return { section, view: mailAppsPage, bind: bindMailAppsPage };
 		case "spam":

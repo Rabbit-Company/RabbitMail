@@ -1,17 +1,18 @@
 {
 	"name": "@rabbitmail/server",
-	"version": "0.13.0",
+	"version": "0.14.0",
 	"description": "RabbitMail Server: SMTP, IMAP, CalDAV, the web API and the admin console backend",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
 	"license": "EUPL-1.2",
 	"dependencies": {
 		"@anthropic-ai/sdk": "^1.25.0",
+		"@rabbit-company/cluster": "^0.3.1",
 		"@rabbit-company/oidc": "^1.0.0",
 		"@rabbit-company/openmetrics-client": "^2.0.1",
 		"@rabbit-company/totp": "^1.0.1",
-		"@rabbit-company/web": "^0.23.0",
-		"@rabbit-company/web-middleware": "^0.23.0",
+		"@rabbit-company/web": "^0.24.0",
+		"@rabbit-company/web-middleware": "^0.24.0",
 		"@rabbit-company/webauthn": "^1.1.0",
 		"@rabbitmail/acme": "workspace:*",
 		"@rabbitmail/edge-link": "workspace:*",
@@ -27,7 +28,7 @@
 	"scripts": {
 		"check": "bun check --no-script",
 		"dev": "bun --watch src/index.ts",
-		"start": "bun src/index.ts",
+		"start": "bun src/main.ts",
 		"admin": "bun src/admin-cli.ts",
 		"backup": "bun src/backup-cli.ts",
 		"test": "bun test"

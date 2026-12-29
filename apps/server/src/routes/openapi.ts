@@ -399,6 +399,47 @@ const schemas: Record<string, Schema> = {
 		trafficThisMonth: object(edgeTraffic),
 	}),
 	EdgeSettings: object({ outboundAvailable: boolean, sendThroughEdges: boolean, holdMail: boolean }),
+	ClusterMember: object({
+		id: string({ description: "Name of the member" }),
+		kind: string({ enum: ["node", "witness"], description: "node holds a full copy, witness only helps choose the leader" }),
+		voter: boolean,
+		address: nullable(string({ description: "Host and port the other members reach it at" })),
+		self: boolean,
+		leader: boolean,
+		connected: boolean,
+		roundTripMs: nullable({ type: "number" }),
+		behind: nullable(integer({ minimum: 0, description: "Changes the member has not received yet. null for a witness or when unknown" })),
+		lastSeenMs: nullable({ type: "number", description: "Milliseconds since the leader last heard from it" }),
+		clockOffsetMs: nullable({ type: "number", description: "How far its clock is from the leader's" }),
+		version: nullable(string({ description: "RabbitMail version, null for a witness or a member that does not answer" })),
+	}),
+	ClusterSetup: object({
+		available: { type: "boolean", description: "false when this server cannot be part of a cluster, with the reason" },
+		reason: nullable(string()),
+		locked: { type: "boolean", description: "true when RABBITMAIL_CLUSTER is set to false in the environment" },
+		port: integer(),
+		suggestedAddress: nullable(string({ description: "Host and port this server seems to be reached at" })),
+		restarts: { type: "boolean", description: "Whether the server restarts on its own after the cluster is turned on" },
+	}),
+	Cluster: object({
+		id: string({ description: "Name of the server that answered, which is the leader" }),
+		role: string({ enum: ["leader", "follower", "candidate"] }),
+		leaderId: nullable(string()),
+		term: integer({ minimum: 0 }),
+		degraded: { type: "boolean", description: "true while no second server holds a copy of new changes" },
+		address: nullable(string()),
+		port: integer(),
+		lastIndex: integer({ minimum: 0 }),
+		commitIndex: integer({ minimum: 0 }),
+		files: nullable(
+			object({
+				adopted: boolean,
+				queued: integer({ minimum: 0, description: "Files this server still has to copy or remove" }),
+				sweeping: boolean,
+			}),
+		),
+		members: array(ref("ClusterMember")),
+	}),
 	EdgeTrafficDay: object({ day: string({ format: "date" }), ...edgeTraffic }),
 	Settings: input(
 		{
@@ -617,6 +658,10 @@ const OPERATIONS: Record<string, Operation> = {
 		summary: "Traffic of an edge server per day",
 		query: [{ name: "days", schema: days([7, 30, 90, 365], 30), description: "How many days back" }],
 		response: object({ activity: array(ref("EdgeTrafficDay")) }),
+	},
+	"GET /api/v1/admin/cluster": {
+		summary: "Whether the server is part of a cluster, and its members",
+		response: object({ enabled: boolean, locked: boolean, cluster: ref("Cluster"), setup: ref("ClusterSetup") }, ["locked", "cluster", "setup"]),
 	},
 
 	"GET /api/v1/admin/queue": {

@@ -57,6 +57,7 @@ These can be added when needed. The Compose file has a default for each.
 | `PUBLIC_URL`                                                                                                          | `https://MAIL_HOSTNAME`                      | Address of the web client in links to password-protected messages. Set it when the web client opens at another name |
 | `RSPAMD_TIMEOUT_MS`                                                                                                   | `50000`                                      | How long a message may take to scan                                                                                 |
 | `COMPOSE_PROJECT_NAME`                                                                                                | the directory name                           | Prefix of the container and volume names. Changing it starts with empty volumes                                     |
+| `CLUSTER`, `CLUSTER_ADDRESS`, `CLUSTER_BIND`, `CLUSTER_JOIN`, `CLUSTER_NAME`                                          | none, none, `8026`, none, none               | For a [cluster](#cluster). The console sets most of this for you                                                    |
 
 ### Store mail in Cloudflare R2
 
@@ -261,6 +262,80 @@ Outgoing mail leaves from the RabbitMail server itself unless you turn on sendin
 
 By default an edge answers with a temporary failure while RabbitMail is unreachable, and senders retry on their own. For longer outages, turn on holding mail on the Edge servers page. RabbitMail then gives each edge a public key and a salted digest of every address that accepts mail. While the link is down the edge accepts mail only for those addresses, seals each message and its envelope with X448 and ML-KEM-1024 to that key, and writes it to disk. Only RabbitMail holds the private key, so the edge cannot read what it holds. When the link returns the edge passes the held mail on, oldest first, and deletes each message once RabbitMail has stored it. `HOLD_MAX_MB` limits the disk space it may use, 1024 MiB by default, and `0` turns holding off on that edge. Back up the server credential key, because held mail can only be opened with the key it protects.
 
+### Cluster
+
+A cluster is several RabbitMail servers that hold the same data and take over for each other. Every server keeps a full copy of the database and of the stored mail. One of them leads and runs the mail services. The others take web, SMTP and IMAP connections as well and pass them to the leader, so users and other mail servers can reach any of them. When the leader stops, another server takes the lead within a few seconds and nothing that was confirmed is lost.
+
+A change is confirmed only once a second server holds it. That covers mail accepted over SMTP, mail sent, and every change made in the clients and the console. When no other server answers, the leader goes on alone after two seconds and the Cluster page in the console says so.
+
+Run three servers, or two servers and a witness. Two servers alone keep two full copies, but the second cannot tell a stopped leader from a broken link, so it never takes over on its own. A witness is a small machine that holds no mail and only helps choose the leader.
+
+A cluster needs the SQLite database that RabbitMail uses by default. With local storage the stored mail is copied to every server. With an S3 bucket every server uses the same bucket and only the database is copied.
+
+Turn the cluster on for the server you already run. Open Cluster in the console, enter the address the other servers reach this one at under Start a cluster with this server, and confirm with your password. Use an address that belongs to this server alone, such as its public IP address with port 8026, because the mail hostname will soon point at every server. The server restarts within a few seconds. Everything it holds stays and becomes the start of the cluster.
+
+The servers talk to each other over TLS 1.3 on port 8026 and know each other by pinned certificates. Nothing listens on that port while the cluster is off. Allow the port between the servers in the firewall and keep it closed to everyone else. `CLUSTER_BIND` in `.env` changes the address and port Docker publishes it on.
+
+To add a server, install the same RabbitMail release on it with an empty data volume and the same `MAIL_HOSTNAME`, then:
+
+1. Open Cluster in the console of the leading server and choose Create join code. A code works once, for one hour, and only while the server that made it still leads.
+2. Put the code in the `.env` of the new server as `CLUSTER_JOIN` and run `docker compose up -d`.
+3. The server receives the credential key and a copy of everything, then follows the leader. `CLUSTER_JOIN` is not read again and can be removed.
+
+A new server that already runs can join from its own console as well. Sign in to it with the password from its first start, open Cluster, paste the code under Join this server to a cluster and confirm. This works only while the server holds no domains and no mail, and its own administrators are replaced by the ones of the cluster.
+
+A joining server needs no address of its own. The cluster records the address it sees the server connect from, with port 8026. Set `CLUSTER_ADDRESS` in its `.env`, or fill in the address in the console, when the servers reach each other through another address, for example behind NAT. The Cluster page shows the address recorded for every server. When one is wrong, remove that server and join it again with `CLUSTER_ADDRESS` set.
+
+A joining server also takes over where stored mail is kept. When the cluster uses an S3 bucket, the new server receives the bucket and its access keys from the cluster and you leave the `STORAGE_DRIVER` and `S3_` settings out of its `.env`. Settings you do put there win on that server, and a server that names another place than the cluster refuses to join. To change the storage settings later, change them in the `.env` of the servers that have them and make one of those the leader. The others pick the new settings up from it.
+
+The rest of `.env` is not copied. `MAIL_HOSTNAME` has to be the same on every server, and a server with another name refuses to join. Settings for DANE, the reverse proxy and trusted proxies stay per server.
+
+`CLUSTER_NAME` sets the name a server shows on the Cluster page. Without it the server picks one on its first start. The name cannot be changed later.
+
+Give every server the same `MAIL_HOSTNAME` and publish an A record, and an AAAA record where you have one, for each server under that name. The automatic certificate, the MX record and the SPF record of each domain then cover all of them, and mail apps and browsers reach whichever server answers. Each address needs reverse DNS that points back to the name. A certificate of your own in `TLS_DIRECTORY` has to be placed on every server, and the reverse proxy in front of each server needs its HTTPS certificate as before. Edge servers need no change, because the new leader connects to them again after a change of leader.
+
+A witness is not a RabbitMail server. It is a small program of its own that holds no mail, no keys and no settings, and uses about 40 MB of memory. Choose Add witness on the Cluster page for the commands with a fresh join code filled in. With Docker Compose on the third machine it looks like this:
+
+```yaml
+services:
+  witness:
+    image: rabbitcompany/cluster-witness
+    restart: unless-stopped
+    environment:
+      CLUSTER_JOIN: ${CLUSTER_JOIN:-}
+    ports:
+      - "8026:8026"
+    volumes:
+      - witness-data:/data
+
+volumes:
+  witness-data:
+```
+
+Put the code in `.env` next to that file as `CLUSTER_JOIN` and run `docker compose up -d`. The code is read on the first start only. The witness keeps its place in its volume, so keep the volume across upgrades. Without Docker, the same witness is a single program for Linux, macOS and Windows on the [release page](https://github.com/Rabbit-Company/Cluster-JS/releases/latest), started with `CLUSTER_JOIN` set and `--data` pointing at a folder it may write to.
+
+The servers reach the witness on port 8026 and the witness reaches the servers on their cluster port. Open both between the machines and keep them closed to everyone else. When the witness sits behind NAT or its port is mapped to another one, set `CLUSTER_ADDRESS` on it to the host and port the servers reach it at. A witness needs no upgrade when RabbitMail is upgraded.
+
+The Cluster page shows every server with its role, whether it is connected, how far it is behind and its version. From there you can move the lead to another server, which loses no changes and pauses mail for a few seconds, and remove a server that is gone for good. Stop a server before you remove it. To bring it back, empty its data volume and join it again with a new code. A server that already holds data refuses to join, so that an old copy never mixes with the cluster.
+
+Upgrade one server at a time, the leader last. A server that stops leading restarts itself to follow the new leader, which takes a few seconds. Keep the clocks in sync with NTP. The Cluster page warns when a clock is off or the versions differ.
+
+The spam filter and the virus scanner run next to each server and keep what they learned on that server.
+
+To go back to one server, remove the other servers on the Cluster page and choose Turn the cluster off there. The server restarts and goes on alone with everything it holds. A cluster you turn on later starts fresh, so servers join it again with empty volumes and new codes.
+
+`CLUSTER=true` and `CLUSTER=false` in `.env` still decide for a server whose `.env` names them, which suits scripted setups. The console then shows the state and leaves the switch to `.env`.
+
+Backups work as before and can be taken on any server. A restore starts a new cluster: restore into an empty volume on one server as described under Backups, start it, and join the other servers again with empty volumes.
+
+When most servers are lost for good, the ones that remain cannot choose a leader on their own. Pick the server that should go on and run:
+
+```sh
+docker compose exec rabbitmail bun run admin force-leader
+```
+
+It then leads alone and the cluster works again. Servers that come back later follow it and drop changes that only they had. Use this only when the other servers will not return with newer data, and remove the lost servers on the Cluster page afterwards. Of the other administrator commands, `list` works on any server and `reset` has to run on the leader.
+
 ### Outgoing mail relay
 
 Instead of delivering mail itself, RabbitMail can hand outgoing mail to an SMTP relay over an authenticated, encrypted connection. The relay can be a sending service or a smarthost of your own. This helps when the hosting provider blocks port 25, when the server runs at home without an edge server, or when mail from a new address lands in spam. The relay then delivers the mail from its own addresses.
@@ -279,7 +354,7 @@ Mail forwarded to outside addresses keeps its original sender, and returned boun
 
 Bounces that arrive after a sending service accepted a message go to that service, not to RabbitMail, and most services show them in their own dashboard. A recipient the relay refuses at once still produces a bounce message in the sender's inbox. When the relay is unreachable or refuses the password, mail stays in the outgoing queue and is retried as usual for up to three days.
 
-The database schema is versioned. On start the server applies any migrations that are newer than the database, each one in its own transaction, so a failed migration leaves the database as it was. It refuses to start against a database that is newer than the server.
+The database schema is versioned. On start the server applies any migrations that are newer than the database, each one in its own transaction, so a failed migration leaves the database as it was. It refuses to start against a database that is newer than the server. In a cluster every server applies them on its own when it starts.
 
 ## Operation
 

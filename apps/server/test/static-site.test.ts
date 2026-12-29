@@ -74,13 +74,16 @@ describe("bundled web apps", () => {
 	});
 
 	test("counts sign-in attempts per visitor only behind a trusted proxy", async () => {
+		// Every request arrives from a reverse proxy at 10.0.0.1, which names the visitor in X-Forwarded-For
+		const proxy = { requestIP: () => ({ address: "10.0.0.1" }) };
 		const attempt = (target: ReturnType<typeof createServerApp>, visitor: string) =>
-			target.handle(
+			target.handleBun(
 				new Request("http://localhost/api/v1/auth/login", {
 					method: "POST",
 					headers: { "Content-Type": "application/json", "X-Forwarded-For": visitor },
 					body: "{}",
 				}),
+				proxy,
 			);
 		const database = await createDatabase(":memory:");
 		await initializeDatabase(database);

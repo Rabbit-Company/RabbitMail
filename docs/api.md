@@ -158,6 +158,7 @@ A zero-access mailbox cannot be created for someone, because only they may know 
 | `GET`  | `/audit-log`          | `monitoring:read` | Query `limit` and `before`                                    |
 | `GET`  | `/edges`              | `monitoring:read` | Edge servers, their status and traffic                        |
 | `GET`  | `/edges/:id/activity` | `monitoring:read` |                                                               |
+| `GET`  | `/cluster`            | `monitoring:read` | Whether the server is part of a cluster, and its members      |
 
 For graphs in Prometheus or Grafana, the [metrics endpoint](administration.md#metrics) is lighter than polling these.
 

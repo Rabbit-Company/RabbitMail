@@ -4,6 +4,7 @@ import {
 	blocklists,
 	domains,
 	edges,
+	clusterState,
 	invitations,
 	mailApps,
 	mailboxes,
@@ -31,6 +32,7 @@ import {
 	type AdminSession,
 	type BlocklistReport,
 	type EdgeSettings,
+	type ClusterState,
 	type EdgeServer,
 	type MailAppsView,
 	type RelayView,
@@ -62,6 +64,7 @@ export const state = {
 	mailboxes: [] as AdminMailbox[],
 	edges: [] as EdgeServer[],
 	edgeSettings: { outboundAvailable: false, sendThroughEdges: false, holdMail: false } as EdgeSettings,
+	cluster: null as ClusterState | null,
 	relay: null as RelayView | null,
 	metrics: null as MetricsView | null,
 	invitations: [] as AccountInvitation[],
@@ -150,6 +153,7 @@ export async function reload(): Promise<void> {
 		nextServerWebhooks,
 		nextSsoProviders,
 		nextAdminSso,
+		nextCluster,
 	] = await Promise.all([
 		overview(url),
 		domains(url),
@@ -169,6 +173,7 @@ export async function reload(): Promise<void> {
 		serverWebhooks(url).catch(() => null),
 		ssoProviders(url).catch(() => null),
 		adminSso(url).catch(() => null),
+		clusterState(url).catch(() => null),
 	]);
 	state.serverVersion = nextVersion;
 	state.blocklists = nextBlocklists;
@@ -189,6 +194,7 @@ export async function reload(): Promise<void> {
 	state.serverWebhooks = nextServerWebhooks;
 	state.ssoProviders = nextSsoProviders;
 	state.adminSso = nextAdminSso;
+	state.cluster = nextCluster;
 }
 
 export async function run(action: () => Promise<string | void>, options: { confirm?: DialogOptions; navigate?: string | (() => string) } = {}): Promise<void> {

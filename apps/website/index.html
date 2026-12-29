@@ -570,7 +570,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.13.0</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.14.0</small></th>
 									<th scope="col">Mailu<small>2024.06</small></th>
 									<th scope="col">Stalwart<small>1.3</small></th>
 									<th scope="col">mailcow<small>2026-12</small></th>
@@ -1870,7 +1870,8 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Clustering</th>
 									<td class="ours">
-										<span class="mark mark-no"><span class="sr-only">No</span></span>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Automatic failover, SQLite</small>
 									</td>
 									<td>
 										<span class="mark mark-part"><span class="sr-only">Partly</span></span
@@ -1893,10 +1894,7 @@ docker compose logs rabbitmail</code></pre>
 						</table>
 					</div>
 					<div class="matrix-notes">
-						<p>
-							RabbitMail may not fit you yet if you need POP3, JMAP, Exchange ActiveSync, Sieve scripts or a cluster of servers. Stalwart and mailcow cover most
-							of those.
-						</p>
+						<p>RabbitMail may not fit you yet if you need POP3, JMAP, Exchange ActiveSync or Sieve scripts. Stalwart and mailcow cover most of those.</p>
 						<p>
 							Checked in December 2026 against the documentation of Mailu 2024.06.82, Stalwart 1.3.2, mailcow 2026-12a, docker-mailserver 18.0.1 and
 							Mail-in-a-Box v78. Many of these features can be added to any server by hand, and this table only counts what each project includes or documents.

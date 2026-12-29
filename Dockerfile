@@ -31,6 +31,6 @@ ENV NODE_ENV=production \
     RABBITMAIL_ADMIN_DIR=/app/apps/admin/dist
 USER 1000:1000
 VOLUME /data
-EXPOSE 3000 2525 2465 2587 2993
+EXPOSE 3000 2525 2465 2587 2993 8026
 WORKDIR /app/apps/server
-CMD ["bun", "src/index.ts"]
+CMD ["bun", "src/main.ts"]

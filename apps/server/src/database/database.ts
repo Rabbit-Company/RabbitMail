@@ -2,7 +2,7 @@ import { SQL } from "bun";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
-function sqliteFilename(databaseUrl: string): string | undefined {
+export function sqliteFilename(databaseUrl: string): string | undefined {
 	if (databaseUrl === ":memory:" || databaseUrl.endsWith(":memory:")) {
 		return undefined;
 	}

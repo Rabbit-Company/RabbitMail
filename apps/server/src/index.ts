@@ -13,7 +13,10 @@ import { LocalInbound } from "./mail/local-inbound.ts";
 import { MailAnalyzer } from "./mail/mail-analyzer.ts";
 import { SpamSettingsRepository } from "./database/spam-settings-repository.ts";
 import { createServerApp } from "./app.ts";
-import { loadServerConfig } from "./config.ts";
+import { clusterEnabled, loadServerConfig } from "./config.ts";
+import { ClusterRuntime } from "./cluster/runtime.ts";
+import { ClusterSetup, leaveCluster } from "./cluster/setup.ts";
+import { RESTART_EXIT_CODE, SUPERVISED_VARIABLE, supervise } from "./cluster/supervisor.ts";
 import { createDatabase, initializeDatabase } from "./database/database.ts";
 import { AccountRepository } from "./database/account-repository.ts";
 import { SessionRepository } from "./database/session-repository.ts";
@@ -135,10 +138,48 @@ import { SingleSignOn } from "./services/single-sign-on.ts";
 import packageJson from "../package.json";
 import { syncExternalCalendar } from "./routes/calendars.ts";
 
+const supervised = Boolean(Bun.env[SUPERVISED_VARIABLE]);
+
+if (clusterEnabled() && !supervised) {
+	await supervise([process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+}
+
 const config = loadServerConfig();
-const database = await createDatabase(config.databaseUrl);
-await initializeDatabase(database);
-const blobs = createBlobStore(config.storage);
+const cluster = config.cluster ? await ClusterRuntime.start(config, packageJson.version) : undefined;
+const database = cluster ? cluster.database : await createDatabase(config.databaseUrl);
+let stopServer = async (_signal: string, code = 0): Promise<void> => {
+	await cluster?.stop();
+	await database.close({ timeout: 5 }).catch(() => undefined);
+	process.exit(code);
+};
+process.on("SIGTERM", () => void stopServer("SIGTERM"));
+process.on("SIGINT", () => void stopServer("SIGINT"));
+
+if (supervised) {
+	const supervisor = process.ppid;
+	setInterval(() => {
+		if (process.ppid !== supervisor) {
+			void stopServer("the loss of its supervisor");
+		}
+	}, 2000).unref();
+}
+
+if (cluster) {
+	if (!cluster.leading) {
+		console.log("RabbitMail keeps a copy of the cluster and passes connections on to the leading server");
+	}
+
+	await cluster.untilLeading();
+	console.log("RabbitMail leads the cluster and starts its services");
+} else {
+	await leaveCluster(config);
+	await initializeDatabase(database);
+}
+
+const restart = supervised ? (reason: string): void => void setTimeout(() => void stopServer(reason, RESTART_EXIT_CODE), 300) : undefined;
+
+const guarded = <T extends object>(value: T): T => (cluster ? cluster.guard(value) : value);
+const blobs = cluster?.blobStore ?? createBlobStore(config.storage);
 
 if (blobs instanceof S3BlobStore && config.storage.driver === "s3") {
 	try {
@@ -207,7 +248,7 @@ if (bootstrappedAdministrator) {
 	console.log(`Password: ${bootstrappedAdministrator.password}`);
 	console.log("Sign in and change these credentials immediately");
 }
-const credentialKey = await loadOrCreateCredentialKey(config.credentialKey, config.credentialKeyPath);
+const credentialKey = cluster ? cluster.credentialKey : await loadOrCreateCredentialKey(config.credentialKey, config.credentialKeyPath);
 const calendars = new CalendarRepository(database, new SecretCipher(credentialKey));
 let calendarSyncBusy = false;
 setInterval(() => {
@@ -279,18 +320,20 @@ const mailAnalyzer = new MailAnalyzer({
 		return mailbox ? await vaultKeys.mode(mailbox.id) : null;
 	},
 });
-const inbound = new LocalInbound(
-	inboundDelivery,
-	config.rspamd
-		? new RspamdMailFilter({
-				url: config.rspamd.url,
-				...(config.rspamd.password && { password: config.rspamd.password }),
-				timeoutMs: config.rspamd.timeoutMs,
-				onError: config.rspamd.onError,
-				serverName: config.smtpHostname,
-			})
-		: undefined,
-	mailAnalyzer,
+const inbound = guarded(
+	new LocalInbound(
+		inboundDelivery,
+		config.rspamd
+			? new RspamdMailFilter({
+					url: config.rspamd.url,
+					...(config.rspamd.password && { password: config.rspamd.password }),
+					timeoutMs: config.rspamd.timeoutMs,
+					onError: config.rspamd.onError,
+					serverName: config.smtpHostname,
+				})
+			: undefined,
+		mailAnalyzer,
+	),
 );
 inbound.useReportCollector(dmarcCollector);
 
@@ -362,7 +405,7 @@ const outboundRelay = new OutboundRelay(
 await outboundRelay.start();
 const outboundMail = config.smtpOutboundEnabled
 	? new OutboundMailService(
-			new OutboundQueueRepository(database),
+			guarded(new OutboundQueueRepository(database)),
 			blobs,
 			new SecretCipher(credentialKey),
 			new HostedMailboxRepository(database),
@@ -609,6 +652,8 @@ const app = createServerApp(config, {
 	signatures: new SignatureRepository(database),
 	edges,
 	edgeManager,
+	...(cluster ? { cluster } : { clusterSetup: new ClusterSetup(config, database, restart) }),
+	...(restart && { restart }),
 	outboundRelay,
 	daneSetup,
 	spamSettings,
@@ -710,18 +755,20 @@ setInterval(() => {
 	void mailAccountAutoSync.runDue().catch((error: unknown) => console.error("Automatic mail account sync failed", error));
 }, 60 * 1000).unref();
 
-const server = Bun.serve({
-	hostname: config.host,
-	port: config.port,
-	fetch(request, bunServer) {
-		if (new URL(request.url).pathname === LIVE_EVENTS_PATH) {
-			bunServer.timeout(request, 0);
-		}
+if (!cluster) {
+	const server = Bun.serve({
+		hostname: config.host,
+		port: config.port,
+		fetch(request, bunServer) {
+			if (new URL(request.url).pathname === LIVE_EVENTS_PATH) {
+				bunServer.timeout(request, 0);
+			}
 
-		return app.handleBun(request, bunServer);
-	},
-});
-console.log(`RabbitMail Server listening on http://${server.hostname}:${server.port}`);
+			return app.handleBun(request, bunServer);
+		},
+	});
+	console.log(`RabbitMail Server listening on http://${server.hostname}:${server.port}`);
+}
 
 reminders.start();
 securityLog.start();
@@ -774,24 +821,27 @@ if (config.smtpTls) {
 
 const receiveMemory = new MemoryBudget(() => Math.max(config.receiveMemoryBytes, live.maxMessageBytes));
 
+const fromEdgeLink = () => true;
+const clusterServices: Record<string, number> = {};
+
 if (config.smtpEnabled) {
-	listeners.push(
-		startSmtpListener(inbound, {
-			hostname: config.smtpHost,
-			port: config.smtpPort,
-			serverName: config.smtpHostname,
-			get maxMessageBytes() {
-				return live.maxMessageBytes;
-			},
-			maxRecipients: config.smtpMaxRecipients,
-			maxConnections: config.smtpMaxConnections,
-			maxConnectionsPerIp: config.smtpMaxConnectionsPerIp,
-			rateLimit: inboundRateLimit,
-			memory: receiveMemory,
-			tls: currentTls,
-			...(trustedProxy && { trustedProxy }),
-		}),
-	);
+	const listener = startSmtpListener(inbound, {
+		hostname: cluster ? "127.0.0.1" : config.smtpHost,
+		port: cluster ? 0 : config.smtpPort,
+		serverName: config.smtpHostname,
+		get maxMessageBytes() {
+			return live.maxMessageBytes;
+		},
+		maxRecipients: config.smtpMaxRecipients,
+		maxConnections: config.smtpMaxConnections,
+		maxConnectionsPerIp: config.smtpMaxConnectionsPerIp,
+		rateLimit: inboundRateLimit,
+		memory: receiveMemory,
+		tls: currentTls,
+		...(cluster ? { trustedProxy: fromEdgeLink } : trustedProxy && { trustedProxy }),
+	});
+	listeners.push(listener);
+	clusterServices.smtp = listener.port;
 	console.log(
 		`RabbitMail inbound SMTP listening on ${config.smtpHost}:${config.smtpPort}` +
 			(currentTls() ? " with STARTTLS" : " without TLS") +
@@ -800,7 +850,6 @@ if (config.smtpEnabled) {
 }
 
 const mailAppPorts: Partial<Record<MailAppService, number>> = {};
-const fromEdgeLink = () => true;
 
 if (config.smtpSubmissionEnabled && outboundMail) {
 	const submission = new MailSubmissionService(appPasswords, outboundMail, config.smtpHostname, quota, mailUsage);
@@ -820,28 +869,36 @@ if (config.smtpSubmissionEnabled && outboundMail) {
 			tls: currentTls,
 			implicitTls,
 			...(proxy && { trustedProxy: proxy }),
-			submission,
+			submission: guarded(submission),
 		});
 		listeners.push(listener);
 		return listener.port;
 	};
 
-	listenForSubmission(config.smtpSubmissionHost, config.smtpSubmissionPort, false, trustedProxy);
+	if (!cluster) {
+		listenForSubmission(config.smtpSubmissionHost, config.smtpSubmissionPort, false, trustedProxy);
+	}
+
 	console.log(`RabbitMail mail app submission listening on ${config.smtpSubmissionHost}:${config.smtpSubmissionPort}`);
 
 	if (config.smtpSubmissionTlsPort !== null) {
-		listenForSubmission(config.smtpSubmissionHost, config.smtpSubmissionTlsPort, true, trustedProxy);
+		if (!cluster) {
+			listenForSubmission(config.smtpSubmissionHost, config.smtpSubmissionTlsPort, true, trustedProxy);
+		}
+
 		console.log(`RabbitMail mail app submission with TLS listening on ${config.smtpSubmissionHost}:${config.smtpSubmissionTlsPort}`);
 	}
 
 	mailAppPorts.submission = listenForSubmission("127.0.0.1", 0, false, fromEdgeLink);
 	mailAppPorts.submissions = listenForSubmission("127.0.0.1", 0, true, fromEdgeLink);
+	clusterServices.submission = mailAppPorts.submission;
+	clusterServices.submissions = mailAppPorts.submissions;
 }
 
 if (config.imapEnabled) {
 	const access = new StandardMailboxAccess(appPasswords, vaultKeys, accounts, securityLog);
 	const listenForImap = async (hostname: string, port: number, proxy?: (address: string) => boolean): Promise<number> => {
-		const listener = await startImapListener(access, mailboxStore, {
+		const listener = await startImapListener(access, guarded(mailboxStore), {
 			hostname,
 			port,
 			get maxMessageBytes() {
@@ -858,12 +915,17 @@ if (config.imapEnabled) {
 		return listener.port;
 	};
 
-	await listenForImap(config.imapHost, config.imapPort, trustedProxy);
+	if (!cluster) {
+		await listenForImap(config.imapHost, config.imapPort, trustedProxy);
+	}
+
 	console.log(`RabbitMail IMAP listening on ${config.imapHost}:${config.imapPort} with TLS`);
 	mailAppPorts.imap = await listenForImap("127.0.0.1", 0, fromEdgeLink);
+	clusterServices.imap = mailAppPorts.imap;
 }
 
 mailApps.usePorts(mailAppPorts);
+cluster?.activate({ fetch: (request, bunServer) => app.handleBun(request, bunServer), services: clusterServices });
 listenersReady();
 endpointMonitor.start();
 
@@ -875,13 +937,17 @@ if (config.smtpHostname !== "localhost" || edgeManager.hostnames().length > 0) {
 
 let stopping = false;
 
-async function shutdown(signal: string): Promise<void> {
+async function shutdown(signal: string, code = 0): Promise<void> {
 	if (stopping) {
 		return;
 	}
 
 	stopping = true;
-	console.log(`RabbitMail Server received ${signal} and is shutting down`);
+	console.log(code === RESTART_EXIT_CODE ? `RabbitMail restarts ${signal}` : `RabbitMail Server received ${signal} and is shutting down`);
+
+	if (code === RESTART_EXIT_CODE) {
+		cluster?.deactivate();
+	}
 
 	for (const listener of listeners) {
 		listener.stop(false);
@@ -913,9 +979,18 @@ async function shutdown(signal: string): Promise<void> {
 	endpointMonitor.stop();
 	remoteChanges.stop();
 	await edgeManager.stop().catch(() => undefined);
+
+	if (code !== RESTART_EXIT_CODE) {
+		await cluster?.handOver();
+	}
+
+	await cluster?.stop();
 	await database.close({ timeout: 5 }).catch(() => undefined);
-	process.exit(0);
+	process.exit(code);
 }
 
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
-process.on("SIGINT", () => void shutdown("SIGINT"));
+stopServer = shutdown;
+
+if (cluster) {
+	void cluster.untilLost().then(() => shutdown("to follow the new leader of the cluster", RESTART_EXIT_CODE));
+}

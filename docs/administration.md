@@ -123,6 +123,10 @@ Users see the browsers and app passwords that used their mailbox, and how many w
 
 The Audit log page of the console lists who changed domains, mailboxes, licenses, API keys and server settings, newest first. The same page sets how many days of sign-in history and audit log the server keeps, how many browsers and app passwords each mailbox lists, how many audit entries to keep, and whether sign-in emails are sent. The defaults are 30 days and 30 entries for sign-ins, and 90 days and 10,000 entries for the audit log. Shorter limits apply within a few seconds.
 
+## Cluster
+
+The Cluster page shows whether this server is part of a cluster. A server that runs on its own can start a cluster there or join one with a code, and both ask for your password and restart the server. In a cluster the page shows every member with its role, its connection, how many changes it is behind and its version. Create join code makes the code a new server or witness starts with. Make leader moves the lead to a server that is in sync, and Remove takes a server out for good. Add witness shows the commands that start a witness on a third machine, with a fresh join code filled in. Turn the cluster off appears once this server is the only one left. The page warns when no second server holds a copy, when a clock is off and when the versions differ. [Cluster](deployment.md#cluster) in the deployment guide explains the setup.
+
 ## Outgoing mail
 
 The Outgoing mail page shows the mail waiting to be sent and checks whether other servers trust the places it comes from.

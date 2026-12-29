@@ -2,7 +2,7 @@
 
 Start with the [project overview](../README.md), then choose the guide for your task.
 
-- [Deploy RabbitMail](deployment.md) for Docker Compose, DNS, certificates, backups, and edge servers
+- [Deploy RabbitMail](deployment.md) for Docker Compose, DNS, certificates, backups, edge servers, and clusters
 - [Configuration](configuration.md) for environment variables and server settings
 - [Server administration](administration.md) for domains, accounts, limits, spam filtering, and forwarding
 - [Administration API](api.md) for API tokens, scopes, and automation

@@ -1,5 +1,7 @@
 import { LETS_ENCRYPT_DIRECTORY } from "@rabbitmail/acme";
 import { parseDaneDnsConfig, parseDnsServer, type DaneDnsConfig, type DnsServer } from "@rabbitmail/smtp";
+import { dirname, join } from "node:path";
+import { isClusterAddress, readClusterSettings, readSharedSettings, type SharedStorage } from "./cluster/settings.ts";
 function publicUrl(value: string | undefined, hostname: string): string {
 	const source = value ?? `https://${hostname}`;
 	let url: URL;
@@ -17,7 +19,22 @@ function publicUrl(value: string | undefined, hostname: string): string {
 	return url.origin + url.pathname.replace(/\/+$/u, "");
 }
 
+export interface ClusterSettings {
+	name: string | undefined;
+	host: string;
+	port: number;
+	address: string | undefined;
+	join: string | undefined;
+	directory: string;
+	locked: boolean;
+	reset: boolean;
+	joining: boolean;
+}
+
 export interface ServerConfig {
+	cluster: ClusterSettings | undefined;
+	clusterSetup: ClusterSettings;
+	storageFromEnvironment: boolean;
 	host: string;
 	port: number;
 	allowedOrigins: string[];
@@ -179,6 +196,55 @@ function integerSetting(name: string, fallback: number, minimum: number, maximum
 	return value;
 }
 
+function clusterDirectory(credentialKeyPath: string): string {
+	return optional("RABBITMAIL_CLUSTER_DIRECTORY") ?? join(dirname(credentialKeyPath), "cluster");
+}
+
+function clusterSetup(credentialKeyPath: string): { settings: ClusterSettings; enabled: boolean } {
+	const directory = clusterDirectory(credentialKeyPath);
+	const stored = readClusterSettings(directory);
+	const forced = optional("RABBITMAIL_CLUSTER") === undefined ? undefined : booleanSetting("RABBITMAIL_CLUSTER", false);
+	const join = optional("RABBITMAIL_CLUSTER_JOIN");
+	const name = optional("RABBITMAIL_CLUSTER_NAME");
+
+	if (name !== undefined && !/^[a-z0-9][a-z0-9._-]{0,62}$/iu.test(name)) {
+		throw new Error("RABBITMAIL_CLUSTER_NAME must be up to 63 letters, digits, dots, dashes or underscores");
+	}
+
+	const address = optional("RABBITMAIL_CLUSTER_ADDRESS");
+
+	if (address !== undefined && !isClusterAddress(address)) {
+		throw new Error("RABBITMAIL_CLUSTER_ADDRESS must be a host and a port, such as mail-1.example.com:8026");
+	}
+
+	return {
+		enabled: forced ?? stored?.enabled ?? join !== undefined,
+		settings: {
+			name,
+			host: optional("RABBITMAIL_CLUSTER_HOST") ?? "0.0.0.0",
+			port: integerSetting("RABBITMAIL_CLUSTER_PORT", 8026, 1, 65535),
+			address: address ?? stored?.address,
+			join,
+			directory,
+			locked: forced !== undefined,
+			reset: stored?.reset === true,
+			joining: stored?.joining === true,
+		},
+	};
+}
+
+export function filesystemStoragePath(): string {
+	return optional("RABBITMAIL_STORAGE_PATH") ?? "./data/blobs";
+}
+
+function credentialKeyPath(): string {
+	return optional("RABBITMAIL_CREDENTIAL_KEY_PATH") ?? "./data/credential.key";
+}
+
+export function clusterEnabled(): boolean {
+	return clusterSetup(credentialKeyPath()).enabled;
+}
+
 function baseConfig() {
 	const sessionCookieSameSite = cookieSameSite();
 	const sessionCookieSecure = cookieSecure();
@@ -303,8 +369,21 @@ function baseConfig() {
 }
 
 export function loadServerConfig(): ServerConfig {
-	const driver = optional("RABBITMAIL_STORAGE_DRIVER") ?? "filesystem";
-	const base = baseConfig();
+	const settings = baseConfig();
+	const setup = clusterSetup(settings.credentialKeyPath);
+	const cluster = setup.enabled ? setup.settings : undefined;
+	const chosen = optional("RABBITMAIL_STORAGE_DRIVER");
+	const shared: SharedStorage | undefined = chosen === undefined ? readSharedSettings(setup.settings.directory)?.storage : undefined;
+	const driver = chosen ?? shared?.driver ?? "filesystem";
+	const base = { ...settings, cluster, clusterSetup: setup.settings, storageFromEnvironment: chosen !== undefined };
+
+	if (cluster && !/^(?:sqlite|file):/u.test(base.databaseUrl)) {
+		throw new Error("A cluster needs a SQLite database, because every server keeps its own copy of the data");
+	}
+
+	if (cluster && /:memory:/u.test(base.databaseUrl)) {
+		throw new Error("A cluster needs a SQLite database in a file");
+	}
 
 	if (base.smtpSubmissionTlsPort !== null && !base.smtpSubmissionEnabled) {
 		throw new Error("RABBITMAIL_SMTP_SUBMISSION_TLS_PORT requires RABBITMAIL_SMTP_SUBMISSION_ENABLED");
@@ -319,9 +398,13 @@ export function loadServerConfig(): ServerConfig {
 			...base,
 			storage: {
 				driver,
-				path: optional("RABBITMAIL_STORAGE_PATH") ?? "./data/blobs",
+				path: filesystemStoragePath(),
 			},
 		};
+	}
+
+	if (shared?.driver === "s3") {
+		return { ...base, storage: shared };
 	}
 
 	if (driver === "s3") {

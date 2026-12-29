@@ -202,6 +202,22 @@ The private key of the automatic certificate and the Let's Encrypt account key a
 
 Holding mail on the edges is off by default. When it is on, RabbitMail sends each edge the public half of a dedicated X448 and ML-KEM-1024 key pair, whose private half it stores encrypted with the server credential key. Each held message, envelope included, is sealed under a fresh AES-256-GCM key bound to the message identifier and wrapped to that public key, so the edge can write mail to disk but never read it again, and a stolen edge disk reveals only message sizes, times and the address digests below. RabbitMail authenticates every held message when it opens it, and refuses a message that fails or that names more recipients than its limit. The edge learns which addresses accept mail as truncated SHA-256 digests with a random salt, which an attacker holding the edge could test guesses against. That reveals no more than the recipient checks over the link already do. The edge accepts held mail only for those addresses, so it never has to bounce. RabbitMail rejects a held message that its spam filter or the recipient's state refuses, and the edge then drops it, because the sender was already told it was accepted. That happens only for mail that would have been refused at the door anyway.
 
+## Cluster
+
+Every server of a cluster holds the whole database, every stored blob and the credential key, so each one can read exactly what a single RabbitMail server can read and has to be protected the same way. Zero-access mail stays encrypted to its owners on all of them.
+
+The servers talk to each other over TLS 1.3 only. Each member creates its own key and self-signed certificate on its first start, and the others pin that certificate by its SHA-256 fingerprint, which is part of the cluster's membership. No certificate authority is involved, and a connection from a certificate that is not a current member is closed. A member that was removed is refused from then on.
+
+A new member gets in with a join code from the console. The code names the address and the fingerprint of the server that made it, so the new member knows who it talks to before it sends anything. It works once, for one hour, and admits a single identity. The new server then receives the credential key over that pinned connection from a server that is already a member, together with where stored mail is kept. For an S3 bucket that includes its access keys, which the new server writes to its data volume next to the credential key.
+
+Turning the cluster on or off in the console, and joining a server to a cluster from its console, ask for the administrator's password again and for a two-factor code when one is set up. Administration API tokens cannot do any of the three. The cluster port is published by Docker on every address but nothing listens on it while the cluster is off.
+
+A witness takes part in choosing the leader and holds nothing else. It is a separate small program, not a RabbitMail server, so the machine it runs on never holds RabbitMail code, mail or settings. The servers refuse to send it the credential key, stored mail or database changes, and they refuse connections it tries to pass on. A compromised witness can disturb elections but cannot read mail.
+
+A follower passes web, SMTP and IMAP connections to the leader through the same pinned link and reports the address of each client, so sign-in limits, connection limits and the mail log work as on one server. The leader takes that address only from members that are servers. `RABBITMAIL_TRUSTED_PROXIES` and `RABBITMAIL_PROXY_PROTOCOL_TRUSTED` are applied on the server that took the connection.
+
+`force-leader` makes one server lead without asking the others and needs shell access to that server. Changes that only the lost servers held are gone after it.
+
 ## Mail provider credentials
 
 RabbitMail Server must use IMAP and SMTP credentials to connect to existing providers. These credentials cannot use the client-only vault key while background mail synchronization runs without an unlocked client.

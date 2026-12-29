@@ -13,6 +13,7 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 - Use RabbitMail calendars in the clients or connect them to other apps through CalDAV. Existing CalDAV calendars can also be connected to RabbitMail.
 - Keep an address book in the clients and use it on phones and in other apps through CardDAV.
 - Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
+- Run several servers as a cluster that keeps a full copy of everything on each one and moves to another server within seconds when one stops. The console turns it on, and a new server joins with one code.
 - Send outgoing mail through an SMTP relay when port 25 is blocked or the server address has no sending reputation.
 - Sign in to mailboxes and the administration console with a passkey, which also unlocks a zero-access mailbox in the same touch, or use two-factor codes.
 - Sign in with your organization's account through OpenID Connect single sign-on, such as Keycloak, Authentik, Authelia, Entra ID or Google. Zero-access mailboxes still unlock with the master password.
@@ -57,7 +58,7 @@ The database, stored mail, and `credential.key` live in the `rabbitmail-data` Do
 
 | Guide                                        | What it covers                                                                      |
 | -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, and operation             |
+| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, clusters, and operation   |
 | [Configuration](docs/configuration.md)       | Environment variables and settings                                                  |
 | [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding                           |
 | [Administration API](docs/api.md)            | API tokens, scopes, and every endpoint scripts and hosting panels can use           |

@@ -23,6 +23,7 @@ import type { EdgeRepository } from "../database/edge-repository.ts";
 import type { EdgeManager } from "../services/edge-manager.ts";
 import type { OutboundRelay } from "../services/outbound-relay.ts";
 import { registerEdgeRoutes } from "./edges.ts";
+import { registerClusterRoutes, type ClusterControl, type ClusterSetupControl } from "./cluster.ts";
 import { registerRelayRoutes } from "./relay.ts";
 import { registerSpamRoutes } from "./spam.ts";
 import { registerMetricsAdminRoutes } from "./metrics.ts";
@@ -112,6 +113,9 @@ export interface AdminServices {
 	edges?: EdgeRepository;
 	edgeManager?: EdgeManager;
 	outboundRelay?: OutboundRelay;
+	cluster?: ClusterControl;
+	clusterSetup?: ClusterSetupControl;
+	restart?: (reason: string) => void;
 	daneSetup?: DaneSetup;
 	spamSettings?: SpamSettingsRepository;
 	accountTwoFactor?: AccountTwoFactorRepository;
@@ -1763,6 +1767,38 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			outboundMailAvailable: config.outboundMailAvailable ?? false,
 		});
 	}
+
+	registerClusterRoutes(app, {
+		authorize: (context) => authorizeAdmin(context, config, services),
+		authorizeMutation: authorizedMutation,
+		confirm: async (context, administratorId, password, code) => {
+			const withCode = await services.administratorTwoFactor.enabled(administratorId);
+
+			if (typeof password !== "string" || (withCode && typeof code !== "string")) {
+				return context.json({ error: "Request body is invalid" }, 400);
+			}
+
+			if (!(await services.administrators.checkPassword(administratorId, password))) {
+				return context.json({ error: "Password is incorrect" }, 401);
+			}
+
+			if (withCode) {
+				const check = await services.administratorTwoFactor.verify(administratorId, code as string);
+
+				if (check !== "accepted") {
+					return twoFactorFailure(context, check);
+				}
+			}
+
+			return null;
+		},
+		audit: async (context, actor, action) => {
+			await services.securityLog?.audit({ actorKind: "administrator", actor, action, address: getClientIp(context) ?? "" });
+		},
+		restart: services.restart,
+		cluster: services.cluster,
+		setup: services.clusterSetup,
+	});
 
 	if (services.outboundRelay) {
 		registerRelayRoutes(app, {

@@ -1190,6 +1190,51 @@ td small {
 	margin-top: 22px;
 }
 
+.guide-dialog {
+	width: min(720px, calc(100vw - 32px));
+	overflow: auto;
+}
+
+.guide-dialog > p {
+	margin: 10px 0 0;
+	color: var(--ink-muted);
+	line-height: 1.55;
+}
+
+.guide-dialog .guide-steps li {
+	min-width: 0;
+}
+
+.guide-dialog .dialog-actions {
+	margin-top: 22px;
+}
+
+.guide-dialog .theme-switch {
+	display: flex;
+	flex-wrap: wrap;
+	margin: 10px 0 8px;
+}
+
+.guide-dialog .theme-switch button {
+	min-width: 0;
+	padding: 7px 11px;
+	white-space: nowrap;
+}
+
+.command {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+	min-width: 0;
+	margin: 8px 0 14px;
+}
+
+.command pre {
+	width: 100%;
+	box-sizing: border-box;
+	font-size: 13px;
+}
+
 .dialog-actions {
 	display: flex;
 	justify-content: flex-end;
@@ -2229,7 +2274,8 @@ td small {
 	min-width: 170px;
 }
 
-.queue-table .row-actions .text-button + .text-button {
+.queue-table .row-actions .text-button + .text-button,
+.cluster-table .row-actions .text-button + .text-button {
 	margin-left: 14px;
 }
 

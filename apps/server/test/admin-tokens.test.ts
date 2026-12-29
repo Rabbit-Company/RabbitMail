@@ -48,7 +48,8 @@ describe("admin API tokens", () => {
 		path: string,
 		options: { method?: string; body?: unknown; cookie?: string; token?: string; origin?: string | null; address?: string; authorization?: string } = {},
 	) =>
-		app.handle(
+		// Requests arrive from a reverse proxy at 10.0.0.1, which names the caller in X-Forwarded-For
+		app.handleBun(
 			new Request(`http://localhost${path}`, {
 				method: options.method ?? (options.body === undefined ? "GET" : "POST"),
 				headers: {
@@ -61,6 +62,7 @@ describe("admin API tokens", () => {
 				},
 				...(options.body !== undefined && { body: JSON.stringify(options.body) }),
 			}),
+			{ requestIP: () => ({ address: "10.0.0.1" }) },
 		);
 
 	const json = async <T = Record<string, unknown>>(response: Response): Promise<T> => (await response.json()) as T;

@@ -1249,6 +1249,80 @@ export async function addEdge(serverUrl: string, name: string, address: string, 
 	return response.edge;
 }
 
+export interface ClusterMember {
+	id: string;
+	kind: "node" | "witness";
+	voter: boolean;
+	address: string | null;
+	self: boolean;
+	leader: boolean;
+	connected: boolean;
+	roundTripMs: number | null;
+	behind: number | null;
+	lastSeenMs: number | null;
+	clockOffsetMs: number | null;
+	version: string | null;
+}
+
+export interface ClusterView {
+	id: string;
+	role: string;
+	leaderId: string | null;
+	term: number;
+	degraded: boolean;
+	address: string | null;
+	port: number;
+	lastIndex: number;
+	commitIndex: number;
+	files: { adopted: boolean; queued: number; sweeping: boolean } | null;
+	members: ClusterMember[];
+}
+
+export interface ClusterSetup {
+	available: boolean;
+	reason: string | null;
+	locked: boolean;
+	port: number;
+	suggestedAddress: string | null;
+	restarts: boolean;
+}
+
+export type ClusterState = { enabled: false; setup?: ClusterSetup } | { enabled: true; locked?: boolean; cluster: ClusterView };
+
+async function clusterChange(serverUrl: string, action: string, body: Record<string, string | undefined>): Promise<boolean> {
+	const response = await request<{ restarting: boolean }>(serverUrl, `/api/v1/admin/cluster/${action}`, { method: "POST", body: JSON.stringify(body) });
+	return response.restarting;
+}
+
+export async function enableCluster(serverUrl: string, address: string, password: string, code?: string): Promise<boolean> {
+	return await clusterChange(serverUrl, "enable", { address, password, code });
+}
+
+export async function joinCluster(serverUrl: string, joinCode: string, address: string | undefined, password: string, code?: string): Promise<boolean> {
+	return await clusterChange(serverUrl, "join", { joinCode, address, password, code });
+}
+
+export async function disableCluster(serverUrl: string, password: string, code?: string): Promise<boolean> {
+	return await clusterChange(serverUrl, "disable", { password, code });
+}
+
+export async function clusterState(serverUrl: string): Promise<ClusterState> {
+	return await request<ClusterState>(serverUrl, "/api/v1/admin/cluster");
+}
+
+export async function createClusterJoinCode(serverUrl: string): Promise<string> {
+	const response = await request<{ code: string }>(serverUrl, "/api/v1/admin/cluster/join-codes", { method: "POST" });
+	return response.code;
+}
+
+export async function removeClusterMember(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, `/api/v1/admin/cluster/members/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function makeClusterLeader(serverUrl: string, id: string): Promise<void> {
+	await request(serverUrl, "/api/v1/admin/cluster/leader", { method: "POST", body: JSON.stringify({ id }) });
+}
+
 export async function removeEdge(serverUrl: string, id: string): Promise<void> {
 	await request(serverUrl, `/api/v1/admin/edges/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
