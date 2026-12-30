@@ -467,7 +467,7 @@
 						</p>
 						<ul class="checks">
 							<li>Images for amd64 and arm64, from a small home server to a rack</li>
-							<li>Gets its own certificate for SMTP and IMAP</li>
+							<li>Gets its own certificates for HTTPS, SMTP and IMAP, with no reverse proxy needed</li>
 							<li>Works behind Cloudflare and a home router with an edge server</li>
 							<li>SQLite by default, or PostgreSQL and MySQL</li>
 							<li>Stored mail on disk or in S3 storage such as Cloudflare R2</li>
@@ -570,7 +570,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.15.0</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.16.0</small></th>
 									<th scope="col">Mailu<small>2024.06</small></th>
 									<th scope="col">Stalwart<small>1.3</small></th>
 									<th scope="col">mailcow<small>2026-12</small></th>
@@ -693,8 +693,7 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Certificates from Let's Encrypt</th>
 									<td class="ours">
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
-										><small>Mail ports, web through your proxy</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
 									</td>
 									<td>
 										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
