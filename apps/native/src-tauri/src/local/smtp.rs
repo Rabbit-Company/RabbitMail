@@ -6,6 +6,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const DATA_TIMEOUT: Duration = Duration::from_secs(180);
@@ -229,7 +231,7 @@ async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
 	Ok(())
 }
 
-async fn open(server: &Server) -> Result<(Smtp<super::imap::Stream>, Vec<String>), String> {
+async fn open(server: &Server) -> Result<(Smtp<TlsStream<TcpStream>>, Vec<String>), String> {
 	let tcp = tls::tcp(&server.host, server.port).await?;
 	let pinned = server.pinned_certificate.as_deref();
 	let mut smtp = match server.security {

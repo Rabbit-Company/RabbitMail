@@ -104,7 +104,7 @@ function offsetMinutes(value: string): number | null {
 	return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : null;
 }
 
-function resolveZone(id: string, lines: string[]): CalendarZone {
+export function resolveZone(id: string, lines: string[]): CalendarZone {
 	if (isTimeZone(id)) return { kind: "named", id };
 	const windows = WINDOWS_ZONES[id.toLowerCase()];
 	if (windows) return { kind: "named", id: windows };

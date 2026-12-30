@@ -39,7 +39,7 @@ import { PushKeyRepository, PushSubscriptionRepository } from "./database/push-r
 import { PushNotifier } from "./services/push-notifier.ts";
 import { WebPushSender } from "./services/web-push.ts";
 import { LiveEvents, NotifierGroup } from "./services/live-events.ts";
-import { LIVE_EVENTS_PATH } from "./routes/events.ts";
+import { isStream } from "./routes/streams.ts";
 import { SmtpMailSender } from "./mail/smtp-sender.ts";
 import { MAX_OUTGOING_RECIPIENTS } from "./mail/types.ts";
 import { DEFAULT_SCHEDULED_MESSAGE_LIMIT, ScheduledMailService } from "./services/scheduled-mail.ts";
@@ -78,6 +78,7 @@ import { VaultKeyRepository } from "./database/vault-key-repository.ts";
 import { AppPasswordRepository } from "./database/app-password-repository.ts";
 import { ApiKeyRepository } from "./database/api-key-repository.ts";
 import { DeliveryTrackingRepository } from "./database/delivery-tracking-repository.ts";
+import { SendClaimRepository } from "./database/send-claim-repository.ts";
 import { SuppressionRepository } from "./database/suppression-repository.ts";
 import { WebhookRepository } from "./database/webhook-repository.ts";
 import { DeliveryTracking } from "./services/delivery-tracking.ts";
@@ -89,6 +90,10 @@ import { DmarcReportCollector } from "./services/dmarc-reports.ts";
 import { MailSubmissionService } from "./services/mail-submission.ts";
 import { StandardMailboxAccess, startImapListener } from "./imap/listener.ts";
 import { ImapMailboxStore } from "./imap/mailbox-store.ts";
+import { JmapUploads } from "./jmap/blobs.ts";
+import { JmapEngine } from "./jmap/core.ts";
+import { JmapNotifier } from "./jmap/push.ts";
+import { JmapSubmissionRepository } from "./jmap/submission-repository.ts";
 import { AccountRemoval } from "./services/account-removal.ts";
 import { DkimKeyRepository } from "./database/dkim-key-repository.ts";
 import { OutboundQueueRepository } from "./database/outbound-queue-repository.ts";
@@ -105,6 +110,7 @@ import {
 import { OutboundMailService } from "./services/outbound-mail.ts";
 import { AutocryptHeaders } from "./services/autocrypt.ts";
 import { ReminderService } from "./services/reminders.ts";
+import { CalendarAlertService } from "./services/calendar-alerts.ts";
 import { SharedMailboxRepository } from "./database/shared-mailbox-repository.ts";
 import { sharedMailboxNotifier, SharedMailboxService } from "./services/shared-mailboxes.ts";
 import { SecurityLog } from "./services/security-log.ts";
@@ -676,7 +682,62 @@ const sharedMailboxes = new SharedMailboxService({
 	log: (message) => console.log(message),
 });
 scheduledMail.onSent((accountId, scheduledId, messageId) => sharedMailboxes.scheduledSent(accountId, scheduledId, messageId));
+const JMAP_HISTORY_DAYS = 14;
+const contacts = new ContactRepository(database, (accountId, id, action) => mailboxStore.noteChanges(accountId, [{ kind: "c", id, action }]));
+const jmapNotifier = new JmapNotifier();
+const calendarAlerts = new CalendarAlertService({
+	calendars,
+	accounts,
+	deliver: async (recipient, raw) =>
+		(await inboundDelivery.deliver({ sender: "", recipients: [recipient], remoteAddress: "127.0.0.1", helo: config.smtpHostname, secure: true }, raw))
+			.recipients[0]?.delivered === true,
+	push: (accountId, notice) => jmapNotifier.alerted(accountId, { ...notice }),
+	log: (message) => console.error(message),
+});
+calendars.onChange(async (accountId, notes) => {
+	await mailboxStore.noteChanges(accountId, notes);
+	await calendarAlerts.changed(accountId, notes);
+});
+const jmap = config.jmapEnabled
+	? {
+			engine: new JmapEngine({
+				accounts,
+				vaultKeys,
+				vaultObjects,
+				mailboxStore,
+				uploads: new JmapUploads(),
+				submissions: new JmapSubmissionRepository(database),
+				mailSubmission: outboundMail ? new MailSubmissionService(appPasswords, outboundMail, config.smtpHostname, quota, mailUsage) : undefined,
+				aliases,
+				autoReplies,
+				contacts,
+				calendars,
+				liveEvents,
+				maxMessageBytes: () => live.maxMessageBytes,
+				searchWindowDays: () => live.imapSearchDays,
+			}),
+			notifier: jmapNotifier,
+			publicUrl: config.publicUrl,
+		}
+	: undefined;
+
+if (jmap) {
+	mailboxStore.trackChanges((accountId) => jmapNotifier.changed(accountId));
+	setInterval(
+		() => {
+			void mailboxStore
+				.pruneChanges(new Date(Date.now() - JMAP_HISTORY_DAYS * 24 * 60 * 60 * 1000))
+				.catch((error: unknown) => console.error("JMAP change history could not be trimmed", error));
+		},
+		6 * 60 * 60 * 1000,
+	).unref();
+	console.log("RabbitMail JMAP is served at /jmap for standard mailboxes");
+} else {
+	await mailboxStore.forgetChanges().catch((error: unknown) => console.error("JMAP change history could not be cleared", error));
+}
+
 const app = createServerApp(config, {
+	...(jmap && { jmap }),
 	inboundRateLimited: () => inboundRateLimit.rejections,
 	calendars,
 	maxMessageBytes: () => live.maxMessageBytes,
@@ -742,6 +803,7 @@ const app = createServerApp(config, {
 	settingsChanged: refreshLiveSettings,
 	mailQuota: quota,
 	sentMessages,
+	sendClaims: new SendClaimRepository(database),
 	scheduledMail,
 	scheduledLimit,
 	...(protectedMessages && { protectedMessages }),
@@ -766,7 +828,7 @@ const app = createServerApp(config, {
 	mailAccountMessages,
 	remoteChanges,
 	unsubscriber: new OneClickUnsubscriber({ allowPrivateHosts: config.allowPrivateMailServers }),
-	contacts: new ContactRepository(database),
+	contacts,
 	labels: new LabelRepository(database),
 	pushKeys,
 	pushSubscriptions,
@@ -790,7 +852,7 @@ setInterval(() => {
 
 if (!cluster) {
 	const serve = (request: Request, bunServer: ReturnType<typeof Bun.serve>): Response | Promise<Response> => {
-		if (new URL(request.url).pathname === LIVE_EVENTS_PATH) {
+		if (isStream(request)) {
 			bunServer.timeout(request, 0);
 		}
 
@@ -812,6 +874,7 @@ if (!cluster) {
 }
 
 reminders.start();
+calendarAlerts.start();
 securityLog.start();
 sharedMailboxes.start();
 webhooks.start();
@@ -1000,6 +1063,7 @@ async function shutdown(signal: string, code = 0): Promise<void> {
 			outboundMail?.drain(),
 			scheduledMail.drain(),
 			reminders.drain(),
+			calendarAlerts.drain(),
 			securityLog.stop(),
 			mailTrace.stop(),
 			Promise.resolve(metrics.stop()),

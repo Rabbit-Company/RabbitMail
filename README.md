@@ -6,12 +6,13 @@ RabbitMail is a self-hosted mail service with a web client, desktop and Android 
 
 - Read and send mail in a browser or in the apps for Linux, Windows, macOS, and Android.
 - Host mailboxes on your own domains, or connect an existing IMAP and SMTP account.
-- Use a standard mailbox from other mail apps through IMAP and SMTP submission.
-- Use the desktop and Android apps on their own with any IMAP, SMTP, CalDAV and CardDAV server, such as Gmail, Fastmail, Stalwart or Mailu.
+- Use a standard mailbox from other mail apps through IMAP and SMTP submission or through JMAP.
+- Use the desktop and Android apps on their own with any IMAP and SMTP or JMAP server and with CalDAV and CardDAV or contacts and calendars over JMAP, such as Gmail, Fastmail, Stalwart or Mailu.
 - Choose a zero-access mailbox when only your devices should hold the mail vault key.
 - Manage domains, mailboxes, limits, and spam settings in the administration console.
-- Use RabbitMail calendars in the clients or connect them to other apps through CalDAV. Existing CalDAV calendars can also be connected to RabbitMail.
-- Keep an address book in the clients and use it on phones and in other apps through CardDAV.
+- Use RabbitMail calendars in the clients or connect them to other apps through CalDAV or JMAP. Existing CalDAV calendars can also be connected to RabbitMail.
+- Invite guests to events by email, see their answers on the event, and accept or decline the invitations you receive.
+- Keep an address book in the clients and use it on phones and in other apps through CardDAV or JMAP.
 - Run an edge server on a VPS when the main server cannot receive mail directly on port 25, or to hide its address from mail servers and mail apps.
 - Run several servers as a cluster that keeps a full copy of everything on each one and moves to another server within seconds when one stops. The console turns it on, and a new server joins with one code.
 - Send outgoing mail through an SMTP relay when port 25 is blocked or the server address has no sending reputation.
@@ -56,18 +57,18 @@ The database, stored mail, and `credential.key` live in the `rabbitmail-data` Do
 
 ## Documentation
 
-| Guide                                        | What it covers                                                                      |
-| -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, clusters, and operation   |
-| [Configuration](docs/configuration.md)       | Environment variables and settings                                                  |
-| [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding                           |
-| [Administration API](docs/api.md)            | API tokens, scopes, and every endpoint scripts and hosting panels can use           |
-| [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP and SMTP clients, the sending API, imports, and client behavior |
-| [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations                         |
-| [Contacts and CardDAV](docs/contacts.md)     | The address book and contacts apps                                                  |
-| [Security model](docs/security.md)           | Encryption, keys, trust boundaries, and current limitations                         |
-| [Development](docs/development.md)           | Repository layout, local commands, and desktop app setup                            |
-| [Builds and releases](docs/releases.md)      | CI, packages, and versioning                                                        |
+| Guide                                        | What it covers                                                                            |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [Deployment](docs/deployment.md)             | Docker Compose, DNS, certificates, backups, edge servers, clusters, and operation         |
+| [Configuration](docs/configuration.md)       | Environment variables and settings                                                        |
+| [Administration](docs/administration.md)     | Domains, accounts, limits, spam filtering, and forwarding                                 |
+| [Administration API](docs/api.md)            | API tokens, scopes, and every endpoint scripts and hosting panels can use                 |
+| [Mailboxes and mail apps](docs/mailboxes.md) | Mailbox types, IMAP, SMTP and JMAP clients, the sending API, imports, and client behavior |
+| [Calendar and CalDAV](docs/calendar.md)      | Hosted calendars, external calendars, and email invitations                               |
+| [Contacts and CardDAV](docs/contacts.md)     | The address book and contacts apps                                                        |
+| [Security model](docs/security.md)           | Encryption, keys, trust boundaries, and current limitations                               |
+| [Development](docs/development.md)           | Repository layout, local commands, and desktop app setup                                  |
+| [Builds and releases](docs/releases.md)      | CI, packages, and versioning                                                              |
 
 ## Local development
 

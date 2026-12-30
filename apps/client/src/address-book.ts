@@ -78,6 +78,25 @@ export async function loadAddressBook(serverUrl: string, repaint: () => void, qu
 	}
 }
 
+export async function refreshAddressBook(serverUrl: string, repaint: () => void): Promise<void> {
+	if (!book.loaded || book.loading || book.busy || book.draft) {
+		return;
+	}
+
+	try {
+		const items = await listContacts(serverUrl);
+
+		if (book.busy || book.draft || JSON.stringify(items) === JSON.stringify(book.items)) {
+			return;
+		}
+
+		book.items = items;
+		repaint();
+	} catch {
+		return;
+	}
+}
+
 export function openContactDraft(name = "", email = ""): void {
 	const known = email ? book.items.find((contact) => contact.emails.includes(email.toLowerCase())) : undefined;
 	book.error = "";

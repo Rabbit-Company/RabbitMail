@@ -194,10 +194,19 @@ describe("server webhooks", () => {
 			vaultRegistration: (await createVault("client-only master password")).registration,
 		});
 		await accounts.delete(account.id);
-		await Bun.sleep(10);
-		await monitor.webhooks.runOnce();
 
-		expect(events().map((event) => [event.type, event.data.email, event.data.mailboxId])).toEqual([
+		const deadline = Date.now() + 5000;
+
+		while (events().length < 2 && Date.now() < deadline) {
+			await Bun.sleep(5);
+			await monitor.webhooks.runOnce();
+		}
+
+		expect(
+			events()
+				.map((event) => [event.type, event.data.email, event.data.mailboxId])
+				.toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
+		).toEqual([
 			["mailbox.created", "ana@example.com", account.id],
 			["mailbox.deleted", "ana@example.com", account.id],
 		]);

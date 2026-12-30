@@ -92,6 +92,82 @@ export async function forgetSessionToken(serverUrl: string, slot = activeSlot): 
 	await invoke("clear_session_token", { server, ...slotArgument(slot) }).catch(() => undefined);
 }
 
+const UNLOCK_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+
+export async function openPgpUnlockKey(serverUrl: string, slot = activeSlot): Promise<string | null> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server) {
+		return null;
+	}
+
+	const key = await invoke<string | null>("openpgp_unlock_key", { server, ...slotArgument(slot) }).catch(() => null);
+	return key && UNLOCK_KEY_PATTERN.test(key) ? key : null;
+}
+
+export async function rememberOpenPgpUnlockKey(serverUrl: string, key: string, slot = activeSlot): Promise<boolean> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server || !UNLOCK_KEY_PATTERN.test(key)) {
+		return false;
+	}
+
+	return invoke("set_openpgp_unlock_key", { server, ...slotArgument(slot), key }).then(
+		() => true,
+		() => false,
+	);
+}
+
+export async function forgetOpenPgpUnlockKey(serverUrl: string, slot = activeSlot): Promise<void> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server) {
+		return;
+	}
+
+	await invoke("clear_openpgp_unlock_key", { server, ...slotArgument(slot) }).catch(() => undefined);
+}
+
+export async function offlineDeviceKey(serverUrl: string, slot = activeSlot): Promise<string | null> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server) {
+		return null;
+	}
+
+	const key = await invoke<string | null>("offline_key", { server, ...slotArgument(slot) }).catch(() => null);
+	return key && UNLOCK_KEY_PATTERN.test(key) ? key : null;
+}
+
+export async function rememberOfflineDeviceKey(serverUrl: string, key: string, slot = activeSlot): Promise<boolean> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server || !UNLOCK_KEY_PATTERN.test(key)) {
+		return false;
+	}
+
+	return invoke("set_offline_key", { server, ...slotArgument(slot), key }).then(
+		() => true,
+		() => false,
+	);
+}
+
+export async function forgetOfflineDeviceKey(serverUrl: string, slot = activeSlot): Promise<void> {
+	const server = origin(serverUrl);
+	slot = validSlot(slot);
+
+	if (!nativeApp || !server) {
+		return;
+	}
+
+	await invoke("clear_offline_key", { server, ...slotArgument(slot) }).catch(() => undefined);
+}
+
 export function openExternal(url: string): void {
 	void invoke("open_url", { url }).catch(() => undefined);
 }

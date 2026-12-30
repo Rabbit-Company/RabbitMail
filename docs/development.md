@@ -20,6 +20,8 @@
 
 `packages/acme` connects edge servers and the mail app certificate to [@rabbit-company/acme](https://github.com/Rabbit-Company/ACME-JS), our ACME client on Web Crypto. It keeps RabbitMail's stored certificate and account format and the DANE hooks. The client and its tests against Pebble, the Let's Encrypt test server, live in that repository.
 
+`packages/openpgp` and `packages/smime` contain our own OpenPGP and S/MIME implementations for end-to-end encrypted mail. `packages/smime/src/roots.ts` holds the certificate authorities that Mozilla trusts for email as base64 DER, one per line, with the version of the list in `ROOTS_SOURCE`. To refresh it, take the email bundle of a current `ca-certificates` package (`/etc/pki/ca-trust/extracted/pem/email-ca-bundle.pem` on Fedora) or build one from Mozilla's `certdata.txt` with curl's `mk-ca-bundle -p EMAIL_PROTECTION:TRUSTED_DELEGATOR`, replace the list with the certificates of that file, update `ROOTS_SOURCE` and run `bun test` in `packages/smime`, which checks that every entry is a certificate authority.
+
 `packages/storage` contains filesystem, NFS-compatible filesystem, memory, and S3-compatible blob storage adapters.
 
 `packages/vault` contains client-controlled vault encryption, recovery, master password changes, key replacement and passkey unlock. Passkey sign-in is checked on the server with `@rabbit-company/webauthn` in `apps/server/src/services/passkeys.ts`.
@@ -82,7 +84,7 @@ Continue with Google and Continue with Microsoft appear only when the app is bui
 
 Both providers redirect to `127.0.0.1` on a random port, which they accept for installed apps. Without the variables the buttons are hidden, and Gmail still works with an app password.
 
-To try the IMAP and SMTP code locally, any test server works, for example GreenMail, which offers IMAPS and SMTPS with a self-signed certificate that the app asks to trust. The Android emulator reaches the computer at `10.0.2.2`. CalDAV and CardDAV can be tried the same way with Radicale over HTTPS.
+To try the IMAP and SMTP code locally, any test server works, for example GreenMail, which offers IMAPS and SMTPS with a self-signed certificate that the app asks to trust. The Android emulator reaches the computer at `10.0.2.2`. CalDAV and CardDAV can be tried the same way with Radicale over HTTPS. JMAP can be tried against a RabbitMail server started with `RABBITMAIL_JMAP_ENABLED=true`, behind any proxy that adds HTTPS, because the app refuses JMAP without TLS. Set `RABBITMAIL_PUBLIC_URL` to the address of that proxy, which is the address the server hands to the app.
 
 #### Desktop updates
 

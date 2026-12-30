@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/client",
-	"version": "0.16.0",
+	"version": "0.17.0",
 	"description": "RabbitMail web client for mail, calendars and contacts",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",
@@ -11,6 +11,7 @@
 		"@rabbit-company/webauthn": "^1.1.0",
 		"@rabbitmail/openpgp": "workspace:*",
 		"@rabbitmail/protocol": "workspace:*",
+		"@rabbitmail/smime": "workspace:*",
 		"@rabbitmail/vault": "workspace:*",
 		"@tauri-apps/api": "^2.13.0",
 		"postal-mime": "^4.3.0"

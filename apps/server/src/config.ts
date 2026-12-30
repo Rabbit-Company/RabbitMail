@@ -123,6 +123,7 @@ export interface ServerConfig {
 	smtpSubmissionTlsPort: number | null;
 	smtpSubmissionTlsPublicPort: number | null;
 	imapEnabled: boolean;
+	jmapEnabled: boolean;
 	imapHost: string;
 	imapPort: number;
 	imapPublicPort: number;
@@ -404,6 +405,7 @@ function baseConfig() {
 			? integerSetting("RABBITMAIL_SMTP_SUBMISSION_TLS_PUBLIC_PORT", integerSetting("RABBITMAIL_SMTP_SUBMISSION_TLS_PORT", 465, 1, 65535), 1, 65535)
 			: null,
 		imapEnabled: booleanSetting("RABBITMAIL_IMAP_ENABLED", false),
+		jmapEnabled: booleanSetting("RABBITMAIL_JMAP_ENABLED", false),
 		imapHost: optional("RABBITMAIL_IMAP_HOST") ?? "0.0.0.0",
 		imapPort: integerSetting("RABBITMAIL_IMAP_PORT", 993, 1, 65535),
 		imapPublicPort: integerSetting("RABBITMAIL_IMAP_PUBLIC_PORT", integerSetting("RABBITMAIL_IMAP_PORT", 993, 1, 65535), 1, 65535),

@@ -12,6 +12,24 @@ export interface Calendar {
 	syncError: string | null;
 }
 
+export interface HostedCalendar extends Calendar {
+	settings: Record<string, unknown>;
+}
+
+export interface PendingAlert {
+	alertId: string;
+	recurrenceId: string | null;
+	action: string;
+	triggerAt: string;
+}
+
+export interface DueAlert extends PendingAlert {
+	accountId: string;
+	eventId: string;
+}
+
+export type CalendarChange = (accountId: string, notes: Array<{ kind: "k" | "v"; id: string; action: "c" | "u" | "d" }>) => Promise<void>;
+
 export interface StoredCalendarEvent extends CalendarEvent {
 	id: string;
 	calendarId: string;
@@ -32,6 +50,7 @@ interface CalendarRow {
 	encrypted_password: string | null;
 	last_synced_at: string | null;
 	sync_error: string | null;
+	settings?: string | null;
 }
 
 interface EventRow {
@@ -52,6 +71,26 @@ interface EventRow {
 	updated_at: string;
 }
 
+interface AlertRow {
+	event_id: string;
+	alert_id: string;
+	account_id: string;
+	recurrence_id: string | null;
+	action: string;
+	trigger_at: string;
+}
+
+function alertFromRow(row: AlertRow): DueAlert {
+	return {
+		accountId: row.account_id,
+		eventId: row.event_id,
+		alertId: row.alert_id,
+		recurrenceId: row.recurrence_id,
+		action: row.action,
+		triggerAt: row.trigger_at,
+	};
+}
+
 interface DueRow {
 	account_id: string;
 	id: string;
@@ -66,6 +105,19 @@ function calendarFromRow(row: CalendarRow): Calendar {
 		username: row.username,
 		lastSyncedAt: row.last_synced_at,
 		syncError: row.sync_error,
+	};
+}
+
+function hostedFromRow(row: CalendarRow): HostedCalendar {
+	let settings: unknown = null;
+	try {
+		settings = row.settings ? JSON.parse(row.settings) : null;
+	} catch {
+		settings = null;
+	}
+	return {
+		...calendarFromRow(row),
+		settings: settings && typeof settings === "object" && !Array.isArray(settings) ? (settings as Record<string, unknown>) : {},
 	};
 }
 
@@ -95,10 +147,136 @@ function eventFromRow(row: EventRow): StoredCalendarEvent {
 export class CalendarRepository {
 	readonly #database: SQL;
 	readonly #cipher: SecretCipher;
+	#changed: CalendarChange | undefined;
 
 	constructor(database: SQL, cipher: SecretCipher) {
 		this.#database = database;
 		this.#cipher = cipher;
+	}
+
+	onChange(changed: CalendarChange): void {
+		this.#changed = changed;
+	}
+
+	async hosted(accountId: string): Promise<HostedCalendar[]> {
+		await this.ensureHosted(accountId);
+		const rows = await this.#database<CalendarRow[]>`
+      SELECT * FROM rabbitmail_calendars WHERE account_id = ${accountId} AND kind = ${"hosted"}
+      ORDER BY created_at ASC, id ASC
+    `;
+		return rows.map(hostedFromRow);
+	}
+
+	async addHosted(accountId: string, name: string, settings: Record<string, unknown>): Promise<HostedCalendar> {
+		const id = crypto.randomUUID();
+		const now = new Date().toISOString();
+		await this.#database`
+      INSERT INTO rabbitmail_calendars (id, account_id, name, kind, settings, created_at, updated_at)
+      VALUES (${id}, ${accountId}, ${name}, ${"hosted"}, ${JSON.stringify(settings)}, ${now}, ${now})
+    `;
+		await this.#changed?.(accountId, [{ kind: "k", id, action: "c" }]);
+		return { id, name, kind: "hosted", url: null, username: null, lastSyncedAt: null, syncError: null, settings };
+	}
+
+	async updateHosted(accountId: string, id: string, name: string, settings: Record<string, unknown>): Promise<boolean> {
+		const calendar = await this.get(accountId, id);
+		if (!calendar || calendar.kind !== "hosted") return false;
+		await this.#database`
+      UPDATE rabbitmail_calendars SET name = ${name}, settings = ${JSON.stringify(settings)}, updated_at = ${new Date().toISOString()}
+      WHERE account_id = ${accountId} AND id = ${id}
+    `;
+		await this.#changed?.(accountId, [{ kind: "k", id, action: "u" }]);
+		return true;
+	}
+
+	async hostedEvents(accountId: string, range: { from: string; to: string } | null = null): Promise<StoredCalendarEvent[]> {
+		const rows = range
+			? await this.#database<EventRow[]>`
+          SELECT rabbitmail_calendar_events.* FROM rabbitmail_calendar_events
+          JOIN rabbitmail_calendars ON rabbitmail_calendars.id = rabbitmail_calendar_events.calendar_id
+          WHERE rabbitmail_calendar_events.account_id = ${accountId} AND rabbitmail_calendars.kind = ${"hosted"}
+            AND ((starts_at < ${range.to} AND ends_at >= ${range.from}) OR ical LIKE ${"%RRULE%"} OR ical LIKE ${"%RDATE%"})
+          ORDER BY starts_at ASC, rabbitmail_calendar_events.id ASC LIMIT 50000
+        `
+			: await this.#database<EventRow[]>`
+          SELECT rabbitmail_calendar_events.* FROM rabbitmail_calendar_events
+          JOIN rabbitmail_calendars ON rabbitmail_calendars.id = rabbitmail_calendar_events.calendar_id
+          WHERE rabbitmail_calendar_events.account_id = ${accountId} AND rabbitmail_calendars.kind = ${"hosted"}
+          ORDER BY starts_at ASC, rabbitmail_calendar_events.id ASC LIMIT 50000
+        `;
+		return rows.map(eventFromRow);
+	}
+
+	async hostedEventsById(accountId: string, ids: string[]): Promise<StoredCalendarEvent[]> {
+		if (ids.length === 0) return [];
+		const rows = await this.#database<EventRow[]>`
+      SELECT rabbitmail_calendar_events.* FROM rabbitmail_calendar_events
+      JOIN rabbitmail_calendars ON rabbitmail_calendars.id = rabbitmail_calendar_events.calendar_id
+      WHERE rabbitmail_calendar_events.account_id = ${accountId} AND rabbitmail_calendars.kind = ${"hosted"}
+        AND rabbitmail_calendar_events.id IN ${this.#database(ids)}
+    `;
+		return rows.map(eventFromRow);
+	}
+
+	async hostedByUid(accountId: string, uid: string): Promise<StoredCalendarEvent | null> {
+		const rows = await this.#database<EventRow[]>`
+      SELECT rabbitmail_calendar_events.* FROM rabbitmail_calendar_events
+      JOIN rabbitmail_calendars ON rabbitmail_calendars.id = rabbitmail_calendar_events.calendar_id
+      WHERE rabbitmail_calendar_events.account_id = ${accountId} AND rabbitmail_calendars.kind = ${"hosted"}
+        AND rabbitmail_calendar_events.uid = ${uid}
+      LIMIT 1
+    `;
+		return rows[0] ? eventFromRow(rows[0]) : null;
+	}
+
+	async moveEvent(accountId: string, id: string, calendarId: string): Promise<boolean> {
+		const [event] = await this.hostedEventsById(accountId, [id]);
+		const target = await this.get(accountId, calendarId);
+		if (!event || !target || target.kind !== "hosted") return false;
+		if (event.calendarId === calendarId) return true;
+		const taken = await this.event(accountId, calendarId, event.resourceName);
+		const resourceName = taken ? `${crypto.randomUUID()}.ics` : event.resourceName;
+		await this.#database`
+      UPDATE rabbitmail_calendar_events SET calendar_id = ${calendarId}, resource_name = ${resourceName}, updated_at = ${new Date().toISOString()}
+      WHERE account_id = ${accountId} AND id = ${id}
+    `;
+		await this.#changed?.(accountId, [{ kind: "v", id, action: "u" }]);
+		return true;
+	}
+
+	async setAlerts(accountId: string, eventId: string, alerts: PendingAlert[], only: string[] | null = null): Promise<void> {
+		if (only && only.length === 0) return;
+		if (only) await this.#database`DELETE FROM rabbitmail_calendar_alerts WHERE event_id = ${eventId} AND alert_id IN ${this.#database(only)}`;
+		else await this.#database`DELETE FROM rabbitmail_calendar_alerts WHERE event_id = ${eventId}`;
+		for (const alert of alerts.filter((item) => !only || only.includes(item.alertId))) {
+			await this.#database`
+        INSERT INTO rabbitmail_calendar_alerts (event_id, alert_id, account_id, recurrence_id, action, trigger_at)
+        VALUES (${eventId}, ${alert.alertId}, ${accountId}, ${alert.recurrenceId}, ${alert.action}, ${alert.triggerAt})
+      `;
+		}
+	}
+
+	async dueAlerts(before: Date, limit: number): Promise<DueAlert[]> {
+		const rows = await this.#database<AlertRow[]>`
+      SELECT * FROM rabbitmail_calendar_alerts WHERE trigger_at <= ${before.toISOString()} ORDER BY trigger_at ASC LIMIT ${limit}
+    `;
+		return rows.map(alertFromRow);
+	}
+
+	async alerts(accountId: string, eventId: string): Promise<DueAlert[]> {
+		const rows = await this.#database<AlertRow[]>`
+      SELECT * FROM rabbitmail_calendar_alerts WHERE account_id = ${accountId} AND event_id = ${eventId} ORDER BY trigger_at ASC, alert_id ASC
+    `;
+		return rows.map(alertFromRow);
+	}
+
+	async alertingEvents(accountId: string, calendarId: string): Promise<string[]> {
+		const rows = await this.#database<Array<{ id: string }>>`
+      SELECT id FROM rabbitmail_calendar_events
+      WHERE account_id = ${accountId} AND calendar_id = ${calendarId} AND (ical LIKE ${"%BEGIN:VALARM%"} OR ical LIKE ${"%useDefaultAlerts%"})
+      LIMIT 50000
+    `;
+		return rows.map((row) => row.id);
 	}
 
 	async ensureHosted(accountId: string): Promise<Calendar> {
@@ -167,8 +345,16 @@ export class CalendarRepository {
 
 	async remove(accountId: string, id: string): Promise<boolean> {
 		const calendar = await this.get(accountId, id);
-		if (!calendar || calendar.kind !== "external") return false;
+		if (!calendar || id === accountId) return false;
+		const events = calendar.kind === "hosted" ? await this.events(accountId, id) : [];
+		await this.#database`DELETE FROM rabbitmail_calendar_events WHERE account_id = ${accountId} AND calendar_id = ${id}`;
 		await this.#database`DELETE FROM rabbitmail_calendars WHERE account_id = ${accountId} AND id = ${id}`;
+		if (calendar.kind === "hosted") {
+			await this.#changed?.(accountId, [
+				...events.map((event) => ({ kind: "v" as const, id: event.id, action: "d" as const })),
+				{ kind: "k", id, action: "d" },
+			]);
+		}
 		return true;
 	}
 
@@ -257,8 +443,10 @@ export class CalendarRepository {
 		}
 		const existing = await this.event(accountId, calendarId, resourceName);
 		if (existing && existing.uid !== parsed.uid) throw new TypeError("Event UID cannot change");
-		const duplicate = await this.byUid(accountId, calendarId, parsed.uid);
-		if (duplicate && duplicate.resourceName !== resourceName) throw new TypeError("Event UID is already in this calendar");
+		const duplicate = calendar.kind === "hosted" ? await this.hostedByUid(accountId, parsed.uid) : await this.byUid(accountId, calendarId, parsed.uid);
+		if (duplicate && (duplicate.resourceName !== resourceName || duplicate.calendarId !== calendarId)) {
+			throw new TypeError("Event UID is already in this calendar");
+		}
 		const updatedAt = new Date().toISOString();
 		const etag = `"${Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ical))).toString("hex")}"`;
 		if (existing) {
@@ -277,7 +465,9 @@ export class CalendarRepository {
         (${crypto.randomUUID()}, ${accountId}, ${calendarId}, ${resourceName}, ${remoteHref}, ${remoteEtag}, ${parsed.uid}, ${ical}, ${parsed.summary}, ${parsed.start}, ${parsed.end}, ${parsed.allDay ? 1 : 0}, ${parsed.location}, ${parsed.description}, ${etag}, ${updatedAt})
       `;
 		}
-		return (await this.event(accountId, calendarId, resourceName))!;
+		const saved = (await this.event(accountId, calendarId, resourceName))!;
+		if (calendar.kind === "hosted") await this.#changed?.(accountId, [{ kind: "v", id: saved.id, action: existing ? "u" : "c" }]);
+		return saved;
 	}
 
 	async deleteEvent(accountId: string, calendarId: string, resourceName: string): Promise<boolean> {
@@ -286,6 +476,7 @@ export class CalendarRepository {
 		await this.#database`
       DELETE FROM rabbitmail_calendar_events WHERE account_id = ${accountId} AND calendar_id = ${calendarId} AND resource_name = ${resourceName}
     `;
+		if ((await this.get(accountId, calendarId))?.kind === "hosted") await this.#changed?.(accountId, [{ kind: "v", id: existing.id, action: "d" }]);
 		return true;
 	}
 

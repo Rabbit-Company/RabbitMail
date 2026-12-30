@@ -1666,6 +1666,128 @@ async function addSuppressionList(database: SQL): Promise<void> {
   `;
 }
 
+async function addSendClaims(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_send_claims (
+      account_id VARCHAR(64) NOT NULL,
+      key_hash VARCHAR(64) NOT NULL,
+      claimed_at VARCHAR(32) NOT NULL,
+      sent_at VARCHAR(32),
+      expires_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, key_hash),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_send_claims_expiry
+    ON rabbitmail_send_claims (expires_at)
+  `;
+}
+
+async function addJmapContacts(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_jmap_states ADD COLUMN contact_seq BIGINT NOT NULL DEFAULT 0`;
+}
+
+async function addJmapCalendars(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_calendars ADD COLUMN settings TEXT`;
+	await database`ALTER TABLE rabbitmail_jmap_states ADD COLUMN calendar_seq BIGINT NOT NULL DEFAULT 0`;
+	await database`ALTER TABLE rabbitmail_jmap_states ADD COLUMN event_seq BIGINT NOT NULL DEFAULT 0`;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_calendar_alerts (
+      event_id VARCHAR(64) NOT NULL,
+      alert_id VARCHAR(255) NOT NULL,
+      account_id VARCHAR(64) NOT NULL,
+      recurrence_id VARCHAR(32),
+      action VARCHAR(16) NOT NULL,
+      trigger_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (event_id, alert_id),
+      FOREIGN KEY (event_id) REFERENCES rabbitmail_calendar_events(id) ON DELETE CASCADE
+    )
+  `;
+	await database`CREATE INDEX IF NOT EXISTS rabbitmail_calendar_alerts_due ON rabbitmail_calendar_alerts (trigger_at)`;
+	await database`
+    INSERT INTO rabbitmail_calendar_alerts (event_id, alert_id, account_id, recurrence_id, action, trigger_at)
+    SELECT rabbitmail_calendar_events.id, ${""}, rabbitmail_calendar_events.account_id, NULL, ${""}, ${new Date().toISOString()}
+    FROM rabbitmail_calendar_events
+    JOIN rabbitmail_calendars ON rabbitmail_calendars.id = rabbitmail_calendar_events.calendar_id
+    WHERE rabbitmail_calendars.kind = ${"hosted"} AND rabbitmail_calendar_events.ical LIKE ${"%BEGIN:VALARM%"}
+  `;
+}
+
+async function addJmap(database: SQL): Promise<void> {
+	await database`ALTER TABLE rabbitmail_imap_mailboxes ADD COLUMN mailbox_id VARCHAR(32) NOT NULL DEFAULT ''`;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_jmap_states (
+      account_id VARCHAR(64) PRIMARY KEY,
+      seq BIGINT NOT NULL,
+      email_seq BIGINT NOT NULL,
+      mailbox_seq BIGINT NOT NULL,
+      thread_seq BIGINT NOT NULL,
+      submission_seq BIGINT NOT NULL,
+      floor_seq BIGINT NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_jmap_changes (
+      account_id VARCHAR(64) NOT NULL,
+      seq BIGINT NOT NULL,
+      kind VARCHAR(1) NOT NULL,
+      object_id VARCHAR(64) NOT NULL,
+      action VARCHAR(1) NOT NULL,
+      mailbox_id VARCHAR(32),
+      created_at VARCHAR(32) NOT NULL,
+      PRIMARY KEY (account_id, seq),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_jmap_changes_age
+    ON rabbitmail_jmap_changes (created_at)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_jmap_threads (
+      account_id VARCHAR(64) NOT NULL,
+      record_id VARCHAR(64) NOT NULL,
+      thread_id VARCHAR(64) NOT NULL,
+      PRIMARY KEY (account_id, record_id),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_jmap_threads_thread
+    ON rabbitmail_jmap_threads (account_id, thread_id)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_jmap_thread_keys (
+      account_id VARCHAR(64) NOT NULL,
+      digest VARCHAR(64) NOT NULL,
+      thread_id VARCHAR(64) NOT NULL,
+      PRIMARY KEY (account_id, digest),
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_jmap_thread_keys_thread
+    ON rabbitmail_jmap_thread_keys (account_id, thread_id)
+  `;
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_jmap_submissions (
+      id VARCHAR(64) PRIMARY KEY,
+      account_id VARCHAR(64) NOT NULL,
+      email_id VARCHAR(64) NOT NULL,
+      thread_id VARCHAR(64) NOT NULL,
+      identity_id VARCHAR(64) NOT NULL,
+      send_at VARCHAR(32) NOT NULL,
+      FOREIGN KEY (account_id) REFERENCES rabbitmail_accounts(id) ON DELETE CASCADE
+    )
+  `;
+	await database`
+    CREATE INDEX IF NOT EXISTS rabbitmail_jmap_submissions_account
+    ON rabbitmail_jmap_submissions (account_id, send_at)
+  `;
+}
+
 export const MIGRATIONS: Migration[] = [
 	{ version: 1, name: "baseline", apply: createBaselineSchema },
 	{ version: 2, name: "administrator two-factor", apply: addAdministratorTwoFactor },
@@ -1712,6 +1834,10 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 43, name: "admin webhooks", apply: addAdminWebhooks },
 	{ version: 44, name: "single sign-on", apply: addSingleSignOn },
 	{ version: 45, name: "suppression list", apply: addSuppressionList },
+	{ version: 46, name: "send claims", apply: addSendClaims },
+	{ version: 47, name: "JMAP", apply: addJmap },
+	{ version: 48, name: "JMAP contacts", apply: addJmapContacts },
+	{ version: 49, name: "JMAP calendars", apply: addJmapCalendars },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

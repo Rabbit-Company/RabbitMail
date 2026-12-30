@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { buildVCard, calendarEventUids, calendarObjectData, calendarOccurrences, parseVCard } from "@rabbitmail/protocol";
-import type { CalendarEntry, CalendarSource, ContactInput, ServerContact, StoredCalendarEntry } from "./api.ts";
+import type { CalendarEntry, CalendarSource, ContactInput, FoundCalendarEntry, ServerContact, StoredCalendarEntry } from "./api.ts";
 import type { CalendarBackend, ContactBackend } from "./backends.ts";
 import { components, escapeXml, has, hrefIn, responses, text } from "./dav-xml.ts";
 import { groupedFingerprint, LocalCache, type LocalAccount } from "./local-mail.ts";
@@ -560,6 +560,17 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 		const item = this.#collection(calendarId, "calendar").items[resourceName];
 		if (!item) throw new Error("Event not found");
 		return item.data;
+	}
+
+	async findCalendarEvent(uid: string): Promise<FoundCalendarEntry | null> {
+		await this.#ready();
+		for (const collection of this.#state.collections) {
+			if (collection.kind !== "calendar") continue;
+			for (const [href, item] of Object.entries(collection.items)) {
+				if (calendarEventUids(item.data).includes(uid)) return { calendarId: collection.id, resourceName: href, ical: item.data };
+			}
+		}
+		return null;
 	}
 
 	async connectCalendar(input: { name: string; url: string; username: string; password: string }): Promise<CalendarSource> {

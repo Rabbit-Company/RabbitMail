@@ -7,6 +7,7 @@ pub struct Response {
 	pub status: u16,
 	pub headers: Vec<(String, String)>,
 	pub body: String,
+	pub bytes: Vec<u8>,
 }
 
 impl Response {
@@ -79,6 +80,7 @@ pub fn parse(raw: &[u8]) -> Result<Response, String> {
 		status,
 		headers,
 		body: String::from_utf8_lossy(&body).to_string(),
+		bytes: body,
 	})
 }
 
@@ -212,6 +214,9 @@ mod tests {
 	fn reads_plain_and_chunked_answers() {
 		let plain = parse(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"a1\"\r\n\r\nok").unwrap();
 		assert_eq!((plain.status, plain.body.as_str()), (200, "ok"));
+		assert_eq!(plain.bytes, b"ok");
+		let binary = parse(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n\x99\x00\xff").unwrap();
+		assert_eq!(binary.bytes, [0x99, 0x00, 0xff]);
 		assert_eq!(plain.header("etag"), Some("\"a1\""));
 		let chunked = parse(b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n").unwrap();
 		assert_eq!((chunked.status, chunked.body.as_str()), (404, "Wikipedia"));

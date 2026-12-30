@@ -21,6 +21,7 @@ import { errorMessage, notify, reload, rememberServerUrl, setRenderer, state } f
 import { bindCommon, secretBanner } from "./ui.ts";
 import { LOGO_SVG } from "./logo.ts";
 import { startTheme } from "./theme.ts";
+import { installSelectMenus } from "./select-menu.ts";
 
 const rootElement = document.querySelector<HTMLDivElement>("#root");
 
@@ -29,6 +30,7 @@ if (!rootElement) {
 }
 
 const root = rootElement;
+installSelectMenus();
 
 interface Route {
 	section: string;

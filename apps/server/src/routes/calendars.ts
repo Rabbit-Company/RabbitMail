@@ -109,6 +109,16 @@ export function registerCalendarRoutes(app: Web, config: AuthRouteConfig, servic
 		return context.json({ events }, 200, noStore);
 	});
 
+	app.get("/api/v1/calendars/event", async (context) => {
+		const { owner, response } = await account(context);
+		if (response) return response;
+		const uid = new URL(context.req.url).searchParams.get("uid") ?? "";
+		if (!uid || uid.length > 255) return context.json({ error: "Event id is invalid" }, 400);
+		await services.calendars.ensureHosted(owner.id);
+		const event = await services.calendars.hostedByUid(owner.id, uid);
+		return context.json({ event: event ? { calendarId: event.calendarId, resourceName: event.resourceName, ical: event.ical } : null }, 200, noStore);
+	});
+
 	app.get("/api/v1/calendars/:id/events/:name", async (context) => {
 		const { owner, response } = await account(context);
 		if (response) return response;

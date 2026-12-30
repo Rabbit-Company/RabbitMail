@@ -53,6 +53,27 @@ function two(value: number): string {
 	return String(value).padStart(2, "0");
 }
 
+export function firstWeekday(): number {
+	try {
+		const locale = new Intl.Locale(navigator.language) as Intl.Locale & { weekInfo?: { firstDay: number }; getWeekInfo?: () => { firstDay: number } };
+		return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1) % 7;
+	} catch {
+		return 1;
+	}
+}
+
+export function twelveHourClock(): boolean {
+	if (chosenTime !== "system") {
+		return chosenTime === "12-hour";
+	}
+
+	try {
+		return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+	} catch {
+		return false;
+	}
+}
+
 export function displayDate(date: Date, options: Intl.DateTimeFormatOptions = { dateStyle: "medium" }): string {
 	if (chosenDate === "system") {
 		return date.toLocaleDateString(undefined, options);

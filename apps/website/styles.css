@@ -1443,3 +1443,26 @@ code {
 		grid-template-columns: 1fr;
 	}
 }
+
+.section-tint + .section-tint {
+	padding-top: 0;
+}
+
+@media (min-width: 1081px) {
+	.matrix-apps thead th:first-child,
+	.matrix-apps tbody th[scope="row"] {
+		width: 21%;
+	}
+}
+
+@media (max-width: 1080px) {
+	.matrix-apps {
+		min-width: 1040px;
+	}
+}
+
+@media (max-width: 640px) {
+	.matrix-apps {
+		min-width: 940px;
+	}
+}

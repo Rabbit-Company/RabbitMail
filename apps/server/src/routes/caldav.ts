@@ -99,8 +99,13 @@ export async function handleCalDav(
 			headers: { "WWW-Authenticate": 'Basic realm="RabbitMail Calendar"', "Cache-Control": "no-store" },
 		});
 	}
-	await calendars.ensureHosted(identity.accountId);
-	const paths = collectionPaths(identity.accountId);
+	const hosted = await calendars.hosted(identity.accountId);
+	const fixed = collectionPaths(identity.accountId);
+	const segment = url.pathname.startsWith(fixed.home) ? (url.pathname.slice(fixed.home.length).split("/")[0] ?? "") : "";
+	const chosen = hosted.find((calendar) => calendar.id !== identity.accountId && calendar.id === segment);
+	const calendarId = chosen?.id ?? identity.accountId;
+	const pathOf = (id: string) => (id === identity.accountId ? fixed.calendar : `${fixed.home}${encodeURIComponent(id)}/`);
+	const paths = { ...fixed, calendar: pathOf(calendarId) };
 	if ([paths.principal, paths.home, paths.calendar].some((path) => url.pathname === path.slice(0, -1))) {
 		return redirect(`${url.pathname}/`);
 	}
@@ -123,17 +128,24 @@ export async function handleCalDav(
 	const principalProps = `<d:resourcetype><d:principal/></d:resourcetype><d:displayname>${xml(identity.email)}</d:displayname><d:principal-URL>${href(paths.principal)}</d:principal-URL><c:calendar-home-set>${href(paths.home)}</c:calendar-home-set><d:current-user-principal>${href(paths.principal)}</d:current-user-principal>`;
 	const homeProps = `<d:resourcetype><d:collection/></d:resourcetype><d:current-user-principal>${href(paths.principal)}</d:current-user-principal><d:principal-collection-set>${href("/caldav/principals/")}</d:principal-collection-set>`;
 	if (method === "PROPFIND") {
-		const events = await calendars.events(identity.accountId, identity.accountId);
-		const calendarTag = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(events.map((event) => event.etag).join("|")))).toString(
-			"hex",
-		);
-		const calendarProps = `<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Calendar</d:displayname><d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege><d:privilege><d:write-content/></d:privilege><d:privilege><d:bind/></d:privilege><d:privilege><d:unbind/></d:privilege></d:current-user-privilege-set><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report></d:supported-report-set><d:current-user-principal>${href(paths.principal)}</d:current-user-principal><cs:getctag>${calendarTag}</cs:getctag>`;
+		const described = async (id: string, name: string) => {
+			const listed = await calendars.events(identity.accountId, id);
+			const tag = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(listed.map((event) => event.etag).join("|")))).toString("hex");
+			return { listed, props: calendarProperties(name, tag) };
+		};
+		const calendarProperties = (name: string, calendarTag: string) =>
+			`<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>${xml(name)}</d:displayname><d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege><d:privilege><d:write-content/></d:privilege><d:privilege><d:bind/></d:privilege><d:privilege><d:unbind/></d:privilege></d:current-user-privilege-set><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report></d:supported-report-set><d:current-user-principal>${href(paths.principal)}</d:current-user-principal><cs:getctag>${calendarTag}</cs:getctag>`;
 		const depth = request.headers.get("depth") === "0" ? 0 : 1;
 		if (root) return multistatus([prop("/caldav/", homeProps), ...(depth ? [prop("/caldav/principals/", homeProps), prop(paths.home, homeProps)] : [])]);
 		if (principalCollection) return multistatus([prop("/caldav/principals/", homeProps), ...(depth ? [prop(paths.principal, principalProps)] : [])]);
 		if (principal) return multistatus([prop(paths.principal, principalProps)]);
-		if (home) return multistatus([prop(paths.home, homeProps), ...(depth ? [prop(paths.calendar, calendarProps)] : [])]);
+		if (home) {
+			const items = [prop(paths.home, homeProps)];
+			for (const calendar of depth ? hosted : []) items.push(prop(pathOf(calendar.id), (await described(calendar.id, calendar.name)).props));
+			return multistatus(items);
+		}
 		if (collection) {
+			const { listed: events, props: calendarProps } = await described(calendarId, hosted.find((calendar) => calendar.id === calendarId)?.name ?? "Calendar");
 			const items = [prop(paths.calendar, calendarProps)];
 			if (depth) {
 				for (const event of events) {
@@ -142,7 +154,7 @@ export async function handleCalDav(
 			}
 			return multistatus(items);
 		}
-		const event = await calendars.event(identity.accountId, identity.accountId, resource);
+		const event = await calendars.event(identity.accountId, calendarId, resource);
 		return event ? multistatus([prop(url.pathname, eventProps(event, false))]) : new Response("Not found", { status: 404 });
 	}
 	if (method === "REPORT" && collection) {
@@ -159,7 +171,7 @@ export async function handleCalDav(
 		const endValue = /\bend="(\d{8}T\d{6}Z)"/iu.exec(timeRange)?.[1];
 		const rangeStart = startValue ? Date.parse(startValue.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/u, "$1-$2-$3T$4:$5:$6Z")) : null;
 		const rangeEnd = endValue ? Date.parse(endValue.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/u, "$1-$2-$3T$4:$5:$6Z")) : null;
-		const events = await calendars.events(identity.accountId, identity.accountId);
+		const events = await calendars.events(identity.accountId, calendarId);
 		const items = isMultiget
 			? requested.map((item) => {
 					let path: string;
@@ -188,7 +200,7 @@ export async function handleCalDav(
 		return multistatus(items);
 	}
 	if (resource && (method === "GET" || method === "HEAD")) {
-		const event = await calendars.event(identity.accountId, identity.accountId, resource);
+		const event = await calendars.event(identity.accountId, calendarId, resource);
 		return event
 			? new Response(method === "HEAD" ? null : event.ical, {
 					status: 200,
@@ -197,24 +209,24 @@ export async function handleCalDav(
 			: new Response("Not found", { status: 404 });
 	}
 	if (resource && method === "PUT") {
-		const existing = await calendars.event(identity.accountId, identity.accountId, resource);
+		const existing = await calendars.event(identity.accountId, calendarId, resource);
 		if (request.headers.get("if-none-match") === "*" && existing) return new Response("Already exists", { status: 412 });
 		if (request.headers.has("if-match") && request.headers.get("if-match") !== existing?.etag) return new Response("Event was changed", { status: 412 });
 		const body = await readLimited(request, 1024 * 1024);
 		if (body === null) return new Response("Event is too large", { status: 413 });
 		if (/(?:^|\r?\n)METHOD(?:;[^:]*)?:/imu.test(body)) return new Response("Calendar object must not contain METHOD", { status: 400 });
 		try {
-			const saved = await calendars.put(identity.accountId, identity.accountId, resource, body);
+			const saved = await calendars.put(identity.accountId, calendarId, resource, body);
 			return new Response(null, { status: existing ? 204 : 201, headers: { ETag: saved.etag, Location: `${paths.calendar}${encodeURIComponent(resource)}` } });
 		} catch (error) {
 			return new Response(error instanceof Error ? error.message : "Invalid event", { status: 400 });
 		}
 	}
 	if (resource && method === "DELETE") {
-		const existing = await calendars.event(identity.accountId, identity.accountId, resource);
+		const existing = await calendars.event(identity.accountId, calendarId, resource);
 		if (!existing) return new Response("Not found", { status: 404 });
 		if (request.headers.has("if-match") && request.headers.get("if-match") !== existing.etag) return new Response("Event was changed", { status: 412 });
-		await calendars.deleteEvent(identity.accountId, identity.accountId, resource);
+		await calendars.deleteEvent(identity.accountId, calendarId, resource);
 		return new Response(null, { status: 204 });
 	}
 	return new Response("Method not allowed", { status: 405 });

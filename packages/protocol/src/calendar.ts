@@ -54,11 +54,11 @@ const MAX_ICAL_BYTES = 1024 * 1024;
 const MAX_OCCURRENCES = 1000;
 const encoder = new TextEncoder();
 
-function unfold(value: string): string[] {
+export function unfold(value: string): string[] {
 	return value.replace(/\r?\n[ \t]/gu, "").split(/\r\n|\n|\r/gu);
 }
 
-function fold(lines: string[]): string {
+export function fold(lines: string[]): string {
 	const folded = lines.filter(Boolean).flatMap((line) => {
 		if (encoder.encode(line).length <= 75) return [line];
 		const parts: string[] = [];
@@ -80,11 +80,11 @@ function fold(lines: string[]): string {
 	return `${folded.join("\r\n")}\r\n`;
 }
 
-function unescapeText(value: string): string {
+export function unescapeText(value: string): string {
 	return value.replace(/\\([nN,;\\])/gu, (_, character: string) => (character.toLowerCase() === "n" ? "\n" : character));
 }
 
-function escapeText(value: string): string {
+export function escapeText(value: string): string {
 	return value
 		.replace(/\\/gu, "\\\\")
 		.replace(/\r\n|\r|\n/gu, "\\n")

@@ -28,7 +28,7 @@ export interface MailMessage {
 	references?: string[];
 	html?: string;
 	attachments?: Array<{ name: string; size: string }>;
-	calendarInvite?: { event: CalendarEvent; ical: string };
+	calendarInvite?: { event: CalendarEvent; ical: string; method: "request" | "reply" | "cancel" | "" };
 	indexed?: boolean;
 	connected?: boolean;
 	unsubscribe?: { oneClick?: string; web?: string; mailto?: string };

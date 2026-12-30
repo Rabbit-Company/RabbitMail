@@ -16,6 +16,46 @@ export {
 	type CalendarRepeat,
 } from "./calendar.ts";
 export { buildVCard, parseVCard, validContactInput, MAX_VCARD_BYTES, type ContactCard, type ContactCardInput } from "./vcard.ts";
+export { isTimeZone } from "./calendar-time.ts";
+export { invalidJsContactProperties, jsContactToVCard, patchJsContact, vcardToJsContact, type JsObject, type JsonValue } from "./jscontact.ts";
+export {
+	forbiddenOverride,
+	icalendarToJsEvents,
+	invalidJsEventProperties,
+	jsAlertTime,
+	jsCalendarId,
+	jsDuration,
+	jsEventInstance,
+	jsEventOccurrences,
+	jsEventOverride,
+	jsEventRepeats,
+	jsEventSpan,
+	jsEventsToICalendar,
+	localDateTime,
+	utcInstant,
+	withoutICalendar,
+	type JsOccurrence,
+} from "./jscalendar.ts";
+export {
+	answerCalendarInvitation,
+	applyCalendarCancel,
+	applyCalendarReply,
+	calendarInvitationView,
+	calendarPeople,
+	MAX_GUESTS,
+	planCalendarChange,
+	validGuestAddress,
+	type CalendarCancelOutcome,
+	type CalendarGuest,
+	type CalendarIdentity,
+	type CalendarInvitationView,
+	type CalendarPeople,
+	type CalendarPerson,
+	type CalendarReplyOutcome,
+	type GuestAnswer,
+	type GuestStatus,
+} from "./calendar-guests.ts";
+export { isOrigin, mailboxOf, schedulingMessages, type SchedulingMailbox, type SchedulingMessage, type SchedulingOptions } from "./scheduling.ts";
 export {
 	cleanLabelName,
 	decodeModifiedUtf7,
@@ -158,6 +198,7 @@ export {
 	encodeMailSummary,
 	MAX_SUMMARY_BYTES,
 	previewText,
+	smimeEncrypted,
 	summarizeMail,
 	validMailSummary,
 	type MailSummary,
@@ -165,3 +206,17 @@ export {
 	type MailSummaryAttachment,
 	type SummarySourceEmail,
 } from "./mail-summary.ts";
+export {
+	applyFilterRules,
+	FilterRuleError,
+	MAX_FILTER_RULES,
+	normalizeFilterText,
+	parseFilterRules,
+	type FilterActions,
+	type FilterCondition,
+	type FilteredMessage,
+	type FilterField,
+	type FilterOperator,
+	type FilterOutcome,
+	type FilterRule,
+} from "./filter-rules.ts";

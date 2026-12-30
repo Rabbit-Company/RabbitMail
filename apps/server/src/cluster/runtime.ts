@@ -18,7 +18,7 @@ import { SecretCipher } from "../auth/secret-cipher.ts";
 import { filesystemStoragePath, type ClusterSettings, type ServerConfig } from "../config.ts";
 import { CertificateRepository } from "../database/certificate-repository.ts";
 import { createDatabase, initializeDatabase, sqliteFilename } from "../database/database.ts";
-import { LIVE_EVENTS_PATH } from "../routes/events.ts";
+import { isStream } from "../routes/streams.ts";
 import { clientAddress } from "../services/client-address.ts";
 import { WebListener } from "../services/web-listener.ts";
 import { ClusterBlobStore } from "./blob-store.ts";
@@ -457,7 +457,7 @@ export class ClusterRuntime {
 			unix: this.#doorPath,
 			fetch: (request, server) => {
 				const client = request.headers.get(CLIENT_HEADER);
-				if (new URL(request.url).pathname === LIVE_EVENTS_PATH) server.timeout(request, 0);
+				if (isStream(request)) server.timeout(request, 0);
 				return this.#handle(request, {
 					requestIP: () => (client ? { address: client, family: isIPv6(client) ? "IPv6" : "IPv4", port: 0 } : null),
 					timeout: () => undefined,
@@ -642,7 +642,7 @@ export class ClusterRuntime {
 		}
 
 		const serve = (request: Request, server: ReturnType<typeof Bun.serve>): Response | Promise<Response> => {
-			if (new URL(request.url).pathname === LIVE_EVENTS_PATH) server.timeout(request, 0);
+			if (isStream(request)) server.timeout(request, 0);
 			return this.#application ? this.#handle(request, server) : this.#front.handleBun(request, server);
 		};
 		this.#server = Bun.serve({ hostname: config.host, port: config.port, fetch: serve });

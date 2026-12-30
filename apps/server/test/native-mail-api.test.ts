@@ -4,11 +4,13 @@ import { createVault } from "@rabbitmail/vault";
 import { createServerApp } from "../src/app.ts";
 import { AccountRepository } from "../src/database/account-repository.ts";
 import { createDatabase, initializeDatabase } from "../src/database/database.ts";
+import { SendClaimRepository } from "../src/database/send-claim-repository.ts";
 import { SessionRepository } from "../src/database/session-repository.ts";
 import type { OutgoingMailMessage } from "../src/mail/types.ts";
 import { NativeSenderUnavailableError, type NativeMailSender, type NativeMailSubmission, type NativeMailSubmitter } from "../src/services/outbound-mail.ts";
 import { SendQuotaExceededError, type SendQuotaPolicy, type SendQuotaReservation } from "../src/services/quota-service.ts";
 import type { SentMessageArchive } from "../src/services/sent-message-archive.ts";
+import { composeRawMail } from "../src/mail/smtp-sender.ts";
 
 const allowedOrigin = "https://mail.example.com";
 
@@ -93,7 +95,15 @@ describe("native mail API", () => {
 		archive = new TestArchive();
 		app = createServerApp(
 			{ allowedOrigins: [allowedOrigin] },
-			{ accounts, sessions, outboundMail: submitter, mailQuota: quota, sentMessages: archive, maxMessageBytes: () => maxMessageBytes },
+			{
+				accounts,
+				sessions,
+				outboundMail: submitter,
+				mailQuota: quota,
+				sentMessages: archive,
+				sendClaims: new SendClaimRepository(database),
+				maxMessageBytes: () => maxMessageBytes,
+			},
 		);
 	});
 
@@ -117,7 +127,7 @@ describe("native mail API", () => {
 		return { account, cookie: `rabbitmail_session=${session.token}` };
 	}
 
-	function send(cookie: string | null, body: unknown, origin = allowedOrigin) {
+	function send(cookie: string | null, body: unknown, origin = allowedOrigin, key?: string) {
 		return app.handle(
 			new Request("http://localhost/api/v1/mail/send", {
 				method: "POST",
@@ -125,6 +135,7 @@ describe("native mail API", () => {
 					"Content-Type": "application/json",
 					Origin: origin,
 					...(cookie && { Cookie: cookie }),
+					...(key !== undefined && { "Idempotency-Key": key }),
 				},
 				body: JSON.stringify(body),
 			}),
@@ -136,6 +147,60 @@ describe("native mail API", () => {
 		subject: "Hello",
 		text: "Queued text",
 	};
+
+	test("sends a message with the same Idempotency-Key only once", async () => {
+		const user = await createUser("info@example.com", true);
+		const other = await createUser("other@example.com", true);
+		const first = await send(user.cookie, message, allowedOrigin, "offline-1");
+		expect(first.status).toBe(202);
+
+		const again = await send(user.cookie, message, allowedOrigin, "offline-1");
+		expect(again.status).toBe(409);
+		expect(await again.json()).toEqual({ error: "This message was already sent", alreadySent: true });
+		expect(submitter.submitted).toHaveLength(1);
+
+		expect((await send(user.cookie, message, allowedOrigin, "offline-2")).status).toBe(202);
+		expect((await send(user.cookie, message)).status).toBe(202);
+		expect(submitter.submitted).toHaveLength(3);
+
+		const elsewhere = await send(other.cookie, { ...message, from: undefined }, allowedOrigin, "offline-1");
+		expect(elsewhere.status).toBe(202);
+
+		for (const key of ["", "has space", "x".repeat(257)]) {
+			const refused = await send(user.cookie, message, allowedOrigin, key);
+			expect(refused.status).toBe(400);
+		}
+	});
+
+	test("a message that failed can be sent again with its Idempotency-Key", async () => {
+		const user = await createUser("info@example.com", true);
+		submitter.fail = true;
+		expect((await send(user.cookie, message, allowedOrigin, "retry-1")).status).toBeGreaterThanOrEqual(500);
+
+		submitter.fail = false;
+		expect((await send(user.cookie, message, allowedOrigin, "retry-1")).status).toBe(202);
+		expect((await send(user.cookie, message, allowedOrigin, "retry-1")).status).toBe(409);
+		expect(submitter.submitted).toHaveLength(1);
+
+		quota.limit = 1;
+		expect((await send(user.cookie, message, allowedOrigin, "retry-2")).status).toBe(429);
+		quota.limit = 10;
+		expect((await send(user.cookie, message, allowedOrigin, "retry-2")).status).toBe(202);
+	});
+
+	test("a send that never finished can be claimed again after two minutes", async () => {
+		const user = await createUser("info@example.com", true);
+		const claims = new SendClaimRepository(database);
+		const start = new Date("2026-12-30T10:00:00.000Z");
+		expect(await claims.claim(user.account.id, "stuck", start)).toBe("new");
+		expect(await claims.claim(user.account.id, "stuck", new Date(start.valueOf() + 30_000))).toBe("busy");
+		expect(await claims.claim(user.account.id, "stuck", new Date(start.valueOf() + 121_000))).toBe("new");
+		await claims.finish(user.account.id, "stuck", new Date(start.valueOf() + 122_000));
+		expect(await claims.claim(user.account.id, "stuck", new Date(start.valueOf() + 10 * 60_000))).toBe("sent");
+		await claims.release(user.account.id, "stuck");
+		expect(await claims.claim(user.account.id, "stuck", new Date(start.valueOf() + 11 * 60_000))).toBe("sent");
+		expect(await claims.claim(user.account.id, "stuck", new Date(start.valueOf() + 31 * 24 * 60 * 60_000))).toBe("new");
+	});
 
 	test("queues mail for a hosted mailbox, counts it and archives a Sent copy", async () => {
 		const user = await createUser("info@example.com", true);
@@ -227,6 +292,47 @@ describe("native mail API", () => {
 		expect(attachment?.filename).toBe("photo.jpg");
 		expect(attachment?.contentType).toBe("image/jpeg");
 		expect(attachment?.content.every((byte) => byte === 0)).toBe(true);
+	});
+
+	test("sends a calendar invitation as its own part and refuses one that is not an event", async () => {
+		const user = await createUser("info@example.com", true);
+		const content = [
+			"BEGIN:VCALENDAR",
+			"VERSION:2.0",
+			"METHOD:REQUEST",
+			"BEGIN:VEVENT",
+			"UID:invite@example.com",
+			"DTSTAMP:20270101T000000Z",
+			"DTSTART:20270301T090000Z",
+			"SUMMARY:Planning",
+			"ORGANIZER:mailto:info@example.com",
+			"ATTENDEE;RSVP=TRUE:mailto:friend@remote.example",
+			"END:VEVENT",
+			"END:VCALENDAR",
+			"",
+		].join("\r\n");
+		const invitation = { to: ["friend@remote.example"], subject: "Invitation: Planning", text: "Planning", calendar: { method: "REQUEST", content } };
+		expect((await send(user.cookie, invitation)).status).toBe(202);
+		const queued = submitter.submitted[0]!.message;
+		expect(queued.calendar).toEqual({ method: "REQUEST", content });
+		const raw = (await composeRawMail({ email: "info@example.com", displayName: "Info" }, queued)).raw.toString();
+		expect(raw).toContain("Content-Type: text/calendar; charset=utf-8; method=REQUEST");
+		expect(raw).toContain("Content-Type: application/ics; name=invite.ics");
+		expect(raw.indexOf("text/plain")).toBeLessThan(raw.indexOf("text/calendar"));
+
+		for (const calendar of [
+			{ method: "PUBLISH", content },
+			{ method: "REPLY", content },
+			{ method: "REQUEST", content: "METHOD:REQUEST\r\nnot a calendar" },
+			{ method: "REQUEST", content: content.replace("UID:invite@example.com\r\n", "") },
+			{ method: "REQUEST", content, extra: true },
+			"REQUEST",
+		]) {
+			expect((await send(user.cookie, { ...invitation, calendar })).status).toBe(400);
+		}
+
+		expect((await send(user.cookie, { ...invitation, openpgp: "-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----" })).status).toBe(400);
+		expect(submitter.submitted).toHaveLength(1);
 	});
 
 	test("refuses messages above the live size limit before queueing them", async () => {

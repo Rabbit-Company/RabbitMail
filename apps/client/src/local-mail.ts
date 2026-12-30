@@ -1,6 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { summarizeMail, validMailSummary, type MailSummary, type StoredMailMessageMetadata } from "@rabbitmail/protocol";
+import { previewText, summarizeMail, validMailSummary, type MailSummary, type StoredMailMessageMetadata } from "@rabbitmail/protocol";
 import PostalMime from "postal-mime";
+import { JmapBridge, type JmapStore, type JmapTransport } from "./local-jmap.ts";
+import { JmapCalendars } from "./local-jmap-calendars.ts";
+import { JmapContacts } from "./local-jmap-contacts.ts";
 
 export type LocalSecurity = "tls" | "starttls";
 export type LocalAuth = "password" | "oauth";
@@ -14,6 +17,13 @@ export interface LocalServer {
 	pinnedCertificate?: string;
 }
 
+export interface LocalJmap {
+	url: string;
+	username: string;
+	token?: boolean;
+	pinnedCertificate?: string;
+}
+
 export interface LocalAccount {
 	id: string;
 	email: string;
@@ -22,6 +32,7 @@ export interface LocalAccount {
 	smtp: LocalServer;
 	auth: LocalAuth;
 	oauthProvider?: OAuthProvider;
+	jmap?: LocalJmap;
 }
 
 export interface LocalCapabilities {
@@ -62,32 +73,33 @@ export interface LocalSendResult {
 
 export type WatchEvent = { kind: "changed" } | { kind: "online"; idle: boolean } | { kind: "offline"; message: string };
 
-export type FolderRole = "inbox" | "sent" | "drafts" | "archive" | "junk" | "trash";
+export type FolderRole = "inbox" | "sent" | "drafts" | "archive" | "junk" | "trash" | "snoozed";
 
-interface FolderStatus {
+export interface FolderStatus {
 	uidValidity: number;
 	uidNext: number;
 	exists: number;
 	highestModseq: number | null;
 }
 
-interface RemoteSummary {
+export interface RemoteSummary {
 	uid: number;
 	flags: string[];
 	size: number;
 	internalDate: string | null;
 	header: string;
 	text: string;
+	preview?: { text?: string; html?: string };
 	attachments: Array<{ name: string; size: number }>;
 }
 
-interface FlagState {
+export interface FlagState {
 	uid: number;
 	flags: string[];
 	modseq: number | null;
 }
 
-interface FolderCount {
+export interface FolderCount {
 	path: string;
 	messages: number;
 	unseen: number;
@@ -102,11 +114,11 @@ export interface LocalEntry {
 }
 
 export interface UntrustedCertificate {
-	part: "imap" | "smtp";
+	part: "imap" | "smtp" | "jmap";
 	fingerprint: string;
 }
 
-const UNTRUSTED = /^untrusted-certificate:(imap|smtp):([0-9a-f]{64})$/u;
+const UNTRUSTED = /^untrusted-certificate:(imap|smtp|jmap):([0-9a-f]{64})$/u;
 const FIRST_WINDOW = 100;
 const WINDOW_STEP = 200;
 const MAX_WINDOW = 5000;
@@ -122,11 +134,12 @@ const ROLE_NAMES: Array<[FolderRole, RegExp]> = [
 	["archive", /^(?:archives?|archiv|arhiv|archivio|archivo)$/iu],
 	["junk", /^(?:junk|junk e-?mail|junk mail|spam|bulk mail|neza[zž]elena po[sš]ta|spam-verdacht|courrier ind[eé]sirable)$/iu],
 	["trash", /^(?:trash|deleted|deleted items|deleted messages|bin|papierkorb|ko[sš]|corbeille|papelera|cestino)$/iu],
+	["snoozed", /^snoozed$/iu],
 ];
 
 export function untrustedCertificate(error: unknown): UntrustedCertificate | null {
 	const match = UNTRUSTED.exec(error instanceof Error ? error.message : String(error));
-	return match ? { part: match[1] as "imap" | "smtp", fingerprint: match[2]! } : null;
+	return match ? { part: match[1] as UntrustedCertificate["part"], fingerprint: match[2]! } : null;
 }
 
 export function groupedFingerprint(value: string): string {
@@ -247,7 +260,7 @@ export function mapFolders(folders: LocalFolder[]): FolderMap {
 	return { roles, custom };
 }
 
-function fromBase64(value: string): Uint8Array<ArrayBuffer> {
+export function fromBase64(value: string): Uint8Array<ArrayBuffer> {
 	const binary = atob(value);
 	const bytes = new Uint8Array(binary.length);
 	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -287,6 +300,10 @@ function metadataFor(
 }
 
 export async function summaryFrom(path: string, uidValidity: number, item: RemoteSummary): Promise<MailSummary> {
+	return (await describeRemote(path, uidValidity, item)).summary;
+}
+
+async function describeRemote(path: string, uidValidity: number, item: RemoteSummary): Promise<{ summary: MailSummary; list: string }> {
 	const header = fromBase64(item.header);
 	const text = fromBase64(item.text);
 	const raw = new Uint8Array(header.length + text.length);
@@ -297,9 +314,16 @@ export async function summaryFrom(path: string, uidValidity: number, item: Remot
 	try {
 		const email = await PostalMime.parse(raw, POSTAL_OPTIONS);
 		const summary = summarizeMail(email, metadata);
-		return { ...summary, attachments: item.attachments.slice(0, 50).map((attachment) => ({ name: attachment.name.slice(0, 255), size: attachment.size })) };
+		return {
+			summary: {
+				...summary,
+				...(item.preview && { preview: previewText(item.preview.text, item.preview.html) }),
+				attachments: item.attachments.slice(0, 50).map((attachment) => ({ name: attachment.name.slice(0, 255), size: attachment.size })),
+			},
+			list: (email.headers.find((entry) => entry.key === "list-id")?.value ?? "").slice(0, 500),
+		};
 	} catch {
-		return summarizeMail({ headers: [], attachments: [] }, metadata);
+		return { summary: summarizeMail({ headers: [], attachments: [] }, metadata), list: "" };
 	}
 }
 
@@ -311,6 +335,7 @@ interface StoredFolder {
 	window: number;
 	uids: number[];
 	summaries: Array<[number, MailSummary]>;
+	lists?: Array<[number, string]>;
 }
 
 interface FolderState {
@@ -321,11 +346,12 @@ interface FolderState {
 	window: number;
 	uids: number[];
 	summaries: Map<number, MailSummary>;
+	lists: Map<number, string>;
 	synced: boolean;
 }
 
 function freshState(uidValidity: number): FolderState {
-	return { uidValidity, uidNext: 0, exists: 0, modseq: null, window: FIRST_WINDOW, uids: [], summaries: new Map(), synced: false };
+	return { uidValidity, uidNext: 0, exists: 0, modseq: null, window: FIRST_WINDOW, uids: [], summaries: new Map(), lists: new Map(), synced: false };
 }
 
 function validStored(value: unknown): value is StoredFolder {
@@ -421,6 +447,30 @@ export class LocalCache {
 		});
 	}
 
+	async read(name: string): Promise<unknown> {
+		const entry = (await request(this.#database.transaction("records", "readonly").objectStore("records").get(name))) as
+			{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer } | undefined;
+		if (!entry) return null;
+		const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: entry.iv, additionalData: this.#aad(name) }, this.#key, entry.data);
+		return JSON.parse(new TextDecoder().decode(plain));
+	}
+
+	async write(name: string, value: unknown): Promise<void> {
+		const iv = crypto.getRandomValues(new Uint8Array(12));
+		const data = await crypto.subtle.encrypt(
+			{ name: "AES-GCM", iv, additionalData: this.#aad(name) },
+			this.#key,
+			new TextEncoder().encode(JSON.stringify(value)),
+		);
+		const transaction = this.#database.transaction("records", "readwrite");
+		transaction.objectStore("records").put({ iv, data }, name);
+		await new Promise<void>((resolve, reject) => {
+			transaction.oncomplete = () => resolve();
+			transaction.onerror = () => reject(transaction.error ?? new Error("This could not be saved on this device"));
+			transaction.onabort = () => reject(transaction.error ?? new Error("This could not be saved on this device"));
+		});
+	}
+
 	async remove(name: string): Promise<void> {
 		const transaction = this.#database.transaction("records", "readwrite");
 		transaction.objectStore("records").delete(name);
@@ -429,6 +479,18 @@ export class LocalCache {
 			transaction.onerror = () => resolve();
 		});
 	}
+}
+
+function jmapTransport(id: string): JmapTransport {
+	return {
+		session: () => invoke("local_jmap_session", { id }),
+		request: (request) => invoke("local_jmap_request", { id, request }),
+		download: (url) => invoke<ArrayBuffer>("local_jmap_download", { id, url }),
+	};
+}
+
+function jmapStore(cache: LocalCache | undefined): JmapStore | undefined {
+	return cache && { get: (name) => cache.get(name), put: (name, value) => cache.write(name, value), remove: (name) => cache.remove(name) };
 }
 
 export async function forgetLocalCache(id: string): Promise<void> {
@@ -445,12 +507,22 @@ export class LocalMailbox {
 	readonly #locations = new Map<string, { path: string; uid: number }>();
 	readonly #saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	readonly #syncing = new Map<string, Promise<boolean>>();
+	readonly #jmap: JmapBridge | undefined;
+	readonly contacts: JmapContacts | null;
+	readonly calendars: JmapCalendars | null;
 	#folders: LocalFolder[] = [];
 	#watching = false;
 
 	private constructor(account: LocalAccount, cache: LocalCache | undefined) {
 		this.account = account;
 		this.#cache = cache;
+		this.#jmap = account.jmap ? new JmapBridge(jmapTransport(account.id), jmapStore(cache)) : undefined;
+		this.contacts = this.#jmap ? new JmapContacts(this.#jmap.contactLink(), jmapStore(cache)) : null;
+		this.calendars = this.#jmap ? new JmapCalendars(this.#jmap.calendarLink(), jmapStore(cache)) : null;
+	}
+
+	#call<T>(command: string, input: Record<string, unknown> = {}): Promise<T> {
+		return this.#jmap ? (this.#jmap.run(command, input) as Promise<T>) : invoke<T>(command, { id: this.account.id, ...input });
 	}
 
 	static async open(id: string): Promise<LocalMailbox> {
@@ -495,6 +567,11 @@ export class LocalMailbox {
 					window: stored.window,
 					uids: stored.uids,
 					summaries: new Map(stored.summaries.filter(([uid, summary]) => Number.isSafeInteger(uid) && validMailSummary(summary))),
+					lists: new Map(
+						(Array.isArray(stored.lists) ? stored.lists : []).filter(
+							(item) => Array.isArray(item) && Number.isSafeInteger(item[0]) && typeof item[1] === "string",
+						),
+					),
 					synced: false,
 				};
 				this.#states.set(path, state);
@@ -554,6 +631,36 @@ export class LocalMailbox {
 		return location && summary ? { id, folder: this.folderId(location.path), ...location, summary } : undefined;
 	}
 
+	position(folder: string): { uidValidity: number; uidNext: number } | null {
+		const path = this.pathOf(folder);
+		const state = path ? this.#states.get(path) : undefined;
+		return state?.synced ? { uidValidity: state.uidValidity, uidNext: state.uidNext } : null;
+	}
+
+	listId(id: string): string {
+		const location = this.#locations.get(id);
+		return (location && this.#states.get(location.path)?.lists.get(location.uid)) || "";
+	}
+
+	async stored(name: string): Promise<unknown> {
+		return (await this.#cache?.read(name)) ?? null;
+	}
+
+	async store(name: string, value: unknown): Promise<void> {
+		if (!this.#cache) throw new Error("This cannot be kept on this device, because its secure storage is not available");
+		await this.#cache.write(name, value);
+	}
+
+	describe(id: string, subject: string, preview: string): void {
+		const location = this.#locations.get(id);
+		const state = location ? this.#states.get(location.path) : undefined;
+		const summary = location ? state?.summaries.get(location.uid) : undefined;
+
+		if (!location || !state || !summary || (summary.subject === subject && summary.preview === preview)) return;
+		state.summaries.set(location.uid, { ...summary, subject, preview });
+		this.#schedule(location.path);
+	}
+
 	#schedule(path: string): void {
 		if (!this.#cache) return;
 		clearTimeout(this.#saveTimers.get(path));
@@ -571,6 +678,7 @@ export class LocalMailbox {
 					window: state.window,
 					uids: state.uids,
 					summaries: [...state.summaries],
+					lists: [...state.lists],
 				};
 				void this.#cache?.put(`folder:${path}`, stored);
 			}, 800),
@@ -578,7 +686,7 @@ export class LocalMailbox {
 	}
 
 	async refreshFolders(): Promise<void> {
-		const folders = await invoke<LocalFolder[]>("local_folders", { id: this.account.id });
+		const folders = await this.#call<LocalFolder[]>("local_folders");
 		this.#folders = folders;
 		this.map = mapFolders(folders);
 		const paths = new Set(this.#paths());
@@ -594,7 +702,7 @@ export class LocalMailbox {
 	}
 
 	async refreshCounts(): Promise<void> {
-		const counts = await invoke<FolderCount[]>("local_folder_counts", { id: this.account.id, paths: this.#paths() });
+		const counts = await this.#call<FolderCount[]>("local_folder_counts", { paths: this.#paths() });
 		this.counts.clear();
 		for (const count of counts) this.counts.set(count.path, { messages: count.messages, unseen: count.unseen });
 		void this.#cache?.put("counts", counts);
@@ -633,12 +741,12 @@ export class LocalMailbox {
 
 	async #fetchSummaries(path: string, uidValidity: number, uids: number[]): Promise<RemoteSummary[]> {
 		try {
-			return await invoke<RemoteSummary[]>("local_fetch_summaries", { id: this.account.id, path, uids, preview: true });
+			return await this.#call<RemoteSummary[]>("local_fetch_summaries", { path, uids, preview: true });
 		} catch {
-			return invoke<RemoteSummary[]>("local_fetch_summaries", { id: this.account.id, path, uids, preview: false }).catch(async () => {
+			return this.#call<RemoteSummary[]>("local_fetch_summaries", { path, uids, preview: false }).catch(async () => {
 				const found: RemoteSummary[] = [];
 				for (const uid of uids) {
-					const one = await invoke<RemoteSummary[]>("local_fetch_summaries", { id: this.account.id, path, uids: [uid], preview: false }).catch(() => []);
+					const one = await this.#call<RemoteSummary[]>("local_fetch_summaries", { path, uids: [uid], preview: false }).catch(() => []);
 					found.push(...(one.length > 0 ? one : [{ uid, flags: [], size: 0, internalDate: null, header: "", text: "", attachments: [] }]));
 				}
 				return found;
@@ -647,7 +755,7 @@ export class LocalMailbox {
 	}
 
 	async #sync(path: string, grow: boolean): Promise<boolean> {
-		const opened = await invoke<{ status: FolderStatus; capabilities: LocalCapabilities }>("local_folder_status", { id: this.account.id, path });
+		const opened = await this.#call<{ status: FolderStatus; capabilities: LocalCapabilities }>("local_folder_status", { path });
 		const status = opened.status;
 		this.capabilities = opened.capabilities;
 		let state = this.#states.get(path);
@@ -664,7 +772,7 @@ export class LocalMailbox {
 		const unchanged = state.synced && state.uidNext === status.uidNext && state.exists === status.exists;
 
 		if (!unchanged || state.uids.length === 0) {
-			state.uids = status.exists === 0 ? [] : await invoke<number[]>("local_folder_uids", { id: this.account.id, path });
+			state.uids = status.exists === 0 ? [] : await this.#call<number[]>("local_folder_uids", { path });
 		}
 
 		const wanted = state.uids.slice(-state.window);
@@ -673,6 +781,7 @@ export class LocalMailbox {
 		for (const uid of [...state.summaries.keys()]) {
 			if (!keep.has(uid)) {
 				state.summaries.delete(uid);
+				state.lists.delete(uid);
 				this.#locations.delete(this.messageId(path, uid));
 				changed = true;
 			}
@@ -684,11 +793,12 @@ export class LocalMailbox {
 		for (let index = 0; index < missing.length; index += SUMMARY_BATCH) {
 			const batch = missing.slice(index, index + SUMMARY_BATCH);
 			const fetched = await this.#fetchSummaries(path, status.uidValidity, batch);
-			const summaries = await Promise.all(fetched.map((item) => summaryFrom(path, status.uidValidity, item)));
+			const summaries = await Promise.all(fetched.map((item) => describeRemote(path, status.uidValidity, item)));
 
-			for (const [position, summary] of summaries.entries()) {
+			for (const [position, { summary, list }] of summaries.entries()) {
 				const uid = fetched[position]!.uid;
 				state.summaries.set(uid, summary);
+				if (list) state.lists.set(uid, list);
 				this.#locations.set(this.messageId(path, uid), { path, uid });
 			}
 
@@ -703,8 +813,7 @@ export class LocalMailbox {
 			const since = condstore && state.modseq !== null ? state.modseq : null;
 
 			for (let index = 0; index < known.length; index += FLAG_BATCH) {
-				const flags = await invoke<FlagState[]>("local_fetch_flags", {
-					id: this.account.id,
+				const flags = await this.#call<FlagState[]>("local_fetch_flags", {
 					path,
 					uids: known.slice(index, index + FLAG_BATCH),
 					changedSince: since,
@@ -751,7 +860,7 @@ export class LocalMailbox {
 	async raw(id: string): Promise<Uint8Array<ArrayBuffer>> {
 		const location = this.#locations.get(id);
 		if (!location) throw new Error("The message is no longer in this folder");
-		const bytes = await invoke<ArrayBuffer>("local_fetch_message", { id: this.account.id, path: location.path, uid: location.uid });
+		const bytes = await this.#call<ArrayBuffer>("local_fetch_message", { path: location.path, uid: location.uid });
 		return new Uint8Array(bytes);
 	}
 
@@ -771,7 +880,7 @@ export class LocalMailbox {
 			this.#schedule(path);
 
 			try {
-				await invoke("local_store_flags", { id: this.account.id, path, uids, add: on ? [flag] : [], remove: on ? [] : [flag] });
+				await this.#call("local_store_flags", { path, uids, add: on ? [flag] : [], remove: on ? [] : [flag] });
 			} catch (error) {
 				if (state) {
 					state.modseq = null;
@@ -792,6 +901,7 @@ export class LocalMailbox {
 
 		for (const uid of uids) {
 			state.summaries.delete(uid);
+			state.lists.delete(uid);
 			this.#locations.delete(this.messageId(path, uid));
 		}
 
@@ -808,7 +918,7 @@ export class LocalMailbox {
 		for (const [path, uids] of this.#group(ids)) {
 			if (path === target) continue;
 			const unseen = uids.filter((uid) => this.#states.get(path)?.summaries.get(uid)?.flags.includes("\\Seen") === false).length;
-			await invoke("local_move", { id: this.account.id, path, uids, target });
+			await this.#call("local_move", { path, uids, target });
 			this.#drop(path, uids);
 			this.#adjustCount(target, uids.length, unseen);
 		}
@@ -816,7 +926,7 @@ export class LocalMailbox {
 
 	async remove(ids: string[]): Promise<void> {
 		for (const [path, uids] of this.#group(ids)) {
-			await invoke("local_delete", { id: this.account.id, path, uids });
+			await this.#call("local_delete", { path, uids });
 			this.#drop(path, uids);
 		}
 	}
@@ -824,11 +934,11 @@ export class LocalMailbox {
 	async empty(folder: string): Promise<void> {
 		const path = this.pathOf(folder);
 		if (!path) return;
-		const uids = await invoke<number[]>("local_folder_uids", { id: this.account.id, path });
+		const uids = await this.#call<number[]>("local_folder_uids", { path });
 
 		for (let index = 0; index < uids.length; index += 5000) {
 			const batch = uids.slice(index, index + 5000);
-			await invoke("local_delete", { id: this.account.id, path, uids: batch });
+			await this.#call("local_delete", { path, uids: batch });
 			this.#drop(path, batch);
 		}
 	}
@@ -836,24 +946,32 @@ export class LocalMailbox {
 	async append(folder: string, raw: Uint8Array, flags: string[]): Promise<boolean> {
 		const path = this.pathOf(folder);
 		if (!path) return false;
-		await invoke("local_append", { id: this.account.id, path, raw: toBase64(raw), flags });
+		await this.#call("local_append", { path, raw: toBase64(raw), flags });
 		return true;
 	}
 
 	sentIsAutomatic(): boolean {
-		return AUTO_SAVED_SENT.has(this.account.smtp.host.toLowerCase());
+		return !this.#jmap && AUTO_SAVED_SENT.has(this.account.smtp.host.toLowerCase());
 	}
 
 	send(from: string, recipients: string[], raw: Uint8Array): Promise<LocalSendResult> {
-		return invoke("local_send", { id: this.account.id, from, recipients, raw: toBase64(raw) });
+		return this.#call("local_send", { from, recipients, raw: toBase64(raw) });
 	}
 
-	async findByMessageId(folder: string, messageId: string): Promise<string[]> {
+	async findByMessageId(folder: string, messageId: string, deep = false): Promise<string[]> {
 		await this.sync(folder);
 		const path = this.pathOf(folder);
 		const state = path ? this.#states.get(path) : undefined;
 		if (!path || !state) return [];
-		return [...state.summaries].filter(([, summary]) => summary.messageId === messageId).map(([uid]) => this.messageId(path, uid));
+		const found = () => [...state.summaries].filter(([, summary]) => summary.messageId === messageId).map(([uid]) => this.messageId(path, uid));
+		let ids = found();
+
+		while (deep && ids.length === 0 && this.hasOlder(folder)) {
+			await this.sync(folder, true);
+			ids = found();
+		}
+
+		return ids;
 	}
 
 	async search(text: string, limit = 200): Promise<string[]> {
@@ -861,13 +979,13 @@ export class LocalMailbox {
 
 		for (const path of this.#paths()) {
 			if (found.length >= limit) break;
-			const uids = (await invoke<number[]>("local_search", { id: this.account.id, path, text }).catch(() => [])).slice(-(limit - found.length));
+			const uids = (await this.#call<number[]>("local_search", { path, text }).catch(() => [])).slice(-(limit - found.length));
 			let state = this.#states.get(path);
 
 			if (uids.length === 0) continue;
 
 			if (!state) {
-				const opened = await invoke<{ status: FolderStatus }>("local_folder_status", { id: this.account.id, path });
+				const opened = await this.#call<{ status: FolderStatus }>("local_folder_status", { path });
 				state = freshState(opened.status.uidValidity);
 				this.#states.set(path, state);
 			}
@@ -895,7 +1013,16 @@ export class LocalMailbox {
 	}
 
 	async createFolder(name: string): Promise<string> {
-		const path = await invoke<string>("local_create_folder", { id: this.account.id, name });
+		const nested = this.#folders.find((folder) => folder.delimiter && folder.path.toUpperCase().startsWith(`INBOX${folder.delimiter}`));
+		let path: string;
+
+		try {
+			path = await this.#call<string>("local_create_folder", { name });
+		} catch (error) {
+			if (!nested) throw error;
+			path = await this.#call<string>("local_create_folder", { name: `INBOX${nested.delimiter}${name}` });
+		}
+
 		await this.refreshFolders();
 		return this.folderId(path);
 	}
@@ -903,7 +1030,10 @@ export class LocalMailbox {
 	watch(listener: (event: WatchEvent) => void): void {
 		if (this.#watching) return;
 		const channel = new Channel<WatchEvent>();
-		channel.onmessage = listener;
+		channel.onmessage = (event) => {
+			if (event.kind === "changed") this.#jmap?.changed();
+			listener(event);
+		};
 		this.#watching = true;
 		void invoke("local_watch", { id: this.account.id, channel }).catch(() => {
 			this.#watching = false;

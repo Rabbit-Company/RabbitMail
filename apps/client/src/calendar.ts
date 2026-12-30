@@ -1,18 +1,34 @@
 import {
+	answerCalendarInvitation,
+	applyCalendarCancel,
+	applyCalendarReply,
+	calendarInvitationView,
+	calendarOccurrences,
+	calendarPeople,
 	calendarRule,
 	calendarSequence,
 	changeCalendarOccurrence,
 	createCalendarData,
+	MAX_GUESTS,
 	parseCalendarEvent,
-	calendarOccurrences,
+	planCalendarChange,
 	removeCalendarOccurrence,
 	updateCalendarData,
+	validGuestAddress,
 	type CalendarEvent,
+	type CalendarIdentity,
+	type CalendarInvitationView,
+	type CalendarPeople,
+	type CalendarPerson,
+	type GuestAnswer,
+	type GuestStatus,
+	type SchedulingMessage,
 } from "@rabbitmail/protocol";
 import type { CalendarEntry, CalendarSource } from "./api.ts";
 import {
 	addCalendarEvent,
 	connectCalendar,
+	findCalendarEvent,
 	getCalendarData,
 	listCalendarEvents,
 	listCalendars,
@@ -40,7 +56,7 @@ import {
 	type Lane,
 } from "./calendar-layout.ts";
 import { describeRepeat, readRepeat, repeatOptions, writeRepeat, type RepeatChoice } from "./calendar-repeat.ts";
-import { displayDate, displayDateTime, displayTime } from "./date-time-format.ts";
+import { displayDate, displayDateTime, displayTime, firstWeekday } from "./date-time-format.ts";
 import { icon } from "./icons.ts";
 import { confirmDialog } from "./dialog.ts";
 
@@ -68,6 +84,24 @@ interface Editor {
 	initial: Draft;
 	draft: Draft;
 	length: number;
+	organizer: string;
+	guests: CalendarPerson[];
+	invited: string;
+	answers: Record<string, GuestStatus>;
+	guestInput: string;
+}
+
+export interface CalendarMailer {
+	identity(): { addresses: string[]; primary: string; name: string } | null;
+	send(message: SchedulingMessage): Promise<void>;
+	suggestions?(): CalendarPerson[];
+}
+
+export interface InvitationInfo {
+	kind: "event" | "request" | "outdated" | "reply" | "cancel";
+	answer: GuestStatus | null;
+	note: string;
+	action: "" | "record" | "remove" | "update";
 }
 
 interface Connection {
@@ -78,9 +112,18 @@ interface Connection {
 }
 
 const VIEW_KEY = "rabbitmail.calendar.view";
+const CANCELLED_KEY = "rabbitmail.calendar.cancelled";
 const HIDDEN_KEY = "rabbitmail.calendar.hidden";
 const COLORS = ["#2f6fec", "#2e9468", "#d9822b", "#8a5cd6", "#d14d4d", "#1f93a3", "#c9518f", "#8b6f47"];
+const ANSWERS: Record<GuestStatus, string> = {
+	"needs-action": "No answer yet",
+	accepted: "Accepted",
+	declined: "Declined",
+	tentative: "Maybe",
+	delegated: "Sent someone else",
+};
 const eventData = new Map<string, string>();
+let mailer: CalendarMailer | null = null;
 let loadSequence = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let heldFocus: { field: string; start: number | null; end: number | null } | null = null;
@@ -101,6 +144,21 @@ function remember(key: string, value: string): void {
 	} catch {
 		return;
 	}
+}
+
+function cancelled(): Array<[string, number]> {
+	try {
+		const list: unknown = JSON.parse(stored(CANCELLED_KEY) || "[]");
+		return Array.isArray(list)
+			? list.filter((item): item is [string, number] => Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "number")
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+function rememberCancelled(uid: string, sequence: number): void {
+	remember(CANCELLED_KEY, JSON.stringify([...cancelled().filter(([known]) => known !== uid), [uid, sequence]].slice(-300)));
 }
 
 function initialView(): CalendarView {
@@ -127,6 +185,25 @@ const calendarState = {
 	focusTitle: false,
 };
 
+export function setCalendarMailer(next: CalendarMailer | null): void {
+	mailer = next;
+}
+
+function identity(): CalendarIdentity | null {
+	const found = mailer?.identity();
+	return found ? { ...found, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : null;
+}
+
+function invitable(calendarId: string): boolean {
+	const source = calendarState.calendars.find((item) => item.id === calendarId);
+	return Boolean(source && (localCalendars() || source.kind === "hosted"));
+}
+
+function guestsOffered(editor: Editor): boolean {
+	const me = identity();
+	return Boolean(me && editor.scope !== "occurrence" && invitable(editor.draft.source) && (!editor.organizer || me.addresses.includes(editor.organizer)));
+}
+
 function escape(value: string): string {
 	return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;").replace(/'/gu, "&#39;");
 }
@@ -139,17 +216,8 @@ function activeView(): CalendarView {
 	return calendarState.view === "week" && narrow() ? "day" : calendarState.view;
 }
 
-function weekStart(): number {
-	try {
-		const locale = new Intl.Locale(navigator.language) as Intl.Locale & { weekInfo?: { firstDay: number }; getWeekInfo?: () => { firstDay: number } };
-		return (locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1;
-	} catch {
-		return 1;
-	}
-}
-
 function weekOf(day: string): string[] {
-	const first = addDays(day, -((dayDate(day).getDay() - weekStart() + 7) % 7));
+	const first = addDays(day, -((dayDate(day).getDay() - firstWeekday() + 7) % 7));
 	return Array.from({ length: 7 }, (_, index) => addDays(first, index));
 }
 
@@ -330,7 +398,7 @@ function monthName(day: string): string {
 }
 
 function syncLabel(source: CalendarSource): string {
-	if (source.kind === "hosted") return "RabbitMail";
+	if (source.kind === "hosted") return localCalendars() ? "On your mail server" : "RabbitMail";
 	if (calendarState.syncing === source.id) return "Syncing";
 	if (!source.lastSyncedAt) return "Not synced yet";
 	const minutes = Math.max(0, Math.round((Date.now() - Date.parse(source.lastSyncedAt)) / 60_000));
@@ -367,6 +435,28 @@ function dialogError(): string {
 	return calendarState.dialogError ? `<p class="calendar-error" role="alert">${escape(calendarState.dialogError)}</p>` : "";
 }
 
+function guestField(editor: Editor): string {
+	const me = identity();
+	if (!me || !guestsOffered(editor)) return "";
+	const chips = editor.guests
+		.map((guest) => {
+			const answer = editor.answers[guest.email];
+			return `<li><span title="${escape(guest.email)}">${escape(guest.name || guest.email)}</span>${answer ? `<small class="${answer}">${escape(ANSWERS[answer])}</small>` : ""}<button type="button" data-action="calendar-guest-remove" data-guest="${escape(guest.email)}" aria-label="Remove ${escape(guest.email)}">${icon("x", 13)}</button></li>`;
+		})
+		.join("");
+	const taken = new Set([...me.addresses, ...editor.guests.map((guest) => guest.email)]);
+	const known = (mailer?.suggestions?.() ?? [])
+		.filter((person) => !taken.has(person.email.toLowerCase()))
+		.slice(0, 200)
+		.map((person) => `<option value="${escape(person.email)}">${escape(person.name)}</option>`)
+		.join("");
+	const hint =
+		editor.guests.length > 0 || editor.invited !== "[]"
+			? `Guests are emailed from ${me.primary} when you save, and their answers show up here.`
+			: `Guests get an invitation by email from ${me.primary}.`;
+	return `<div class="calendar-guests"><label for="calendar-guest">Guests</label>${chips ? `<ul>${chips}</ul>` : ""}<input id="calendar-guest" data-calendar-field="guest" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2000" list="calendar-guest-known" value="${escape(editor.guestInput)}" placeholder="Add an email address"><datalist id="calendar-guest-known">${known}</datalist><small>${icon("mail", 13)}<span>${escape(hint)}</span></small></div>`;
+}
+
 function editorDialog(): string {
 	const editor = calendarState.editor;
 	if (!editor) return "";
@@ -386,7 +476,7 @@ function editorDialog(): string {
       <div class="calendar-dialog-body">
         ${dialogError()}
         <input class="calendar-title-input" data-calendar-field="title" maxlength="500" value="${escape(draft.title)}" placeholder="Add a title" aria-label="Title">
-        <label class="calendar-switch"><input type="checkbox" data-calendar-field="allDay" ${draft.allDay ? "checked" : ""}><span>All day</span></label>
+        <label class="calendar-switch"><input type="checkbox" role="switch" data-calendar-field="allDay" ${draft.allDay ? "checked" : ""}><span>All day</span></label>
         <div class="calendar-moments">${moment("Starts", "start")}${moment("Ends", "end")}</div>
         ${
 					scope === "occurrence"
@@ -395,6 +485,7 @@ function editorDialog(): string {
 				}
         ${calendarState.calendars.length > 1 ? `<label>Calendar<select data-calendar-field="source" ${scope === "new" ? "" : "disabled"}>${sources}</select></label>` : ""}
         <label>Location<input data-calendar-field="location" maxlength="500" value="${escape(draft.location)}" placeholder="Room, address or meeting link"></label>
+        ${guestField(editor)}
         <label>Notes<textarea data-calendar-field="description" maxlength="10000" rows="3">${escape(draft.description)}</textarea></label>
       </div>
       <footer><button type="button" class="secondary-button" data-action="calendar-close">Cancel</button><button type="submit" class="primary-button" ${calendarState.busy ? "disabled" : ""}>${calendarState.busy ? "Saving" : "Save"}</button></footer>
@@ -450,6 +541,18 @@ function detailsDialog(): string {
 	const repeat = data && event.recurring ? describeRepeat(calendarRule(data), firstEventDay(parseCalendarEvent(data) ?? event)) : "";
 	const disabled = calendarState.busy || !data ? "disabled" : "";
 	const line = (name: string, content: string) => (content ? `<div>${icon(name, 16)}<p>${content}</p></div>` : "");
+	const me = identity();
+	const people = data ? calendarPeople(data) : { organizer: null, guests: [] };
+	const own = !people.organizer || Boolean(me?.addresses.includes(people.organizer.email));
+	const mine = own ? undefined : people.guests.find((guest) => me?.addresses.includes(guest.email));
+	const guests = people.guests
+		.map(
+			(guest) =>
+				`<li><span title="${escape(guest.email)}">${escape(guest.name || guest.email)}${guest === mine ? " (you)" : ""}</span><small class="${guest.status}">${escape(ANSWERS[guest.status])}</small></li>`,
+		)
+		.join("");
+	const answer = (value: GuestAnswer, label: string) =>
+		`<button type="button" class="${mine?.status === value ? "primary-button" : "secondary-button"}" data-action="calendar-answer" data-answer="${value}" aria-pressed="${mine?.status === value}" ${disabled}>${label}</button>`;
 	const button = (action: string, scope: EditScope, label: string, style: string) =>
 		`<button type="button" class="${style}" data-action="${action}" data-scope="${scope}" ${disabled}>${label}</button>`;
 	return dialog(
@@ -461,7 +564,10 @@ function detailsDialog(): string {
       ${line("repeat", event.recurring ? escape(repeat || "Repeats") : "")}
       ${line("pin", linked(event.location))}
       ${line("notes", linked(event.description))}
+      ${people.organizer && !own ? line("user", `Organized by ${escape(people.organizer.name || people.organizer.email)}`) : ""}
+      ${guests ? `<div>${icon("mail", 16)}<ul class="calendar-guest-list">${guests}</ul></div>` : ""}
       ${line("calendar", escape(source?.name ?? "Calendar"))}
+      ${mine && invitable(event.calendarId) ? `<div class="calendar-answer"><span>Your answer</span>${answer("accepted", "Accept")}${answer("tentative", "Maybe")}${answer("declined", "Decline")}</div>` : ""}
     </div>
     <footer>${
 			event.recurring
@@ -612,7 +718,7 @@ export function captureCalendarView(root: HTMLElement): void {
 	const active = document.activeElement;
 	const field = active instanceof HTMLElement && root.contains(active) ? active.dataset.calendarField : undefined;
 	const input = active as HTMLInputElement;
-	const textual = field && (input.tagName === "TEXTAREA" || ["text", "url", "password"].includes(input.type));
+	const textual = field && !input.readOnly && (input.tagName === "TEXTAREA" || ["text", "url", "password"].includes(input.type));
 	heldFocus = field ? { field, start: textual ? input.selectionStart : null, end: textual ? input.selectionEnd : null } : null;
 	heldScroll = root.querySelector(".calendar-scroll")?.scrollTop ?? null;
 	heldDialogScroll = root.querySelector(".calendar-dialog-body")?.scrollTop ?? 0;
@@ -637,7 +743,31 @@ function draftMoment(draft: Draft, name: "start" | "end"): number {
 	return new Date(`${draft[`${name}Date`]}T${draft.allDay ? "00:00" : draft[`${name}Time`]}`).valueOf();
 }
 
-export function rememberCalendarFields(root: HTMLElement, target: EventTarget | null): boolean {
+function addGuests(editor: Editor): string {
+	const me = identity();
+	const entries = editor.guestInput
+		.split(/[,;]+/u)
+		.flatMap((part) => {
+			const bracketed = /^([^<>]*)<([^<>]+)>/u.exec(part);
+			return bracketed
+				? [{ entry: bracketed[2]!.trim(), name: bracketed[1]!.replace(/["']/gu, "").trim() }]
+				: part.split(/\s+/u).map((entry) => ({ entry, name: "" }));
+		})
+		.filter(({ entry }) => entry);
+	for (const { entry, name } of entries) {
+		const email = entry.toLowerCase();
+		if (!validGuestAddress(email)) return `${entry} is not an email address`;
+		if (me?.addresses.includes(email)) return "You are the organizer, so you are already on the list";
+		if (editor.guests.some((guest) => guest.email === email)) continue;
+		if (editor.guests.length >= MAX_GUESTS) return `An event can have at most ${MAX_GUESTS} guests`;
+		const known = mailer?.suggestions?.().find((person) => person.email.toLowerCase() === email);
+		editor.guests.push({ email, name: (name || known?.name || "").slice(0, 200) });
+	}
+	editor.guestInput = "";
+	return "";
+}
+
+export function rememberCalendarFields(root: HTMLElement, target: EventTarget | null, settled = false): boolean {
 	const name = target instanceof HTMLElement ? target.dataset.calendarField : undefined;
 	if (!name) return false;
 	const input = target as HTMLInputElement;
@@ -647,6 +777,12 @@ export function rememberCalendarFields(root: HTMLElement, target: EventTarget | 
 		return false;
 	}
 	if (!editor) return false;
+	if (name === "guest") {
+		editor.guestInput = input.value;
+		if (!input.value.trim() || !(settled || /[,;\s]$/u.test(input.value))) return false;
+		calendarState.dialogError = addGuests(editor);
+		return true;
+	}
 	const { draft } = editor;
 	if (name === "allDay") {
 		if (draft.allDay === input.checked) return false;
@@ -687,12 +823,31 @@ function moveEnd(draft: Draft, length: number): void {
 	draft.endTime = localTime(end);
 }
 
-function openEditor(scope: EditScope, draft: Draft, entry: CalendarEntry | null = null, rule: string | null = null): void {
+function openEditor(
+	scope: EditScope,
+	draft: Draft,
+	entry: CalendarEntry | null = null,
+	rule: string | null = null,
+	people: CalendarPeople = { organizer: null, guests: [] },
+): void {
+	const guests = people.guests.map(({ email, name }) => ({ email, name }));
 	calendarState.selected = null;
 	calendarState.connection = null;
 	calendarState.dialogError = "";
 	calendarState.focusTitle = true;
-	calendarState.editor = { scope, entry, rule, initial: { ...draft }, draft, length: draftMoment(draft, "end") - draftMoment(draft, "start") };
+	calendarState.editor = {
+		scope,
+		entry,
+		rule,
+		initial: { ...draft },
+		draft,
+		length: draftMoment(draft, "end") - draftMoment(draft, "start"),
+		organizer: people.organizer?.email ?? "",
+		guests,
+		invited: JSON.stringify(guests),
+		answers: Object.fromEntries(people.guests.map((guest) => [guest.email, guest.status])),
+		guestInput: "",
+	};
 }
 
 function newEvent(day: string, minute?: number): void {
@@ -742,13 +897,16 @@ function editEvent(entry: CalendarEntry, scope: EditScope): void {
 		},
 		entry,
 		rule,
+		calendarPeople(data),
 	);
 }
 
 function editorDirty(): boolean {
 	const { editor, connection } = calendarState;
 	if (connection) return Object.values(connection).some(Boolean);
-	return Boolean(editor && JSON.stringify(editor.draft) !== JSON.stringify(editor.initial));
+	return Boolean(
+		editor && (JSON.stringify(editor.draft) !== JSON.stringify(editor.initial) || JSON.stringify(editor.guests) !== editor.invited || editor.guestInput.trim()),
+	);
 }
 
 function clearCalendarDialog(): void {
@@ -775,6 +933,32 @@ export function closeCalendarDialog(ask = true, repaint?: () => void): boolean {
 async function storeEvent(serverUrl: string, entry: CalendarEntry, ical: string): Promise<void> {
 	await updateCalendarEvent(serverUrl, entry.calendarId, entry.resourceName, ical);
 	eventData.delete(entry.id);
+}
+
+function planned(
+	before: string | null,
+	after: string | null,
+	calendarId: string,
+	guests: CalendarPerson[] | null,
+): { ical: string | null; messages: SchedulingMessage[] } {
+	const me = identity();
+	return me && invitable(calendarId) ? planCalendarChange(before, after, me, guests) : { ical: after, messages: [] };
+}
+
+async function deliver(messages: SchedulingMessage[]): Promise<void> {
+	for (const message of messages) {
+		if (!mailer) throw new Error("This mailbox cannot send mail");
+		await mailer.send(message);
+	}
+}
+
+async function told(messages: SchedulingMessage[], undo: () => Promise<unknown>, what: string): Promise<void> {
+	try {
+		await deliver(messages);
+	} catch (error) {
+		await undo().catch(() => undefined);
+		throw new Error(`${what} ${text(error, "The mail could not be sent")}`);
+	}
 }
 
 async function work(repaint: () => void, fallback: string, task: () => Promise<void>): Promise<void> {
@@ -806,6 +990,13 @@ async function saveEvent(serverUrl: string, repaint: () => void): Promise<void> 
 	const { editor } = calendarState;
 	if (!editor || calendarState.busy) return;
 	const { draft, scope, entry, initial } = editor;
+	const invites = guestsOffered(editor);
+	const guestProblem = invites && editor.guestInput.trim() !== "" ? addGuests(editor) : "";
+	if (guestProblem) {
+		calendarState.dialogError = guestProblem;
+		repaint();
+		return;
+	}
 	const problem = draftProblem(draft);
 	if (problem) {
 		calendarState.dialogError = problem;
@@ -823,28 +1014,34 @@ async function saveEvent(serverUrl: string, repaint: () => void): Promise<void> 
 			location: draft.location.trim(),
 			description: draft.description.trim(),
 			status: "CONFIRMED",
-			organizer: "",
+			organizer: editor.organizer ? `mailto:${editor.organizer}` : "",
 		};
 		const rule = writeRepeat({ choice: draft.repeat, until: draft.until }, draft.allDay, editor.rule);
+		const guests = invites ? editor.guests : null;
+		const unsaved = "The guests could not be emailed, so the event was not saved.";
+		let mailed = 0;
 		if (!entry) {
-			const ical = createCalendarData(event, { rule, timeZone });
-			await addCalendarEvent(serverUrl, draft.source, ical);
+			const plan = planned(null, createCalendarData(event, { rule, timeZone }), draft.source, guests);
+			const added = await addCalendarEvent(serverUrl, draft.source, plan.ical!);
+			await told(plan.messages, () => removeCalendarEvent(serverUrl, draft.source, added.event.resourceName), unsaved);
+			mailed = plan.messages.length;
 		} else {
 			const data = eventData.get(entry.id)!;
 			const keepRule =
 				draft.repeat === initial.repeat && draft.until === initial.until && draft.startDate === initial.startDate && draft.allDay === initial.allDay;
-			await storeEvent(
-				serverUrl,
-				entry,
+			const next =
 				scope === "occurrence"
 					? changeCalendarOccurrence(data, entry.recurrenceId, event)
-					: updateCalendarData(data, event, keepRule ? undefined : { rule, timeZone }),
-			);
+					: updateCalendarData(data, event, keepRule ? undefined : { rule, timeZone });
+			const plan = planned(data, next, entry.calendarId, guests);
+			await storeEvent(serverUrl, entry, plan.ical!);
+			await told(plan.messages, () => storeEvent(serverUrl, entry, data), unsaved);
+			mailed = plan.messages.length;
 		}
 		calendarState.hidden.delete(draft.source);
 		calendarState.editor = null;
 		if (!entry || draft.startDate !== initial.startDate) calendarState.day = draft.startDate;
-		notify("Event saved");
+		notify(mailed > 0 ? "Event saved and guests emailed" : "Event saved");
 		await loadCalendar(serverUrl, repaint);
 	});
 }
@@ -855,12 +1052,63 @@ async function deleteEvent(entry: CalendarEntry, scope: EditScope, serverUrl: st
 		: scope === "occurrence"
 			? `Delete only this ${entry.summary}?`
 			: `Delete every ${entry.summary} in the series?`;
-	if (!(await confirmDialog({ title: question, confirm: "Delete", danger: true }))) return;
+	const data = eventData.get(entry.id);
+	if (!data) return;
+	let plan: ReturnType<typeof planned>;
+	try {
+		plan = planned(data, scope === "occurrence" ? removeCalendarOccurrence(data, entry.recurrenceId) : null, entry.calendarId, null);
+	} catch (error) {
+		calendarState.dialogError = text(error, "Event could not be deleted");
+		repaint();
+		return;
+	}
+	const organizer = calendarPeople(data).organizer;
+	const own = !organizer || Boolean(identity()?.addresses.includes(organizer.email));
+	const message =
+		plan.messages.length === 0
+			? undefined
+			: own
+				? "The guests are told by email that it is cancelled."
+				: "The organizer is told by email that you are not coming.";
+	if (!(await confirmDialog({ title: question, ...(message && { message }), confirm: "Delete", danger: true }))) return;
 	await work(repaint, "Event could not be deleted", async () => {
-		if (scope === "occurrence") await storeEvent(serverUrl, entry, removeCalendarOccurrence(eventData.get(entry.id)!, entry.recurrenceId));
+		const untold = own ? "The guests could not be told, so nothing was deleted." : "The organizer could not be told, so nothing was deleted.";
+		await told(plan.messages, async () => undefined, untold);
+		if (scope === "occurrence") await storeEvent(serverUrl, entry, plan.ical!);
 		else await removeCalendarEvent(serverUrl, entry.calendarId, entry.resourceName);
 		calendarState.selected = null;
-		notify("Event deleted");
+		notify(plan.messages.length > 0 ? (own ? "Event deleted and guests told" : "Event deleted and organizer told") : "Event deleted");
+		await loadCalendar(serverUrl, repaint);
+	});
+}
+
+async function answerEvent(entry: CalendarEntry, answer: GuestAnswer, serverUrl: string, repaint: () => void): Promise<void> {
+	const data = eventData.get(entry.id);
+	const me = identity();
+	if (!data || !me) return;
+	const sure =
+		answer !== "declined" ||
+		(await confirmDialog({
+			title: `Decline ${entry.summary}?`,
+			message: "The organizer is told by email and the event is removed from your calendar.",
+			confirm: "Decline",
+			danger: true,
+		}));
+	if (!sure) return;
+	await work(repaint, "Your answer could not be saved", async () => {
+		const result = answerCalendarInvitation(data, data, me, answer);
+		if (!result) throw new Error("You are not on the guest list of this event");
+		const unsent = "The organizer could not be told, so your answer was not saved.";
+		if (answer === "declined") {
+			await told(result.messages, async () => undefined, unsent);
+			await removeCalendarEvent(serverUrl, entry.calendarId, entry.resourceName);
+			calendarState.selected = null;
+		} else {
+			await storeEvent(serverUrl, entry, result.ical);
+			await told(result.messages, () => storeEvent(serverUrl, entry, data), unsent);
+			eventData.set(entry.id, result.ical);
+		}
+		notify(result.messages.length > 0 ? "The organizer was told" : "Answer saved");
 		await loadCalendar(serverUrl, repaint);
 	});
 }
@@ -890,19 +1138,163 @@ export function submitCalendarForm(form: string, serverUrl: string, repaint: () 
 }
 
 export async function addInvitation(serverUrl: string, ical: string, repaint: () => void): Promise<string> {
-	const calendars = await listCalendars(serverUrl);
-	const hosted = calendars.find((calendar) => calendar.kind === "hosted") ?? (localCalendars() ? calendars.find((calendar) => !calendar.syncError) : undefined);
-	if (!hosted) throw new Error(localCalendars() ? "Connect a calendar first" : "RabbitMail calendar is unavailable");
+	const hosted = invitationCalendar(await listCalendars(serverUrl));
 	const result = await addCalendarEvent(serverUrl, hosted.id, ical);
 	if (!result.alreadyAdded) return "Added to your calendar";
 	const current = parseCalendarEvent(result.event.ical);
 	const next = parseCalendarEvent(ical);
 	const details = (event: CalendarEvent | null) => JSON.stringify([event?.summary, event?.start, event?.end, event?.location, event?.description]);
 	if (details(current) === details(next) && calendarRule(result.event.ical) === calendarRule(ical)) return "Already in your calendar";
+	if (foreign(result.event.ical, ical)) throw new Error("Your calendar has an event with the same id from another organizer");
 	if (calendarSequence(ical) <= calendarSequence(result.event.ical)) return "Your calendar has a newer version of this event";
 	await updateCalendarEvent(serverUrl, hosted.id, result.event.resourceName, ical);
 	repaint();
 	return "Updated in your calendar";
+}
+
+function foreign(stored: string, incoming: string): boolean {
+	const organizer = calendarPeople(stored).organizer?.email;
+	return Boolean(organizer && organizer !== calendarPeople(incoming).organizer?.email);
+}
+
+function invitationCalendar(calendars: CalendarSource[]): CalendarSource {
+	const found = calendars.find((calendar) => calendar.kind === "hosted") ?? (localCalendars() ? calendars.find((calendar) => !calendar.syncError) : undefined);
+	if (!found) throw new Error(localCalendars() ? "Connect a calendar first" : "RabbitMail calendar is unavailable");
+	return found;
+}
+
+function newer(held: CalendarInvitationView, view: CalendarInvitationView): boolean {
+	return held.sequence > view.sequence || (held.sequence === view.sequence && held.updated > view.updated);
+}
+
+export async function inspectInvitation(serverUrl: string, ical: string, sender: string, forged = false): Promise<InvitationInfo> {
+	const me = identity();
+	const doubt = forged ? "The sender of this message could not be confirmed. " : "";
+	const view = calendarInvitationView(ical, me?.addresses ?? []);
+	const kind = view?.method === "reply" ? "reply" : view?.method === "cancel" ? "cancel" : view?.mine && me ? "request" : "event";
+	if (!view || kind === "event") return { kind: "event", answer: null, note: "", action: "" };
+	const found = await findCalendarEvent(serverUrl, view.uid).catch(() => null);
+	if (kind === "request") {
+		const held = found ? calendarInvitationView(found.ical, me!.addresses) : null;
+		const called = cancelled().find(([uid]) => uid === view.uid);
+		if (!found && called && called[1] >= view.sequence) return { kind: "cancel", answer: null, note: "", action: "" };
+		if (!found || !held) return { kind, answer: null, note: "", action: "" };
+		if (foreign(found.ical, ical)) {
+			return { kind: "outdated", answer: null, note: "Your calendar has an event with the same id from another organizer", action: "" };
+		}
+		const status = held.mine?.status ?? null;
+		if (newer(held, view)) {
+			return { kind: "outdated", answer: status, note: "Your calendar has a newer version of this event", action: "" };
+		}
+		if (held.sequence < view.sequence) {
+			return { kind, answer: null, note: `${doubt}The time of this event changed. Answer again to update your calendar`, action: "" };
+		}
+		if (view.updated > held.updated && (status === "accepted" || status === "tentative")) {
+			return { kind, answer: status, note: `${doubt}The details of this event changed`, action: "update" };
+		}
+		return { kind, answer: status, note: "", action: "" };
+	}
+	const answer = view.answer?.status ?? null;
+	if (!found) return { kind, answer, note: "This event is not in your calendar", action: "" };
+	if (kind === "cancel") {
+		const outcome = applyCalendarCancel(found.ical, ical);
+		const notes = {
+			remove: "",
+			update: "",
+			refused: "This does not come from the organizer of the event in your calendar",
+			outdated: "Your calendar has a newer version of this event",
+			gone: "This date is no longer in your calendar",
+		};
+		const removable = outcome.kind === "remove" || outcome.kind === "update";
+		return {
+			kind,
+			answer,
+			note: removable && forged ? `${doubt}Remove the event only if you trust this message` : notes[outcome.kind],
+			action: removable ? "remove" : "",
+		};
+	}
+	const outcome = applyCalendarReply(found.ical, ical, forged ? "" : sender.trim().toLowerCase());
+	if (!outcome) return { kind, answer, note: "", action: "" };
+	if (outcome.kind === "applied") {
+		try {
+			await updateCalendarEvent(serverUrl, found.calendarId, found.resourceName, outcome.ical);
+			eventData.clear();
+			return { kind, answer, note: "Marked on the event in your calendar", action: "" };
+		} catch {
+			return { kind, answer, note: "The answer could not be saved on the event in your calendar", action: "" };
+		}
+	}
+	const notes = {
+		current: "The event in your calendar already has this answer or a newer one",
+		outdated: "This answers an earlier time of the event, so it was not recorded",
+		stranger: "The sender is not a guest of the event in your calendar",
+		sender: `This could not be confirmed to come from ${outcome.guest.email}. Record it only if you trust the sender`,
+	};
+	return { kind, answer, note: notes[outcome.kind], action: outcome.kind === "sender" ? "record" : "" };
+}
+
+export async function answerInvitation(serverUrl: string, ical: string, answer: GuestAnswer): Promise<string> {
+	const me = identity();
+	const view = calendarInvitationView(ical, me?.addresses ?? []);
+	if (!me || !view?.mine) throw new Error("You are not on the guest list of this event");
+	const found = await findCalendarEvent(serverUrl, view.uid);
+	if (found && foreign(found.ical, ical)) throw new Error("Your calendar has an event with the same id from another organizer");
+	const held = found ? calendarInvitationView(found.ical, me.addresses) : null;
+	if (held && newer(held, view)) throw new Error("Your calendar has a newer version of this event");
+	const result = answerCalendarInvitation(found?.ical ?? null, ical, me, answer);
+	if (!result) throw new Error("You are not on the guest list of this event");
+	const unsent = "The organizer could not be told, so your answer was not saved.";
+	const reply = result.messages.length > 0 ? ". The organizer was told" : "";
+	eventData.clear();
+	if (answer === "declined") {
+		await told(result.messages, async () => undefined, unsent);
+		if (found) await removeCalendarEvent(serverUrl, found.calendarId, found.resourceName);
+		return `Declined${reply}`;
+	}
+	if (found) {
+		await updateCalendarEvent(serverUrl, found.calendarId, found.resourceName, result.ical);
+		await told(result.messages, () => updateCalendarEvent(serverUrl, found.calendarId, found.resourceName, found.ical), unsent);
+	} else {
+		const calendar = invitationCalendar(await listCalendars(serverUrl));
+		const added = await addCalendarEvent(serverUrl, calendar.id, result.ical);
+		if (added.alreadyAdded) throw new Error("Your calendar already has this event");
+		await told(result.messages, () => removeCalendarEvent(serverUrl, calendar.id, added.event.resourceName), unsent);
+	}
+	return `${answer === "accepted" ? "Accepted" : "Answered maybe"}${reply}`;
+}
+
+export async function updateInvitedEvent(serverUrl: string, ical: string): Promise<string> {
+	const me = identity();
+	const found = await findCalendarEvent(serverUrl, calendarInvitationView(ical, [])?.uid ?? "");
+	const status = found && me ? calendarInvitationView(found.ical, me.addresses)?.mine?.status : undefined;
+	if (status !== "accepted" && status !== "tentative") throw new Error("The event could not be updated");
+	await answerInvitation(serverUrl, ical, status);
+	return "Updated in your calendar";
+}
+
+export async function recordInvitationReply(serverUrl: string, ical: string): Promise<string> {
+	const uid = calendarInvitationView(ical, [])?.uid ?? "";
+	const found = await findCalendarEvent(serverUrl, uid);
+	const outcome = found ? applyCalendarReply(found.ical, ical, null) : null;
+	if (!found || outcome?.kind !== "applied") throw new Error("The answer could not be recorded");
+	await updateCalendarEvent(serverUrl, found.calendarId, found.resourceName, outcome.ical);
+	eventData.clear();
+	return "Marked on the event in your calendar";
+}
+
+export async function removeCancelledEvent(serverUrl: string, ical: string): Promise<string> {
+	const uid = calendarInvitationView(ical, [])?.uid ?? "";
+	const found = await findCalendarEvent(serverUrl, uid);
+	const outcome = found ? applyCalendarCancel(found.ical, ical) : null;
+	if (!found || !outcome || (outcome.kind !== "remove" && outcome.kind !== "update")) throw new Error("The event could not be removed");
+	if (outcome.kind === "remove") {
+		await removeCalendarEvent(serverUrl, found.calendarId, found.resourceName);
+		rememberCancelled(uid, calendarInvitationView(ical, [])?.sequence ?? 0);
+	} else {
+		await updateCalendarEvent(serverUrl, found.calendarId, found.resourceName, outcome.ical);
+	}
+	eventData.clear();
+	return outcome.kind === "remove" ? "Removed from your calendar" : "The cancelled date was removed from your calendar";
 }
 
 function openDetails(key: string, serverUrl: string, repaint: () => void): void {
@@ -990,6 +1382,18 @@ export function handleCalendarAction(action: string, target: HTMLElement, server
 		case "calendar-delete":
 			if (calendarState.selected) void deleteEvent(calendarState.selected, scope, serverUrl, repaint);
 			return true;
+		case "calendar-answer": {
+			const answer = target.dataset.answer;
+			if (calendarState.selected && (answer === "accepted" || answer === "tentative" || answer === "declined")) {
+				void answerEvent(calendarState.selected, answer, serverUrl, repaint);
+			}
+			return true;
+		}
+		case "calendar-guest-remove":
+			if (calendarState.editor) {
+				calendarState.editor.guests = calendarState.editor.guests.filter((guest) => guest.email !== target.dataset.guest);
+			}
+			break;
 		case "calendar-close":
 			closeCalendarDialog(false);
 			break;

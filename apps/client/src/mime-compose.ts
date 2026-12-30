@@ -17,9 +17,26 @@ export interface MimeDraft {
 	inReplyTo?: string;
 	references?: string[];
 	openpgp?: string;
+	smime?: SmimeBody;
+	openpgpSigned?: PgpSignedBody;
+	autocrypt?: string;
 	keepBcc?: boolean;
 	date?: Date;
 	messageId?: string;
+	calendar?: { method: "REQUEST" | "REPLY" | "CANCEL"; content: string };
+}
+
+export interface SmimeBody {
+	type: "signed" | "enveloped" | "auth-enveloped";
+	data: string;
+	content?: string;
+	micalg?: string;
+}
+
+export interface PgpSignedBody {
+	content: string;
+	signature: string;
+	micalg: string;
 }
 
 export interface ComposedMime {
@@ -160,12 +177,21 @@ function textPart(type: "plain" | "html", value: string): string {
 	return `Content-Type: text/${type}; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${quotedPrintable(value)}\r\n`;
 }
 
+function calendarPart(calendar: NonNullable<MimeDraft["calendar"]>): string {
+	return `Content-Type: text/calendar; charset=utf-8; method=${calendar.method}\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrapped(encoder.encode(calendar.content))}\r\n`;
+}
+
 function contentBody(draft: MimeDraft): string {
 	const alternative = boundary();
-	const body = draft.html
-		? `Content-Type: multipart/alternative; boundary="${alternative}"\r\n\r\n--${alternative}\r\n${textPart("plain", draft.text)}--${alternative}\r\n${textPart("html", draft.html)}--${alternative}--\r\n`
-		: textPart("plain", draft.text);
-	const attachments = draft.attachments ?? [];
+	const calendar = draft.calendar && /^(?:REQUEST|REPLY|CANCEL)$/u.test(draft.calendar.method) ? draft.calendar : undefined;
+	const body =
+		draft.html || calendar
+			? `Content-Type: multipart/alternative; boundary="${alternative}"\r\n\r\n--${alternative}\r\n${textPart("plain", draft.text)}${draft.html ? `--${alternative}\r\n${textPart("html", draft.html)}` : ""}${calendar ? `--${alternative}\r\n${calendarPart(calendar)}` : ""}--${alternative}--\r\n`
+			: textPart("plain", draft.text);
+	const attachments = [
+		...(draft.attachments ?? []),
+		...(calendar ? [{ name: "invite.ics", type: "application/ics", content: encoder.encode(calendar.content) }] : []),
+	];
 
 	if (attachments.length === 0) {
 		return body;
@@ -182,6 +208,23 @@ function contentBody(draft: MimeDraft): string {
 function encryptedBody(armored: string): string {
 	const marker = boundary();
 	return `Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="${marker}"\r\n\r\nThis is an OpenPGP/MIME encrypted message (RFC 4880 and 3156)\r\n--${marker}\r\nContent-Type: application/pgp-encrypted\r\nContent-Description: PGP/MIME version identification\r\n\r\nVersion: 1\r\n\r\n--${marker}\r\nContent-Type: application/octet-stream; name="encrypted.asc"\r\nContent-Description: OpenPGP encrypted message\r\nContent-Disposition: inline; filename="encrypted.asc"\r\n\r\n${armored.replace(/\r?\n/gu, "\r\n").trim()}\r\n\r\n--${marker}--\r\n`;
+}
+
+export function pgpSignedEntity(body: PgpSignedBody): string {
+	const marker = boundary();
+	const signature = body.signature.trim().replace(/\r?\n/gu, "\r\n");
+	return `Content-Type: multipart/signed; protocol="application/pgp-signature"; micalg=${body.micalg}; boundary="${marker}"\r\n\r\nThis is an OpenPGP/MIME signed message (RFC 4880 and 3156)\r\n\r\n--${marker}\r\n${body.content}\r\n--${marker}\r\nContent-Type: application/pgp-signature; name="signature.asc"\r\nContent-Description: OpenPGP digital signature\r\nContent-Disposition: attachment; filename="signature.asc"\r\n\r\n${signature}\r\n--${marker}--\r\n`;
+}
+
+export function smimeEntity(body: SmimeBody): string {
+	const data = (body.data.match(/.{1,76}/gu) ?? []).join("\r\n");
+
+	if (body.type !== "signed") {
+		return `Content-Type: application/pkcs7-mime; smime-type=${body.type === "enveloped" ? "enveloped-data" : "authEnveloped-data"}; name="smime.p7m"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="smime.p7m"\r\n\r\n${data}\r\n`;
+	}
+
+	const marker = boundary();
+	return `Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=${body.micalg ?? "sha-256"}; boundary="${marker}"\r\n\r\nThis is an S/MIME signed message\r\n\r\n--${marker}\r\n${body.content ?? ""}\r\n--${marker}\r\nContent-Type: application/pkcs7-signature; name="smime.p7s"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="smime.p7s"\r\n\r\n${data}\r\n--${marker}--\r\n`;
 }
 
 export function newMessageId(address: string): string {
@@ -216,9 +259,16 @@ export function composeMime(draft: MimeDraft): ComposedMime {
 		`Message-ID: ${messageId}`,
 		...(draft.inReplyTo ? [`In-Reply-To: ${draft.inReplyTo}`] : []),
 		...(draft.references && draft.references.length > 0 ? [`References: ${draft.references.join("\r\n ")}`] : []),
+		...(draft.autocrypt && /^[\x20-\x7e\r\n]+$/u.test(draft.autocrypt) ? [`Autocrypt: ${draft.autocrypt}`] : []),
 		"MIME-Version: 1.0",
 	];
-	const body = draft.openpgp ? encryptedBody(draft.openpgp) : contentBody(draft);
+	const body = draft.smime
+		? smimeEntity(draft.smime)
+		: draft.openpgpSigned
+			? pgpSignedEntity(draft.openpgpSigned)
+			: draft.openpgp
+				? encryptedBody(draft.openpgp)
+				: contentBody(draft);
 	return {
 		raw: encoder.encode(`${headers.join("\r\n")}\r\n${body}`),
 		messageId,

@@ -1,6 +1,6 @@
 use super::account::{self, Auth};
 use super::imap::{self, Credential};
-use super::oauth;
+use super::{jmap_unseen, oauth};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,8 @@ struct Outcome {
 	refresh_token: Option<String>,
 	error: Option<String>,
 }
+
+const JMAP_MARKER: u32 = 1;
 
 fn latin1(bytes: &[u8]) -> String {
 	bytes.iter().map(|byte| *byte as char).collect()
@@ -162,6 +164,22 @@ async fn check_one(directory: &Path, input: AccountInput) -> Outcome {
 	let result: Result<(), String> = async {
 		let account = account::read_from(directory, &input.id)?;
 		outcome.email = account.email.clone();
+		if let Some(settings) = &account.jmap {
+			let password = input
+				.imap_password
+				.as_deref()
+				.ok_or("The password is missing")?;
+			let since = input
+				.uid_next
+				.filter(|_| input.uid_validity == Some(JMAP_MARKER));
+			let fresh = jmap_unseen::unseen(settings, password, since).await?;
+			outcome.uid_validity = Some(JMAP_MARKER);
+			outcome.uid_next = fresh.marker;
+			outcome.count = fresh.count;
+			outcome.from = fresh.from;
+			outcome.subject = fresh.subject;
+			return Ok(());
+		}
 		let credential = match account.auth {
 			Auth::Password => Credential::Password(
 				input

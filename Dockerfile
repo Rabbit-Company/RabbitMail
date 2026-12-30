@@ -9,6 +9,7 @@ COPY packages/acme/package.json packages/acme/
 COPY packages/edge-link/package.json packages/edge-link/
 COPY packages/openpgp/package.json packages/openpgp/
 COPY packages/protocol/package.json packages/protocol/
+COPY packages/smime/package.json packages/smime/
 COPY packages/smtp/package.json packages/smtp/
 COPY packages/storage/package.json packages/storage/
 COPY packages/vault/package.json packages/vault/

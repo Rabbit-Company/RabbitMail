@@ -30,6 +30,17 @@ pub enum Auth {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Jmap {
+	pub url: String,
+	pub username: String,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub token: bool,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pinned_certificate: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Account {
 	pub id: String,
 	pub email: String,
@@ -41,6 +52,8 @@ pub struct Account {
 	pub auth: Auth,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub oauth_provider: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub jmap: Option<Jmap>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -111,6 +124,31 @@ impl Server {
 	}
 }
 
+impl Jmap {
+	fn validate(&self) -> Result<(), String> {
+		let url =
+			url::Url::parse(&self.url).map_err(|_| "The JMAP server address is invalid".to_string())?;
+		let host = url.host_str().unwrap_or("");
+		if self.url.len() > 2048
+			|| url.scheme() != "https"
+			|| !url.username().is_empty()
+			|| url.password().is_some()
+			|| !valid_host(host)
+		{
+			return Err("The JMAP server address is invalid".to_string());
+		}
+		if self.username.is_empty() || !clean(&self.username, 320) || self.username.contains(':') {
+			return Err("The JMAP user name is invalid".to_string());
+		}
+		if let Some(pin) = &self.pinned_certificate
+			&& !super::tls::valid_fingerprint(pin)
+		{
+			return Err("The trusted JMAP certificate is invalid".to_string());
+		}
+		Ok(())
+	}
+}
+
 pub fn oauth_hosts(provider: Option<&str>) -> Option<&'static [&'static str]> {
 	match provider {
 		Some("google") => Some(&["imap.gmail.com", "smtp.gmail.com"]),
@@ -140,6 +178,12 @@ impl Account {
 			if !hosts.contains(&self.imap.host.as_str()) || !hosts.contains(&self.smtp.host.as_str()) {
 				return Err("This sign-in only works with the provider's own mail servers".to_string());
 			}
+		}
+		if let Some(jmap) = &self.jmap {
+			if self.auth != Auth::Password {
+				return Err("A JMAP account signs in with a password".to_string());
+			}
+			jmap.validate()?;
 		}
 		self.imap.validate("IMAP")?;
 		self.smtp.validate("SMTP")
@@ -249,6 +293,7 @@ mod tests {
 			},
 			auth: Auth::Password,
 			oauth_provider: None,
+			jmap: None,
 		}
 	}
 

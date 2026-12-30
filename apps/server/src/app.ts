@@ -4,6 +4,7 @@ import { logger } from "@rabbit-company/web-middleware/logger";
 import { rateLimit } from "@rabbit-company/web-middleware/rate-limit";
 import { bodyLimit } from "@rabbit-company/web-middleware/body-limit";
 import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
+import { JMAP_PATHS, registerJmapRoutes, type JmapRouteOptions } from "./routes/jmap.ts";
 import type { ServerConfig } from "./config.ts";
 import { DEVICE_HEADER, NATIVE_APP_ORIGINS, registerAuthRoutes, SESSION_MODE_HEADER, SESSION_SLOT_HEADER, type AuthServices } from "./routes/auth.ts";
 import { registerAuditTrail } from "./routes/audit.ts";
@@ -108,7 +109,7 @@ export function createServerApp(
 				LiveEventServices &
 				Omit<OpenPgpServices, "domains" | "aliases"> &
 				Pick<ProtectedMessageServices, "protectedMessages">
-		> & { inboundRateLimited?: () => Readonly<{ ip: number; recipient: number }> },
+		> & { inboundRateLimited?: () => Readonly<{ ip: number; recipient: number }>; jmap?: Omit<JmapRouteOptions, "authenticator" | "verifier"> },
 ): Web {
 	const app = new Web();
 	const submissionTlsPublicPort =
@@ -131,7 +132,7 @@ export function createServerApp(
 		cors({
 			origin: clientOrigins,
 			credentials: true,
-			allowHeaders: ["Authorization", "Content-Type", SESSION_MODE_HEADER, SESSION_SLOT_HEADER, DEVICE_HEADER],
+			allowHeaders: ["Authorization", "Content-Type", "Idempotency-Key", SESSION_MODE_HEADER, SESSION_SLOT_HEADER, DEVICE_HEADER],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 		}),
 	);
@@ -366,6 +367,7 @@ export function createServerApp(
 						security: "tls",
 					}
 				: null,
+			mailAppJmap: services?.jmap && services.appPasswords ? { url: new URL(services.jmap.publicUrl).origin } : null,
 			protectedMessages: Boolean(services?.protectedMessages && services.outboundMail),
 		}),
 	);
@@ -795,6 +797,21 @@ export function createServerApp(
 			},
 			{ ...services, openPgpKeys: services.openPgpKeys, domains: services.domains },
 		);
+	}
+
+	if (services?.jmap && services.appPasswords) {
+		const appPasswords = services.appPasswords;
+		const securityLog = services.securityLog;
+
+		for (const path of JMAP_PATHS) {
+			app.use(path, rateLimit({ windowMs: 60_000, max: 1200, headers: true }));
+		}
+
+		registerJmapRoutes(app, {
+			...services.jmap,
+			authenticator: (context) => (securityLog ? securityLog.appPasswords(appPasswords, "jmap", getClientIp(context)) : appPasswords),
+			verifier: appPasswords,
+		});
 	}
 
 	app.onNotFound(async (context) => {

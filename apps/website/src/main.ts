@@ -40,9 +40,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")
 	});
 }
 
-const matrix = document.querySelector<HTMLTableElement>(".matrix");
-
-if (matrix) {
+for (const matrix of document.querySelectorAll<HTMLTableElement>(".matrix")) {
 	const headers = [...matrix.querySelectorAll<HTMLTableCellElement>("thead th")].slice(1);
 	const rows = [...matrix.querySelectorAll<HTMLTableRowElement>("tbody tr:not(.matrix-group)")].filter((row) => row.querySelector(".mark"));
 

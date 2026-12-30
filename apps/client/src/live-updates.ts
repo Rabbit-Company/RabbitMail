@@ -8,7 +8,25 @@ export interface LiveConnection {
 const FIRST_RETRY_MS = 2_000;
 const LAST_RETRY_MS = 60_000;
 
-export function parseEvents(buffer: string): { events: string[]; rest: string } {
+export interface LiveMessage {
+	name: string;
+	slot?: string;
+}
+
+function eventSlot(data: string | undefined): string | undefined {
+	if (!data) {
+		return undefined;
+	}
+
+	try {
+		const slot = (JSON.parse(data) as { slot?: unknown }).slot;
+		return typeof slot === "string" ? slot : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function parseEvents(buffer: string): { events: LiveMessage[]; rest: string } {
 	const blocks = buffer.split(/\r?\n\r?\n/u);
 	const rest = blocks.pop() ?? "";
 	const events = blocks.flatMap((block) => {
@@ -17,12 +35,18 @@ export function parseEvents(buffer: string): { events: string[]; rest: string } 
 			.find((line) => line.startsWith("event:"))
 			?.slice(6)
 			.trim();
-		return name ? [name] : [];
+		const slot = eventSlot(
+			lines
+				.find((line) => line.startsWith("data:"))
+				?.slice(5)
+				.trim(),
+		);
+		return name ? [slot === undefined ? { name } : { name, slot }] : [];
 	});
 	return { events, rest };
 }
 
-export function connectLiveUpdates(serverUrl: string, slot: string, onMail: () => void): LiveConnection {
+export function connectLiveUpdates(serverUrl: string, slot: string, onMail: (slot?: string) => void): LiveConnection {
 	let stopped = false;
 	let running = false;
 	let retry = FIRST_RETRY_MS;
@@ -76,8 +100,8 @@ export function connectLiveUpdates(serverUrl: string, slot: string, onMail: () =
 				const parsed = parseEvents(buffer + decoder.decode(value, { stream: true }));
 				buffer = parsed.rest.slice(-4096);
 
-				if (parsed.events.includes("mail")) {
-					onMail();
+				for (const mailbox of new Set(parsed.events.filter((event) => event.name === "mail").map((event) => event.slot))) {
+					onMail(mailbox);
 				}
 			}
 		} catch {

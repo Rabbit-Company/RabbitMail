@@ -176,7 +176,7 @@ export class ScheduledMailService {
 				cc: message.cc ?? [],
 				bcc: message.bcc ?? [],
 				subject: message.openpgp ? "" : message.subject,
-				encrypted: message.openpgp !== undefined,
+				encrypted: message.openpgp !== undefined || (message.smime !== undefined && message.smime.type !== "signed"),
 				attachments: message.attachments?.length ?? 0,
 			};
 			await this.#options.blobs.put(scheduledBlobKey(id), envelope);

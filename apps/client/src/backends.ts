@@ -1,11 +1,12 @@
 import * as api from "./api.ts";
-import type { CalendarEntry, CalendarSource, ContactInput, ServerContact, StoredCalendarEntry } from "./api.ts";
+import type { CalendarEntry, CalendarSource, ContactInput, FoundCalendarEntry, ServerContact, StoredCalendarEntry } from "./api.ts";
 
 export interface CalendarBackend {
 	readonly local: boolean;
 	listCalendars(): Promise<CalendarSource[]>;
 	listCalendarEvents(from: string, to: string): Promise<CalendarEntry[]>;
 	getCalendarData(calendarId: string, resourceName: string): Promise<string>;
+	findCalendarEvent(uid: string): Promise<FoundCalendarEntry | null>;
 	connectCalendar(input: { name: string; url: string; username: string; password: string }): Promise<CalendarSource>;
 	removeCalendar(calendarId: string): Promise<void>;
 	syncCalendar(calendarId: string): Promise<{ count: number; skipped: number }>;
@@ -37,6 +38,7 @@ export const listCalendarEvents = (serverUrl: string, from: string, to: string) 
 	calendars ? calendars.listCalendarEvents(from, to) : api.listCalendarEvents(serverUrl, from, to);
 export const getCalendarData = (serverUrl: string, calendarId: string, resourceName: string) =>
 	calendars ? calendars.getCalendarData(calendarId, resourceName) : api.getCalendarData(serverUrl, calendarId, resourceName);
+export const findCalendarEvent = (serverUrl: string, uid: string) => (calendars ? calendars.findCalendarEvent(uid) : api.findCalendarEvent(serverUrl, uid));
 export const connectCalendar = (serverUrl: string, input: { name: string; url: string; username: string; password: string }) =>
 	calendars ? calendars.connectCalendar(input) : api.connectCalendar(serverUrl, input);
 export const removeCalendar = (serverUrl: string, calendarId: string) =>

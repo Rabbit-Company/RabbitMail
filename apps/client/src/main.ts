@@ -11,8 +11,10 @@ import {
 	type MailRating,
 	type MailSummary,
 	type StoredMailMessageMetadata,
+	type SchedulingMessage,
 } from "@rabbitmail/protocol";
 import { SummaryCache } from "./summary-cache.ts";
+import { UnifiedInbox, unifiedHorizon, type UnifiedRow, type UnifiedSource } from "./unified.ts";
 import {
 	LocalMailbox,
 	discoverLocal,
@@ -35,9 +37,9 @@ import {
 	type WatchEvent,
 } from "./local-mail.ts";
 import { davErrorText, LocalDav, trustQuestion, untrustedDav } from "./local-dav.ts";
-import { cancelDialog, confirmDialog, promptDialog, type DialogOptions } from "./dialog.ts";
+import { cancelDialog, confirmDialog, passphraseDialog, promptDialog, type DialogOptions } from "./dialog.ts";
 import { useBackends } from "./backends.ts";
-import { composeMime, newMessageId, parseAddress } from "./mime-compose.ts";
+import { composeMime, newMessageId, parseAddress, type PgpSignedBody, type SmimeBody } from "./mime-compose.ts";
 import clientPackage from "../package.json";
 import {
 	androidOpenedMailbox,
@@ -48,9 +50,12 @@ import {
 	moveAndroidToBack,
 	nativeAndroid,
 	nativeApp,
+	openPgpUnlockKey,
+	rememberOpenPgpUnlockKey,
 	routeExternalLinks,
 	saveAndroidFile,
 	setAndroidBadge,
+	forgetOpenPgpUnlockKey,
 	forgetSessionToken,
 	sessionSlot,
 	setSessionSlot,
@@ -297,6 +302,42 @@ import {
 } from "./api.ts";
 import { filterRules, inboxUnread, saveFilterRules, searchMailbox, type FilterField, type FilterOperator, type FilterRule } from "./api.ts";
 import { beginMailboxSession, currentSessionOnly } from "./api.ts";
+import {
+	UNREACHABLE,
+	UnreachableError,
+	hasStoredVaultObject,
+	isOffline,
+	onConnectionChange,
+	reachAccount,
+	sendQueuedMail,
+	setOffline,
+	useOfflineSource,
+} from "./api.ts";
+import {
+	MAX_QUEUED_CHANGES,
+	applyQueued,
+	newChangeId,
+	parseQueued,
+	queuedMessageIds,
+	sortQueued,
+	waitingText,
+	type QueuedChange,
+	type QueuedSend,
+} from "./offline-queue.ts";
+import {
+	OFFLINE_MESSAGE_CHOICES,
+	OfflineCopy,
+	destroyOfflineCopy,
+	dropShell,
+	keepOffline,
+	keepShell,
+	loadOfflineAccount,
+	offlineKept,
+	offlineMessages,
+	saveOfflineAccount,
+	setOfflineMessages,
+	type OfflineAccount,
+} from "./offline.ts";
 import { forgetImport, importState, runImport, startImport, stopImport, updateImport, type ImportState } from "./api.ts";
 import { listVaultObjectsByKey, putVaultObject, replaceVaultKey, retireVaultKey, vaultKeyChallenge, vaultKeyStatus } from "./api.ts";
 import { publishedKeys, publishKey, unpublishKey, type PublishedKey } from "./api.ts";
@@ -304,6 +345,13 @@ import { createProtectedMessage } from "./api.ts";
 import type { MailAccount, MailMessage } from "./data.ts";
 import {
 	addInvitation,
+	answerInvitation,
+	inspectInvitation,
+	recordInvitationReply,
+	removeCancelledEvent,
+	updateInvitedEvent,
+	setCalendarMailer,
+	type InvitationInfo,
 	calendarScreen,
 	captureCalendarView,
 	closeCalendarDialog,
@@ -318,6 +366,8 @@ import {
 	showCalendarDay,
 	submitCalendarForm,
 } from "./calendar.ts";
+import { installSelectMenus } from "./select-menu.ts";
+import { installDatePickers } from "./date-picker.ts";
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { exportMailbox, safeName, type ExportFormat, type ExportItem, type ExportProgress, type ExportSink } from "./mailbox-export.ts";
 import {
@@ -325,6 +375,7 @@ import {
 	closeContactDialog,
 	handleAddressBookAction,
 	loadAddressBook,
+	refreshAddressBook,
 	openContactDraft,
 	rememberContactField,
 	resetAddressBook,
@@ -375,23 +426,64 @@ import type { KeyUse } from "@rabbitmail/openpgp";
 import { previewWithoutQuote, splitQuotedHtml, splitQuotedText } from "./quotes.ts";
 import { conversationViewEnabled, groupConversations, setConversationView, type Conversation } from "./threads.ts";
 import {
+	MIN_KEY_PASSPHRASE,
+	canSignWithKey,
+	clearKeyringPassphrase,
 	contactKeyText,
 	createOwnKey,
 	describeState,
 	encryptDraft,
 	findRecipientKeys,
+	forgetProtectedKeys,
 	importContactKeys,
 	importOwnKeys,
+	keepKeysOnDevice,
 	keyring,
+	keyringUnlockKey,
+	markKeyBackedUp,
+	missingKeys,
 	openProtected,
+	ownAutocrypt,
+	privateKeyBackup,
 	protectedPrivateKey,
 	publicKeyText,
 	removeContactKey,
 	removeOwnKey,
 	resetKeyring,
+	setKeyringPassphrase,
+	signDraftOpenPgp,
 	startKeyring,
+	startStoredKeyring,
+	storeKeysOnServer,
+	unlockKeyring,
+	unlockKeyringWithKey,
+	type ListedKey,
 	type PgpState,
 } from "./openpgp.ts";
+import { closeLocalKeyStore, localKeyStore } from "./local-openpgp.ts";
+import {
+	canSignAs,
+	contactCertificateText,
+	contactCertificateViews,
+	encryptDraftSmime,
+	exportOwnCertificate,
+	importContactCertificates,
+	importOwnCertificate,
+	openSmime,
+	ownCertificateText,
+	ownCertificateViews,
+	removeContactCertificate,
+	removeOwnCertificate,
+	setCertificateTrusted,
+	signDraft,
+	smimeCandidate,
+	smimeReadiness,
+	syncSmime,
+	type CertificateFacts,
+} from "./smime.ts";
+import { destroyDeviceKeys, deviceKeys, deviceKeysExist } from "./device-keys.ts";
+import { LocalFilters } from "./local-filters.ts";
+import { LocalSnooze } from "./local-snooze.ts";
 
 type Folder = MailMessage["folder"];
 type MobileView = "navigation" | "messages" | "reader";
@@ -419,6 +511,7 @@ interface ComposeState {
 	draftSaving: boolean;
 	draftStatus: string;
 	encrypt: boolean;
+	sign: "default" | "off" | SignMethod;
 	keyStatus: string;
 	countdown: number;
 	scheduling: boolean;
@@ -431,6 +524,7 @@ interface ComposeState {
 	protectDays: number;
 	remind: boolean;
 	remindDays: number;
+	waiting: boolean;
 }
 
 interface ComposeAttachment {
@@ -695,7 +789,8 @@ const folderTotals = new Map<string, { total: number; unread: number }>();
 let starredTotals: { total: number; unread: number } | null = null;
 let pageLoading = "";
 const fullMessages = new Map<string, MailMessage>();
-const calendarInviteStatus = new Map<string, { text: string; state: "busy" | "added" | "failed" }>();
+const calendarInviteStatus = new Map<string, { text: string; state: "busy" | "added" | "failed"; answer?: string }>();
+const calendarInviteInfo = new Map<string, InvitationInfo | null>();
 type DetailsTab = "overview" | "route" | "headers" | "source";
 const details: {
 	open: boolean;
@@ -724,6 +819,30 @@ const BACKFILL_WORKERS = 3;
 const LIST_PAGE = 100;
 const DRAFT_DELAY = 2500;
 let summaryCache: SummaryCache | undefined;
+let offlineCopy: OfflineCopy | undefined;
+const UNIFIED_KEY = "rabbitmail.allInboxes";
+const KEEP_UNLOCKED_KEY = "rabbitmail.keepUnlocked";
+const UNIFIED_REFRESH_MS = 5 * 60 * 1000;
+let unifiedOn = localStorage.getItem(UNIFIED_KEY) === "on";
+let unifiedSession = "";
+let unifiedTimer: ReturnType<typeof setInterval> | undefined;
+let unifiedOlderLoading = false;
+const PENDING_PAGES = 25;
+let pendingOpen: { slot: string; id: string; pages: number } | null = null;
+const keptVaults = new Map<string, UnlockedVault>();
+const unified = new UnifiedInbox({ keptVault: (slot) => keptVaults.get(slot), entry: summaryEntry, changed: unifiedChanged });
+let queued: QueuedChange[] = [];
+let flushing: { copy: OfflineCopy; work: Promise<void> } | undefined;
+const composeKeys = new WeakMap<ComposeState, string>();
+const OFFLINE_DOWNLOAD_MAX_BYTES = 25 * 1024 * 1024;
+const OFFLINE_REFRESH_MS = 10 * 60 * 1000;
+const KEPT_REFRESH_DELAY_MS = 4000;
+let keptRefresh: ReturnType<typeof setTimeout> | undefined;
+let changesInFlight = 0;
+let offlineRefresh: ReturnType<typeof setInterval> | undefined;
+const notKeptOffline = new Set<string>();
+const offlineDownload = { run: 0, done: 0, wanted: 0 };
+let standardVaultKey: string | undefined;
 const frameHeights = new Map<string, number>();
 
 const state = fresh({
@@ -851,6 +970,7 @@ const state = fresh({
 		draftSaving: false,
 		draftStatus: "",
 		encrypt: false,
+		sign: "default",
 		keyStatus: "",
 		countdown: 0,
 		scheduling: false,
@@ -863,6 +983,7 @@ const state = fresh({
 		protectDays: PROTECTED_DEFAULT_DAYS,
 		remind: false,
 		remindDays: 3,
+		waiting: false,
 	} as ComposeState,
 });
 
@@ -884,7 +1005,10 @@ interface ConnectForm {
 	smtpPort: string;
 	smtpSecurity: LocalSecurity;
 	smtpUsername: string;
-	pinned: { imap?: string; smtp?: string };
+	protocol: "imap" | "jmap";
+	jmapUrl: string;
+	jmapUsername: string;
+	pinned: { imap?: string; smtp?: string; jmap?: string };
 	trust: UntrustedCertificate | null;
 	note: string;
 	auth: LocalAuth;
@@ -913,6 +1037,9 @@ function blankConnect(): ConnectForm {
 		smtpPort: "465",
 		smtpSecurity: "tls",
 		smtpUsername: "",
+		protocol: "imap",
+		jmapUrl: "",
+		jmapUsername: "",
 		pinned: {},
 		trust: null,
 		note: "",
@@ -927,7 +1054,16 @@ function blankConnect(): ConnectForm {
 }
 
 const connect: ConnectForm = blankConnect();
-const local = { mailbox: null as LocalMailbox | null, dav: null as LocalDav | null, extra: new Set<string>(), countsAt: 0 };
+const local = {
+	mailbox: null as LocalMailbox | null,
+	dav: null as LocalDav | null,
+	filters: null as LocalFilters | null,
+	snooze: null as LocalSnooze | null,
+	wakeTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+	automationError: "",
+	extra: new Set<string>(),
+	countsAt: 0,
+};
 
 function localMode(): boolean {
 	return state.auth.stage === "local";
@@ -958,7 +1094,7 @@ function localAccountView(): MailAccount | null {
 
 const mailApps = fresh({
 	items: [] as AppPassword[],
-	settings: { submission: null, imap: null } as MailAppSettings,
+	settings: { submission: null, imap: null, jmap: null } as MailAppSettings,
 	label: "",
 	created: null as CreatedAppPassword | null,
 	busy: false,
@@ -1346,6 +1482,8 @@ if (!rootElement) {
 }
 
 const root = rootElement;
+installSelectMenus();
+installDatePickers();
 
 function escape(value: string): string {
 	return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
@@ -1863,7 +2001,7 @@ function mailboxRailButtons(): string {
 						? unreadForAccount(native.id)
 						: 0
 				: mailbox.kind === "imap"
-					? undefined
+					? (unified.source(mailbox.slot)?.unread ?? undefined)
 					: otherMailboxUnread.get(mailbox.slot);
 			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
 			return `
@@ -1905,15 +2043,25 @@ function profileRail(): string {
 function navigation(): string {
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
-	const folderHtml = navigationItems()
-		.map((item) => {
-			const count = folderCount(shownAccountIds(profile.accountIds), item.id, item.id === "inbox");
-			return `
-      <button class="${state.view === "mail" && state.folder === item.id ? "folder-active" : ""}" data-action="folder" data-folder="${escape(item.id)}">
+	const together = unifiedShown();
+	const everyUnread = unifiedAvailable() ? unifiedUnread(folderCount(shownAccountIds(profile.accountIds), "inbox", true)) : 0;
+	const allInboxesHtml = unifiedAvailable()
+		? `
+      <button class="${together ? "folder-active" : ""}" data-action="all-inboxes" title="The inbox of every mailbox in this app">
+        ${icon("mail")}<span>All inboxes</span>${everyUnread > 0 ? `<b>${everyUnread}</b>` : ""}
+      </button>`
+		: "";
+	const folderHtml =
+		allInboxesHtml +
+		navigationItems()
+			.map((item) => {
+				const count = folderCount(shownAccountIds(profile.accountIds), item.id, item.id === "inbox");
+				return `
+      <button class="${state.view === "mail" && state.folder === item.id && !(together && item.id === "inbox") ? "folder-active" : ""}" data-action="folder" data-folder="${escape(item.id)}">
         ${icon(item.icon)}<span>${escape(item.label)}</span>${count > 0 ? `<b>${count}</b>` : ""}
       </button>`;
-		})
-		.join("");
+			})
+			.join("");
 	const filterable = filterableAccounts().length > 1;
 	const selected = filteredAccount();
 	const accountRow = (account: MailAccount, unread: number, actions = "") => {
@@ -1963,7 +2111,17 @@ function navigation(): string {
 				)
 			: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
 				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
-	const syncTitle = state.sync.status === "syncing" ? "Syncing" : state.sync.status === "error" ? (localMode() ? "Offline" : "Sync issue") : "Synced";
+	const syncTitle = isOffline()
+		? "Offline"
+		: state.sync.status === "syncing"
+			? "Syncing"
+			: state.sync.status === "error"
+				? localMode()
+					? "Offline"
+					: "Sync issue"
+				: failedSends().length > 0
+					? "Not sent"
+					: "Synced";
 	const storage = state.auth.stage === "ready" ? state.sync.storage : null;
 	const storagePercent = storage ? Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100))) : 0;
 	const storageHtml = storage
@@ -1993,7 +2151,7 @@ function navigation(): string {
       ${labelNavigation(state.folder, (keyword) => labelCount(shownAccountIds(profile.accountIds), keyword, true), labelsEditable() && (localMode() || state.auth.stage === "ready"))}
       <div class="accounts-heading"><span>Accounts</span>${serverless() || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
-			<div class="sync-status">${demoMode ? `<div class="demo-notice" title="Nothing you do here leaves this page, and it all resets when you close it."><p><strong>Demo</strong> with sample mail</p><button type="button" data-action="leave-demo">Leave</button></div>` : ""}<button type="button" class="sync-status-button${state.sync.status === "error" ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
+			<div class="sync-status">${demoMode ? `<div class="demo-notice" title="Nothing you do here leaves this page, and it all resets when you close it."><p><strong>Demo</strong> with sample mail</p><button type="button" data-action="leave-demo">Leave</button></div>` : ""}<button type="button" class="sync-status-button${syncTrouble() ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(syncTrouble() ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
     </aside>`;
 }
 
@@ -2406,7 +2564,7 @@ function messageCard(conversation: Conversation<MailMessage>): string {
       <h3>${escape(conversation.members[0]?.subject ?? message.subject)}</h3>
       <p>${replied ? `<span class="replied-note">${icon("reply", 13)}You replied</span>` : ""}${escape(previewWithoutQuote(latest.preview))}</p>
       <div class="message-meta">
-        <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(account.label)}</span>
+        <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(unifiedShown() && message.accountId === (localMode() ? localAccountView() : nativeAccountView())?.id ? account.address : account.label)}</span>
         ${conversation.members.some((member) => member.encrypted) ? icon("lock", 14) : ""}
         ${conversation.members.some((member) => member.attachment) ? icon("paperclip", 14) : ""}
         ${labelChips([...labelSets(conversation.inFolder).some], 3)}
@@ -2422,12 +2580,15 @@ let emptyTrashBusy = false;
 
 function messageColumn(): string {
 	const messages = listConversations();
+	const together = unifiedShown() && !deepSearchActive() ? unifiedList(messages) : null;
 	const viewLabel = labelView(state.folder);
-	const label = deepSearchActive()
-		? "Search results"
-		: viewLabel
-			? labelFor(viewLabel).name
-			: (navigationItems().find((item) => item.id === state.folder)?.label ?? "Mail");
+	const label = together
+		? "All inboxes"
+		: deepSearchActive()
+			? "Search results"
+			: viewLabel
+				? labelFor(viewLabel).name
+				: (navigationItems().find((item) => item.id === state.folder)?.label ?? "Mail");
 	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
@@ -2447,15 +2608,30 @@ function messageColumn(): string {
 						? `<p class="list-progress">Loading messages, ${state.messages.length} of ${state.sync.objectCount}</p>`
 						: "";
 	const shown = messages.reduce((count, conversation) => count + conversation.inFolder.length, 0);
-	const total = deepSearchActive() || state.query.trim() ? shown : Math.max(shown, folderCount(shownIds, state.folder, false));
-	const filtered = filteredAccount();
+	const total = together
+		? together.cards.length
+		: deepSearchActive() || state.query.trim()
+			? shown
+			: Math.max(shown, folderCount(shownIds, state.folder, false));
+	const filtered = together ? null : filteredAccount();
 	const canEmptyTrash = (state.auth.stage === "ready" || localMode()) && state.folder === "trash" && !state.query.trim();
-	const content =
-		messages.length > 0
+	const content = together
+		? together.notices +
+			(together.cards.length > 0
+				? together.cards
+						.slice(0, state.listLimit)
+						.map((card) => card.html())
+						.join("") + together.more
+				: together.loading
+					? `<p class="list-progress">Loading messages</p>`
+					: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>New mail in any of your mailboxes shows here.</p></div>${together.more}`)
+		: messages.length > 0
 			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
 			: loading || pageLoading === state.folder
 				? `<p class="list-progress">Loading messages</p>`
-				: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>${escape(emptyFolderHint(filtered))}</p></div>`;
+				: notKeptOffline.has(state.folder) && isOffline()
+					? `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>Not kept for offline use</h3><p>This folder shows again when RabbitMail Server can be reached.</p></div>`
+					: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>${escape(emptyFolderHint(filtered))}</p></div>`;
 
 	return `
     <section class="message-column">
@@ -2464,7 +2640,7 @@ function messageColumn(): string {
         <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>${serverless() ? "" : `<button type="button" class="icon-button range-toggle${rangeActive() ? " active" : ""}" data-action="toggle-range" aria-label="Filter by date" title="Filter by date" aria-expanded="${rangeOpen}">${icon("calendar", 18)}</button>`}
       </header>
       ${rangePanel()}
-		<div class="list-heading"><div><h2 title="${escape(label)}">${escape(label)}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}</span>${rangeChip()}</div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
+		<div class="list-heading"><div><h2 title="${escape(label)}">${escape(label)}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}${isOffline() && !localMode() ? ", offline" : ""}</span>${rangeChip()}</div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
 		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
@@ -2568,16 +2744,19 @@ function messageContent(message: MailMessage): string {
 	const shortened = trimmed !== null && !open;
 
 	const remote = hasRemoteContent(message.html);
-	const trusted = remote && trustedMessage(contentOwner(), message);
-	const showImages = trusted || state.remoteImagesFor === message.id;
+	const unchecked = withoutIntegrity(message.id);
+	const trusted = remote && !unchecked && trustedMessage(contentOwner(), message);
+	const showImages = !unchecked && (trusted || state.remoteImagesFor === message.id);
 	const sender = escape(message.senderAddress);
 	const notice = !remote
 		? ""
-		: trusted
-			? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded because you trust ${sender}.</span><div class="remote-actions"><button data-action="distrust-sender" data-address="${sender}">Stop trusting</button></div></div>`
-			: showImages
-				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
-				: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
+		: unchecked
+			? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content stays blocked, because this message was encrypted in a way that does not detect changes made to it.</span></div>`
+			: trusted
+				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded because you trust ${sender}.</span><div class="remote-actions"><button data-action="distrust-sender" data-address="${sender}">Stop trusting</button></div></div>`
+				: showImages
+					? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
+					: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
 	const key = `${message.id}:${showImages}:${shortened ? "short" : "full"}:${wrap ? "wrap" : "original"}`;
 	const height = frameHeights.get(key) ?? 240;
 	const html = shortened ? trimmed : (message.html ?? "");
@@ -2624,7 +2803,7 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 		}
 	}
 	const sender = message.senderAddress.trim().toLowerCase();
-	if (state.auth.stage === "ready" && message.folder !== "sent" && message.folder !== "drafts" && /^[^\s<>@"']+@[^\s<>@"']+$/u.test(sender)) {
+	if (filterOwner() && message.folder !== "sent" && message.folder !== "drafts" && /^[^\s<>@"']+@[^\s<>@"']+$/u.test(sender)) {
 		const blocked = filters.rules.some((rule) => rule.enabled && blockedSenderRuleAddress(rule) === sender);
 		items.push(
 			item(
@@ -2972,7 +3151,17 @@ function securityButton(message: MailMessage): string {
 	const logo = senderIcon(message);
 	const logoUnverified = logo?.kind === "unverified";
 	const signature = pgp?.signature.status;
-	let label = pgp?.kind === "signed" ? "OpenPGP signed" : message.encrypted ? "OpenPGP encrypted" : localMode() ? "Fetched over TLS" : "Vault protected";
+	const scheme = pgp?.smime ? "S/MIME" : "OpenPGP";
+	let label =
+		pgp?.kind === "signed"
+			? `${scheme} signed`
+			: message.encrypted
+				? pgp
+					? `${scheme} encrypted`
+					: "Encrypted"
+				: localMode()
+					? "Fetched over TLS"
+					: "Vault protected";
 	let tone = "good";
 	let symbol = message.encrypted ? "lock" : "shield";
 
@@ -2983,13 +3172,17 @@ function securityButton(message: MailMessage): string {
 		tone = rating === "dangerous" ? "bad" : "warn";
 		symbol = rating === "dangerous" ? "alert" : "shieldAlert";
 	} else if (pgp?.kind === "locked") {
-		label = "Cannot decrypt";
+		label = pgp.needsUnlock ? "Keys locked" : pgp.needsKey ? "Key not on this device" : "Cannot decrypt";
 		tone = "warn";
 		symbol = "shieldAlert";
 	} else if (signature === "invalid" || signature === "mismatch") {
 		label = signature === "mismatch" ? "Signer mismatch" : "Invalid signature";
 		tone = "bad";
 		symbol = "alert";
+	} else if (pgp?.smime && signature === "unknown") {
+		label = "Signature not trusted";
+		tone = "warn";
+		symbol = "shieldAlert";
 	} else if (logoUnverified) {
 		label = logo.certified ? "Sender unverified" : "Logo unverified";
 		tone = "warn";
@@ -3012,6 +3205,69 @@ function securityKeyFacts(key: KeyUse): string {
 		${securityFingerprint("Key fingerprint", key.fingerprint)}
 		${key.primaryFingerprint !== key.fingerprint ? securityFingerprint("Primary key fingerprint", key.primaryFingerprint) : ""}
 	</dl>`;
+}
+
+function certificateFacts(facts: CertificateFacts): string {
+	return `<dl class="security-key-facts">
+		<div><dt>Issued to</dt><dd>${escape(facts.name)}</dd></div>
+		<div><dt>Addresses</dt><dd>${escape(facts.emails.join(", ") || "None")}</dd></div>
+		<div><dt>Issued by</dt><dd>${escape(facts.issuer)}</dd></div>
+		<div><dt>Valid</dt><dd>${escape(keyDate(facts.notBefore))} to ${escape(keyDate(facts.notAfter))}</dd></div>
+		<div><dt>Key</dt><dd>${escape(facts.key)}</dd></div>
+		${securityFingerprint("SHA-256 fingerprint", facts.fingerprint)}
+	</dl>`;
+}
+
+function smimeSecurity(messageId: string, held: PgpState): string {
+	const details = held.smime;
+
+	if (!details) return "";
+
+	const signers = details.signers
+		.map((signer, index) => {
+			const status =
+				signer.status === "verified"
+					? signer.trust === "you"
+						? "Verified, trusted by you"
+						: "Verified signature"
+					: signer.status === "mismatch"
+						? "Valid signature, sender mismatch"
+						: signer.status === "invalid"
+							? "Invalid signature"
+							: signer.status === "untrusted"
+								? "Signature not trusted"
+								: "Signature could not be checked";
+			const tone = signer.status === "verified" ? "good" : signer.status === "invalid" ? "bad" : "warn";
+			const fingerprint = signer.certificate?.fingerprint ?? "";
+			const action = signer.canTrust
+				? `<p><button type="button" class="secondary-button" data-action="smime-trust" data-fingerprint="${escape(fingerprint)}">Trust this certificate</button></p><p class="security-key-note">Trust it only after you compared the fingerprint with the sender in another way, such as a phone call.</p>`
+				: signer.trust === "you"
+					? `<p><button type="button" class="secondary-button" data-action="smime-distrust" data-fingerprint="${escape(fingerprint)}">Stop trusting this certificate</button></p>`
+					: "";
+			return `<section class="security-modal-section${signer.status === "invalid" ? " security-modal-invalid" : signer.status === "verified" ? "" : " security-modal-warning"}"><h3>${details.signers.length > 1 ? `Signature ${index + 1}` : "Signature"}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${tone}">${escape(status)}</span>${signer.certificate?.emails[0] ? `<span>${escape(signer.certificate.emails[0])}</span>` : ""}</p>${signer.reason ? `<p>${escape(signer.reason)}</p>` : ""}${signer.certificate ? certificateFacts(signer.certificate) : ""}<dl class="security-key-facts"><div><dt>Signature</dt><dd>${escape(signer.algorithm)}</dd></div>${signer.signedAt ? `<div><dt>Signed</dt><dd>${escape(displayDateTime(new Date(signer.signedAt)))}</dd></div>` : ""}${signer.chain.length > 0 ? `<div><dt>Issued through</dt><dd>${escape(signer.chain.join(", "))}</dd></div>` : ""}</dl>${action}</section>`;
+		})
+		.join("");
+	const encryption = details.cipher
+		? `<section class="security-modal-section${details.authenticated || !withoutIntegrity(messageId) ? "" : " security-modal-warning"}"><h3>Encryption</h3><p>This copy was decrypted with your certificate.</p><dl class="security-key-facts"><div><dt>Cipher</dt><dd>${escape(details.cipher)}</dd></div>${details.keyAlgorithm ? `<div><dt>Key exchange</dt><dd>${escape(details.keyAlgorithm)}</dd></div>` : ""}</dl>${details.authenticated ? "" : `<p class="security-key-note">This cipher does not detect changes made to the message on the way. ${withoutIntegrity(messageId) ? "Remote content stays blocked for this message." : "The verified signature shows that this message was not changed."}</p>`}${details.recipient ? certificateFacts(details.recipient) : ""}</section>`
+		: "";
+	return `${encryption}${signers}`;
+}
+
+function withoutIntegrity(id: string): boolean {
+	const held = pgpStates.get(id);
+	return held?.kind === "decrypted" && held.smime?.authenticated === false && held.signature.status !== "verified";
+}
+
+function reopenCertificateMail(fingerprint: string): void {
+	for (const [id, held] of pgpStates) {
+		if (held.smime?.signers.some((signer) => signer.certificate?.fingerprint === fingerprint)) {
+			pgpStates.delete(id);
+			fullMessages.delete(id);
+			messageErrors.delete(id);
+		}
+	}
+
+	render();
 }
 
 function securityDialog(): string {
@@ -3061,33 +3317,159 @@ function securityDialog(): string {
 		? `<section class="security-modal-section${picture.kind === "unverified" ? " security-modal-warning" : ""}"><h3>Sender logo</h3><p>${escape(picture.heading)}</p>${picture.details.length > 0 ? `<ul>${picture.details.map((detail) => `<li>${escape(detail)}</li>`).join("")}</ul>` : ""}</section>`
 		: "";
 
-	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${encryption}${signatures}${formatNote}${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
+	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${encryption}${signatures}${pgp ? smimeSecurity(message.id, pgp) : ""}${formatNote}${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
 }
+
+function invitationCard(message: MailMessage, invite: NonNullable<MailMessage["calendarInvite"]>): string {
+	const id = escape(message.id);
+	const status = calendarInviteStatus.get(message.id);
+	const busy = status?.state === "busy";
+	const start = new Date(invite.event.allDay ? `${invite.event.start}T00:00:00` : invite.event.start);
+	const day = Number.isFinite(start.valueOf()) ? localDay(start) : "";
+
+	if (!calendarInviteInfo.has(message.id)) {
+		calendarInviteInfo.set(message.id, null);
+
+		if (!ownMessage(message)) {
+			void inspectInvitation(state.auth.serverUrl, invite.ical, message.senderAddress, message.analysis?.reasons.includes("authentication-failed") === true)
+				.then((info) => {
+					calendarInviteInfo.set(message.id, info);
+					render();
+				})
+				.catch(() => undefined);
+		}
+	}
+
+	const info: InvitationInfo = calendarInviteInfo.get(message.id) ?? { kind: "event", answer: null, note: "", action: "" };
+	const kind = info.kind === "event" && invite.method === "cancel" ? "cancel" : info.kind === "event" && invite.method === "reply" ? "reply" : info.kind;
+	const answer = status?.answer ?? info.answer;
+	const open = day ? `<button type="button" class="secondary-button" data-action="open-calendar" data-day="${day}">Open calendar</button>` : "";
+	const choice = (value: string, label: string) =>
+		`<button type="button" class="${answer === value ? "primary-button" : "secondary-button"}" data-action="calendar-invite-answer" data-message="${id}" data-answer="${value}" aria-pressed="${answer === value}" ${busy ? "disabled" : ""}>${label}</button>`;
+	const answers: Record<string, string> = { accepted: "accepted", declined: "declined", tentative: "answered maybe", delegated: "sent someone else" };
+	const headline =
+		kind === "reply"
+			? `${message.sender || message.senderAddress} ${answers[info.answer ?? ""] ?? "answered"}`
+			: kind === "cancel"
+				? "This event was cancelled"
+				: "";
+	const actions =
+		kind === "request"
+			? `${info.action === "update" && !status ? `<button type="button" class="primary-button" data-action="calendar-invite-update" data-message="${id}">Update calendar</button>` : ""}${choice("accepted", "Accept")}${choice("tentative", "Maybe")}${choice("declined", "Decline")}${answer === "accepted" || answer === "tentative" ? open : ""}`
+			: kind === "outdated"
+				? open
+				: kind === "reply"
+					? info.action === "record" && status?.state !== "added"
+						? `<button type="button" class="primary-button" data-action="calendar-invite-record" data-message="${id}" ${busy ? "disabled" : ""}>Record answer</button>`
+						: open
+					: kind === "cancel"
+						? info.action === "remove" && status?.state !== "added"
+							? `<button type="button" class="primary-button" data-action="calendar-invite-remove" data-message="${id}" ${busy ? "disabled" : ""}>Remove from calendar</button>`
+							: ""
+						: status?.state === "added" || ownMessage(message)
+							? open
+							: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${id}" ${busy ? "disabled" : ""}>${busy ? "Adding" : "Add to calendar"}</button>`;
+	const note = status && !busy ? status.text : info.note;
+	return `<div class="calendar-invite${kind === "cancel" ? " cancelled" : ""}"><div class="calendar-invite-date"><span>${escape(start.toLocaleDateString([], { month: "short" }))}</span><strong>${start.getDate()}</strong></div><div class="calendar-invite-text">${headline ? `<em>${escape(headline)}</em>` : ""}<strong>${escape(invite.event.summary)}</strong><span>${icon("clock", 13)}${escape(eventSchedule(invite.event))}</span>${invite.event.location ? `<span>${icon("pin", 13)}${escape(invite.event.location)}</span>` : ""}${note ? `<small class="${status?.state === "failed" ? "failed" : ""}">${escape(note)}</small>` : ""}</div>${actions ? `<div class="calendar-invite-actions">${actions}</div>` : ""}</div>`;
+}
+
+function calendarIdentity(): { addresses: string[]; primary: string; name: string } | null {
+	if (localMode()) {
+		const account = local.mailbox?.account;
+		return account ? { addresses: [account.email.toLowerCase()], primary: account.email.toLowerCase(), name: account.displayName } : null;
+	}
+
+	const native = nativeAccountView();
+
+	if (!native || !state.mailAccounts.nativeSending || sharedAccess()) {
+		return null;
+	}
+
+	return {
+		addresses: [...new Set(sendingAccounts().map((account) => account.address.toLowerCase()))],
+		primary: native.address.toLowerCase(),
+		name: state.auth.account?.displayName?.trim() ?? "",
+	};
+}
+
+async function sendCalendarMail(message: SchedulingMessage): Promise<void> {
+	const calendar = { method: message.method, content: message.ical };
+
+	if (localMode()) {
+		const mailbox = local.mailbox;
+
+		if (!mailbox) {
+			throw new Error("The mailbox is not open");
+		}
+
+		const account = mailbox.account;
+		const composed = composeMime({
+			from: { name: account.displayName, address: account.email },
+			to: message.to,
+			subject: message.subject,
+			text: message.text,
+			calendar,
+			date: new Date(),
+			messageId: newMessageId(account.email),
+		});
+		const result = await mailbox.send(account.email, composed.envelope, composed.raw);
+
+		if (result.accepted.length === 0) {
+			throw new Error(`${account.smtp.host} refused every recipient`);
+		}
+
+		if (!mailbox.sentIsAutomatic() && mailbox.pathOf("sent") !== undefined) {
+			await mailbox.append("sent", composed.raw, ["\\Seen"]).catch(() => undefined);
+			syncLocalFolder("sent");
+		}
+
+		return;
+	}
+
+	const native = nativeAccountView();
+	const sender = sendingAccounts().find((account) => account.address.toLowerCase() === message.from);
+
+	if (!native || !sender) {
+		throw new Error(`This mailbox cannot send from ${message.from}`);
+	}
+
+	const outgoing = { to: message.to, subject: message.subject, text: message.text, calendar };
+	const result = sender.id.startsWith(native.id)
+		? await sendNativeMail(state.auth.serverUrl, { ...(sender.address !== native.address && { from: sender.address }), ...outgoing }, crypto.randomUUID())
+		: await sendMail(state.auth.serverUrl, sender.id, outgoing);
+
+	if (result.accepted.length === 0) {
+		throw new Error("The mail server refused every recipient");
+	}
+
+	if (result.archived) {
+		await synchronizeVaultIndex().catch(() => undefined);
+	}
+}
+
+setCalendarMailer({
+	identity: calendarIdentity,
+	send: sendCalendarMail,
+	suggestions: () => [...knownContacts().values()].map((contact) => ({ email: contact.address, name: contact.name })),
+});
 
 function messageBlock(message: MailMessage, footer = { notice: "", actions: "" }): string {
 	const full = fullMessage(message);
 	const shown = full ?? message;
 	const attachments = (shown.attachments ?? (shown.attachment ? [shown.attachment] : []))
-		.map(
-			(attachment, index) =>
-				`<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div><button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button></div>`,
+		.map((attachment, index) =>
+			full?.calendarInvite && attachment.name === "Attachment"
+				? ""
+				: `<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div><button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button></div>`,
 		)
 		.join("");
 	const copies = message.cc && message.cc.length > 0 ? `, Cc ${message.cc.join(", ")}` : "";
-	const invite = full?.calendarInvite;
-	const inviteStatus = calendarInviteStatus.get(message.id);
-	const inviteStart = invite ? new Date(invite.event.allDay ? `${invite.event.start}T00:00:00` : invite.event.start) : undefined;
-	const inviteNotice =
-		invite && inviteStart
-			? `<div class="calendar-invite"><div class="calendar-invite-date"><span>${escape(inviteStart.toLocaleDateString([], { month: "short" }))}</span><strong>${inviteStart.getDate()}</strong></div><div class="calendar-invite-text"><strong>${escape(invite.event.summary)}</strong><span>${icon("clock", 13)}${escape(eventSchedule(invite.event))}</span>${invite.event.location ? `<span>${icon("pin", 13)}${escape(invite.event.location)}</span>` : ""}${inviteStatus && inviteStatus.state !== "busy" ? `<small class="${inviteStatus.state === "failed" ? "failed" : ""}">${escape(inviteStatus.text)}</small>` : ""}</div>${
-					inviteStatus?.state === "added"
-						? `<button type="button" class="secondary-button" data-action="open-calendar" data-day="${localDay(inviteStart)}">Open calendar</button>`
-						: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${escape(message.id)}" ${(serverless() && !localMode()) || inviteStatus?.state === "busy" ? "disabled" : ""}>${inviteStatus?.state === "busy" ? "Adding" : "Add to calendar"}</button>`
-				}</div>`
-			: "";
+	const inviteNotice = full?.calendarInvite ? invitationCard(message, full.calendarInvite) : "";
 	return `
         <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}${unsubscribeButton(message, full)}</p><span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
         ${securityButton(message)}
+        ${pgpStates.get(message.id)?.needsUnlock ? `<div class="pgp-unlock-notice"><p>Unlock your keys to read this message</p><button type="button" data-action="pgp-unlock">Unlock</button></div>` : ""}
+        ${pgpStates.get(message.id)?.needsKey ? (pgpStates.get(message.id)?.smime ? `<div class="pgp-unlock-notice"><p>Your S/MIME certificate is not on this device. Import its file to read this message</p><button type="button" data-action="smime-import-key">Import certificate</button></div>` : `<div class="pgp-unlock-notice"><p>Your private key is not on this device. Import it from your backup to read this message</p><button type="button" data-action="pgp-import-key">Import key</button></div>`) : ""}
         ${inviteNotice}
         ${readerBody(message, full)}
 		${full ? messageDisplayControls(full) : ""}
@@ -3146,7 +3528,7 @@ function reader(): string {
         <button class="mobile-back icon-button" data-action="mobile-messages" aria-label="Back to messages">${icon("arrowLeft", 20)}</button>
         <div class="reader-actions">
           ${canSnooze(message) ? `<button class="icon-button" data-action="snooze-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Snooze conversation" : "Snooze"}" title="${thread ? "Snooze conversation" : "Snooze"}">${icon("clock")}</button>` : ""}
-          ${message.folder === "snoozed" && message.indexed ? `<button class="icon-button" data-action="unsnooze-message" data-message="${message.id}"${threadAttribute} aria-label="Unsnooze" title="Unsnooze">${icon("inbox")}</button>` : ""}
+          ${message.folder === "snoozed" && (message.indexed || localMode()) ? `<button class="icon-button" data-action="unsnooze-message" data-message="${message.id}"${threadAttribute} aria-label="Unsnooze" title="Unsnooze">${icon("inbox")}</button>` : ""}
           ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Archive conversation" : "Archive"}" title="${thread ? "Archive conversation" : "Archive"}">${icon("archive")}</button>` : ""}
           <button class="icon-button" data-action="delete-message" data-message="${message.id}"${threadAttribute} aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
           <button class="icon-button ${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${threadAttribute} aria-label="Toggle star" title="Star">${icon("star", 18, starred)}</button>
@@ -3182,7 +3564,7 @@ function composeDialog(): string {
 	if (state.compose.sent) {
 		return `
       <div class="compose-overlay">
-        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.protect ? "lock" : state.compose.scheduledFor ? "clock" : "check", 22)}</span><h2>${state.compose.protect ? "Secure link sent" : state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
+        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.protect ? "lock" : state.compose.scheduledFor || state.compose.waiting ? "clock" : "check", 22)}</span><h2>${state.compose.protect ? "Secure link sent" : state.compose.waiting ? "Message waits for the server" : state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
       </div>`;
 	}
 
@@ -3235,7 +3617,7 @@ function composeDialog(): string {
         ${state.compose.scheduling && !pending && canSchedule() ? schedulePanel() : ""}
         ${state.compose.protect && !pending && canProtect() ? protectPanel() : ""}
         ${state.compose.remind && !pending && canRemind() ? remindPanel() : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}>${localMode() ? "" : `<button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>`}${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="Bring the message back if nobody replies" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? "Reminder on" : "Remind me"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP or S/MIME" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>${signToggle(fromAccount?.address ?? "", state.compose.busy || pending)}${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="Bring the message back if nobody replies" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? "Reminder on" : "Remind me"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
 					pending
 						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">Undo</button><button type="button" class="primary-button send-button" data-action="send-now">Send now${icon("send", 17)}</button></div>`
 						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() && !state.compose.protect ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
@@ -3354,6 +3736,36 @@ function storageSettingsSection(): string {
 	return `<section class="domain-section storage-settings-section"><div class="domain-section-heading"><h3>Storage</h3></div>${storageUsageContent()}</section>`;
 }
 
+function offlineSettingsSection(): string {
+	const account = state.auth.account;
+
+	if (state.auth.stage !== "ready" || !account || !offlineAvailable()) {
+		return "";
+	}
+
+	const kept = offlineKept(account.id);
+	const count = offlineMessages(account.id);
+	const label = (value: number) => (value === 0 ? "Only the messages I open" : `My newest ${value.toLocaleString("en-US")} messages and the ones I open`);
+	const where = nativeApp ? "this device" : "this browser";
+	const opening =
+		account.mode !== "standard"
+			? "It still asks for your master password or passkey."
+			: nativeApp
+				? "The key that opens it is kept in the system keychain."
+				: "The key that opens it stays in this browser, so turn this on only in a browser that nobody else uses.";
+	return `<section class="domain-section offline-settings-section">
+      <div class="domain-section-heading"><h3>Mail on ${where}</h3></div>
+      <p class="domain-help">Keep an encrypted copy of this mailbox on ${where}, so it opens and your mail can be read when RabbitMail Server cannot be reached. ${opening} What you change in that time is kept and delivered when the server is back. Signing out removes the copy.</p>
+      <label class="sign-default"><input type="checkbox" data-change="offline-keep" ${kept ? "checked" : ""}><span>Keep a copy of this mailbox on ${where}</span></label>
+      ${
+				kept
+					? `<label class="sign-default-method" for="offline-messages"><span>Keep</span><select id="offline-messages" data-change="offline-messages">${OFFLINE_MESSAGE_CHOICES.map((value) => option(String(value), label(value), value === count)).join("")}</select></label>
+      <p class="domain-help" data-offline-progress>${escape(offlineProgressText())}</p>`
+					: ""
+			}
+    </section>`;
+}
+
 function accountProfileSection(): string {
 	if (state.auth.stage !== "ready") return "";
 	return `<section class="domain-section account-profile-section"><div class="domain-section-heading"><div><span class="eyebrow">Account</span><h3>Display name</h3></div></div><p class="domain-help">Shown beside your address in RabbitMail and on messages sent with its composer. Leave it empty to show RabbitMail mailbox.</p><form class="license-redeem-form account-profile-form" data-form="account-profile"><label for="account-display-name"><span>Name</span><input id="account-display-name" name="account-display-name" data-input="account-display-name" type="text" autocomplete="name" maxlength="120" value="${escape(accountProfile.draft)}" placeholder="Your name"></label><button class="secondary-button" type="submit" ${accountProfile.busy ? "disabled" : ""}>${accountProfile.busy ? "Saving" : "Save name"}</button></form>${accountProfile.error ? `<p class="auth-error">${escape(accountProfile.error)}</p>` : ""}${accountProfile.message ? `<p class="domain-help">${escape(accountProfile.message)}</p>` : ""}</section>`;
@@ -3396,16 +3808,19 @@ async function submitAccountDeletion(): Promise<void> {
 		return;
 	}
 
+	const deleted = state.auth.account?.id;
 	state.domainManagement.open = false;
 	await signOut(true);
+	if (deleted) void destroyDeviceKeys(deleted).catch(() => undefined);
 	state.auth.notice = `${address} was deleted.`;
 	render();
 }
 
 function storageDetailsDialog(): string {
 	if (!state.storageDetailsOpen) return "";
-	const syncTitle =
-		state.sync.status === "syncing"
+	const syncTitle = isOffline()
+		? "Offline"
+		: state.sync.status === "syncing"
 			? localMode()
 				? "Checking the mail server"
 				: "Checking encrypted mail"
@@ -3413,14 +3828,17 @@ function storageDetailsDialog(): string {
 				? "Sync needs attention"
 				: localMode()
 					? "Up to date with the mail server"
-					: "Encrypted vault is synced";
-	const syncDetail =
-		state.sync.status === "error"
+					: failedSends().length > 0
+						? "A message was not sent"
+						: "Encrypted vault is synced";
+	const syncDetail = isOffline()
+		? `RabbitMail Server cannot be reached. You see the copy kept on this ${nativeApp ? "device" : "browser"}, and what you change is kept here until the server is back.`
+		: state.sync.status === "error"
 			? state.sync.error
 			: localMode()
 				? `${state.messages.length} messages cached on this device, encrypted. ${local.mailbox?.capabilities?.idle ? "New mail shows up the moment it arrives." : "The server is checked every two minutes."}`
 				: `${state.sync.objectCount} encrypted objects loaded`;
-	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">Vault and storage</span><h2 id="storage-details-title">Status</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="Close vault and storage details">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(state.sync.status === "error" ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">Done</button></div></section></div>`;
+	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">Vault and storage</span><h2 id="storage-details-title">Status</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="Close vault and storage details">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(syncTrouble() ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${waitingChangesContent()}${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">Done</button></div></section></div>`;
 }
 
 function mailboxLimitText(invitation: DomainMailboxInvitation): string {
@@ -3540,15 +3958,16 @@ function domainManagementDialog(): string {
 		account: () =>
 			standalone
 				? `${localAccountSection()}${localDavSection()}`
-				: `${accountProfileSection()}${storageSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
+				: `${accountProfileSection()}${storageSettingsSection()}${offlineSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
 		appearance: () => `${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
-		privacy: () => `${privacySection()}${standalone ? "" : senderIconSection()}`,
+		privacy: () => `${privacySection()}${standalone ? "" : senderIconSection()}${unifiedSettingsSection()}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${ssoSection()}${twoFactorSection()}${signInSection()}`,
 		openpgp: () => openPgpSection(),
+		smime: () => smimeSection(),
 		mail: () =>
 			standalone
-				? `${conversationSection()}${labelSettingsSection(true, labelTotal)}${sendDelaySection()}`
+				? `${conversationSection()}${labelSettingsSection(true, labelTotal)}${sendDelaySection()}${signatureSection()}${filterSection()}`
 				: `${conversationSection()}${labelSettingsSection(labelsEditable(), labelTotal)}${sendDelaySection()}${state.mailAccounts.protectedMessages ? protectedLinksSection() : ""}${signatureSection()}${mailRulesSection()}${filterSection()}`,
 		aliases: () => privateAliasesSection(),
 		apps: () => `${importSection()}${exportSection()}${connectedAccountsSection()}${mailAppsSection()}${sendApiSection()}`,
@@ -3582,7 +4001,8 @@ function domainManagementDialog(): string {
     </div>`;
 }
 
-type SettingsTab = "account" | "appearance" | "notifications" | "privacy" | "security" | "openpgp" | "mail" | "aliases" | "apps" | "domains" | "about";
+type SettingsTab =
+	"account" | "appearance" | "notifications" | "privacy" | "security" | "openpgp" | "smime" | "mail" | "aliases" | "apps" | "domains" | "about";
 
 const settingsView: { tab: SettingsTab } = fresh({ tab: "account" });
 
@@ -3594,18 +4014,25 @@ function settingsTabs(): Array<{ id: SettingsTab; label: string; icon: string; d
 		{ id: "privacy", label: "Privacy", icon: "eye", detail: "Remote content in messages and sender pictures." },
 		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys, two-factor sign-in and recent sign-ins." },
 		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
+		{ id: "smime", label: "S/MIME", icon: "badge", detail: "Your S/MIME certificates and the certificates of people you write to." },
 		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
 		{ id: "aliases", label: "Aliases", icon: "at", detail: "Private addresses for websites, so your own address stays hidden." },
 		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server, check connected accounts and connect other mail apps." },
 		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
 		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
 	];
-	const localTabs: SettingsTab[] = ["account", "appearance", "notifications", "privacy", "mail", "about"];
+	const localTabs: SettingsTab[] = ["account", "appearance", "notifications", "privacy", "openpgp", "smime", "mail", "about"];
 
 	if (localMode()) {
 		return all
 			.filter((item) => localTabs.includes(item.id))
-			.map((item) => (item.id === "account" ? { ...item, detail: "How this device connects to your mail server." } : item));
+			.map((item) =>
+				item.id === "account"
+					? { ...item, detail: "How this device connects to your mail server." }
+					: item.id === "mail"
+						? { ...item, detail: "Conversations, labels, undo send, your signature and filters." }
+						: item,
+			);
 	}
 
 	const access = sharedAccess();
@@ -4196,17 +4623,41 @@ function blockedSenderRuleAddress(rule: FilterRule): string | null {
 		: null;
 }
 
+function filterOwner(): string | undefined {
+	if (localMode()) {
+		return local.filters && local.mailbox ? `local:${local.mailbox.account.id}` : undefined;
+	}
+
+	return state.auth.stage === "ready" ? state.auth.account?.id : undefined;
+}
+
+async function readFilterRules(): Promise<FilterRule[]> {
+	return localMode() ? [...(local.filters?.rules ?? [])] : filterRules(state.auth.serverUrl);
+}
+
+async function writeFilterRules(next: FilterRule[]): Promise<FilterRule[]> {
+	if (!localMode()) {
+		return saveFilterRules(state.auth.serverUrl, next);
+	}
+
+	if (!local.filters) {
+		throw new Error("The account is not open");
+	}
+
+	return local.filters.save(next);
+}
+
 async function setSenderBlocked(address: string, blocked: boolean): Promise<void> {
 	address = address.trim().toLowerCase();
-	const accountId = state.auth.account?.id;
-	if (!accountId || state.auth.stage !== "ready" || filters.busy || !/^[^\s<>@"']+@[^\s<>@"']+$/u.test(address) || address.length > 200) return;
+	const accountId = filterOwner();
+	if (!accountId || filters.busy || !/^[^\s<>@"']+@[^\s<>@"']+$/u.test(address) || address.length > 200) return;
 	filtersRevision += 1;
 	filters.busy = true;
 	state.readerMenuOpen = false;
 	render();
 	try {
-		const current = await filterRules(state.auth.serverUrl);
-		if (state.auth.account?.id !== accountId) return;
+		const current = await readFilterRules();
+		if (filterOwner() !== accountId) return;
 		const existing = current.find((rule) => blockedSenderRuleAddress(rule) === address);
 		let next: FilterRule[];
 		if (blocked) {
@@ -4225,15 +4676,15 @@ async function setSenderBlocked(address: string, blocked: boolean): Promise<void
 		} else {
 			next = current.filter((rule) => blockedSenderRuleAddress(rule) !== address);
 		}
-		const saved = await saveFilterRules(state.auth.serverUrl, next);
-		if (state.auth.account?.id !== accountId) return;
+		const saved = await writeFilterRules(next);
+		if (filterOwner() !== accountId) return;
 		filters.rules = saved;
 		filters.loaded = true;
 		toast(blocked ? `Future mail from ${address} will go to Junk.` : `${address} is unblocked. Future mail can reach your Inbox.`);
 	} catch (error) {
-		if (state.auth.account?.id === accountId) reportActionError(error);
+		if (filterOwner() === accountId) reportActionError(error);
 	} finally {
-		if (state.auth.account?.id === accountId) {
+		if (filterOwner() === accountId) {
 			filters.busy = false;
 			render();
 		}
@@ -4361,7 +4812,11 @@ function filterSection(): string {
       <form class="filter-block-form" data-form="block-sender"><input type="email" name="address" aria-label="Email address to block" placeholder="name@example.com" maxlength="200" required><button type="submit" class="secondary-button" ${filters.busy ? "disabled" : ""}>Block address</button></form>
       ${blocked ? `<ul class="filter-list">${blocked}</ul>` : `<p class="domain-help">No blocked senders.</p>`}
       <div class="domain-section-heading filter-rules-heading"><div><h3>Filter rules</h3></div>${filters.draft ? "" : `<button type="button" class="secondary-button" data-action="filter-add" ${filters.rules.length >= 100 ? "disabled" : ""}>Add rule</button>`}</div>
-      <p class="domain-help">Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created.</p>
+      <p class="domain-help">${
+				localMode()
+					? "Rules run on this device when new mail reaches the Inbox, from top to bottom. They work while the app is open and catch up on the newest mail when it opens again. Rules and blocked senders are kept on this device. A folder that does not exist yet is created."
+					: "Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created."
+			}</p>
       ${list ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
       ${filters.draft && filters.index === -1 ? filterEditor(filters.draft) : ""}
 
@@ -4378,19 +4833,21 @@ function patchFilterSection(): void {
 }
 
 async function loadFilters(): Promise<void> {
-	if (state.auth.stage !== "ready") {
+	const accountId = filterOwner();
+
+	if (!accountId) {
 		return;
 	}
-	const accountId = state.auth.account?.id;
+
 	const revision = filtersRevision;
 
 	try {
-		const loaded = await filterRules(state.auth.serverUrl);
-		if (state.auth.account?.id !== accountId || state.auth.stage !== "ready" || filtersRevision !== revision) return;
+		const loaded = await readFilterRules();
+		if (filterOwner() !== accountId || filtersRevision !== revision) return;
 		filters.rules = loaded;
 		filters.loaded = true;
 	} catch {
-		if (state.auth.account?.id !== accountId || filtersRevision !== revision) return;
+		if (filterOwner() !== accountId || filtersRevision !== revision) return;
 		filters.loaded = false;
 	}
 
@@ -4405,7 +4862,7 @@ async function storeFilters(next: FilterRule[], message: string): Promise<boolea
 	patchFilterSection();
 
 	try {
-		filters.rules = await saveFilterRules(state.auth.serverUrl, next);
+		filters.rules = await writeFilterRules(next);
 		filters.message = message;
 		return true;
 	} catch (error) {
@@ -5211,7 +5668,7 @@ function signatureSection(): string {
 	return `
     <section class="domain-section signature-section">
       <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Signature</h3></div></div>
-      <p class="domain-help">Added below new messages, replies and forwards. Paste a formatted signature or choose HTML to paste its source. Leave it empty for no signature.</p>
+      <p class="domain-help">Added below new messages, replies and forwards. Paste a formatted signature or choose HTML to paste its source. Leave it empty for no signature.${localMode() ? " It is kept on this device." : ""}</p>
       <div class="signature-editor">
 		<div class="editor-mode-switch" role="group" aria-label="Signature editor mode"><button type="button" class="${signature.htmlMode ? "" : "active"}" data-action="signature-editor-mode" data-mode="visual" aria-pressed="${!signature.htmlMode}">Visual</button><button type="button" class="${signature.htmlMode ? "active" : ""}" data-action="signature-editor-mode" data-mode="html" aria-pressed="${signature.htmlMode}">HTML</button></div>
 		${signature.htmlMode ? `<textarea class="signature-html-source" data-input="signature-html-source" aria-label="Signature HTML source" spellcheck="false" placeholder="Paste signature HTML here">${escape(signature.draft)}</textarea>` : isHtmlDocument(signature.draft) ? `<div class="html-template-note">Complete HTML signature preview. Edit its source in the HTML tab.</div><iframe class="signature-html-preview" title="Signature HTML preview" sandbox="" referrerpolicy="no-referrer" srcdoc="${escape(sanitizeEmailDocument(signature.draft))}"></iframe>` : `${editorToolbar("signature")}<div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" data-editor="signature" data-placeholder="Your name, role or phone number">${sanitizeComposeHtml(signature.draft)}</div>`}
@@ -5220,8 +5677,26 @@ function signatureSection(): string {
     </section>`;
 }
 
+const MAX_LOCAL_SIGNATURE = 256_000;
+
+function localSignatureKey(id = local.mailbox?.account.id): string | null {
+	return id ? `rabbitmail.signature.local:${id}` : null;
+}
+
 async function loadSignature(): Promise<void> {
-	if (serverless() || signature.loaded) {
+	if (signature.loaded) {
+		return;
+	}
+
+	if (localMode()) {
+		const key = localSignatureKey();
+
+		if (key) {
+			signature.saved = localStorage.getItem(key) ?? "";
+			signature.draft = signature.saved;
+			signature.loaded = true;
+		}
+
 		return;
 	}
 
@@ -5242,7 +5717,30 @@ async function saveSignature(): Promise<void> {
 
 	try {
 		const clean = cleanEditorHtml(signature.draft);
-		signature.saved = await putSignature(state.auth.serverUrl, htmlToText(clean).trim() ? clean : "");
+		const value = htmlToText(clean).trim() ? clean : "";
+
+		if (localMode()) {
+			const key = localSignatureKey();
+
+			if (!key) {
+				throw new Error("The account is not open");
+			}
+
+			if (value.length > MAX_LOCAL_SIGNATURE) {
+				throw new Error("The signature is too large");
+			}
+
+			if (value) {
+				localStorage.setItem(key, value);
+			} else {
+				localStorage.removeItem(key);
+			}
+
+			signature.saved = value;
+		} else {
+			signature.saved = await putSignature(state.auth.serverUrl, value);
+		}
+
 		signature.draft = signature.saved;
 		signature.message = "Signature saved";
 	} catch (error) {
@@ -5307,7 +5805,7 @@ async function loadSignIns(): Promise<void> {
 	render();
 }
 
-const SIGN_IN_PROTOCOLS: Record<SignInProtocol, string> = { web: "Browser", imap: "IMAP", smtp: "SMTP", caldav: "Calendar", carddav: "Contacts" };
+const SIGN_IN_PROTOCOLS: Record<SignInProtocol, string> = { web: "Browser", imap: "IMAP", smtp: "SMTP", caldav: "Calendar", carddav: "Contacts", jmap: "JMAP" };
 
 function signInSection(): string {
 	const history = signIns.history;
@@ -5542,6 +6040,11 @@ const pgp = fresh({
 	contactText: "",
 	exportFor: "",
 	exportPassphrase: "",
+	moving: false,
+	movePassphrase: "",
+	passphrase: "",
+	passphraseRepeat: "",
+	remember: false,
 	published: [] as PublishedKey[],
 });
 
@@ -5557,27 +6060,46 @@ function openPgpSection(): string {
 	const addresses = [...new Set(sendingAccounts().map((account) => account.address.toLowerCase()))];
 	const chosen = addresses.includes(pgp.address) ? pgp.address : (addresses[0] ?? "");
 	const disabled = pgp.busy || !keyring.loaded ? "disabled" : "";
+	const onDevice = localMode();
+	const locked = keyring.protection === "locked";
+	const sealing = keyring.passphraseRequired && keyring.protection === "none";
+	const changing = disabled || locked || sealing ? "disabled" : "";
 	const published = new Map(pgp.published.map((entry) => [entry.fingerprint, entry]));
-	const ownRows = keyring.own
-		.map(({ summary }) => {
-			const live = published.has(summary.fingerprint);
-			const status = summary.revoked ? "Revoked" : summary.expired ? "Expired" : live ? "Published" : "Private";
-			const attached = pgp.published.some((entry) => entry.fingerprint === summary.fingerprint && entry.autocrypt);
-			const delivery = live ? `<small>${attached ? "Sent with your mail" : "Too large to send with your mail"}</small>` : "";
-			return `
+	const absent = missingKeys();
+	const keyRow = (summary: ListedKey["summary"], held: boolean) => {
+		const live = published.has(summary.fingerprint);
+		const status = summary.revoked
+			? "Revoked"
+			: summary.expired
+				? "Expired"
+				: live
+					? "Published"
+					: onDevice || keyring.deviceOnly
+						? "On this device"
+						: "Private";
+		const attached = pgp.published.some((entry) => entry.fingerprint === summary.fingerprint && entry.autocrypt);
+		const delivery = live ? `<small>${attached ? "Sent with your mail" : "Too large to send with your mail"}</small>` : "";
+		const state = held
+			? `<span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span>${delivery}${keyring.unbacked.includes(summary.fingerprint) ? "<small>Not backed up yet</small>" : ""}`
+			: `<span class="status-pill status-disabled">Not on this device</span>${live ? "<small>Published</small>" : ""}`;
+		return `
     <tr>
       <td><strong>${escape(summary.emails.join(", ") || summary.userIds.join(", "))}</strong><small><code>${escape(groupedFingerprint(summary.fingerprint))}</code></small></td>
       <td>${escape(summary.algorithm)}${summary.postQuantum ? "<small>Post quantum</small>" : ""}<small>Created ${escape(keyDate(summary.created))}, expires ${escape(keyDate(summary.expires))}</small></td>
-      <td><span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span>${delivery}</td>
+      <td>${state}</td>
       <td class="pgp-actions">
         <button type="button" class="table-action" data-action="pgp-download-public" data-fingerprint="${escape(summary.fingerprint)}">Public key</button>
-        <button type="button" class="table-action" data-action="${live ? "pgp-unpublish" : "pgp-publish"}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${live ? "Unpublish" : "Publish"}</button>
-        <button type="button" class="table-action" data-action="pgp-export-private" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Back up</button>
-        <button type="button" class="table-action danger" data-action="pgp-remove-own" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Remove</button>
+        ${onDevice ? "" : `<button type="button" class="table-action" data-action="${live ? "pgp-unpublish" : "pgp-publish"}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${live ? "Unpublish" : "Publish"}</button>`}
+        ${held ? `<button type="button" class="table-action" data-action="pgp-export-private" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Back up</button>` : ""}
+        <button type="button" class="table-action danger" data-action="pgp-remove-own" data-fingerprint="${escape(summary.fingerprint)}" ${held ? changing : disabled}>Remove</button>
       </td>
     </tr>`;
-		})
-		.join("");
+	};
+	const ownRows = [...keyring.own.map(({ summary }) => keyRow(summary, true)), ...absent.map(({ summary }) => keyRow(summary, false))].join("");
+	const absentNotice =
+		absent.length > 0
+			? `<div class="pgp-unlock-notice"><p>The private key for ${escape([...new Set(absent.flatMap(({ summary }) => (summary.emails.length > 0 ? summary.emails : summary.userIds)))].join(", "))} is not on this device. Import it from your backup below to read and write encrypted mail here.</p></div>`
+			: "";
 	const contactRows = keyring.contacts
 		.map(
 			({ email, summary, source }) => `
@@ -5601,35 +6123,309 @@ function openPgpSection(): string {
 		: "";
 
 	return `
+    ${locked || sealing ? pgpPassphraseSection() : ""}
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Your encryption keys</h3></div></div>
-      <p class="domain-help">Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys are kept inside your encrypted vault. Publishing a key lets other mail apps find it through Web Key Directory, and mail you send from RabbitMail carries it in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header.</p>
+      <p class="domain-help">${
+				onDevice
+					? "Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys stay on this device, encrypted with a key from its secure storage, and are never sent to your mail server. Mail you send carries your public key in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header. Keep a backup of each private key, because removing this account from the device deletes them."
+					: `Use OpenPGP to write encrypted and signed mail to people on any provider. ${keyring.deviceOnly ? "Your private keys are kept only on your own devices, and the server holds the public keys alone." : "Your private keys are kept inside your encrypted vault."} Publishing a key lets other mail apps find it through Web Key Directory, and mail you send from RabbitMail carries it in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header.`
+			}</p>
       ${keyring.error ? `<p class="auth-error domain-error">${escape(keyring.error)}</p>` : ""}
       ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading your keys</p></div>` : ""}
-      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Key</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded ? `<p class="domain-help">You have no OpenPGP key yet.</p>` : ""}
+      ${absentNotice}
+      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Key</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded ? `<p class="domain-help">${locked ? "Your keys are locked. Unlock them above to see and use them." : "You have no OpenPGP key yet."}</p>` : ""}
       ${exporting}
+      ${sealing ? `<p class="domain-help">Choose a passphrase above before you create or import a key${keyring.deviceCapable ? ", or keep your private keys only on this device below" : ""}.</p>` : ""}
       <form class="license-redeem-form security-form pgp-form" data-form="pgp-create">
         <label for="pgp-address"><span>Address</span><select id="pgp-address" name="pgp-address" data-input="pgp-address" ${addresses.length === 0 ? "disabled" : ""}>${addresses.map((address) => option(address, address, address === chosen)).join("")}</select></label>
         <label for="pgp-profile"><span>Key type</span><select id="pgp-profile" name="pgp-profile" data-input="pgp-profile">${option("curve25519", "Curve25519, works with every OpenPGP app", pgp.profile === "curve25519")}${option("post-quantum", "Post quantum, ML-KEM-1024 with X448", pgp.profile === "post-quantum")}</select></label>
-        <button class="primary-button" type="submit" ${disabled || (addresses.length === 0 ? "disabled" : "")}>Create key</button>
+        <button class="primary-button" type="submit" ${changing || (addresses.length === 0 ? "disabled" : "")}>Create key</button>
       </form>
       <p class="domain-help">Post quantum keys protect against future quantum computers, but only recent apps such as GnuPG 2.5 and Sequoia can read them. A post quantum key also needs a Curve25519 key next to it if you write to people with older apps.</p>
       <form class="license-redeem-form security-form import-form pgp-form" data-form="pgp-import">
         <label for="pgp-import-text" class="pgp-key-text"><span>Import a private key</span><textarea id="pgp-import-text" name="pgp-import-text" data-input="pgp-import-text" rows="4" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----" spellcheck="false">${escape(pgp.importText)}</textarea></label>
         <label for="pgp-import-file" class="secondary-button pgp-file">Choose file<input id="pgp-import-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-import-file"></label>
         <label for="pgp-import-passphrase"><span>Its passphrase</span><input id="pgp-import-passphrase" name="pgp-import-passphrase" data-input="pgp-import-passphrase" type="password" value="${escape(pgp.importPassphrase)}" autocomplete="off"></label>
-        <button class="secondary-button" type="submit" ${disabled}>Import</button>
+        <button class="secondary-button" type="submit" ${changing}>Import</button>
       </form>
+      ${keyring.own.length > 0 || signsByDefault() ? signDefaultSetting() : ""}
     </section>
+    ${locked || sealing ? "" : pgpPassphraseSection()}
+    ${pgpStorageSection()}
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Contact keys</h3></div></div>
-      <p class="domain-help">Keys of people you write to. RabbitMail looks them up on this server and through Web Key Directory when you turn on encryption, and keeps what it finds here.</p>
+      <p class="domain-help">${onDevice ? "Keys of people you write to. RabbitMail looks them up through Web Key Directory when you turn on encryption and keeps what it finds here. Add the key yourself when the address has none published." : "Keys of people you write to. RabbitMail looks them up on this server and through Web Key Directory when you turn on encryption, and keeps what it finds here."}</p>
       ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Address</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
       <form class="license-redeem-form security-form import-form pgp-form" data-form="pgp-contact">
         <label for="pgp-contact-text" class="pgp-key-text"><span>Add a public key</span><textarea id="pgp-contact-text" name="pgp-contact-text" data-input="pgp-contact-text" rows="4" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" spellcheck="false">${escape(pgp.contactText)}</textarea></label>
         <label for="pgp-contact-file" class="secondary-button pgp-file">Choose file<input id="pgp-contact-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-contact-file"></label>
         <button class="secondary-button" type="submit" ${disabled}>Add key</button>
       </form>
+    </section>`;
+}
+
+const smimeForm = fresh({
+	file: null as Uint8Array | null,
+	fileName: "",
+	password: "",
+	contactText: "",
+	exportFor: "",
+	exportPassword: "",
+});
+
+type SignMethod = "openpgp" | "smime";
+
+function signPreferenceKey(): string {
+	return `rabbitmail.sign.${state.auth.account?.id ?? local.mailbox?.account.id ?? ""}`;
+}
+
+function signsByDefault(): boolean {
+	return localStorage.getItem(signPreferenceKey()) !== null;
+}
+
+function prefersSmime(): boolean {
+	return localStorage.getItem(signPreferenceKey()) === "smime";
+}
+
+function signMethods(address: string): SignMethod[] {
+	const methods: SignMethod[] = [...(canSignWithKey(address) ? ["openpgp" as const] : []), ...(canSignAs(address) ? ["smime" as const] : [])];
+	return prefersSmime() ? methods.reverse() : methods;
+}
+
+function composeSignMethod(address: string): SignMethod | null {
+	const choice = state.compose.sign;
+
+	if (choice === "off") {
+		return null;
+	}
+
+	if (choice !== "default") {
+		return choice;
+	}
+
+	return signsByDefault() ? (signMethods(address)[0] ?? null) : null;
+}
+
+const SIGN_NAMES: Record<SignMethod, string> = { openpgp: "OpenPGP key", smime: "S/MIME certificate" };
+
+function signToggle(address: string, disabled: boolean): string {
+	const methods = signMethods(address);
+	const active = composeSignMethod(address);
+
+	const sealed = methods.length === 0 && keyring.protection === "locked";
+
+	if (state.compose.encrypt || state.compose.protect || (methods.length === 0 && !active && !sealed)) {
+		return "";
+	}
+
+	const both = methods.length > 1;
+	const title = active
+		? `Signed with your ${SIGN_NAMES[active]}${both ? ". Click to change" : ""}`
+		: sealed
+			? "Unlock your keys to sign this message"
+			: `Sign with your ${methods.map((method) => SIGN_NAMES[method]).join(" or ")}`;
+	const label = !active ? "Sign" : both ? `Signed with ${active === "openpgp" ? "OpenPGP" : "S/MIME"}` : "Signed";
+	return `<button type="button" class="encryption-toggle sign-toggle${active ? " active" : ""}" data-action="toggle-sign" aria-pressed="${active !== null}" title="${title}" ${disabled ? "disabled" : ""}>${icon("badge", 16)}${label}</button>`;
+}
+
+function signDefaultSetting(): string {
+	const both = keyring.own.length > 0 && ownCertificateViews().length > 0;
+	const choice = both
+		? `<label class="sign-default-method" for="sign-default-method"><span>When an address has both, sign with</span><select id="sign-default-method" data-change="sign-default-method">${option("openpgp", "OpenPGP", !prefersSmime())}${option("smime", "S/MIME", prefersSmime())}</select></label>`
+		: "";
+	return `<label class="sign-default"><input type="checkbox" data-change="sign-default" ${signsByDefault() ? "checked" : ""}><span>Sign every message I send without encryption from an address that has a key or certificate</span></label>${signsByDefault() ? choice : ""}`;
+}
+
+async function loadSmime(): Promise<void> {
+	if ((await ensureKeyring()) && (await syncSmime())) {
+		render();
+	}
+}
+
+function smimeSection(): string {
+	const disabled = pgp.busy || !keyring.loaded ? "disabled" : "";
+	const locked = keyring.protection === "locked";
+	const sealing = keyring.passphraseRequired && keyring.protection === "none";
+	const changing = disabled || locked || sealing ? "disabled" : "";
+	const own = ownCertificateViews();
+	const contacts = contactCertificateViews();
+	const fingerprint = (value: string) => `<small><code>${escape(groupedFingerprint(value))}</code></small>`;
+	const valid = (item: CertificateFacts) => `<small>Valid ${escape(keyDate(item.notBefore))} to ${escape(keyDate(item.notAfter))}</small>`;
+	const ownRows = own
+		.map(
+			(item) => `
+    <tr>
+      <td><strong>${escape(item.emails.join(", "))}</strong><small>${escape(item.name)}</small>${fingerprint(item.fingerprint)}</td>
+      <td>${escape(item.issuer)}<small>${escape(item.key)}</small>${valid(item)}</td>
+      <td><span class="status-pill status-${item.usable ? "enabled" : "disabled"}">${item.status}</span>${item.issuerTrusted ? "" : "<small>The issuer is not on the trusted list</small>"}${item.canSign ? "" : "<small>Cannot sign</small>"}${item.canEncrypt ? "" : "<small>Cannot encrypt</small>"}</td>
+      <td class="pgp-actions">
+        <button type="button" class="table-action" data-action="smime-download-own" data-fingerprint="${escape(item.fingerprint)}">Certificate</button>
+        <button type="button" class="table-action" data-action="smime-export" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Back up</button>
+        <button type="button" class="table-action danger" data-action="smime-remove-own" data-fingerprint="${escape(item.fingerprint)}" ${changing}>Remove</button>
+      </td>
+    </tr>`,
+		)
+		.join("");
+	const contactRows = contacts
+		.map(
+			(item) => `
+    <tr>
+      <td><strong>${escape(item.email)}</strong><small>${escape(item.name)}</small>${fingerprint(item.fingerprint)}</td>
+      <td>${escape(item.issuer)}<small>${item.source === "imported" ? "Added by you" : "From a signed message"}</small>${valid(item)}</td>
+      <td><span class="status-pill status-${item.usable ? "enabled" : "disabled"}">${item.status}</span>${item.note ? `<small>${escape(item.note)}</small>` : ""}</td>
+      <td class="pgp-actions">
+        ${item.pinned ? `<button type="button" class="table-action" data-action="smime-distrust" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Stop trusting</button>` : item.status === "Issuer not trusted" ? `<button type="button" class="table-action" data-action="smime-trust" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Trust</button>` : ""}
+        <button type="button" class="table-action" data-action="smime-download-contact" data-email="${escape(item.email)}" data-fingerprint="${escape(item.fingerprint)}">Download</button>
+        <button type="button" class="table-action danger" data-action="smime-remove-contact" data-email="${escape(item.email)}" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Remove</button>
+      </td>
+    </tr>`,
+		)
+		.join("");
+	const exporting = smimeForm.exportFor
+		? `<form class="license-redeem-form security-form pgp-form" data-form="smime-export">
+        <label for="smime-export-password"><span>Password for the backup file</span><input id="smime-export-password" name="smime-export-password" data-input="smime-export-password" type="password" value="${escape(smimeForm.exportPassword)}" autocomplete="new-password" minlength="8" required></label>
+        <button class="primary-button" type="submit" ${disabled}>Download backup</button>
+        <button class="secondary-button" type="button" data-action="smime-export-cancel">Cancel</button>
+      </form>`
+		: "";
+	const kept = localMode()
+		? "The private key stays on this device, encrypted with a key from its secure storage, and is never sent to your mail server."
+		: keyring.deviceOnly
+			? "The private key is kept only on this device, the same as your OpenPGP keys, so import the file on every device you use."
+			: state.auth.account?.mode === "standard"
+				? "The private key is stored with your OpenPGP keys, sealed with the passphrase you chose for them, so the server cannot read it."
+				: "The private key is kept inside your encrypted vault.";
+
+	return `
+    ${locked ? `<div class="pgp-unlock-notice"><p>Your keys are locked. Unlock them to see and use your certificates</p><button type="button" data-action="pgp-unlock">Unlock</button></div>` : ""}
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>Your certificates</h3></div></div>
+      <p class="domain-help">Use S/MIME to sign and encrypt mail with a certificate from a certificate authority, the way Outlook, Apple Mail and Thunderbird do. Import the file you received from the authority, usually a .p12 or .pfx file with a password. ${kept} Keep the file, because it is your backup.</p>
+      ${keyring.error ? `<p class="auth-error domain-error">${escape(keyring.error)}</p>` : ""}
+      ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading your certificates</p></div>` : ""}
+      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table certificate-table"><thead><tr><th>Certificate</th><th>Issuer</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded && !locked ? `<p class="domain-help">You have no S/MIME certificate yet.</p>` : ""}
+      ${exporting}
+      ${sealing ? `<p class="domain-help">This mailbox seals private keys with a passphrase. Choose it first.</p><div class="pgp-passphrase-actions"><button type="button" class="secondary-button" data-action="settings-tab" data-tab="openpgp">Choose a passphrase under OpenPGP</button></div>` : ""}
+      <form class="license-redeem-form security-form import-form pgp-form" data-form="smime-import">
+        <label for="smime-import-file" class="secondary-button pgp-file">${smimeForm.fileName ? escape(smimeForm.fileName) : "Choose certificate file"}<input id="smime-import-file" type="file" accept=".p12,.pfx,application/x-pkcs12" hidden data-change="smime-import-file"></label>
+        <label for="smime-import-password"><span>Its password</span><input id="smime-import-password" name="smime-import-password" data-input="smime-import-password" type="password" value="${escape(smimeForm.password)}" autocomplete="off"></label>
+        <button class="secondary-button" type="submit" ${changing || (smimeForm.file ? "" : "disabled")}>Import</button>
+      </form>
+      ${signDefaultSetting()}
+    </section>
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>Certificates of other people</h3></div></div>
+      <p class="domain-help">You need a person's certificate to write encrypted mail to them. RabbitMail keeps the certificate from every signed message it could verify, so you can reply encrypted. Add a certificate yourself when someone gave it to you another way.</p>
+      ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table certificate-table"><thead><tr><th>Address</th><th>Issuer</th><th>Status</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
+      <form class="license-redeem-form security-form import-form pgp-form" data-form="smime-contact">
+        <label for="smime-contact-text" class="pgp-key-text"><span>Add a certificate</span><textarea id="smime-contact-text" name="smime-contact-text" data-input="smime-contact-text" rows="4" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false">${escape(smimeForm.contactText)}</textarea></label>
+        <label for="smime-contact-file" class="secondary-button pgp-file">Choose file<input id="smime-contact-file" type="file" accept=".pem,.cer,.crt,.der,.p7b,.p7c" hidden data-change="smime-contact-file"></label>
+        <button class="secondary-button" type="submit" ${disabled}>Add certificate</button>
+      </form>
+    </section>
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>Which certificates are trusted</h3></div></div>
+      <p class="domain-help">A certificate is trusted when it was issued by a certificate authority on Mozilla's list for email, the list Thunderbird uses, or when you chose to trust it yourself. RabbitMail checks the dates, the purpose and every certificate up to the authority. It does not ask the authority whether a certificate was revoked, so remove a certificate or stop trusting it when its owner tells you it is no longer safe.</p>
+    </section>`;
+}
+
+function pgpPassphraseSection(): string {
+	if (!keyring.loaded) {
+		return "";
+	}
+
+	const busy = pgp.busy ? "disabled" : "";
+	const heading = (title: string) => `<div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>${title}</h3></div></div>`;
+
+	if (keyring.protection === "locked") {
+		return `
+    <section class="domain-section">
+      ${heading("Passphrase")}
+      <p class="domain-help">Your private keys are sealed with a passphrase. Enter it to read and write encrypted mail and to change your keys. If you forgot it, the sealed keys cannot be opened again. You can delete them and start over with new keys or a backup.</p>
+      <div class="pgp-passphrase-actions">
+        <button type="button" class="primary-button" data-action="pgp-unlock" ${busy}>Unlock</button>
+        <button type="button" class="secondary-button" data-action="pgp-forget" ${busy}>Delete the sealed keys</button>
+      </div>
+    </section>`;
+	}
+
+	const sealed = keyring.protection === "unlocked";
+	const remember =
+		nativeApp && !localMode()
+			? `<label class="mail-rules-check pgp-remember"><input type="checkbox" data-input="pgp-remember" ${pgp.remember ? "checked" : ""}><span>Remember on this device</span></label>`
+			: "";
+	const help = keyring.deviceOnly
+		? sealed
+			? "The private keys on this device are sealed with a passphrase. You are asked for it when you sign in here again. It cannot be recovered, so keep a backup of each key."
+			: "A passphrase is optional here. It seals the private keys on this device with a second secret, and you are asked for it when you sign in here again. It cannot be recovered, so keep a backup of each key."
+		: sealed
+			? "Your private keys are sealed with a passphrase before they leave this device. You are asked for it once on each device. It cannot be recovered, so keep a backup of each key."
+			: keyring.passphraseRequired
+				? `This is a standard mailbox, so the server is able to open your vault. A passphrase seals your private keys on this device before they are stored, which keeps them out of reach of the server and of whoever runs it. You are asked for it once on each device. It cannot be recovered, so keep a backup of each key.${keyring.own.length > 0 ? " The keys you already have are still stored without one. Choose a passphrase to seal them." : ""}`
+				: "A passphrase is optional here. It seals your private keys with a second secret, and you are asked for it once on each device. It cannot be recovered, so keep a backup of each key.";
+
+	return `
+    <section class="domain-section">
+      ${heading("Passphrase")}
+      <p class="domain-help">${help}</p>
+      <form class="license-redeem-form security-form pgp-form" data-form="pgp-passphrase">
+        <label for="pgp-passphrase"><span>${sealed ? "New passphrase" : "Passphrase"}</span><input id="pgp-passphrase" name="pgp-passphrase" data-input="pgp-passphrase" type="password" value="${escape(pgp.passphrase)}" autocomplete="new-password" minlength="${MIN_KEY_PASSPHRASE}"></label>
+        <label for="pgp-passphrase-repeat"><span>Repeat it</span><input id="pgp-passphrase-repeat" name="pgp-passphrase-repeat" data-input="pgp-passphrase-repeat" type="password" value="${escape(pgp.passphraseRepeat)}" autocomplete="new-password" minlength="${MIN_KEY_PASSPHRASE}"></label>
+        ${remember}
+        <button class="${sealed ? "secondary-button" : "primary-button"}" type="submit" ${busy}>${sealed ? "Change passphrase" : "Set passphrase"}</button>
+        ${sealed && !keyring.passphraseRequired ? `<button class="secondary-button" type="button" data-action="pgp-passphrase-remove" ${busy}>Remove passphrase</button>` : ""}
+      </form>
+    </section>`;
+}
+
+function pgpStorageSection(): string {
+	if (localMode() || !keyring.loaded) {
+		return "";
+	}
+
+	const busy = pgp.busy ? "disabled" : "";
+	const locked = keyring.protection === "locked";
+	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Where your private keys are kept</h3></div></div>`;
+
+	if (keyring.deviceOnly) {
+		return `
+    <section class="domain-section">
+      ${heading}
+      <p class="domain-help">Your private keys are kept only on the devices you import them on. The server holds your public keys, so another device can show which key it needs. Signing out leaves the keys on this device unless you choose to remove them. Clearing the data of this ${nativeApp ? "app" : "browser"} deletes them, so keep the backup of each key.</p>
+      <div class="pgp-passphrase-actions">
+        <button type="button" class="secondary-button" data-action="pgp-store-on-server" ${busy || (locked ? "disabled" : "")}>Store them on the server</button>
+      </div>
+    </section>`;
+	}
+
+	const where =
+		keyring.protection === "none"
+			? state.auth.account?.mode === "standard"
+				? "on the server"
+				: "on the server inside your encrypted vault"
+			: state.auth.account?.mode === "standard"
+				? "on the server, sealed with your passphrase"
+				: "on the server inside your encrypted vault, sealed with your passphrase";
+	const choice = !keyring.deviceCapable
+		? `<p class="domain-help">This device cannot keep private keys itself, because its storage is not available.</p>`
+		: pgp.moving
+			? `<form class="license-redeem-form security-form pgp-form" data-form="pgp-move">
+        <label for="pgp-move-passphrase"><span>Passphrase for the backup file</span><input id="pgp-move-passphrase" name="pgp-move-passphrase" data-input="pgp-move-passphrase" type="password" value="${escape(pgp.movePassphrase)}" autocomplete="new-password" minlength="8" required></label>
+        <button class="primary-button" type="submit" ${busy}>Download backup and move keys</button>
+        <button class="secondary-button" type="button" data-action="pgp-move-cancel">Cancel</button>
+      </form>
+      <p class="domain-help">The backup file holds every private key, protected with this passphrase. You need it to use your keys on another device and to get them back if this one is lost. The server replaces its copy with your public keys, but older backups of the server may still hold the sealed copy. Create a new key after moving if that matters to you.</p>`
+			: `<div class="pgp-passphrase-actions">
+        <button type="button" class="secondary-button" data-action="pgp-keep-on-device" ${busy || (locked ? "disabled" : "")}>Keep them only on this device</button>
+      </div>`;
+
+	return `
+    <section class="domain-section">
+      ${heading}
+      <p class="domain-help">Your private keys are stored ${where}, so every device you sign in on can use them. You can keep them only on your own devices instead. The server then holds your public keys alone, and each other device asks you to import the private key from your backup.</p>
+      ${keyring.smime.length > 0 ? `<p class="domain-help">Your S/MIME certificates are kept in the same place. Keep the certificate files you imported, because the backup file holds OpenPGP keys only.</p>` : ""}
+      ${choice}
     </section>`;
 }
 
@@ -5645,9 +6441,11 @@ async function readKeyFile(file: File, kind: "PRIVATE" | "PUBLIC"): Promise<stri
 		: `-----BEGIN PGP ${kind} KEY BLOCK-----\n\n${base64(bytes).replace(/.{1,64}/gu, "$&\n")}-----END PGP ${kind} KEY BLOCK-----\n`;
 }
 
-function downloadText(name: string, text: string, type = "application/pgp-keys"): void {
+function downloadText(name: string, text: string | Uint8Array<ArrayBuffer>, type = "application/pgp-keys"): void {
 	if (nativeAndroid) {
-		void saveAndroidFile(name.replace(/[^a-zA-Z0-9.@_-]/gu, "_"), type, new TextEncoder().encode(text)).catch(reportActionError);
+		void saveAndroidFile(name.replace(/[^a-zA-Z0-9.@_-]/gu, "_"), type, typeof text === "string" ? new TextEncoder().encode(text) : text).catch(
+			reportActionError,
+		);
 		return;
 	}
 	const url = URL.createObjectURL(new Blob([text], { type }));
@@ -5663,9 +6461,10 @@ function downloadText(name: string, text: string, type = "application/pgp-keys")
 async function loadOpenPgp(): Promise<void> {
 	pgp.error = "";
 	const loaded = await ensureKeyring();
+	if (loaded) await syncSmime().catch(() => undefined);
 	render();
 
-	if (loaded) {
+	if (loaded && !localMode()) {
 		try {
 			pgp.published = await publishedKeys(state.auth.serverUrl);
 		} catch (error) {
@@ -5689,11 +6488,66 @@ async function pgpAction(task: () => Promise<string>): Promise<void> {
 	try {
 		pgp.message = await task();
 	} catch (error) {
-		pgp.error = error instanceof Error ? error.message : "The OpenPGP action failed";
+		pgp.error = error instanceof Error ? error.message : "The action failed";
 	} finally {
 		pgp.busy = false;
 		render();
+
+		if (!keyring.loaded && !keyring.error) {
+			void loadOpenPgp();
+		}
 	}
+}
+
+function keepPgpKeysOnDevice(): void {
+	if (keyring.own.length > 0) {
+		pgp.moving = true;
+		pgp.movePassphrase = "";
+		render();
+		root.querySelector<HTMLElement>("#pgp-move-passphrase")?.focus();
+		return;
+	}
+
+	void confirmDialog({
+		title: "Keep private keys only on this device?",
+		message:
+			"Keys you create or import from now on stay on this device. The server stores your public keys alone, and every other device asks you to import the private key from a backup.",
+		confirm: "Keep on this device",
+	}).then((move) => {
+		if (!move) return;
+		void pgpAction(async () => {
+			await keepKeysOnDevice();
+			return "Private keys are now kept only on this device";
+		});
+	});
+}
+
+function submitPgpMove(): void {
+	void pgpAction(async () => {
+		const backup = await privateKeyBackup(pgp.movePassphrase);
+		downloadText("rabbitmail-openpgp-private-keys.asc", backup);
+		await keepKeysOnDevice();
+		pgp.moving = false;
+		pgp.movePassphrase = "";
+		return "The backup was downloaded and your private keys are now kept only on this device. Keep the backup and its passphrase somewhere safe";
+	});
+}
+
+function storePgpKeysOnServer(): void {
+	void confirmDialog({
+		title: "Store your private keys on the server?",
+		message:
+			state.auth.account?.mode === "standard"
+				? "Your private keys are sealed with your passphrase and stored on the server, so every device you sign in on can use them once you enter the passphrase."
+				: "Your private keys are stored inside your encrypted vault, so every device you sign in on can use them.",
+		confirm: "Store on the server",
+	}).then((move) => {
+		if (!move) return;
+		void pgpAction(async () => {
+			await storeKeysOnServer();
+			return "Your private keys are stored on the server again";
+		});
+	});
 }
 
 function submitPgpCreate(): void {
@@ -5708,7 +6562,7 @@ function submitPgpCreate(): void {
 
 	void pgpAction(async () => {
 		await createOwnKey("", address, pgp.profile);
-		return `Created a ${pgp.profile === "post-quantum" ? "post quantum" : "Curve25519"} key for ${address}. Publish it so others can find it`;
+		return `Created a ${pgp.profile === "post-quantum" ? "post quantum" : "Curve25519"} key for ${address}. ${localMode() ? "Keep a backup of it" : keyring.deviceOnly ? "It exists only on this device, so back it up now" : "Publish it so others can find it"}`;
 	});
 }
 
@@ -5717,7 +6571,9 @@ function submitPgpImport(): void {
 		const added = await importOwnKeys(pgp.importText, pgp.importPassphrase);
 		pgp.importText = "";
 		pgp.importPassphrase = "";
-		return `Imported ${added.length === 1 ? "1 private key" : `${added.length} private keys`}`;
+		reopenLockedMail();
+		const absent = missingKeys().length;
+		return `Imported ${added.length === 1 ? "1 private key" : `${added.length} private keys`}${absent > 0 ? `. ${absent === 1 ? "One key in your list is" : `${absent} keys in your list are`} still without a private key on this device` : ""}`;
 	});
 }
 
@@ -5729,6 +6585,156 @@ function submitPgpContact(): void {
 	});
 }
 
+function submitPgpPassphrase(): void {
+	if (pgp.passphrase !== pgp.passphraseRepeat) {
+		pgp.error = "The two passphrases are not the same";
+		pgp.message = "";
+		render();
+		return;
+	}
+
+	const changed = keyring.protection === "unlocked";
+	void pgpAction(async () => {
+		await setKeyringPassphrase(pgp.passphrase);
+		pgp.passphrase = "";
+		pgp.passphraseRepeat = "";
+		const remembered = await rememberUnlock(pgp.remember);
+		pgp.remember = false;
+		return `${changed ? "The passphrase was changed" : "Your private keys are now sealed with the passphrase"}${remembered ? ". This device remembers it" : ""}`;
+	});
+}
+
+async function rememberUnlock(remember: boolean): Promise<boolean> {
+	if (!nativeApp || localMode()) {
+		return false;
+	}
+
+	const key = remember ? keyringUnlockKey() : null;
+
+	if (key && (await rememberOpenPgpUnlockKey(state.auth.serverUrl, key))) {
+		return true;
+	}
+
+	await forgetOpenPgpUnlockKey(state.auth.serverUrl);
+	return false;
+}
+
+function reopenLockedMail(): void {
+	for (const [id, held] of pgpStates) {
+		if (held.needsUnlock || held.needsKey) {
+			pgpStates.delete(id);
+			fullMessages.delete(id);
+			messageErrors.delete(id);
+		}
+	}
+
+	render();
+	void openEncryptedSummaries();
+	void loadSmime();
+	void checkComposeKeys();
+
+	if (state.compose.encrypt && state.compose.dirty) {
+		markComposeDirty();
+	}
+}
+
+let unlocking: Promise<boolean> | undefined;
+
+function unlockOpenPgp(): Promise<boolean> {
+	unlocking ??= askForPassphrase().finally(() => {
+		unlocking = undefined;
+	});
+	return unlocking;
+}
+
+async function askForPassphrase(): Promise<boolean> {
+	if (!(await ensureKeyring())) {
+		return false;
+	}
+
+	let problem = "";
+
+	while (keyring.protection === "locked") {
+		const answer = await passphraseDialog({
+			title: "Unlock your keys",
+			message: problem || "Your private keys are sealed with a passphrase. It is used on this device only and is never sent to the server.",
+			label: "Passphrase",
+			confirm: "Unlock",
+			...(nativeApp && !localMode() && { check: "Remember on this device" }),
+		});
+
+		if (answer === null) {
+			return false;
+		}
+
+		try {
+			await unlockKeyring(answer.value);
+			await rememberUnlock(answer.checked);
+		} catch (error) {
+			problem = error instanceof Error ? `${error.message}. Try again.` : "The keys could not be unlocked. Try again.";
+		}
+	}
+
+	reopenLockedMail();
+	return true;
+}
+
+function forgetSealedKeys(): void {
+	void confirmDialog({
+		title: "Delete the sealed keys?",
+		message: keyring.deviceOnly
+			? "Every private key sealed with the forgotten passphrase is deleted from this device. Mail encrypted to them can only be read here again if you import a backup of the keys."
+			: "Every private key sealed with the forgotten passphrase is deleted. Mail encrypted to them can only be read again if you import a backup of the keys. Keys you published stay published until you unpublish them.",
+		confirm: "Delete keys",
+		danger: true,
+	}).then((remove) => {
+		if (!remove) return;
+		void pgpAction(async () => {
+			await forgetProtectedKeys();
+			await rememberUnlock(false);
+			return keyring.deviceOnly
+				? "The sealed keys were deleted from this device. Import a backup to use your keys here again"
+				: "The sealed keys were deleted. Choose a new passphrase, then create a key or import a backup";
+		});
+	});
+}
+
+function submitSmimeImport(): void {
+	const file = smimeForm.file;
+
+	if (!file) {
+		return;
+	}
+
+	void pgpAction(async () => {
+		const emails = await importOwnCertificate(file, smimeForm.password);
+		smimeForm.file = null;
+		smimeForm.fileName = "";
+		smimeForm.password = "";
+		return `The certificate for ${emails.join(", ")} was imported`;
+	});
+}
+
+function submitSmimeContact(): void {
+	void pgpAction(async () => {
+		const emails = await importContactCertificates(smimeForm.contactText);
+		smimeForm.contactText = "";
+		return `The certificate for ${emails.join(", ")} was added`;
+	});
+}
+
+function submitSmimeExport(): void {
+	const fingerprint = smimeForm.exportFor;
+	void pgpAction(async () => {
+		const file = await exportOwnCertificate(fingerprint, smimeForm.exportPassword);
+		const name = ownCertificateViews().find((item) => item.fingerprint === fingerprint)?.emails[0] ?? "certificate";
+		downloadText(`${name}.p12`, file, "application/x-pkcs12");
+		smimeForm.exportFor = "";
+		smimeForm.exportPassword = "";
+		return "The backup was downloaded. Keep it and its password somewhere safe";
+	});
+}
+
 function submitPgpExport(): void {
 	const fingerprint = pgp.exportFor;
 	void pgpAction(async () => {
@@ -5736,6 +6742,7 @@ function submitPgpExport(): void {
 		downloadText(`${fingerprint.slice(-16)}-private.asc`, armored);
 		pgp.exportFor = "";
 		pgp.exportPassphrase = "";
+		await markKeyBackedUp(fingerprint);
 		return "The backup was downloaded. Keep it and its passphrase somewhere safe";
 	});
 }
@@ -5822,7 +6829,7 @@ function mailAppsSection(): string {
     </tr>`,
 		)
 		.join("");
-	const { imap, submission } = mailApps.settings;
+	const { imap, submission, jmap } = mailApps.settings;
 	const email = state.auth.account?.email ?? "";
 	const caldavUrl = state.auth.account ? new URL(`/caldav/calendars/${encodeURIComponent(state.auth.account.id)}/default/`, state.auth.serverUrl).href : "";
 	const carddavUrl = state.auth.account
@@ -5863,6 +6870,22 @@ function mailAppsSection(): string {
 					"This server does not accept outgoing mail from other apps.",
 					submission?.tlsPort ? `If port ${submission.tlsPort} is blocked on your network, use port ${submission.port} with STARTTLS.` : "",
 				)}
+        ${
+					jmap
+						? connectionCard(
+								"Mail over JMAP",
+								"JMAP",
+								[
+									["Address", jmap.url, true],
+									["User name", email, true],
+									["Password", "An app password", false],
+								],
+								"",
+								"For apps that speak JMAP. It reads and sends mail over HTTPS, so it works where the mail ports are blocked.",
+								true,
+							)
+						: ""
+				}
         ${connectionCard(
 					"Calendars",
 					"CalDAV",
@@ -6467,7 +7490,7 @@ function authScreen(): string {
       <p class="auth-switch">Already registered? <button data-action="show-login">Sign in</button>${adding ? `<button data-action="cancel-add-mailbox">Cancel</button>` : ""}</p>`;
 	} else if (auth.stage === "unlock") {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Vault locked</span><h1>Welcome back</h1><p>Your server session is active for ${escape(auth.account?.email ?? "this account")}. Unlock the private vault key locally.</p></div>
+      <div class="auth-heading"><span class="eyebrow">Vault locked</span><h1>Welcome back</h1><p>${isOffline() ? `RabbitMail Server cannot be reached. Unlock the copy of ${escape(auth.account?.email ?? "this account")} kept on this ${nativeApp ? "device" : "browser"}.` : `Your server session is active for ${escape(auth.account?.email ?? "this account")}. Unlock the private vault key locally.`}</p></div>
       <form class="auth-form" data-form="unlock">
         ${authField("Master password", "master-password", "password", auth.masterPassword, "current-password")}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
@@ -6914,6 +7937,12 @@ function render(): void {
 		mailboxEntering = true;
 	}
 
+	syncUnified();
+
+	if (pendingOpen) {
+		queueMicrotask(openPending);
+	}
+
 	if (state.auth.stage !== "ready" && state.auth.stage !== "local") {
 		root.innerHTML = authScreen();
 		scheduleAppBadge();
@@ -6939,6 +7968,7 @@ function render(): void {
 		connectSenderIcons(state.auth.serverUrl, patchSenderIcons);
 	}
 
+	screenStale = false;
 	root.innerHTML = `
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}${entering ? " mailbox-entering" : ""}"${savedListWidth() ? ` style="--list-width:${savedListWidth()}px"` : ""}>
       ${profileRail()}
@@ -7008,6 +8038,8 @@ function render(): void {
 			measureFrame(frame);
 		});
 	}
+
+	catchUp();
 }
 
 let frameResizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -7079,7 +8111,8 @@ function attachmentSize(attachment: Attachment): number {
 function humanSize(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 function eraseAttachments(attachments: Attachment[]): void {
@@ -7141,15 +8174,54 @@ function pgpCandidate(email: Email): boolean {
 	return pgpEncrypted(email) || /multipart\/signed/iu.test(contentType) || /-----BEGIN PGP (?:SIGNED )?MESSAGE-----/u.test(email.text ?? "");
 }
 
-async function ensureKeyring(): Promise<boolean> {
-	const registration = state.auth.account?.vaultRegistration;
+let remembered: { vault: UnlockedVault; attempt: Promise<void> } | undefined;
 
-	if (!unlockedVault || !registration) {
-		return false;
+async function openRemembered(vault: UnlockedVault): Promise<void> {
+	const serverUrl = state.auth.serverUrl;
+	const key = await openPgpUnlockKey(serverUrl);
+
+	if (!key || unlockedVault !== vault) {
+		return;
 	}
 
+	if (await unlockKeyringWithKey(key)) {
+		reopenLockedMail();
+	} else if (keyring.protection === "locked") {
+		await forgetOpenPgpUnlockKey(serverUrl);
+	}
+}
+
+async function ensureKeyring(): Promise<boolean> {
 	try {
-		await startKeyring(state.auth.serverUrl, unlockedVault, registration);
+		if (localMode()) {
+			const id = local.mailbox?.account.id;
+
+			if (!id) {
+				return false;
+			}
+
+			await startStoredKeyring(await localKeyStore(id));
+			return true;
+		}
+
+		const registration = state.auth.account?.vaultRegistration;
+		const vault = unlockedVault;
+
+		if (!vault || !registration) {
+			return false;
+		}
+
+		const account = state.auth.account;
+		await startKeyring(state.auth.serverUrl, vault, registration, account?.mode === "standard", account ? deviceKeys(account.id) : undefined);
+
+		if (nativeApp && keyring.protection === "locked" && remembered?.vault !== vault) {
+			remembered = { vault, attempt: openRemembered(vault).catch(() => undefined) };
+		}
+
+		if (remembered?.vault === vault) {
+			await remembered.attempt;
+		}
+
 		return true;
 	} catch {
 		return false;
@@ -7157,20 +8229,25 @@ async function ensureKeyring(): Promise<boolean> {
 }
 
 async function openPgpMessage(id: string, raw: Uint8Array, outer: Email): Promise<Email> {
-	if (!pgpCandidate(outer)) {
+	const contentType = outer.headers.find((header) => header.key === "content-type")?.value ?? "";
+	const certified = smimeCandidate(contentType);
+
+	if (!certified && !pgpCandidate(outer)) {
 		pgpStates.delete(id);
 		return outer;
 	}
 
 	await ensureKeyring();
-	const contentType = outer.headers.find((header) => header.key === "content-type")?.value ?? "";
-	const opened = await openProtected({
-		raw,
-		contentType,
-		text: outer.text ?? "",
-		attachments: outer.attachments.map((attachment) => ({ mimeType: attachment.mimeType, content: attachment.content })),
-		sender: outer.from?.address ?? "",
-	});
+	const sent = outer.date ? new Date(outer.date) : undefined;
+	const opened = certified
+		? await openSmime({ raw, sender: outer.from?.address ?? "", ...(sent && !Number.isNaN(sent.valueOf()) && { date: sent }) })
+		: await openProtected({
+				raw,
+				contentType,
+				text: outer.text ?? "",
+				attachments: outer.attachments.map((attachment) => ({ mimeType: attachment.mimeType, content: attachment.content })),
+				sender: outer.from?.address ?? "",
+			});
 
 	if (!opened) {
 		pgpStates.delete(id);
@@ -7205,6 +8282,10 @@ async function openPgpMessage(id: string, raw: Uint8Array, outer: Email): Promis
 		};
 	}
 
+	if (certified) {
+		return { ...outer, attachments: outer.attachments.filter((item) => !/^application\/(?:x-)?pkcs7-(?:mime|signature)$/iu.test(item.mimeType)) };
+	}
+
 	return opened.state.kind === "signed" ? { ...outer, attachments: outer.attachments.filter((item) => item.mimeType !== "application/pgp-signature") } : outer;
 }
 
@@ -7221,8 +8302,16 @@ async function decryptVaultMail(id: string): Promise<{
 		throw new Error("Vault is locked");
 	}
 
-	const stored = await getVaultObject(state.auth.serverUrl, id);
-	const plaintext = await decryptVaultObject(unlockedVault, stored.object);
+	const vault = unlockedVault;
+	const kept = await hasStoredVaultObject(state.auth.serverUrl, id);
+	const stored = await getVaultObject(state.auth.serverUrl, id, true);
+	const plaintext = await decryptVaultObject(vault, stored.object).catch(async (error: unknown) => {
+		if (!kept || isOffline()) {
+			throw error;
+		}
+
+		return decryptVaultObject(vault, (await getVaultObject(state.auth.serverUrl, id)).object);
+	});
 
 	try {
 		const decoded = decodeStoredMailMessage(plaintext);
@@ -7283,15 +8372,19 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 	};
 }
 
-function rememberSummary(id: string, accountId: string, summary: MailSummary): void {
-	messageCache.set(id, messageFromSummary(id, accountId, summary));
-	vaultMetadata.set(id, {
+function summaryEntry(id: string, summary: MailSummary): MailboxEntry {
+	return {
 		id,
 		folder: BUILT_IN_FOLDERS[messageFolder(summary)] ?? "INBOX",
 		flags: summary.flags,
 		internalDate: summary.internalDate ?? new Date().toISOString(),
 		size: summary.rawSize,
-	});
+	};
+}
+
+function rememberSummary(id: string, accountId: string, summary: MailSummary): void {
+	messageCache.set(id, messageFromSummary(id, accountId, summary));
+	vaultMetadata.set(id, summaryEntry(id, summary));
 }
 
 async function openSummaryCache(): Promise<SummaryCache | undefined> {
@@ -7357,7 +8450,8 @@ async function backfillSummary(record: VaultObjectRecord): Promise<MailSummary> 
 	try {
 		const summary = summarizeMail(email, metadata);
 		rememberFull(fullMessageFrom(record.id, record.descriptor.accountId, email, metadata));
-		const encrypted = pgpStates.get(record.id)?.kind === "locked" ? undefined : await encryptSummary(record.descriptor, summary);
+		const opened = pgpStates.get(record.id)?.kind;
+		const encrypted = opened === "locked" || (opened === "decrypted" && serverReadsVault()) ? undefined : await encryptSummary(record.descriptor, summary);
 
 		if (encrypted) {
 			await putMessageSummary(state.auth.serverUrl, record.id, encrypted).catch(() => undefined);
@@ -7367,6 +8461,10 @@ async function backfillSummary(record: VaultObjectRecord): Promise<MailSummary> 
 	} finally {
 		release();
 	}
+}
+
+function serverReadsVault(): boolean {
+	return state.auth.account?.mode === "standard";
 }
 
 async function refreshPgpSummary(id: string, summary: MailSummary): Promise<void> {
@@ -7385,7 +8483,12 @@ async function refreshPgpSummary(id: string, summary: MailSummary): Promise<void
 	state.messages = state.messages.map((item) => (item.id === id ? update(item) : item));
 	await summaryCache?.putMany([[id, summary]]).catch(() => undefined);
 
-	if (record) {
+	if (localMode()) {
+		local.mailbox?.describe(id, summary.subject, summary.preview);
+		return;
+	}
+
+	if (record && !serverReadsVault()) {
 		const encrypted = await encryptSummary(record.descriptor, summary);
 
 		if (encrypted) {
@@ -7451,6 +8554,8 @@ function publishMessages(records: VaultObjectRecord[]): void {
 	if (state.selectedId && !state.messages.some((message) => message.id === state.selectedId) && state.sync.status !== "syncing") {
 		state.selectedId = "";
 	}
+
+	selectPending();
 }
 
 async function loadVaultMessages(records: VaultObjectRecord[], onProgress?: () => void): Promise<number> {
@@ -7795,6 +8900,7 @@ function applyEntries(): void {
 		messageCache.set(message.id, updated);
 		return updated;
 	});
+	overlayQueued();
 }
 
 async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<number> {
@@ -7841,13 +8947,14 @@ async function refreshMailbox(full: boolean, onProgress?: () => void): Promise<n
 	}
 
 	void openEncryptedSummaries();
+	void loadSmime();
 	return failed;
 }
 
 let openingEncrypted = false;
 
 async function openEncryptedSummaries(): Promise<void> {
-	if (openingEncrypted || serverless() || !(await ensureKeyring()) || keyring.own.length === 0) {
+	if (openingEncrypted || (serverless() && !localMode()) || !(await ensureKeyring()) || (keyring.own.length === 0 && keyring.smime.length === 0)) {
 		return;
 	}
 
@@ -7893,7 +9000,11 @@ async function openFolder(folder: string): Promise<void> {
 			await matchLoadedFollowUps();
 		}
 	} catch {
-		state.sync.error = "This folder could not be loaded";
+		if (isOffline()) {
+			notKeptOffline.add(folder);
+		} else {
+			state.sync.error = "This folder could not be loaded";
+		}
 	} finally {
 		pageLoading = "";
 	}
@@ -7956,8 +9067,10 @@ async function restoreSession(): Promise<void> {
 		return;
 	}
 
+	const kept = saved?.accountId ? await currentSessionOnly(loadOfflineAccount(state.auth.serverUrl, slot, saved.accountId)) : null;
+
 	try {
-		const account = await currentAccount(state.auth.serverUrl);
+		const account = kept ? await reachAccount(state.auth.serverUrl, 8000) : await currentAccount(state.auth.serverUrl);
 
 		if (account) {
 			rememberActiveMailbox(account);
@@ -7965,8 +9078,17 @@ async function restoreSession(): Promise<void> {
 			state.auth.email = account.email;
 			state.auth.stage = "unlock";
 
+			const keptVault = keptVaults.get(slot);
+
 			if (account.mode === "standard") {
 				await openStandardVault(account);
+			} else if (keptVault && keptVault.keyId === account.vaultRegistration.keyId && keepUnlocked()) {
+				keptVaults.delete(slot);
+				unlockedVault = keptVault;
+				state.messages = [];
+				state.selectedId = "";
+				state.auth.stage = "ready";
+				void synchronizeVaultIndex();
 			}
 		} else if (saved?.shared) {
 			const remaining = forgetMailbox(slot);
@@ -7980,10 +9102,20 @@ async function restoreSession(): Promise<void> {
 			state.auth.stage = "login";
 			state.auth.email = "";
 		} else {
+			if (kept) {
+				void destroyOfflineCopy(state.auth.serverUrl, slot, kept.account.id);
+				dropUnusedShell(kept.account.id);
+			}
+
 			state.auth.stage = "login";
 			state.auth.email = saved?.email ?? "";
 		}
-	} catch {
+	} catch (error) {
+		if (kept && error instanceof UnreachableError && (await openKeptMailbox(slot, kept))) {
+			render();
+			return;
+		}
+
 		state.auth.stage = "login";
 		state.auth.email = saved?.email ?? "";
 		state.auth.error = "RabbitMail Server could not be reached. Check its address or open the demo.";
@@ -7992,8 +9124,510 @@ async function restoreSession(): Promise<void> {
 	render();
 }
 
+async function openKeptMailbox(slot: string, kept: OfflineAccount): Promise<boolean> {
+	if (kept.account.mode === "standard" && !kept.vaultKey) {
+		return false;
+	}
+
+	setOffline(true);
+	selectMailbox(slot);
+	restoreAccountFilter(kept.account.id);
+	state.auth.account = kept.account;
+	state.auth.email = kept.account.email;
+	state.auth.stage = "unlock";
+
+	if (kept.account.mode === "standard") {
+		try {
+			await openStandardVault(kept.account, kept.vaultKey);
+		} catch {
+			setOffline(false);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+function offlineAvailable(): boolean {
+	return !demoMode && !serverless() && Boolean(state.auth.account) && !sharedAccess() && typeof indexedDB !== "undefined";
+}
+
+function closeOfflineCopy(): void {
+	clearInterval(offlineRefresh);
+	clearTimeout(keptRefresh);
+	useOfflineSource(null);
+	offlineCopy?.close();
+	offlineCopy = undefined;
+	offlineDownload.run += 1;
+	offlineDownload.done = 0;
+	offlineDownload.wanted = 0;
+	notKeptOffline.clear();
+	queued = [];
+	flushing = undefined;
+}
+
+async function openOfflineCopy(): Promise<void> {
+	const account = state.auth.account;
+	const vault = unlockedVault;
+
+	if (!account || !vault || !offlineAvailable() || !offlineKept(account.id)) {
+		closeOfflineCopy();
+		return;
+	}
+
+	if (offlineCopy?.accountId === account.id && offlineCopy.keyId === vault.keyId) {
+		return;
+	}
+
+	closeOfflineCopy();
+	const source = { serverUrl: state.auth.serverUrl, slot: sessionSlot(), accountId: account.id, keyId: vault.keyId };
+	const [key, nameKey] = await Promise.all([deriveLocalStorageKey(vault, "offline copy"), deriveLocalStorageKey(vault, "offline copy names")]);
+	const copy = await OfflineCopy.open(source, key, nameKey);
+
+	if (state.auth.account !== account || unlockedVault !== vault || offlineCopy) {
+		copy?.close();
+		return;
+	}
+
+	offlineCopy = copy;
+	useOfflineSource(copy ?? null);
+
+	if (copy) {
+		offlineRefresh = setInterval(() => void downloadForOffline(true), OFFLINE_REFRESH_MS);
+		queued = sortQueued((await copy.queued().catch(() => [])).map(parseQueued).filter((change): change is QueuedChange => change !== null));
+	}
+
+	if (copy && !isOffline()) {
+		void keepShell();
+		void navigator.storage?.persist?.().catch(() => false);
+		void saveOfflineAccount(source.serverUrl, source.slot, { account, ...(account.mode === "standard" && standardVaultKey && { vaultKey: standardVaultKey }) });
+	}
+}
+
+async function changeOfflineKept(accountId: string, kept: boolean): Promise<void> {
+	if (!kept && !(await keepQueuedOrConfirm("Remove the copy and lose what waits for the server?", "Remove the copy"))) {
+		render();
+		return;
+	}
+
+	keepOffline(accountId, kept);
+
+	if (kept) {
+		await synchronizeVaultIndex();
+	} else {
+		const slot = sessionSlot();
+		closeOfflineCopy();
+		await destroyOfflineCopy(state.auth.serverUrl, slot, accountId);
+		dropUnusedShell(accountId);
+	}
+
+	render();
+}
+
+function unreachable(error: unknown): boolean {
+	return error instanceof Error && error.message === UNREACHABLE;
+}
+
+function waitingChanges(): QueuedChange[] {
+	return queued.filter((change) => !(change.kind === "send" && change.failed));
+}
+
+function failedSends(): QueuedSend[] {
+	return queued.filter((change): change is QueuedSend => change.kind === "send" && change.failed !== undefined);
+}
+
+function queueing(): boolean {
+	return offlineCopy !== undefined && (isOffline() || waitingChanges().length > 0);
+}
+
+function composeKey(compose: ComposeState): string {
+	const known = composeKeys.get(compose);
+
+	if (known) {
+		return known;
+	}
+
+	const key = crypto.randomUUID();
+	composeKeys.set(compose, key);
+	return key;
+}
+
+async function enqueue(change: QueuedChange): Promise<void> {
+	const copy = offlineCopy;
+
+	if (!copy) {
+		throw new Error(UNREACHABLE);
+	}
+
+	if (queued.length >= MAX_QUEUED_CHANGES) {
+		applyEntries();
+		throw new Error("Too many changes are waiting for RabbitMail Server. Connect before making more");
+	}
+
+	await copy.queue(change.id, JSON.stringify(change));
+
+	if (offlineCopy !== copy) {
+		return;
+	}
+
+	queued.push(change);
+
+	if (!isOffline()) {
+		void flushQueue();
+	}
+}
+
+async function dequeue(id: string): Promise<void> {
+	queued = queued.filter((change) => change.id !== id);
+	await offlineCopy?.unqueue(id);
+}
+
+function refreshKeptSoon(): void {
+	if (!offlineCopy) {
+		return;
+	}
+
+	clearTimeout(keptRefresh);
+	keptRefresh = setTimeout(() => void refreshKept(), KEPT_REFRESH_DELAY_MS);
+}
+
+async function refreshKept(): Promise<void> {
+	if (!offlineCopy || isOffline() || waitingChanges().length > 0) {
+		return;
+	}
+
+	if (changesInFlight > 0) {
+		refreshKeptSoon();
+		return;
+	}
+
+	await refreshQuietly();
+	await downloadForOffline(true);
+}
+
+async function serverChange(change: () => QueuedChange, work: () => Promise<unknown>): Promise<void> {
+	if (!queueing()) {
+		changesInFlight += 1;
+
+		try {
+			await work();
+			refreshKeptSoon();
+			return;
+		} catch (error) {
+			if (!offlineCopy || !isOffline() || !unreachable(error)) {
+				throw error;
+			}
+		} finally {
+			changesInFlight -= 1;
+		}
+	}
+
+	await enqueue(change());
+}
+
+async function deliverQueued(change: QueuedChange): Promise<void> {
+	const server = state.auth.serverUrl;
+
+	if (change.kind === "flags") {
+		await (change.scope === "connected" ? changeConnectedFlags : changeMailboxFlags)(server, change.ids, change.add, change.remove);
+		return;
+	}
+
+	if (change.kind === "move") {
+		await (change.scope === "connected" ? moveConnectedMessages : moveMailboxMessages)(server, change.ids, change.folder);
+		return;
+	}
+
+	if (change.kind === "draft") {
+		if (state.compose.open && !state.compose.sent && composeKeys.get(state.compose) === change.compose) {
+			state.compose.dirty = true;
+			return;
+		}
+
+		await saveDraft(server, change.draft as Parameters<typeof saveDraft>[1]);
+		return;
+	}
+
+	const message = change.message as unknown as Parameters<typeof sendQueuedMail>[1];
+	const result = await sendQueuedMail(server, message, change.key);
+
+	if (change.draftId) {
+		await deleteMailboxMessages(server, [change.draftId]).catch(() => undefined);
+	}
+
+	if (!result && change.remindDays) {
+		toast("A message written offline was sent, but its reply reminder could not be set", "error");
+	}
+
+	if (result && change.remindDays && remindersAvailable()) {
+		const at = new Date(Date.now() + change.remindDays * 24 * 60 * 60_000);
+		await hashMessageIds([result.messageId])
+			.then(async () => applyReminders(await setFollowUp(server, result.messageId, at)))
+			.catch(() => undefined);
+	}
+
+	await clearAnsweredFollowUps([message.inReplyTo ?? "", ...(message.references ?? [])].filter(Boolean)).catch(() => undefined);
+}
+
+function flushQueue(): Promise<void> {
+	const copy = offlineCopy;
+
+	if (!copy) {
+		return Promise.resolve();
+	}
+
+	if (flushing?.copy === copy) {
+		return flushing.work;
+	}
+
+	const work = (async () => {
+		let failures = 0;
+		let delivered = 0;
+		await Promise.resolve();
+
+		while (offlineCopy === copy && !isOffline()) {
+			const change = waitingChanges()[0];
+
+			if (!change) {
+				break;
+			}
+
+			try {
+				await deliverQueued(change);
+			} catch (error) {
+				if (offlineCopy !== copy || isOffline() || unreachable(error) || (error instanceof ApiError && [401, 409, 429].includes(error.status))) {
+					break;
+				}
+
+				if (change.kind === "send") {
+					const failed: QueuedSend = { ...change, failed: error instanceof Error ? error.message : "The message could not be sent" };
+					queued = queued.map((item) => (item.id === change.id ? failed : item));
+					await copy.queue(failed.id, JSON.stringify(failed)).catch(() => undefined);
+					failures += 1;
+					continue;
+				}
+			}
+
+			await dequeue(change.id);
+			delivered += 1;
+		}
+
+		if (flushing?.copy === copy) {
+			flushing = undefined;
+		}
+
+		if (delivered > 0) {
+			refreshKeptSoon();
+		}
+
+		if (offlineCopy === copy && !isOffline() && waitingChanges().length > 0) {
+			setTimeout(() => void flushQueue(), 30_000);
+		}
+
+		if (failures > 0) {
+			toast(
+				failures === 1
+					? "A message written offline could not be sent. Open the status below the folders to change or remove it"
+					: `${failures} messages written offline could not be sent. Open the status below the folders to change or remove them`,
+				"error",
+			);
+		}
+
+		if (state.compose.open && state.compose.dirty && !state.compose.sent && !localMode()) {
+			void saveComposeDraft();
+		}
+
+		render();
+	})();
+	flushing = { copy, work };
+	return work;
+}
+
+function overlayQueued(): void {
+	const affected = queuedMessageIds(queued);
+
+	if (affected.size === 0) {
+		return;
+	}
+
+	state.messages = state.messages.map((message) => {
+		if (!affected.has(message.id)) {
+			return message;
+		}
+
+		const updated = applyQueued(message.id, message, queued, folderIdFor);
+
+		if (messageCache.has(message.id)) {
+			messageCache.set(message.id, updated);
+		}
+
+		return updated;
+	});
+}
+
+function dropUnusedShell(leaving: string): void {
+	if (!savedMailboxes().some((mailbox) => mailbox.accountId && mailbox.accountId !== leaving && offlineKept(mailbox.accountId))) {
+		void dropShell();
+	}
+}
+
+function offlineFolders(): string[] {
+	return ["inbox", "sent", "drafts", "archive", "snoozed", ...state.customFolders.map((name) => `custom:${name}`), STARRED_VIEW];
+}
+
+async function loadFoldersForOffline(limit: number, fresh: boolean, current: () => boolean): Promise<void> {
+	let added = false;
+
+	for (const folder of offlineFolders()) {
+		const name = pageKey(folder);
+
+		try {
+			let loaded = (folderPages.has(name) && (!fresh || folder === state.folder)) || (await loadFolderPage(folder));
+			added ||= loaded;
+
+			while (loaded && current() && folderPages.get(name)?.next && (folderPages.get(name)?.pages ?? 0) * 200 < limit) {
+				loaded = await loadFolderPage(folder, true);
+			}
+		} catch {
+			continue;
+		}
+
+		if (!current()) {
+			return;
+		}
+	}
+
+	if (added) {
+		await loadVaultMessages(loadedRecords());
+		applyEntries();
+		render();
+	}
+}
+
+async function downloadForOffline(fresh = false): Promise<void> {
+	const copy = offlineCopy;
+	const account = state.auth.account;
+
+	if (!copy || !account || isOffline() || state.auth.stage !== "ready" || (fresh && (offlineDownload.wanted > offlineDownload.done || pageLoading))) {
+		return;
+	}
+
+	const run = ++offlineDownload.run;
+	const current = () => run === offlineDownload.run && offlineCopy === copy && state.auth.account === account && !isOffline();
+	const limit = offlineMessages(account.id);
+
+	if (limit > 0) {
+		await loadFoldersForOffline(limit, fresh, current);
+	}
+
+	if (!current()) {
+		return;
+	}
+
+	const listed = [...mailboxEntries.values()]
+		.filter((entry) => pagedRecords.get(entry.id)?.descriptor.purpose === "message")
+		.sort((left, right) => (left.internalDate < right.internalDate ? 1 : left.internalDate > right.internalDate ? -1 : 0))
+		.slice(0, limit);
+	offlineDownload.wanted = listed.length;
+	offlineDownload.done = 0;
+	const waiting: string[] = [];
+
+	for (const entry of listed) {
+		if (await hasStoredVaultObject(copy.serverUrl, entry.id)) {
+			offlineDownload.done += 1;
+		} else if ((pagedRecords.get(entry.id)?.plaintextSize ?? 0) <= OFFLINE_DOWNLOAD_MAX_BYTES) {
+			waiting.push(entry.id);
+		} else {
+			offlineDownload.wanted -= 1;
+		}
+	}
+
+	showOfflineProgress();
+
+	for (const id of waiting) {
+		if (!current()) {
+			return;
+		}
+
+		await getVaultObject(copy.serverUrl, id).catch(() => undefined);
+
+		if (!current()) {
+			return;
+		}
+
+		offlineDownload.done += 1;
+		showOfflineProgress();
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	}
+}
+
+function offlineProgressText(): string {
+	if (!offlineCopy) {
+		return "";
+	}
+
+	const kept = `${humanSize(offlineCopy.bytes)} kept on this ${nativeApp ? "device" : "browser"}`;
+	return offlineDownload.wanted > offlineDownload.done ? `${kept}. Downloading message ${offlineDownload.done + 1} of ${offlineDownload.wanted}` : kept;
+}
+
+function showOfflineProgress(): void {
+	const element = root.querySelector<HTMLElement>("[data-offline-progress]");
+
+	if (element) {
+		element.textContent = offlineProgressText();
+	}
+}
+
+let offlineProbe: ReturnType<typeof setInterval> | undefined;
+let offlineProbing = false;
+
+async function probeServer(): Promise<void> {
+	const account = state.auth.account;
+
+	if (offlineProbing || !isOffline() || !account || serverless()) {
+		return;
+	}
+
+	offlineProbing = true;
+
+	try {
+		const reached = await currentSessionOnly(reachAccount(state.auth.serverUrl, 8000));
+
+		if (reached?.id === account.id) {
+			setOffline(false);
+		} else if (reached === null) {
+			void switchMailbox(sessionSlot());
+		}
+	} catch {
+		return;
+	} finally {
+		offlineProbing = false;
+	}
+}
+
+onConnectionChange(() => {
+	clearInterval(offlineProbe);
+
+	if (isOffline()) {
+		offlineProbe = setInterval(() => void probeServer(), 15_000);
+	} else {
+		notKeptOffline.clear();
+
+		if (state.auth.stage === "ready" && unlockedVault && !serverless()) {
+			void synchronizeVaultIndex();
+		}
+	}
+
+	queueMicrotask(render);
+});
+
+if (typeof window !== "undefined") {
+	window.addEventListener("online", () => void probeServer());
+}
+
 const otherMailboxUnread = new Map<string, number | null>();
 let otherMailboxesRefreshing = false;
+let otherMailboxesStale = false;
 
 function rememberActiveMailbox(account: ServerAccount): void {
 	const slot = sessionSlot();
@@ -8087,21 +9721,393 @@ function otherMailboxes() {
 	return savedMailboxes().filter((mailbox) => mailbox.slot !== sessionSlot());
 }
 
-async function refreshOtherMailboxes(): Promise<void> {
+function keepUnlocked(): boolean {
+	return localStorage.getItem(KEEP_UNLOCKED_KEY) === "on";
+}
+
+function unifiedMailboxes(): SavedMailbox[] {
+	return savedMailboxes().filter((mailbox) => !mailbox.shared);
+}
+
+function unifiedAvailable(): boolean {
+	return !demoMode && (state.auth.stage === "ready" || localMode()) && unifiedMailboxes().length > 1;
+}
+
+function unifiedShown(): boolean {
+	return unifiedOn && unifiedAvailable() && state.view === "mail" && state.folder === "inbox";
+}
+
+function setUnified(on: boolean): void {
+	if (unifiedOn === on) {
+		return;
+	}
+
+	unifiedOn = on;
+
+	if (on) {
+		localStorage.setItem(UNIFIED_KEY, "on");
+	} else {
+		localStorage.removeItem(UNIFIED_KEY);
+		pendingOpen = null;
+	}
+}
+
+function unifiedChanged(): void {
+	if (unifiedOn) {
+		screenStale = true;
+		catchUp();
+	}
+}
+
+function syncUnified(): void {
+	if (!unifiedOn || demoMode) {
+		if (unifiedSession) {
+			unified.close();
+			clearInterval(unifiedTimer);
+			unifiedSession = "";
+		}
+
+		return;
+	}
+
+	if (state.auth.stage !== "ready" && !localMode()) {
+		return;
+	}
+
+	const mailboxes = unifiedMailboxes();
+	const key = `${sessionSlot()}|${mailboxes.map((mailbox) => `${mailbox.slot}:${mailbox.email}`).join(",")}`;
+
+	if (key === unifiedSession) {
+		return;
+	}
+
+	unifiedSession = key;
+	unified.update(mailboxes.length > 1 ? mailboxes : [], sessionSlot());
+	clearInterval(unifiedTimer);
+	unifiedTimer = setInterval(() => {
+		if (unifiedShown() && !document.hidden) {
+			void unified.refresh();
+		}
+	}, UNIFIED_REFRESH_MS);
+}
+
+function activeInboxRows(slot: string): UnifiedRow[] {
+	return rangedMessages()
+		.filter((message) => message.folder === "inbox")
+		.map((message) => ({
+			slot,
+			id: message.id,
+			sender: message.sender,
+			address: message.senderAddress,
+			subject: message.subject,
+			preview: message.preview,
+			encrypted: message.encrypted,
+			attachment: message.attachment !== undefined,
+			loaded: true,
+			flags: [...(message.unread ? [] : ["\\Seen"]), ...(message.starred ? ["\\Flagged"] : [])],
+			time: message.sortTime ?? 0,
+			connected: message.connected === true,
+		}));
+}
+
+function leaveForUnified(next: string | null): void {
+	if (!unifiedOn) {
+		return;
+	}
+
+	if (next !== null) {
+		unified.release(next);
+	}
+
+	const slot = sessionSlot();
+	const leaving = unifiedMailboxes().find((mailbox) => mailbox.slot === slot);
+
+	if (!leaving || slot === next || (state.auth.stage !== "ready" && !localMode())) {
+		return;
+	}
+
+	if (state.auth.stage === "ready" && state.auth.account?.mode === "zero-access") {
+		if (!keepUnlocked() || !unlockedVault) {
+			return;
+		}
+
+		keptVaults.set(slot, unlockedVault);
+	}
+
+	unified.seed(leaving, activeInboxRows(slot));
+	unifiedSession = "";
+}
+
+function pendingMessage(): { id: string; found: boolean; settled: boolean } | null {
+	const pending = pendingOpen;
+
+	if (!pending) {
+		return null;
+	}
+
+	if (pending.slot !== sessionSlot()) {
+		if (switchingTo === null) {
+			pendingOpen = null;
+		}
+
+		return null;
+	}
+
+	if (state.auth.stage !== "ready" && !localMode()) {
+		return null;
+	}
+
+	return {
+		id: pending.id,
+		found: state.messages.some((message) => message.id === pending.id),
+		settled: state.sync.status !== "syncing" && state.sync.status !== "idle" && !pageLoading,
+	};
+}
+
+function selectPending(): void {
+	const pending = pendingMessage();
+
+	if (pending?.found) {
+		state.selectedId = pending.id;
+		state.mobileView = "reader";
+	}
+}
+
+function openPending(): void {
+	const pending = pendingMessage();
+
+	if (!pending?.settled || !pendingOpen) {
+		return;
+	}
+
+	if (pending.found) {
+		pendingOpen = null;
+		openMessage(pending.id);
+		render();
+	} else if (state.folder === "inbox" && activeInboxOlder() && pendingOpen.pages < PENDING_PAGES) {
+		pendingOpen.pages += 1;
+		void loadOlderMessages();
+	} else {
+		pendingOpen = null;
+	}
+}
+
+function openForeign(slot: string, id: string): void {
+	const blocked = switchBlocked();
+
+	if (blocked) {
+		toast(blocked, "error");
+		return;
+	}
+
+	pendingOpen = { slot, id, pages: 0 };
+	void switchMailbox(slot);
+}
+
+async function starForeign(slot: string, id: string): Promise<void> {
+	const source = unified.source(slot);
+	const row = source?.rows.find((item) => item.id === id);
+
+	if (!source || !row) {
+		return;
+	}
+
+	const work = source.flag(id, "\\Flagged", !hasFlag(row.flags, "\\Flagged"));
+	render();
+
+	try {
+		await work;
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "The change could not be saved", "error");
+	}
+
+	render();
+}
+
+function hasFlag(flags: string[], flag: string): boolean {
+	return flags.some((item) => item.toLowerCase() === flag.toLowerCase());
+}
+
+function activeInboxOlder(): boolean {
+	return Boolean(localMode() ? local.mailbox?.hasOlder("inbox") : state.auth.stage === "ready" && folderPages.get(pageKey("inbox"))?.next);
+}
+
+function activeInboxTimes(): number[] {
+	return rangedMessages()
+		.filter((message) => message.folder === "inbox" && (localMode() || message.indexed))
+		.map((message) => message.dateTime ?? message.sortTime ?? 0);
+}
+
+function unifiedHorizonNow(): number {
+	return unifiedHorizon([
+		{ times: activeInboxTimes(), more: activeInboxOlder() },
+		...unified.sources().map((source) => ({ times: source.rows.map((row) => row.time), more: source.more })),
+	]);
+}
+
+function unifiedUnread(activeUnread: number): number {
+	const active = sessionSlot();
+	return unifiedMailboxes()
+		.filter((mailbox) => mailbox.slot !== active)
+		.reduce(
+			(total, mailbox) => total + (mailbox.kind === "imap" ? (unified.source(mailbox.slot)?.unread ?? 0) : (otherMailboxUnread.get(mailbox.slot) ?? 0)),
+			activeUnread,
+		);
+}
+
+function unifiedNotice(source: UnifiedSource): string {
+	const email = `<strong>${escape(source.email)}</strong>`;
+	const open = (label: string) => `<button type="button" class="text-button" data-action="open-mailbox" data-slot="${escape(source.slot)}">${label}</button>`;
+
+	if (source.status === "locked") {
+		return keepUnlocked()
+			? `<div class="unified-notice"><span>${email} is locked. Unlock it once to see its mail here.</span>${open("Unlock")}</div>`
+			: `<div class="unified-notice"><span>${email} is a zero-access mailbox and locks when you open another one. To see its mail here, turn on Keep zero-access mailboxes unlocked under Settings, Privacy.</span>${open("Open")}</div>`;
+	}
+
+	if (source.status === "signed-out") {
+		return `<div class="unified-notice"><span>${email} is signed out.</span>${open("Sign in")}</div>`;
+	}
+
+	if (source.status === "error") {
+		return `<div class="unified-notice"><span>${email} could not be loaded.</span><button type="button" class="text-button" data-action="unified-retry" data-slot="${escape(source.slot)}">Try again</button></div>`;
+	}
+
+	return "";
+}
+
+function foreignCard(row: UnifiedRow, email: string): string {
+	const unread = !hasFlag(row.flags, "\\Seen");
+	const starred = hasFlag(row.flags, "\\Flagged");
+	const words = row.sender
+		.replace(/[^\p{L}\p{N}\s@.]/gu, " ")
+		.trim()
+		.split(/[\s@.]+/u)
+		.filter(Boolean);
+	const initials = ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? "")).toUpperCase();
+	const target = `data-slot="${escape(row.slot)}" data-message="${escape(row.id)}"`;
+	return `
+    <article class="${unread ? "message-unread" : ""}" data-action="unified-message" ${target}>
+      <span class="unread-marker"></span>${unread ? `<span class="visually-hidden">Unread. </span>` : ""}
+      <div class="message-topline"><div class="sender-wrap"><span class="avatar avatar-small" style="background-color:${accountColor(row.address || row.sender)}">${escape(initials)}</span><strong>${escape(row.sender)}</strong></div><time>${escape(messageDate(row.time ? new Date(row.time).toISOString() : null).short)}</time></div>
+      <h3>${escape(row.subject)}</h3>
+      <p>${escape(previewWithoutQuote(row.preview))}</p>
+      <div class="message-meta">
+        <span class="account-pill"><i style="background-color:${accountColor(email)}"></i>${escape(email)}</span>
+        ${row.encrypted ? icon("lock", 14) : ""}
+        ${row.attachment ? icon("paperclip", 14) : ""}
+        <button class="${starred ? "star-active" : ""}" data-action="unified-star" ${target} aria-label="Toggle star">${icon("star", 15, starred)}</button>
+      </div>
+    </article>`;
+}
+
+function unifiedList(conversations: Array<Conversation<MailMessage>>): {
+	cards: Array<{ time: number; html: () => string }>;
+	notices: string;
+	more: string;
+	loading: boolean;
+} {
+	const sources = unified.sources();
+	const horizon = unifiedHorizonNow();
+	const query = searchText(state.query.trim());
+	const cards = [
+		...conversations.map((conversation) => ({ time: conversation.latest.sortTime ?? 0, html: () => messageCard(conversation) })),
+		...sources.flatMap((source) =>
+			source.rows
+				.filter((row) => !query || searchText(`${row.sender} ${row.address} ${row.subject} ${row.preview}`).includes(query))
+				.map((row) => ({ time: row.time, html: () => foreignCard(row, source.email) })),
+		),
+	]
+		.filter((card) => card.time >= horizon)
+		.sort((left, right) => right.time - left.time);
+	const older = unifiedOlderLoading || pageLoading === "inbox";
+	const loading =
+		older ||
+		sources.some((source) => source.status === "loading" && source.rows.length === 0) ||
+		(state.sync.status === "syncing" && state.messages.length < state.sync.objectCount);
+	const more =
+		cards.length > state.listLimit
+			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
+			: older
+				? `<p class="list-progress">Loading messages</p>`
+				: horizon > 0
+					? `<button class="list-more" data-action="load-older-messages">Load older messages</button>`
+					: "";
+	return { cards, notices: sources.map(unifiedNotice).join(""), more, loading };
+}
+
+async function loadOlderUnified(): Promise<void> {
+	if (unifiedOlderLoading || pageLoading) {
+		return;
+	}
+
+	const horizon = unifiedHorizonNow();
+	const active = activeInboxOlder() && activeInboxTimes().reduce((oldest, time) => Math.min(oldest, time), Number.POSITIVE_INFINITY) >= horizon;
+	unifiedOlderLoading = true;
+	render();
+
+	try {
+		await Promise.all([unified.older(horizon), active ? loadOlderMessages() : Promise.resolve()]);
+
+		if (!active) {
+			state.listLimit += 200;
+		}
+	} finally {
+		unifiedOlderLoading = false;
+	}
+
+	render();
+}
+
+function showAllInboxes(): void {
+	setUnified(true);
+
+	if (state.accountFilter) {
+		filterAccount("");
+	}
+
+	chooseFolder("inbox");
+	syncUnified();
+	void unified.refresh();
+}
+
+function unifiedSettingsSection(): string {
+	if (demoMode || unifiedMailboxes().length < 2) {
+		return "";
+	}
+
+	return `
+    <section class="domain-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">Privacy</span><h3>All inboxes</h3></div></div>
+      <p class="domain-help">All inboxes shows the mail of every mailbox in this app in one list. A zero-access mailbox locks again when you open another mailbox, so its mail is missing from that list. Turn this on to keep a zero-access mailbox unlocked in memory after you unlock it, until you ${nativeApp ? "close the app" : "close or reload this page"} or sign out of it. Nothing is written to the device.</p>
+      <label class="sign-default"><input type="checkbox" data-change="keep-unlocked" ${keepUnlocked() ? "checked" : ""}><span>Keep zero-access mailboxes unlocked for All inboxes</span></label>
+    </section>`;
+}
+
+async function refreshOtherMailboxes(light = false): Promise<void> {
+	const reading = unifiedOn ? unified.refresh(undefined, light).catch(() => undefined) : undefined;
 	const others = otherMailboxes().filter((mailbox) => mailbox.kind !== "imap");
 
-	if (otherMailboxesRefreshing || (state.auth.stage !== "ready" && !localMode()) || others.length === 0) {
+	if ((state.auth.stage !== "ready" && !localMode()) || others.length === 0) {
+		return;
+	}
+
+	if (otherMailboxesRefreshing) {
+		otherMailboxesStale = true;
 		return;
 	}
 
 	otherMailboxesRefreshing = true;
+	otherMailboxesStale = false;
 	let changed = false;
 
 	try {
 		await Promise.all(
 			others.map(async (mailbox) => {
 				try {
-					const unread = await inboxUnread(mailbox.serverUrl, mailbox.slot);
+					await reading;
+					const source = reading ? unified.source(mailbox.slot) : undefined;
+					const unread = source?.status === "ready" && source.unread !== null ? source.unread : await inboxUnread(mailbox.serverUrl, mailbox.slot);
 					noticeUnread(mailbox.slot, mailbox.email, unread);
 
 					if (otherMailboxUnread.get(mailbox.slot) !== unread) {
@@ -8117,8 +10123,13 @@ async function refreshOtherMailboxes(): Promise<void> {
 		otherMailboxesRefreshing = false;
 	}
 
-	if (changed && quietRefreshAllowed()) {
-		render();
+	if (changed) {
+		screenStale = true;
+		catchUp();
+	}
+
+	if (otherMailboxesStale) {
+		void refreshOtherMailboxes();
 	}
 }
 
@@ -8173,6 +10184,16 @@ async function synchronizeVaultIndex(): Promise<void> {
 
 	state.sync.status = "syncing";
 	state.sync.error = "";
+	await openOfflineCopy();
+
+	if (!isOffline()) {
+		await flushQueue();
+	}
+
+	if (!unlockedVault) {
+		return;
+	}
+
 	void loadSignature();
 	if (!filters.loaded) void loadFilters();
 	const delegated = Boolean(sharedAccess());
@@ -8224,6 +10245,7 @@ async function synchronizeVaultIndex(): Promise<void> {
 	render();
 	void refreshOtherMailboxes();
 	startLiveUpdates();
+	void downloadForOffline();
 
 	if ((state.auth.account?.vaultRegistration.previousKeys?.length ?? 0) > 0) {
 		void reencryptStoredMail();
@@ -8252,26 +10274,55 @@ function quietRefreshAllowed(): boolean {
 	);
 }
 
+let mailboxStale = false;
+let screenStale = false;
+
+function catchUp(): void {
+	if (!quietRefreshAllowed()) {
+		return;
+	}
+
+	if (mailboxStale) {
+		void refreshQuietly();
+	} else if (screenStale) {
+		screenStale = false;
+		render();
+	}
+}
+
 async function refreshQuietly(): Promise<void> {
-	if (refreshing || localMode() || !quietRefreshAllowed()) {
+	if (localMode()) {
+		return;
+	}
+
+	if (refreshing || !quietRefreshAllowed()) {
+		mailboxStale = true;
 		return;
 	}
 
 	refreshing = true;
+	mailboxStale = false;
 	const before = mailboxSignature();
+	let changed = false;
 
 	try {
 		await refreshMailbox(false);
+		changed = mailboxSignature() !== before;
 	} catch {
-		return;
+		changed = false;
 	} finally {
 		refreshing = false;
 	}
 
-	if (mailboxSignature() !== before && quietRefreshAllowed()) {
-		void loadSharedActivity();
-		render();
+	if (changed) {
+		screenStale = true;
+
+		if (quietRefreshAllowed()) {
+			void loadSharedActivity();
+		}
 	}
+
+	catchUp();
 }
 
 function resetMailAccountDraft(): void {
@@ -8587,8 +10638,15 @@ async function setMessageLabel(ids: string[], keyword: string, on: boolean): Pro
 		return;
 	}
 
+	const labelled = indexedIds(targets);
+	const add = on ? [keyword] : [];
+	const remove = on ? [] : [keyword];
+
 	try {
-		await changeMailboxFlags(state.auth.serverUrl, indexedIds(targets), on ? [keyword] : [], on ? [] : [keyword]);
+		await serverChange(
+			() => ({ kind: "flags", id: newChangeId(), scope: "mailbox", ids: labelled, add, remove }),
+			() => changeMailboxFlags(state.auth.serverUrl, labelled, add, remove),
+		);
 	} catch (error) {
 		reportActionError(error);
 	}
@@ -8688,8 +10746,16 @@ async function setMessageFlag(ids: string[], flag: "\\Seen" | "\\Flagged", on: b
 
 	try {
 		await Promise.all([
-			stored.length > 0 && changeMailboxFlags(state.auth.serverUrl, stored, add, remove),
-			connected.length > 0 && changeConnectedFlags(state.auth.serverUrl, connected, add, remove),
+			stored.length > 0 &&
+				serverChange(
+					() => ({ kind: "flags", id: newChangeId(), scope: "mailbox", ids: stored, add, remove }),
+					() => changeMailboxFlags(state.auth.serverUrl, stored, add, remove),
+				),
+			connected.length > 0 &&
+				serverChange(
+					() => ({ kind: "flags", id: newChangeId(), scope: "connected", ids: connected, add, remove }),
+					() => changeConnectedFlags(state.auth.serverUrl, connected, add, remove),
+				),
 		]);
 	} catch (error) {
 		reportActionError(error);
@@ -8744,6 +10810,7 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 
 	if (localMode()) {
 		try {
+			if (folder === "inbox") local.filters?.ignore(moving.map((item) => item.messageId));
 			await local.mailbox?.move(movingIds, folder);
 			publishLocal();
 			render();
@@ -8760,10 +10827,20 @@ async function moveMessages(ids: string[], folder: string): Promise<void> {
 	const native = movingIds.filter((id) => !connected.includes(id));
 	connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, folder: folderNameFor(folder) })));
 
+	const target = folderNameFor(folder);
+
 	try {
 		await Promise.all([
-			native.length > 0 && moveMailboxMessages(state.auth.serverUrl, native, folderNameFor(folder)),
-			connected.length > 0 && moveConnectedMessages(state.auth.serverUrl, connected, folderNameFor(folder)),
+			native.length > 0 &&
+				serverChange(
+					() => ({ kind: "move", id: newChangeId(), scope: "mailbox", ids: native, folder: target }),
+					() => moveMailboxMessages(state.auth.serverUrl, native, target),
+				),
+			connected.length > 0 &&
+				serverChange(
+					() => ({ kind: "move", id: newChangeId(), scope: "connected", ids: connected, folder: target }),
+					() => moveConnectedMessages(state.auth.serverUrl, connected, target),
+				),
 		]);
 	} catch (error) {
 		connected.forEach((id) => rememberConnected(id, (entry) => ({ ...entry, folder: folderNameFor(previous.get(id) ?? "inbox") })));
@@ -8834,6 +10911,7 @@ async function deleteMessage(id: string): Promise<void> {
 	try {
 		if (message.indexed) {
 			await deleteMailboxMessages(state.auth.serverUrl, [id]);
+			refreshKeptSoon();
 		} else {
 			await deleteVaultObject(state.auth.serverUrl, id);
 		}
@@ -8876,6 +10954,7 @@ async function emptyTrash(): Promise<void> {
 
 	try {
 		const result = await emptyMailboxTrash(serverUrl);
+		refreshKeptSoon();
 		if (state.auth.account?.id !== accountId) return;
 		await refreshMailbox(true);
 		toast(result.deleted === 1 ? "1 message permanently deleted from Trash." : `${result.deleted} messages permanently deleted from Trash.`);
@@ -9305,6 +11384,65 @@ function scheduleKeyCheck(): void {
 	}
 }
 
+interface EncryptionPlan {
+	protocol: "openpgp" | "smime" | null;
+	status: string;
+}
+
+async function encryptionPlan(address: string, recipients: string[]): Promise<EncryptionPlan> {
+	if (!(await ensureKeyring())) {
+		return { protocol: null, status: "Your keys could not be loaded" };
+	}
+
+	if (keyring.protection === "locked") {
+		return { protocol: null, status: "Unlock your keys to encrypt this message" };
+	}
+
+	const emails = recipients.map((value) => parseAddress(value)?.address ?? value);
+	const certificates = await smimeReadiness(address, emails);
+	const hasKey = keyring.own.length > 0;
+
+	if (!hasKey && !certificates.canEncrypt) {
+		return {
+			protocol: null,
+			status:
+				missingKeys().length > 0
+					? "Import your private key on this device under Settings first"
+					: certificates.hasCertificate
+						? `None of your S/MIME certificates can encrypt mail from ${address}`
+						: "Create an OpenPGP key or import an S/MIME certificate under Settings first",
+		};
+	}
+
+	if (emails.length === 0) {
+		return { protocol: null, status: "Add recipients to check their keys" };
+	}
+
+	const withoutKey = hasKey ? [...(await findRecipientKeys(emails))].filter(([, key]) => !key).map(([email]) => email) : [];
+
+	if (hasKey && withoutKey.length === 0) {
+		return { protocol: "openpgp", status: "Encrypted and signed with OpenPGP for every recipient" };
+	}
+
+	if (certificates.canEncrypt && certificates.missing.length === 0) {
+		return {
+			protocol: "smime",
+			status: `Encrypted${certificates.canSign ? " and signed" : ""} with S/MIME for every recipient. The subject stays readable`,
+		};
+	}
+
+	const problems = [
+		...(hasKey ? [`no OpenPGP key for ${withoutKey.join(", ")}`] : []),
+		...(certificates.canEncrypt ? [`no S/MIME certificate for ${certificates.missing.join(", ")}`] : []),
+	].join(" and ");
+	return { protocol: null, status: `${problems.charAt(0).toUpperCase()}${problems.slice(1)}` };
+}
+
+function composeAddress(): string {
+	const available = sendingAccounts();
+	return (available.find((item) => item.id === state.compose.accountId) ?? available[0])?.address ?? "";
+}
+
 async function checkComposeKeys(): Promise<void> {
 	if (!state.compose.encrypt) {
 		return;
@@ -9314,20 +11452,10 @@ async function checkComposeKeys(): Promise<void> {
 	const recipients = [state.compose.to, state.compose.cc, state.compose.bcc].flatMap(composeRecipients);
 	state.compose.keyStatus = "Checking recipient keys";
 	showKeyStatus();
-
-	if (!(await ensureKeyring())) {
-		state.compose.keyStatus = "Your OpenPGP keys could not be loaded";
-	} else if (keyring.own.length === 0) {
-		state.compose.keyStatus = "Create or import your own OpenPGP key under Settings first";
-	} else if (recipients.length === 0) {
-		state.compose.keyStatus = "Add recipients to check their keys";
-	} else {
-		const found = await findRecipientKeys(recipients);
-		const missing = [...found].filter(([, key]) => !key).map(([email]) => email);
-		state.compose.keyStatus = missing.length === 0 ? "Encrypted and signed for every recipient" : `No OpenPGP key for ${missing.join(", ")}`;
-	}
+	const plan = await encryptionPlan(composeAddress(), recipients);
 
 	if (run === keyCheckRun) {
+		state.compose.keyStatus = plan.status;
 		showKeyStatus();
 	}
 }
@@ -9428,6 +11556,7 @@ function blankCompose(): ComposeState {
 		draftSaving: false,
 		draftStatus: "",
 		encrypt: false,
+		sign: "default",
 		keyStatus: "",
 		countdown: 0,
 		scheduling: false,
@@ -9440,6 +11569,7 @@ function blankCompose(): ComposeState {
 		protectDays: PROTECTED_DEFAULT_DAYS,
 		remind: false,
 		remindDays: 3,
+		waiting: false,
 	};
 }
 
@@ -9780,33 +11910,64 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 	const content = composeContent(compose);
 	const draftHtml = content.html && !isHtmlDocument(compose.html) ? sanitizeComposeHtml(compose.html) : content.html;
 	const valid = (value: string) => composeRecipients(value).filter((address) => /^[^\s@]+@[^\s@]+$/u.test(address));
-	const draft = {
+	const subject = compose.subject
+		.replace(/[\r\n]+/gu, " ")
+		.trim()
+		.slice(0, 998);
+	const envelope = {
 		...(compose.draftId && { draftId: compose.draftId }),
 		...(account && { from: account.address }),
 		to: valid(compose.to),
 		cc: valid(compose.cc),
 		bcc: valid(compose.bcc),
-		subject: compose.subject
-			.replace(/[\r\n]+/gu, " ")
-			.trim()
-			.slice(0, 998),
-		text: content.text,
-		...(draftHtml && { html: draftHtml }),
 		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
 		...(compose.references.length > 0 && { references: compose.references }),
+	};
+	const readable = {
+		...envelope,
+		subject,
+		text: content.text,
+		...(draftHtml && { html: draftHtml }),
 		...(compose.attachments.length > 0 && {
 			attachments: compose.attachments.map((attachment) => ({ filename: attachment.name, contentType: attachment.type, content: base64(attachment.content) })),
 		}),
 	};
+	const sender = account?.address ?? local.mailbox?.account.email ?? state.auth.email;
+	const build = async () =>
+		compose.encrypt
+			? {
+					...envelope,
+					subject: "...",
+					text: "",
+					...(await encryptCompose(
+						sender,
+						envelope.to,
+						envelope.cc,
+						envelope.bcc,
+						subject,
+						{ text: content.text, ...(draftHtml && { html: draftHtml }) },
+						compose,
+						true,
+					)),
+				}
+			: readable;
 	compose.dirty = false;
 	compose.draftSaving = true;
 	compose.draftStatus = "Saving draft";
 	renderDraftStatus();
 	draftPromise = (async () => {
 		try {
-			const id = localMode() ? await saveLocalDraft(compose, draft) : await saveDraft(state.auth.serverUrl, draft);
-			compose.draftId = id;
-			compose.draftStatus = `Draft saved at ${displayTime(new Date(), { hour: "2-digit", minute: "2-digit" })}`;
+			const draft = await build();
+
+			const kept = localMode() ? false : await saveServerDraft(compose, draft);
+
+			if (localMode()) {
+				compose.draftId = await saveLocalDraft(compose, draft);
+			}
+
+			compose.draftStatus = kept
+				? `Draft kept on this ${nativeApp ? "device" : "browser"} until the server is back`
+				: `Draft saved at ${displayTime(new Date(), { hour: "2-digit", minute: "2-digit" })}`;
 		} catch (error) {
 			compose.dirty = true;
 			compose.draftStatus = error instanceof Error ? `Draft not saved. ${error.message}` : "Draft not saved";
@@ -9831,10 +11992,43 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 	return draftPromise;
 }
 
+async function replaceQueuedDraft(compose: ComposeState, draft?: Record<string, unknown>): Promise<void> {
+	const key = composeKeys.get(compose);
+	const earlier = queued.filter(
+		(change) => change.kind === "draft" && (change.compose === key || (compose.draftId !== "" && change.draft.draftId === compose.draftId)),
+	);
+
+	if (draft) {
+		await enqueue({ kind: "draft", id: newChangeId(), compose: composeKey(compose), draft });
+	}
+
+	for (const change of earlier) {
+		await dequeue(change.id);
+	}
+}
+
+async function saveServerDraft(compose: ComposeState, draft: Parameters<typeof saveDraft>[1]): Promise<boolean> {
+	if (!queueing()) {
+		try {
+			compose.draftId = await saveDraft(state.auth.serverUrl, draft);
+			await replaceQueuedDraft(compose);
+			return false;
+		} catch (error) {
+			if (!offlineCopy || !isOffline() || !unreachable(error)) {
+				throw error;
+			}
+		}
+	}
+
+	await replaceQueuedDraft(compose, draft as Record<string, unknown>);
+	return true;
+}
+
 async function discardDraft(): Promise<void> {
 	clearTimeout(draftTimer);
 	await draftPromise;
 	const id = state.compose.draftId;
+	await replaceQueuedDraft(state.compose).catch(() => undefined);
 	clearCompose();
 	render();
 
@@ -9862,10 +12056,27 @@ async function openDraft(id: string): Promise<void> {
 	await draftPromise;
 
 	try {
-		const { email, release } = await decryptVaultMail(id);
+		let opened = await decryptVaultMail(id);
+
+		if (pgpStates.get(id)?.needsUnlock) {
+			opened.release();
+
+			if (!(await unlockOpenPgp())) {
+				return;
+			}
+
+			opened = await decryptVaultMail(id);
+		}
+
+		const { email, release } = opened;
 
 		try {
+			if (pgpStates.get(id)?.kind === "locked") {
+				throw new Error("This draft is encrypted with an OpenPGP key that is not on this device");
+			}
+
 			clearCompose();
+			state.compose.encrypt = pgpStates.get(id)?.kind === "decrypted";
 			const from = mailboxes(email.from)[0]?.address?.toLowerCase();
 			const available = sendingAccounts();
 			const list = (value: Address[] | undefined) =>
@@ -9890,6 +12101,7 @@ async function openDraft(id: string): Promise<void> {
 				}));
 			state.compose.draftId = id;
 			state.compose.open = true;
+			void checkComposeKeys();
 		} finally {
 			release();
 		}
@@ -9932,19 +12144,16 @@ function composeRecipients(value: string): string[] {
 	];
 }
 
-async function encryptCompose(
+function composedDraft(
 	address: string,
 	to: string[],
 	cc: string[],
 	bcc: string[],
 	subject: string,
 	content: { text: string; html?: string },
-): Promise<string> {
-	if (!(await ensureKeyring())) {
-		throw new Error("Your OpenPGP keys could not be loaded");
-	}
-
-	return encryptDraft({
+	compose: ComposeState,
+) {
+	return {
 		from: { name: "", address },
 		to,
 		cc,
@@ -9952,10 +12161,85 @@ async function encryptCompose(
 		subject,
 		text: content.text,
 		html: content.html ?? "",
-		attachments: state.compose.attachments,
-		...(state.compose.inReplyTo && { inReplyTo: state.compose.inReplyTo }),
-		...(state.compose.references.length > 0 && { references: state.compose.references }),
-	});
+		attachments: compose.attachments,
+		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
+		...(compose.references.length > 0 && { references: compose.references }),
+	};
+}
+
+async function encryptCompose(
+	address: string,
+	to: string[],
+	cc: string[],
+	bcc: string[],
+	subject: string,
+	content: { text: string; html?: string },
+	compose = state.compose,
+	selfOnly = false,
+): Promise<{ openpgp: string } | { smime: SmimeBody }> {
+	if (!(await ensureKeyring())) {
+		throw new Error("Your keys could not be loaded");
+	}
+
+	if (keyring.protection === "locked" && !selfOnly) {
+		await unlockOpenPgp();
+	}
+
+	const draft = composedDraft(address, to, cc, bcc, subject, content, compose);
+
+	if (selfOnly) {
+		const certified = keyring.own.length === 0 && keyring.protection !== "locked" && (await smimeReadiness(address, [])).canEncrypt;
+		return certified ? { smime: await encryptDraftSmime(draft, { selfOnly }) } : { openpgp: await encryptDraft(draft, { selfOnly }) };
+	}
+
+	const plan = await encryptionPlan(address, [...to, ...cc, ...bcc]);
+
+	if (plan.protocol === "smime") {
+		return { smime: await encryptDraftSmime(draft) };
+	}
+
+	if (plan.protocol === "openpgp" || (keyring.own.length > 0 && keyring.smime.length === 0)) {
+		return { openpgp: await encryptDraft(draft) };
+	}
+
+	throw new Error(`${plan.status}. Add what is missing under Settings or turn off encryption`);
+}
+
+async function signCompose(
+	address: string,
+	to: string[],
+	cc: string[],
+	bcc: string[],
+	subject: string,
+	content: { text: string; html?: string },
+): Promise<{ openpgpSigned: PgpSignedBody } | { smime: SmimeBody } | undefined> {
+	const choice = state.compose.sign;
+
+	if (choice === "off" || (choice === "default" && !signsByDefault())) {
+		return undefined;
+	}
+
+	if (!(await ensureKeyring())) {
+		throw new Error("Your keys could not be loaded");
+	}
+
+	if (keyring.protection === "locked") {
+		await unlockOpenPgp();
+	}
+
+	if (keyring.protection === "locked") {
+		throw new Error("Unlock your keys to sign this message or turn off signing");
+	}
+
+	await syncSmime();
+	const method = composeSignMethod(address);
+
+	if (!method) {
+		return undefined;
+	}
+
+	const draft = composedDraft(address, to, cc, bcc, subject, content, state.compose);
+	return method === "openpgp" ? { openpgpSigned: await signDraftOpenPgp(draft) } : { smime: await signDraft(draft) };
 }
 
 let sendTimer: ReturnType<typeof setInterval> | undefined;
@@ -10087,9 +12371,17 @@ async function matchLoadedFollowUps(): Promise<void> {
 }
 
 function canSnooze(message: MailMessage): boolean {
-	return (
-		remindersAvailable() && message.indexed === true && (message.folder === "inbox" || message.folder === "archive" || message.folder.startsWith("custom:"))
-	);
+	const place = message.folder === "inbox" || message.folder === "archive" || message.folder.startsWith("custom:");
+
+	if (localMode()) {
+		return local.snooze !== null && place && Boolean(message.messageId);
+	}
+
+	return remindersAvailable() && message.indexed === true && place;
+}
+
+function snoozeReturnFolder(returnMailbox: string): string {
+	return localMode() ? (local.mailbox?.folderId(returnMailbox) ?? "inbox") : folderIdFor(returnMailbox);
 }
 
 function canRemind(): boolean {
@@ -10210,7 +12502,15 @@ function reminderNotice(message: MailMessage, conversation?: Conversation<MailMe
 	if (snoozed) {
 		return notice(
 			"clock",
-			`Snoozed until ${scheduleTimeText(new Date(snoozed.wakeAt))}. It comes back to ${folderItems().find((item) => item.id === folderIdFor(snoozed.returnMailbox))?.label ?? snoozed.returnMailbox} unread.`,
+			`Snoozed until ${scheduleTimeText(new Date(snoozed.wakeAt))}. It comes back to ${folderItems().find((item) => item.id === snoozeReturnFolder(snoozed.returnMailbox))?.label ?? (localMode() ? "Inbox" : snoozed.returnMailbox)} unread${localMode() ? " the next time this app is open after that" : ""}.`,
+			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>Unsnooze</button>`,
+		);
+	}
+
+	if (localMode() && message.folder === "snoozed") {
+		return notice(
+			"clock",
+			"This message was snoozed on another device or in another app, so this device does not know when it is due.",
 			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>Unsnooze</button>`,
 		);
 	}
@@ -10272,7 +12572,93 @@ async function applyReminderPanel(at: Date): Promise<void> {
 	}
 }
 
+async function snoozeLocal(ids: string[], at: Date): Promise<void> {
+	const snooze = local.snooze;
+
+	if (!snooze) {
+		return;
+	}
+
+	const snoozed = await snooze.snooze(ids, at);
+
+	if (state.folder !== "snoozed") {
+		selectAfterRemoval(snoozed);
+	}
+
+	publishLocal();
+	scheduleLocalWake();
+	syncLocalFolder("snoozed");
+	toast(`Snoozed until ${scheduleTimeText(at)}`, "success");
+}
+
+async function unsnoozeLocal(ids: string[]): Promise<void> {
+	const snooze = local.snooze;
+
+	if (!snooze) {
+		return;
+	}
+
+	try {
+		local.filters?.ignore(ids.map((id) => local.mailbox?.entry(id)?.summary.messageId));
+		const returning = await snooze.unsnooze(ids);
+
+		if (state.folder === "snoozed") {
+			selectAfterRemoval([...returning.keys()]);
+		}
+
+		publishLocal();
+		scheduleLocalWake();
+		render();
+		for (const folder of new Set(returning.values())) syncLocalFolder(folder);
+	} catch (error) {
+		reportActionError(error);
+	}
+}
+
+function scheduleLocalWake(): void {
+	clearTimeout(local.wakeTimer);
+	const next = local.snooze?.next();
+
+	if (next === null || next === undefined) {
+		return;
+	}
+
+	const wait = next - Date.now();
+	local.wakeTimer = setTimeout(() => void refreshLocal(false), wait > 0 ? Math.min(wait + 1000, 60 * 60_000) : 5 * 60_000);
+}
+
+async function runLocalAutomation(): Promise<void> {
+	const { filters: rules, snooze } = local;
+
+	try {
+		await rules?.run();
+		const woken = (await snooze?.wake()) ?? [];
+
+		if (woken.length > 0) {
+			rules?.ignore(woken);
+			await rules?.run();
+		}
+
+		local.automationError = "";
+	} catch (error) {
+		const message = localErrorText(error);
+
+		if (message !== local.automationError && state.sync.status !== "error") {
+			toast(`Filters and snoozed mail could not be handled. ${message}`, "error");
+		}
+
+		local.automationError = message;
+	}
+
+	scheduleLocalWake();
+}
+
 async function snoozeIds(ids: string[], at: Date): Promise<void> {
+	if (localMode()) {
+		await snoozeLocal(ids, at);
+		return;
+	}
+
 	const wanted = new Set(ids);
 	const snoozing = state.messages.filter((item) => wanted.has(item.id) && item.indexed).map((item) => item.id);
 
@@ -10281,6 +12667,7 @@ async function snoozeIds(ids: string[], at: Date): Promise<void> {
 	}
 
 	const result = await snoozeMessages(state.auth.serverUrl, snoozing, at);
+	refreshKeptSoon();
 
 	if (state.folder !== "snoozed") {
 		selectAfterRemoval(snoozing);
@@ -10292,10 +12679,16 @@ async function snoozeIds(ids: string[], at: Date): Promise<void> {
 }
 
 async function unsnooze(ids: string[]): Promise<void> {
+	if (localMode()) {
+		await unsnoozeLocal(ids);
+		return;
+	}
+
 	const returning = new Map(ids.map((id) => [id, folderIdFor(reminderState.snoozed.get(id)?.returnMailbox ?? "INBOX")]));
 
 	try {
 		const result = await unsnoozeMessages(state.auth.serverUrl, ids);
+		refreshKeptSoon();
 
 		if (state.folder === "snoozed") {
 			selectAfterRemoval(ids);
@@ -10588,7 +12981,7 @@ function scheduledRow(item: ScheduledMessage): string {
 	];
 	const when = sending
 		? `<span class="scheduled-sending">Sending now</span>`
-		: `<label class="scheduled-time" for="scheduled-time-${escape(item.id)}"><span>${failed ? "Not sent" : "Sends"}</span><input id="scheduled-time-${escape(item.id)}" type="datetime-local" data-change="scheduled-time" data-id="${escape(item.id)}" value="${escape(localInputValue(new Date(item.sendAt)))}" ${disabled}></label>`;
+		: `<label class="scheduled-time" for="scheduled-time-${escape(item.id)}"><span>${failed ? "Not sent" : "Sends"}</span><input id="scheduled-time-${escape(item.id)}" type="datetime-local" data-change="scheduled-time" data-id="${escape(item.id)}" value="${escape(localInputValue(new Date(item.sendAt)))}" required ${disabled}></label>`;
 	return `
       <article class="scheduled-item${failed ? " failed" : ""}">
         <span class="scheduled-icon">${icon(failed ? "alert" : "clock", 18)}</span>
@@ -10655,6 +13048,101 @@ function replaceScheduled(item: ScheduledMessage): void {
 		.sort((left, right) => left.sendAt.localeCompare(right.sendAt));
 }
 
+function composeAgain(content: Parameters<typeof sendQueuedMail>[1]): void {
+	detachCompose();
+	const available = sendingAccounts();
+	const primary = nativeAccountView();
+	const from = (content.from ?? primary?.address ?? "").toLowerCase();
+	const native = (account: MailAccount) => Boolean(primary && (account.id === primary.id || account.id.startsWith(`${primary.id}:`)));
+	state.compose.accountId = available.find((account) => native(account) && account.address.toLowerCase() === from)?.id ?? primary?.id ?? available[0]?.id ?? "";
+	state.compose.to = content.to.join(", ");
+	state.compose.cc = (content.cc ?? []).join(", ");
+	state.compose.bcc = (content.bcc ?? []).join(", ");
+	state.compose.showCopies = Boolean(state.compose.cc || state.compose.bcc);
+	state.compose.subject = content.subject;
+	state.compose.html = content.html ? cleanEditorHtml(content.html) : textToHtml(content.text);
+	state.compose.inReplyTo = content.inReplyTo ?? "";
+	state.compose.references = content.references ?? [];
+	state.compose.attachments = (content.attachments ?? []).map((item) => ({
+		name: attachmentName(item.filename),
+		type: attachmentType(item.contentType),
+		content: Uint8Array.from(atob(item.content), (character) => character.charCodeAt(0)),
+	}));
+	state.compose.open = true;
+	markComposeDirty();
+}
+
+async function editQueuedSend(id: string): Promise<void> {
+	const change = queued.find((item): item is QueuedSend => item.id === id && item.kind === "send" && item.editable);
+
+	if (!change) {
+		return;
+	}
+
+	await dequeue(id);
+	state.storageDetailsOpen = false;
+	composeAgain(change.message as unknown as Parameters<typeof sendQueuedMail>[1]);
+	state.compose.draftId = change.draftId ?? "";
+	render();
+}
+
+async function removeQueuedSend(id: string): Promise<void> {
+	const change = queued.find((item): item is QueuedSend => item.id === id && item.kind === "send");
+
+	if (
+		!change ||
+		!(await confirmDialog({
+			title: "Remove this message?",
+			message: change.draftId ? "It is not sent. The draft saved before stays in Drafts." : "It is not sent and cannot be brought back.",
+			confirm: "Remove message",
+			danger: true,
+		}))
+	) {
+		return;
+	}
+
+	await dequeue(id);
+	render();
+}
+
+function queuedSummary(): string {
+	const failed = failedSends().length;
+	return [waitingText(queued), failed > 0 ? `${failed} ${failed === 1 ? "message" : "messages"} could not be sent` : ""].filter(Boolean).join(". ");
+}
+
+async function keepQueuedOrConfirm(title: string, confirm: string): Promise<boolean> {
+	return (
+		localMode() ||
+		queued.length === 0 ||
+		confirmDialog({
+			title,
+			message: `${queuedSummary()}. It is removed from this ${nativeApp ? "device" : "browser"} and never reaches the server.`,
+			confirm,
+			danger: true,
+		})
+	);
+}
+
+function waitingChangesContent(): string {
+	if (localMode() || queued.length === 0) {
+		return "";
+	}
+
+	const text = waitingText(queued);
+	const sends = queued.filter((change): change is QueuedSend => change.kind === "send");
+	const rows = sends
+		.map(
+			(change) =>
+				`<li><div><strong>${escape(change.subject || "No subject")}</strong><span>To ${escape(change.to.join(", "))}</span>${change.failed ? `<span class="waiting-failed">Not sent. ${escape(change.failed)}</span>` : ""}</div><div class="waiting-actions">${change.editable ? `<button type="button" class="text-button" data-action="queued-edit" data-id="${escape(change.id)}">Edit</button>` : ""}<button type="button" class="text-button" data-action="queued-remove" data-id="${escape(change.id)}">Remove</button></div></li>`,
+		)
+		.join("");
+	return `<div class="waiting-changes">${text ? `<p>${escape(text)}.</p>` : ""}${rows ? `<ul>${rows}</ul>` : ""}</div>`;
+}
+
+function syncTrouble(): boolean {
+	return state.sync.status === "error" || isOffline() || failedSends().length > 0;
+}
+
 async function editScheduled(id: string): Promise<void> {
 	await scheduledAction(id, async () => {
 		const content = await scheduledMessage(state.auth.serverUrl, id);
@@ -10665,28 +13153,7 @@ async function editScheduled(id: string): Promise<void> {
 
 		await cancelScheduledMessage(state.auth.serverUrl, id);
 		scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
-		detachCompose();
-		const available = sendingAccounts();
-		const primary = nativeAccountView();
-		const from = (content.from ?? primary?.address ?? "").toLowerCase();
-		const native = (account: MailAccount) => Boolean(primary && (account.id === primary.id || account.id.startsWith(`${primary.id}:`)));
-		state.compose.accountId =
-			available.find((account) => native(account) && account.address.toLowerCase() === from)?.id ?? primary?.id ?? available[0]?.id ?? "";
-		state.compose.to = content.to.join(", ");
-		state.compose.cc = (content.cc ?? []).join(", ");
-		state.compose.bcc = (content.bcc ?? []).join(", ");
-		state.compose.showCopies = Boolean(state.compose.cc || state.compose.bcc);
-		state.compose.subject = content.subject;
-		state.compose.html = content.html ? cleanEditorHtml(content.html) : textToHtml(content.text);
-		state.compose.inReplyTo = content.inReplyTo ?? "";
-		state.compose.references = content.references ?? [];
-		state.compose.attachments = (content.attachments ?? []).map((item) => ({
-			name: attachmentName(item.filename),
-			type: attachmentType(item.contentType),
-			content: Uint8Array.from(atob(item.content), (character) => character.charCodeAt(0)),
-		}));
-		state.compose.open = true;
-		markComposeDirty();
+		composeAgain(content);
 		return "The message is no longer scheduled. It is saved in Drafts while you edit it";
 	});
 }
@@ -10827,6 +13294,7 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			...(state.compose.references.length > 0 && { references: state.compose.references }),
 		};
 		const encrypted = state.compose.encrypt ? await encryptCompose(account.address, recipients, cc, bcc, subject, content) : undefined;
+		const signed = encrypted ? undefined : await signCompose(account.address, recipients, cc, bcc, subject, content);
 		const outgoing = {
 			...(native && account.address !== primary?.address && { from: account.address }),
 			to: recipients,
@@ -10834,8 +13302,10 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			...(bcc.length > 0 && { bcc }),
 			...threading,
 			...(encrypted
-				? { subject: "...", text: "", openpgp: encrypted }
-				: { subject, text: content.text || " ", ...(content.html && { html: content.html }), ...(attachments.length > 0 && { attachments }) }),
+				? { subject: "openpgp" in encrypted ? "..." : subject, text: "", ...encrypted }
+				: signed
+					? { subject, text: "", ...signed }
+					: { subject, text: content.text || " ", ...(content.html && { html: content.html }), ...(attachments.length > 0 && { attachments }) }),
 		};
 		if (sendAt) {
 			const item = await scheduleNativeMail(state.auth.serverUrl, outgoing, sendAt);
@@ -10851,7 +13321,39 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			return;
 		}
 
-		const result = native ? await sendNativeMail(state.auth.serverUrl, outgoing) : await sendMail(state.auth.serverUrl, account.id, outgoing);
+		const key = crypto.randomUUID();
+		let result: Awaited<ReturnType<typeof sendNativeMail>> | undefined;
+
+		if (!(native && queueing())) {
+			try {
+				result = native ? await sendNativeMail(state.auth.serverUrl, outgoing, key) : await sendMail(state.auth.serverUrl, account.id, outgoing);
+			} catch (error) {
+				if (!native || !offlineCopy || !isOffline() || !unreachable(error)) {
+					throw error;
+				}
+			}
+		}
+
+		if (!result) {
+			await enqueue({
+				kind: "send",
+				id: newChangeId(),
+				key,
+				message: outgoing as Record<string, unknown>,
+				to: recipients,
+				subject,
+				editable: !encrypted && !signed,
+				...(state.compose.draftId && { draftId: state.compose.draftId }),
+				...(state.compose.remind && canRemind() && { remindDays: state.compose.remindDays }),
+			});
+			await replaceQueuedDraft(state.compose).catch(() => undefined);
+			state.compose.sent = true;
+			state.compose.waiting = true;
+			state.compose.dirty = false;
+			state.compose.draftId = "";
+			state.compose.result = `RabbitMail Server cannot be reached. The message is kept on this ${nativeApp ? "device" : "browser"} and is sent when the server is back`;
+			return;
+		}
 
 		if (result.accepted.length === 0) {
 			throw new Error("The SMTP server rejected every recipient");
@@ -10860,6 +13362,7 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 		state.compose.sent = true;
 		state.compose.dirty = false;
 		await dropSentDraft();
+		refreshKeptSoon();
 
 		const recipientCount = `${result.accepted.length} ${result.accepted.length === 1 ? "recipient" : "recipients"}`;
 		const deliveryResult = result.queued
@@ -10940,8 +13443,10 @@ async function submitLogin(): Promise<void> {
 	}
 }
 
-async function openStandardVault(account: ServerAccount): Promise<void> {
-	unlockedVault = await currentSessionOnly(unlockVaultWithKey(account.vaultRegistration, await fetchVaultKey(state.auth.serverUrl)));
+async function openStandardVault(account: ServerAccount, keptKey?: string): Promise<void> {
+	const vaultKey = keptKey ?? (await fetchVaultKey(state.auth.serverUrl));
+	unlockedVault = await currentSessionOnly(unlockVaultWithKey(account.vaultRegistration, vaultKey));
+	standardVaultKey = vaultKey;
 	state.messages = [];
 	state.sync.storage = null;
 	emptyTrashBusy = false;
@@ -11180,7 +13685,7 @@ function openDomainManagement(): void {
 	state.domainManagement.error = "";
 	render();
 
-	if (!serverless() && !sharedAccess()) {
+	if (!serverless() && !sharedAccess() && !isOffline()) {
 		void loadDomainManagement();
 	}
 }
@@ -11410,11 +13915,18 @@ function resetMailboxSession(): void {
 	local.mailbox = null;
 	local.dav?.close();
 	local.dav = null;
+	local.filters = null;
+	local.snooze = null;
+	clearTimeout(local.wakeTimer);
+	local.automationError = "";
 	local.extra = new Set();
 	local.countsAt = 0;
 	useBackends(null, null);
 	useLocalLabels(null);
 	unlockedVault = undefined;
+	standardVaultKey = undefined;
+	closeOfflineCopy();
+	setOffline(false);
 	resetKeyring();
 	summaryCache?.close();
 	summaryCache = undefined;
@@ -11440,6 +13952,7 @@ function resetMailboxSession(): void {
 		folderTotals,
 		fullMessages,
 		calendarInviteStatus,
+		calendarInviteInfo,
 		loadingMessages,
 		messageErrors,
 		frameHeights,
@@ -11545,6 +14058,7 @@ async function switchMailbox(slot: string | null): Promise<void> {
 			render();
 		}
 	}, 4000);
+	leaveForUnified(slot);
 	resetMailboxSession();
 
 	if (slot !== null) {
@@ -11552,6 +14066,31 @@ async function switchMailbox(slot: string | null): Promise<void> {
 	}
 
 	await restoreSession();
+}
+
+async function confirmSignOut(): Promise<void> {
+	if (!(await keepQueuedOrConfirm("Sign out and lose what waits for the server?", "Sign out"))) {
+		return;
+	}
+
+	const account = localMode() ? undefined : state.auth.account?.id;
+	const remove =
+		account !== undefined &&
+		(await deviceKeysExist(account)) &&
+		(await confirmDialog({
+			title: "Remove your private keys from this device?",
+			message:
+				"Your OpenPGP private keys are kept only on this device. They stay here for the next time you sign in unless you remove them now. Remove them if this is not your own device, and make sure you have a backup first.",
+			confirm: "Remove keys",
+			cancel: "Keep keys",
+			danger: true,
+		}));
+
+	await signOut();
+
+	if (remove && account) {
+		await destroyDeviceKeys(account).catch(() => undefined);
+	}
 }
 
 async function signOut(accountDeleted = false): Promise<void> {
@@ -11581,12 +14120,16 @@ async function signOut(accountDeleted = false): Promise<void> {
 	}
 
 	const signedOutAccount = state.auth.account?.id;
+	const signedOutSlot = sessionSlot();
+	keptVaults.delete(signedOutSlot);
 	const { serverUrl, email, error } = state.auth;
 	resetMailboxSession();
 	Object.assign(state.auth, { serverUrl, email, error });
 
 	if (signedOutAccount) {
 		void SummaryCache.destroy(signedOutAccount);
+		void destroyOfflineCopy(serverUrl, signedOutSlot, signedOutAccount);
+		dropUnusedShell(signedOutAccount);
 	}
 
 	if (leavingMailbox) {
@@ -11621,6 +14164,8 @@ function publishLocal(): void {
 	}
 
 	const accountId = `local:${mailbox.account.id}`;
+	reminderState.snoozed = local.snooze?.view() ?? new Map();
+	reminderState.loaded = local.snooze !== null;
 	state.customFolders = mailbox.map.custom.map((folder) => folder.label);
 	state.messages = mailbox
 		.entries()
@@ -11638,6 +14183,8 @@ function publishLocal(): void {
 	if (state.selectedId && !listed.has(state.selectedId)) {
 		state.selectedId = "";
 	}
+
+	selectPending();
 }
 
 let localRefresh: Promise<void> | undefined;
@@ -11672,6 +14219,8 @@ function refreshLocal(full: boolean): Promise<void> {
 				await currentSessionOnly(mailbox.sync(folder));
 			}
 
+			await currentSessionOnly(runLocalAutomation());
+
 			if (full || Date.now() - local.countsAt > 5 * 60_000) {
 				await currentSessionOnly(mailbox.refreshCounts());
 				local.countsAt = Date.now();
@@ -11692,6 +14241,10 @@ function refreshLocal(full: boolean): Promise<void> {
 
 		publishLocal();
 		localNotice();
+
+		if (full) {
+			void refreshOtherMailboxes();
+		}
 
 		if (full || (mailboxSignature() !== before && quietRefreshAllowed())) {
 			render();
@@ -11759,6 +14312,16 @@ async function openLocalFolder(folder: string, older = false): Promise<void> {
 function localWatchEvent(event: WatchEvent): void {
 	if (event.kind === "changed") {
 		void refreshLocal(false);
+
+		if (state.view === "contacts" && local.mailbox?.contacts?.offered && !local.dav?.config?.contactHome) {
+			void refreshAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render());
+		}
+
+		if (local.mailbox?.calendars?.offered && !local.dav?.config?.calendarHome) {
+			local.mailbox.calendars.changed();
+			if (state.view === "calendar") void refreshCalendarQuietly(state.auth.serverUrl, render);
+		}
+
 		return;
 	}
 
@@ -11795,8 +14358,26 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 
 	local.mailbox = mailbox;
 	useLocalLabels(`local:${mailbox.account.id}`);
+	[local.filters, local.snooze] = await currentSessionOnly(Promise.all([LocalFilters.open(mailbox), LocalSnooze.open(mailbox)]));
 	local.dav = await currentSessionOnly(LocalDav.open(mailbox.account, localDavChanged).catch(() => null));
-	useBackends(local.dav, local.dav);
+
+	if (mailbox.calendars) {
+		const calendars = mailbox.calendars;
+		calendars.connector = async (input) => {
+			if (!local.dav) throw new Error("Calendars could not be connected on this device");
+			const source = await local.dav.connectCalendar(input);
+			useLocalBackends();
+			return source;
+		};
+		await currentSessionOnly(calendars.restore());
+		void calendars.probe().then((offered) => {
+			if (local.mailbox !== mailbox) return;
+			useLocalBackends();
+			if (offered && state.view === "calendar") void loadCalendar(state.auth.serverUrl, render);
+		});
+	}
+
+	useLocalBackends();
 	setConnectionUser(() => mailbox.account.imap.username || mailbox.account.email);
 	state.auth.stage = "local";
 	state.profileId = "all";
@@ -11804,11 +14385,13 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 	state.messages = [];
 	state.selectedId = "";
 	state.sync.status = "syncing";
+	void loadSignature();
+	void loadFilters();
 	publishLocal();
 	render();
 	mailbox.watch(localWatchEvent);
 
-	if (local.dav?.configured) {
+	if (local.dav?.configured || mailbox.contacts) {
 		void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 	}
 
@@ -11817,6 +14400,14 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 	}
 
 	await refreshLocal(true);
+}
+
+function useLocalBackends(): void {
+	const overJmap = local.mailbox?.calendars?.offered ? local.mailbox.calendars : null;
+	useBackends(
+		local.dav?.config?.calendarHome ? local.dav : (overJmap ?? local.dav),
+		local.dav?.config?.contactHome ? local.dav : (local.mailbox?.contacts ?? local.dav),
+	);
 }
 
 function localDavChanged(): void {
@@ -11841,6 +14432,7 @@ async function connectLocalDav(): Promise<void> {
 		try {
 			await dav.connect({ address, username, password, ...(pinnedCertificate && { pinnedCertificate }) });
 			Object.assign(localDav, { form: false, address: "", username: "", password: "" });
+			useLocalBackends();
 			toast("Calendars and contacts are connected.", "success");
 			void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 			break;
@@ -11874,8 +14466,10 @@ async function disconnectLocalDav(): Promise<void> {
 	)
 		return;
 	await local.dav.disconnect().catch((error: unknown) => toast(davErrorText(error), "error"));
+	useLocalBackends();
 	resetCalendar();
 	resetAddressBook();
+	if (local.mailbox?.contacts) void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 	render();
 }
 
@@ -11887,17 +14481,22 @@ function localDavSection(): string {
 	const form = localDav.form || !config;
 	const row = (label: string, value: string) => `<tr><td><strong>${escape(label)}</strong></td><td>${escape(value)}</td></tr>`;
 	const passwordHint = account.auth === "password" ? "Same as your mail" : "Required for this account";
+	const overJmap = [
+		local.mailbox?.contacts?.offered === true && !config?.contactHome ? "contacts" : "",
+		local.mailbox?.calendars?.offered === true && !config?.calendarHome ? "calendars" : "",
+	].filter(Boolean);
+	const jmapNote = overJmap.join(" and ");
 	return `
     <section class="domain-section">
       <div class="domain-section-heading"><div><span class="eyebrow">CalDAV and CardDAV</span><h3>Calendars and contacts</h3></div>${config ? `<button type="button" class="secondary-button" data-action="local-dav-disconnect">Disconnect</button>` : ""}</div>
-      <p class="domain-help">${config ? "Calendars and contacts sync straight between this device and your server. The copy kept here is encrypted." : account.auth === "oauth" ? "Google and Microsoft accounts do not offer CalDAV with this sign-in. Enter another server below if you use one." : "RabbitMail looks for the calendar and contacts addresses of your mail provider. Leave the address empty to try, or copy it from your provider's settings."}</p>
+      <p class="domain-help">${config ? "Calendars and contacts sync straight between this device and your server. The copy kept here is encrypted." : account.auth === "oauth" ? "Google and Microsoft accounts do not offer CalDAV with this sign-in. Enter another server below if you use one." : "RabbitMail looks for the calendar and contacts addresses of your mail provider. Leave the address empty to try, or copy it from your provider's settings."}${jmapNote ? ` Your ${jmapNote} already come from the mail server over JMAP.` : ""}</p>
       ${
 				config
 					? `<div class="domain-table-wrap"><table class="domain-table"><tbody>
         ${row("Server", config.hosts.join(", "))}
         ${row("Signed in as", config.username)}
-        ${row("Calendars", config.calendarHome ? "Connected" : "Not offered by this server")}
-        ${row("Contacts", config.contactHome ? "Connected" : "Not offered by this server")}
+        ${row("Calendars", config.calendarHome ? "Connected" : overJmap.includes("calendars") ? "From the mail server over JMAP" : "Not offered by this server")}
+        ${row("Contacts", config.contactHome ? "Connected" : overJmap.includes("contacts") ? "From the mail server over JMAP" : "Not offered by this server")}
       </tbody></table></div>`
 					: ""
 			}
@@ -11926,7 +14525,8 @@ async function openLocalMail(id: string): Promise<{ email: Email; metadata: Stor
 	const raw = await mailbox.raw(id);
 
 	try {
-		const email = await parseMail(raw, POSTAL_OPTIONS);
+		const outer = await parseMail(raw, POSTAL_OPTIONS);
+		const email = await openPgpMessage(id, raw, outer);
 		const metadata: StoredMailMessageMetadata = {
 			version: 1,
 			source: "imap",
@@ -11942,6 +14542,11 @@ async function openLocalMail(id: string): Promise<{ email: Email; metadata: Stor
 			metadata,
 			release: () => {
 				eraseAttachments(email.attachments);
+
+				if (email !== outer) {
+					eraseAttachments(outer.attachments);
+				}
+
 				raw.fill(0);
 			},
 		};
@@ -12001,8 +14606,20 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 		date: new Date(),
 		messageId: newMessageId(account.email),
 	};
-	const outgoing = composeMime(draft);
 	const invalid = [...recipients, ...draft.cc, ...draft.bcc].some((value) => !parseAddress(value));
+
+	if (recipients.length === 0 || invalid) {
+		throw new Error("Check the recipients. One of the addresses is not valid");
+	}
+
+	const plain = (values: string[]) => values.map((value) => parseAddress(value)!.address);
+	const encrypted = state.compose.encrypt
+		? await encryptCompose(account.email, plain(recipients), plain(draft.cc), plain(draft.bcc), subject, content)
+		: undefined;
+	const signed = encrypted ? undefined : await signCompose(account.email, plain(recipients), plain(draft.cc), plain(draft.bcc), subject, content);
+	const autocrypt = ((await ensureKeyring()) && ownAutocrypt(account.email)) || undefined;
+	const sealed = { ...draft, ...encrypted, ...signed, ...(autocrypt && { autocrypt }) };
+	const outgoing = composeMime(sealed);
 
 	if (outgoing.envelope.length === 0 || invalid) {
 		throw new Error("Check the recipients. One of the addresses is not valid");
@@ -12016,7 +14633,7 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 
 	if (!saved && hasSent) {
 		saved = await mailbox
-			.append("sent", composeMime({ ...draft, keepBcc: true }).raw, ["\\Seen"])
+			.append("sent", composeMime({ ...sealed, keepBcc: true }).raw, ["\\Seen"])
 			.then(() => true)
 			.catch(() => false);
 	}
@@ -12043,7 +14660,7 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 
 async function saveLocalDraft(
 	compose: ComposeState,
-	draft: { to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; html?: string },
+	draft: { to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; html?: string; openpgp?: string; smime?: SmimeBody },
 ): Promise<string> {
 	const mailbox = local.mailbox;
 
@@ -12068,7 +14685,7 @@ async function saveLocalDraft(
 		subject: draft.subject,
 		text: draft.text,
 		...(draft.html && { html: draft.html }),
-		attachments: compose.attachments,
+		...(draft.smime ? { smime: draft.smime } : draft.openpgp ? { openpgp: draft.openpgp } : { attachments: compose.attachments }),
 		...(compose.inReplyTo && { inReplyTo: compose.inReplyTo }),
 		...(compose.references.length > 0 && { references: compose.references }),
 		keepBcc: true,
@@ -12103,11 +14720,14 @@ async function removeLocalDraft(draftId: string): Promise<void> {
 async function leaveLocal(): Promise<void> {
 	const slot = sessionSlot();
 	const email = local.mailbox?.account.email ?? state.auth.email;
+	const keys = (await ensureKeyring()) && (keyring.own.length > 0 || keyring.protection === "locked");
 
 	if (
 		!(await confirmDialog({
 			title: `Remove ${email} from this device?`,
-			message: "Its saved password and the mail cached here are deleted. Mail on the server stays.",
+			message: keys
+				? "Its saved password, the mail cached here and your OpenPGP private keys are deleted. The keys exist only on this device, so back them up under Settings first if you still need them. Mail on the server stays."
+				: "Its saved password and the mail cached here are deleted. Mail on the server stays.",
 			confirm: "Remove",
 			danger: true,
 		}))
@@ -12115,13 +14735,22 @@ async function leaveLocal(): Promise<void> {
 		return;
 	}
 
+	const removed = local.mailbox?.account.id ?? slot;
+	resetKeyring();
+	await closeLocalKeyStore(removed);
+
 	local.mailbox?.close();
 	local.mailbox = null;
 	local.dav?.close();
 	local.dav = null;
+	local.filters = null;
+	local.snooze = null;
+	clearTimeout(local.wakeTimer);
 	useBackends(null, null);
 	await removeLocalAccount(slot).catch(() => undefined);
 	await forgetLocalCache(slot);
+	const signatureKey = localSignatureKey(removed);
+	if (signatureKey) localStorage.removeItem(signatureKey);
 	const remaining = forgetMailbox(slot);
 
 	if (nativeAndroid && !remaining.some((mailbox) => mailbox.kind === "imap")) {
@@ -12150,9 +14779,17 @@ function localAccountSection(): string {
       <p class="domain-help">This device connects straight to your mail provider. RabbitMail Server is not involved. The password stays in this device's secure storage and mail cached here is encrypted.</p>
       <div class="domain-table-wrap"><table class="domain-table"><tbody>
         ${row("Name on sent mail", account.displayName || "Not set")}
-        ${row("Incoming mail", `${account.imap.host}:${account.imap.port}`, `${security(account.imap.security)}, signed in as ${account.imap.username}${account.imap.pinnedCertificate ? ", trusted certificate" : ""}`)}
-        ${row("Outgoing mail", `${account.smtp.host}:${account.smtp.port}`, `${security(account.smtp.security)}, signed in as ${account.smtp.username}${account.smtp.pinnedCertificate ? ", trusted certificate" : ""}`)}
-        ${row("Sign-in", signIn)}
+        ${
+					account.jmap
+						? row(
+								"Mail over JMAP",
+								account.jmap.url,
+								`HTTPS, signed in ${account.jmap.token ? "with an API token" : `as ${account.jmap.username}`}${account.jmap.pinnedCertificate ? ", trusted certificate" : ""}`,
+							)
+						: `${row("Incoming mail", `${account.imap.host}:${account.imap.port}`, `${security(account.imap.security)}, signed in as ${account.imap.username}${account.imap.pinnedCertificate ? ", trusted certificate" : ""}`)}
+        ${row("Outgoing mail", `${account.smtp.host}:${account.smtp.port}`, `${security(account.smtp.security)}, signed in as ${account.smtp.username}${account.smtp.pinnedCertificate ? ", trusted certificate" : ""}`)}`
+				}
+        ${account.jmap ? "" : row("Sign-in", signIn)}
         ${capabilities ? row("New mail", capabilities.idle ? "Arrives instantly" : "Checked every two minutes") : ""}
       </tbody></table></div>
     </section>`;
@@ -12220,10 +14857,13 @@ function editLocalAccount(): void {
 		smtpPort: String(account.smtp.port),
 		smtpSecurity: account.smtp.security,
 		smtpUsername: account.smtp.username,
-		pinned: {
-			...(account.imap.pinnedCertificate && { imap: account.imap.pinnedCertificate }),
-			...(account.smtp.pinnedCertificate && { smtp: account.smtp.pinnedCertificate }),
-		},
+		...(account.jmap && { protocol: "jmap" as const, jmapUrl: account.jmap.url, jmapUsername: account.jmap.username }),
+		pinned: account.jmap
+			? { ...(account.jmap.pinnedCertificate && { jmap: account.jmap.pinnedCertificate }) }
+			: {
+					...(account.imap.pinnedCertificate && { imap: account.imap.pinnedCertificate }),
+					...(account.smtp.pinnedCertificate && { smtp: account.smtp.pinnedCertificate }),
+				},
 		auth: account.auth,
 		oauth: account.oauthProvider ?? "",
 		detectedFor: account.email.toLowerCase(),
@@ -12253,7 +14893,15 @@ function cancelConnect(): void {
 	}
 }
 
-function updateConnect(name: string, value: string): void {
+function updateConnect(name: string, value: string): boolean {
+	if (name === "connect-protocol") {
+		connect.protocol = value === "jmap" ? "jmap" : "imap";
+		connect.auth = connect.protocol === "jmap" ? "password" : connect.auth;
+		connect.error = "";
+		connect.trust = null;
+		return true;
+	}
+
 	const fields: Record<string, keyof ConnectForm> = {
 		"connect-email": "email",
 		"connect-name": "displayName",
@@ -12267,11 +14915,13 @@ function updateConnect(name: string, value: string): void {
 		"connect-smtp-port": "smtpPort",
 		"connect-smtp-security": "smtpSecurity",
 		"connect-smtp-username": "smtpUsername",
+		"connect-jmap-url": "jmapUrl",
+		"connect-jmap-username": "jmapUsername",
 	};
 	const field = fields[name];
 
 	if (!field) {
-		return;
+		return false;
 	}
 
 	if (field === "imapSecurity" || field === "smtpSecurity") {
@@ -12282,6 +14932,8 @@ function updateConnect(name: string, value: string): void {
 
 	if (field === "imapHost") delete connect.pinned.imap;
 	if (field === "smtpHost") delete connect.pinned.smtp;
+	if (field === "jmapUrl") delete connect.pinned.jmap;
+	return false;
 }
 
 function applySuggestion(found: LocalSuggestion): void {
@@ -12298,7 +14950,30 @@ function applySuggestion(found: LocalSuggestion): void {
 	connect.pinned = {};
 }
 
+function jmapAddress(): string {
+	const typed = connect.jmapUrl.trim();
+	const domain = connect.email.trim().split("@")[1] ?? "";
+	return typed || (domain ? `https://${domain}` : "");
+}
+
 function connectAccount(): LocalAccount {
+	if (connect.protocol === "jmap") {
+		const address = jmapAddress();
+		const full = address.includes("://") ? address : `https://${address}`;
+		const host = URL.canParse(full) ? new URL(full) : null;
+		const username = connect.jmapUsername.trim() || connect.email.trim();
+		const placeholder = { host: host?.hostname ?? "", port: Number(host?.port) || 443, security: "tls" as const, username };
+		return {
+			id: connect.slot,
+			email: connect.email.trim(),
+			displayName: connect.displayName.trim(),
+			imap: placeholder,
+			smtp: placeholder,
+			auth: "password",
+			jmap: { url: address, username, ...(connect.pinned.jmap && { pinnedCertificate: connect.pinned.jmap }) },
+		};
+	}
+
 	const server = (prefix: "imap" | "smtp") => ({
 		host: connect[`${prefix}Host`].trim(),
 		port: Number(connect[`${prefix}Port`]),
@@ -12319,6 +14994,14 @@ function connectAccount(): LocalAccount {
 
 async function detectServers(): Promise<void> {
 	const email = connect.email.trim().toLowerCase();
+
+	if (connect.protocol === "jmap") {
+		if (!jmapAddress()) {
+			throw new Error("Enter the address of the JMAP server");
+		}
+
+		return;
+	}
 
 	if ((connect.advanced && connect.imapHost) || connect.detectedFor === email) {
 		return;
@@ -12456,8 +15139,25 @@ function connectScreen(): string {
 	const providerName = provider === "google" ? "Google" : "Microsoft";
 	const usingOAuth = connect.auth === "oauth";
 	const keep = connect.editing ? "Leave empty to keep the saved one" : "";
-	const servers = connect.advanced
-		? `
+	const jmap = connect.protocol === "jmap";
+	const protocol = `
+        <label class="auth-field" for="connect-protocol">
+          <span>Connect with</span>
+          <select id="connect-protocol" name="connect-protocol" data-input="connect-protocol">
+            <option value="imap" ${jmap ? "" : "selected"}>IMAP and SMTP</option>
+            <option value="jmap" ${jmap ? "selected" : ""}>JMAP</option>
+          </select>
+        </label>`;
+	const servers = !connect.advanced
+		? ""
+		: jmap
+			? `
+        ${protocol}
+        ${connectField("JMAP server", "connect-jmap-url", connect.jmapUrl, "text", "url", false)}
+        <small class="connect-hint">Leave empty to use the domain of your email address. RabbitMail looks for the JMAP service at this address over HTTPS.</small>
+        ${connectField("User name", "connect-jmap-username", connect.jmapUsername, "text", "username", false)}`
+			: `
+        ${protocol}
         <div class="auth-divider"><span>Incoming mail (IMAP)</span></div>
         <div class="connect-grid">
           ${connectField("Server", "connect-imap-host", connect.imapHost)}
@@ -12472,12 +15172,11 @@ function connectScreen(): string {
           ${connectSecurity("Security", "connect-smtp-security", connect.smtpSecurity)}
           ${connectField("User name", "connect-smtp-username", connect.smtpUsername, "text", "username", false)}
         </div>
-        ${usingOAuth ? "" : connectField("SMTP password, only if it differs", "connect-smtp-password", connect.smtpPassword, "password", "current-password", false)}`
-		: "";
+        ${usingOAuth ? "" : connectField("SMTP password, only if it differs", "connect-smtp-password", connect.smtpPassword, "password", "current-password", false)}`;
 	const trust = connect.trust
 		? `
         <div class="connect-trust" role="alert">
-          <strong>${connect.trust.part === "imap" ? "The incoming mail server" : "The outgoing mail server"} uses a certificate this device does not trust</strong>
+          <strong>${connect.trust.part === "jmap" ? "The JMAP server" : connect.trust.part === "imap" ? "The incoming mail server" : "The outgoing mail server"} uses a certificate this device does not trust</strong>
           <p>That is normal for Proton Mail Bridge and servers with a self-signed certificate. Trust it only if this is your own server or app. Its SHA-256 fingerprint is</p>
           <code>${escape(groupedFingerprint(connect.trust.fingerprint).toUpperCase())}</code>
           <div><button type="button" class="auth-secondary" data-action="connect-distrust">Cancel</button><button type="button" class="auth-primary" data-action="connect-trust">Trust this certificate</button></div>
@@ -12485,10 +15184,10 @@ function connectScreen(): string {
 		: "";
 
 	return `
-      <div class="auth-heading"><span class="eyebrow">${connect.editing ? "Server settings" : "Any mail server"}</span><h1>${connect.editing ? "Change how RabbitMail connects" : "Sign in with IMAP and SMTP"}</h1><p>RabbitMail connects from this device straight to Gmail, Outlook, Fastmail, Mailu, Stalwart or any other mail server. Your password stays in this device's secure storage.</p></div>
+      <div class="auth-heading"><span class="eyebrow">${connect.editing ? "Server settings" : "Any mail server"}</span><h1>${connect.editing ? "Change how RabbitMail connects" : jmap ? "Sign in with JMAP" : "Sign in with IMAP and SMTP"}</h1><p>RabbitMail connects from this device straight to Gmail, Outlook, Fastmail, Mailu, Stalwart or any other mail server. Your password stays in this device's secure storage.</p></div>
       <form class="auth-form" data-form="connect">
         ${connectField("Email address", "connect-email", connect.email, "email", "email")}
-        ${usingOAuth ? `<p class="auth-notice">Signed in with ${escape(providerName)}.</p>` : connectField("Password or app password", "connect-password", connect.password, "password", "current-password", !connect.editing && !connect.advanced)}
+        ${usingOAuth ? `<p class="auth-notice">Signed in with ${escape(providerName)}.</p>` : connectField(jmap ? "Password, app password or API token" : "Password or app password", "connect-password", connect.password, "password", "current-password", !connect.editing && !connect.advanced)}
         ${keep && !usingOAuth ? `<small class="connect-hint">${escape(keep)}</small>` : ""}
         ${connectField("Your name on sent mail", "connect-name", connect.displayName, "text", "name", false)}
         ${connect.note ? `<p class="auth-notice" role="status">${escape(connect.note)}</p>` : ""}
@@ -12496,7 +15195,7 @@ function connectScreen(): string {
         ${trust}
         ${connect.error ? `<p class="auth-error">${escape(connect.error)}</p>` : ""}
         <button class="auth-primary" type="submit" ${connect.busy ? "disabled" : ""}>${connect.busy ? escape(connect.status || "Checking the connection") : connect.editing ? "Check and save" : "Sign in"}</button>
-        ${oauthReady && !usingOAuth ? `<button class="auth-secondary" type="button" data-action="connect-oauth" ${connect.busy ? "disabled" : ""}>${icon("key", 17)}Sign in with ${providerName}</button>` : ""}
+        ${oauthReady && !usingOAuth && !jmap ? `<button class="auth-secondary" type="button" data-action="connect-oauth" ${connect.busy ? "disabled" : ""}>${icon("key", 17)}Sign in with ${providerName}</button>` : ""}
       </form>
       <div class="auth-options"><button data-action="connect-advanced">${connect.advanced ? "Hide servers" : "Servers"}</button><button data-action="connect-cancel">${connect.editing && local.mailbox ? "Cancel" : "Back"}</button></div>`;
 }
@@ -12619,6 +15318,59 @@ root.addEventListener("click", (event) => {
 		}
 		return;
 	}
+	if (
+		action === "calendar-invite-answer" ||
+		action === "calendar-invite-record" ||
+		action === "calendar-invite-remove" ||
+		action === "calendar-invite-update"
+	) {
+		const listed = state.messages.find((item) => item.id === messageId);
+		const invite = listed && fullMessage(listed)?.calendarInvite;
+		const answer = actionable.dataset.answer;
+
+		if (!invite || calendarInviteStatus.get(messageId)?.state === "busy") {
+			return;
+		}
+
+		const task =
+			action === "calendar-invite-record"
+				? recordInvitationReply(state.auth.serverUrl, invite.ical)
+				: action === "calendar-invite-remove"
+					? removeCancelledEvent(state.auth.serverUrl, invite.ical)
+					: action === "calendar-invite-update"
+						? updateInvitedEvent(state.auth.serverUrl, invite.ical)
+						: answer === "accepted" || answer === "tentative" || answer === "declined"
+							? answerInvitation(state.auth.serverUrl, invite.ical, answer)
+							: null;
+
+		if (!task) {
+			return;
+		}
+
+		const before = calendarInviteStatus.get(messageId);
+		const shown = calendarInviteInfo.get(messageId);
+		calendarInviteStatus.set(messageId, { text: "", state: "busy", ...(before?.answer && { answer: before.answer }) });
+		render();
+		void task
+			.then((text) => {
+				calendarInviteStatus.clear();
+				calendarInviteInfo.clear();
+				calendarInviteInfo.set(messageId, shown ?? null);
+				calendarInviteStatus.set(messageId, { text, state: "added", ...(answer && { answer }) });
+			})
+			.catch((error: unknown) => {
+				calendarInviteStatus.set(messageId, {
+					text: error instanceof Error ? error.message : "The calendar could not be changed",
+					state: "failed",
+					...(before?.answer && { answer: before.answer }),
+				});
+			})
+			.finally(() => {
+				void loadCalendar(state.auth.serverUrl, render);
+				render();
+			});
+		return;
+	}
 	if (action && handleCalendarAction(action, actionable, state.auth.serverUrl, render)) return;
 	if (action && handleAddressBookAction(action, actionable, state.auth.serverUrl, render)) return;
 	if (action?.startsWith("protected-") && handleProtectedAction(action, actionable, state.auth.serverUrl, render)) return;
@@ -12629,8 +15381,24 @@ root.addEventListener("click", (event) => {
 	}
 
 	if (action === "folder" && actionable.dataset.folder) {
+		if (actionable.dataset.folder === "inbox") {
+			setUnified(false);
+		}
+
 		chooseFolder(actionable.dataset.folder as Folder);
+	} else if (action === "all-inboxes") {
+		showAllInboxes();
+	} else if (action === "unified-message" && actionable.dataset.slot !== undefined && actionable.dataset.message) {
+		openForeign(actionable.dataset.slot, actionable.dataset.message);
+		return;
+	} else if (action === "unified-star" && actionable.dataset.slot !== undefined && actionable.dataset.message) {
+		void starForeign(actionable.dataset.slot, actionable.dataset.message);
+		return;
+	} else if (action === "unified-retry" && actionable.dataset.slot !== undefined) {
+		void unified.refresh(actionable.dataset.slot);
+		return;
 	} else if (action === "message" && actionable.dataset.message) {
+		pendingOpen = null;
 		const listed = state.messages.find((message) => message.id === actionable.dataset.message);
 
 		if (listed?.folder === "drafts" && (listed.indexed || localMode())) {
@@ -12745,7 +15513,7 @@ root.addEventListener("click", (event) => {
 	} else if (action === "show-more-messages") {
 		state.listLimit += LIST_PAGE;
 	} else if (action === "load-older-messages") {
-		void loadOlderMessages();
+		void (unifiedShown() && !deepSearchActive() ? loadOlderUnified() : loadOlderMessages());
 		return;
 	} else if (action === "retry-message" && messageId) {
 		messageErrors.delete(messageId);
@@ -12955,10 +15723,15 @@ root.addEventListener("click", (event) => {
 		pgp.exportPassphrase = "";
 	} else if (action === "pgp-remove-own" && actionable.dataset.fingerprint) {
 		const fingerprint = actionable.dataset.fingerprint;
+		const absent = missingKeys().some((item) => item.summary.fingerprint === fingerprint);
 
 		void confirmDialog({
-			title: "Remove this private key?",
-			message: "Mail encrypted to it can no longer be read unless you have a backup.",
+			title: absent ? "Remove this key from your list?" : "Remove this private key?",
+			message: absent
+				? "Its private key is not on this device. Devices that hold it keep their copy, and other devices stop asking for it."
+				: keyring.deviceOnly
+					? "The private key is deleted from this device and taken off your list. Mail encrypted to it can no longer be read here unless you have a backup."
+					: "Mail encrypted to it can no longer be read unless you have a backup.",
 			confirm: "Remove key",
 			danger: true,
 		}).then((remove) => {
@@ -12999,7 +15772,128 @@ root.addEventListener("click", (event) => {
 		state.compose.encrypt = !state.compose.encrypt;
 		if (state.compose.encrypt) state.compose.protect = false;
 		state.compose.keyStatus = "";
-		void checkComposeKeys();
+		if (state.compose.draftId || state.compose.dirty) markComposeDirty();
+		void checkComposeKeys().then(() => {
+			if (state.compose.encrypt && keyring.protection === "locked") void unlockOpenPgp();
+		});
+	} else if (action === "toggle-sign") {
+		const address = composeAddress();
+		const methods = signMethods(address);
+		const active = composeSignMethod(address);
+
+		if (!active && methods.length === 0) {
+			void unlockOpenPgp().then(async (unlocked) => {
+				if (!unlocked) {
+					return;
+				}
+
+				await syncSmime();
+				const first = signMethods(composeAddress())[0];
+
+				if (first) {
+					state.compose.sign = first;
+				} else {
+					pgp.error = `You have no OpenPGP key or S/MIME certificate for ${composeAddress()} that can sign`;
+				}
+
+				render();
+			});
+			return;
+		}
+
+		state.compose.sign = active ? (methods[methods.indexOf(active) + 1] ?? "off") : (methods[0] ?? "off");
+	} else if (action === "smime-import-key") {
+		settingsView.tab = "smime";
+		root.querySelector<HTMLElement>('[data-action="open-domain-management"]')?.click();
+		requestAnimationFrame(() => root.querySelector("#smime-import-file")?.scrollIntoView({ block: "center" }));
+		return;
+	} else if (action === "smime-download-own" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+		void ownCertificateText(fingerprint).then((text) => downloadText(`${fingerprint.slice(0, 16)}.pem`, text, "application/x-pem-file"), reportActionError);
+		return;
+	} else if (action === "smime-download-contact" && actionable.dataset.fingerprint && actionable.dataset.email) {
+		const { email, fingerprint } = actionable.dataset;
+		void contactCertificateText(email, fingerprint).then((text) => downloadText(`${email}.pem`, text, "application/x-pem-file"), reportActionError);
+		return;
+	} else if (action === "smime-export" && actionable.dataset.fingerprint) {
+		smimeForm.exportFor = actionable.dataset.fingerprint;
+		smimeForm.exportPassword = "";
+	} else if (action === "smime-export-cancel") {
+		smimeForm.exportFor = "";
+		smimeForm.exportPassword = "";
+	} else if (action === "smime-remove-own" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+		void confirmDialog({
+			title: "Remove this certificate?",
+			message: "Its private key is deleted here. Mail encrypted to it can no longer be read unless you still have the certificate file.",
+			confirm: "Remove certificate",
+			danger: true,
+		}).then((remove) => {
+			if (!remove) return;
+			void pgpAction(async () => {
+				await removeOwnCertificate(fingerprint);
+				return "The certificate was removed";
+			});
+		});
+		return;
+	} else if (action === "smime-remove-contact" && actionable.dataset.fingerprint && actionable.dataset.email) {
+		const { email, fingerprint } = actionable.dataset;
+		void pgpAction(async () => {
+			await removeContactCertificate(email, fingerprint);
+			reopenCertificateMail(fingerprint);
+			return `The certificate for ${email} was removed`;
+		});
+		return;
+	} else if (action === "smime-trust" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+		void confirmDialog({
+			title: "Trust this certificate?",
+			message: `No certificate authority on the trusted list vouches for it, so anyone could have made it. Trust it only after you compared this fingerprint with its owner in another way: ${groupedFingerprint(fingerprint)}`,
+			confirm: "Trust certificate",
+		}).then((trust) => {
+			if (!trust) return;
+			void pgpAction(async () => {
+				await setCertificateTrusted(fingerprint, true);
+				reopenCertificateMail(fingerprint);
+				return "You now trust this certificate";
+			});
+		});
+		return;
+	} else if (action === "smime-distrust" && actionable.dataset.fingerprint) {
+		const fingerprint = actionable.dataset.fingerprint;
+		void pgpAction(async () => {
+			await setCertificateTrusted(fingerprint, false);
+			reopenCertificateMail(fingerprint);
+			return "You no longer trust this certificate";
+		});
+		return;
+	} else if (action === "pgp-unlock") {
+		void unlockOpenPgp();
+		return;
+	} else if (action === "pgp-import-key") {
+		settingsView.tab = "openpgp";
+		root.querySelector<HTMLElement>('[data-action="open-domain-management"]')?.click();
+		requestAnimationFrame(() => root.querySelector("#pgp-import-text")?.scrollIntoView({ block: "center" }));
+		return;
+	} else if (action === "pgp-keep-on-device") {
+		keepPgpKeysOnDevice();
+		return;
+	} else if (action === "pgp-move-cancel") {
+		pgp.moving = false;
+		pgp.movePassphrase = "";
+	} else if (action === "pgp-store-on-server") {
+		storePgpKeysOnServer();
+		return;
+	} else if (action === "pgp-forget") {
+		forgetSealedKeys();
+		return;
+	} else if (action === "pgp-passphrase-remove") {
+		void pgpAction(async () => {
+			await clearKeyringPassphrase();
+			await rememberUnlock(false);
+			return "The passphrase was removed";
+		});
+		return;
 	} else if (action === "mobile-navigation") {
 		state.mobileView = "navigation";
 	} else if (action === "mobile-messages") {
@@ -13026,6 +15920,12 @@ root.addEventListener("click", (event) => {
 			void loadFilters();
 		}
 
+		return;
+	} else if (action === "open-domain-management" && isOffline()) {
+		openDomainManagement();
+		void loadOpenPgp();
+		void loadFilters();
+		void loadSignature().then(render);
 		return;
 	} else if (action === "open-domain-management") {
 		openDomainManagement();
@@ -13127,6 +16027,12 @@ root.addEventListener("click", (event) => {
 		state.storageDetailsOpen = true;
 		render();
 		root.querySelector<HTMLElement>('[data-action="close-storage-details"]')?.focus();
+		return;
+	} else if (action === "queued-edit" && actionable.dataset.id) {
+		void editQueuedSend(actionable.dataset.id);
+		return;
+	} else if (action === "queued-remove" && actionable.dataset.id) {
+		void removeQueuedSend(actionable.dataset.id);
 		return;
 	} else if (action === "close-storage-details") {
 		state.storageDetailsOpen = false;
@@ -13313,7 +16219,7 @@ root.addEventListener("click", (event) => {
 			setThemePreference(choice);
 		}
 	} else if (action === "logout") {
-		void signOut();
+		void confirmSignOut();
 		return;
 	} else if (action === "domain-shared-remove" && actionable.dataset.shared && actionable.dataset.member) {
 		const sharedId = actionable.dataset.shared;
@@ -13421,7 +16327,7 @@ root.addEventListener("input", (event) => {
 	}
 
 	if (name?.startsWith("connect-")) {
-		updateConnect(name, input.value);
+		if (updateConnect(name, input.value)) render();
 		return;
 	}
 
@@ -13679,6 +16585,12 @@ root.addEventListener("input", (event) => {
 		twoFactor.password = input.value;
 	} else if (name === "two-factor-code") {
 		twoFactor.code = input.value;
+	} else if (name === "pgp-passphrase") {
+		pgp.passphrase = input.value;
+	} else if (name === "pgp-passphrase-repeat") {
+		pgp.passphraseRepeat = input.value;
+	} else if (name === "pgp-remember" && input instanceof HTMLInputElement) {
+		pgp.remember = input.checked;
 	} else if (name === "pgp-address") {
 		pgp.address = input.value;
 	} else if (name === "pgp-profile") {
@@ -13689,8 +16601,16 @@ root.addEventListener("input", (event) => {
 		pgp.importPassphrase = input.value;
 	} else if (name === "pgp-contact-text") {
 		pgp.contactText = input.value;
+	} else if (name === "smime-import-password") {
+		smimeForm.password = input.value;
+	} else if (name === "smime-contact-text") {
+		smimeForm.contactText = input.value;
+	} else if (name === "smime-export-password") {
+		smimeForm.exportPassword = input.value;
 	} else if (name === "pgp-export-passphrase") {
 		pgp.exportPassphrase = input.value;
+	} else if (name === "pgp-move-passphrase") {
+		pgp.movePassphrase = input.value;
 	} else if (name === "app-password-label") {
 		mailApps.label = input.value;
 	} else if (name === "api-key-label") {
@@ -13825,6 +16745,16 @@ root.addEventListener("submit", (event) => {
 		submitPgpContact();
 	} else if (form.dataset.form === "pgp-export") {
 		submitPgpExport();
+	} else if (form.dataset.form === "smime-import") {
+		submitSmimeImport();
+	} else if (form.dataset.form === "smime-contact") {
+		submitSmimeContact();
+	} else if (form.dataset.form === "smime-export") {
+		submitSmimeExport();
+	} else if (form.dataset.form === "pgp-move") {
+		submitPgpMove();
+	} else if (form.dataset.form === "pgp-passphrase") {
+		submitPgpPassphrase();
 	} else if (form.dataset.form === "app-password") {
 		void submitAppPassword();
 	} else if (form.dataset.form === "api-key") {
@@ -13901,6 +16831,14 @@ document.addEventListener("keydown", (event) => {
 	}
 
 	if (deleteOpenMessageOnKey(event)) return;
+
+	const field = event.target instanceof HTMLInputElement ? event.target : null;
+
+	if (event.key === "Enter" && field?.dataset.calendarField === "guest" && field.value.trim() && !event.isComposing) {
+		event.preventDefault();
+		if (rememberCalendarFields(root, field, true)) render();
+		return;
+	}
 
 	if (event.key === "Enter" && (event.target as HTMLElement | null)?.id === "mail-search" && !event.isComposing) {
 		event.preventDefault();
@@ -14020,7 +16958,7 @@ root.addEventListener("change", (event) => {
 		void changeDomainShared((domainId) => setDomainSharedMember(state.auth.serverUrl, domainId, sharedId, email, role), "Access changed");
 		return;
 	}
-	if (rememberCalendarFields(root, event.target)) render();
+	if (rememberCalendarFields(root, event.target, true)) render();
 	const name = input.dataset.change;
 
 	if (name === "compose-files") {
@@ -14045,6 +16983,72 @@ root.addEventListener("change", (event) => {
 
 	if (name === "mail-account-sync-interval" && input.dataset.id) {
 		void changeMailAccountSyncInterval(input.dataset.id, Number(input.value));
+		return;
+	}
+
+	if (name === "keep-unlocked") {
+		if (input.checked) {
+			localStorage.setItem(KEEP_UNLOCKED_KEY, "on");
+		} else {
+			localStorage.removeItem(KEEP_UNLOCKED_KEY);
+			keptVaults.clear();
+		}
+
+		void unified.refresh();
+		render();
+		return;
+	}
+
+	if (name === "offline-keep" && state.auth.account) {
+		void changeOfflineKept(state.auth.account.id, input.checked);
+		return;
+	}
+
+	if (name === "offline-messages" && state.auth.account) {
+		setOfflineMessages(state.auth.account.id, Number(input.value));
+		render();
+		void downloadForOffline();
+		return;
+	}
+
+	if (name === "sign-default") {
+		if (input.checked) {
+			localStorage.setItem(signPreferenceKey(), "on");
+		} else {
+			localStorage.removeItem(signPreferenceKey());
+		}
+
+		render();
+		return;
+	}
+
+	if (name === "sign-default-method") {
+		localStorage.setItem(signPreferenceKey(), input.value === "smime" ? "smime" : "on");
+		render();
+		return;
+	}
+
+	if (name === "smime-import-file" || name === "smime-contact-file") {
+		const file = input.files?.[0];
+
+		if (file && file.size > 1024 * 1024) {
+			reportActionError(new Error("The file is too large to be a certificate"));
+		} else if (file) {
+			void file.arrayBuffer().then((buffer) => {
+				const bytes = new Uint8Array(buffer);
+
+				if (name === "smime-import-file") {
+					smimeForm.file = bytes;
+					smimeForm.fileName = file.name;
+					render();
+					root.querySelector<HTMLElement>("#smime-import-password")?.focus();
+					return;
+				}
+
+				void pgpAction(async () => `The certificate for ${(await importContactCertificates(bytes)).join(", ")} was added`);
+			}, reportActionError);
+		}
+
 		return;
 	}
 
@@ -14192,9 +17196,13 @@ function startLiveUpdates(): void {
 		return;
 	}
 
-	liveUpdates = connectLiveUpdates(state.auth.serverUrl, sessionSlot(), () => {
-		void refreshQuietly();
-		void watchActiveMailbox();
+	liveUpdates = connectLiveUpdates(state.auth.serverUrl, sessionSlot(), (slot) => {
+		if (slot === undefined || slot === sessionSlot()) {
+			void refreshQuietly();
+			void watchActiveMailbox();
+		} else {
+			void refreshOtherMailboxes();
+		}
 	});
 }
 
@@ -14230,7 +17238,8 @@ function refreshInBackground(): void {
 	}
 
 	void refreshQuietly();
-	void refreshOtherMailboxes();
+	catchUp();
+	void refreshOtherMailboxes(true);
 	void watchActiveMailbox();
 
 	if (!document.hidden) {
@@ -14247,6 +17256,7 @@ function refreshInBackground(): void {
 }
 
 setInterval(refreshInBackground, 60_000);
+root.addEventListener("focusout", () => setTimeout(catchUp, 0));
 document.addEventListener("visibilitychange", refreshInBackground);
 document.addEventListener("visibilitychange", liveUpdatesVisibility);
 document.addEventListener("visibilitychange", appBadgeVisibility);

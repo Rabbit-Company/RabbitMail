@@ -22,6 +22,8 @@ interface ContactRow {
 
 export class ContactError extends Error {}
 
+export type ContactChange = (accountId: string, id: string, action: "c" | "u" | "d") => Promise<void>;
+
 function contactFromRow(row: ContactRow): StoredContact | null {
 	const card = parseVCard(row.vcard);
 	return card ? { ...card, id: row.id, resourceName: row.resource_name, vcard: row.vcard, etag: row.etag, updatedAt: row.updated_at } : null;
@@ -33,9 +35,11 @@ export function validResourceName(value: string): boolean {
 
 export class ContactRepository {
 	readonly #database: SQL;
+	readonly #changed: ContactChange | undefined;
 
-	constructor(database: SQL) {
+	constructor(database: SQL, changed?: ContactChange) {
 		this.#database = database;
+		this.#changed = changed;
 	}
 
 	async list(accountId: string): Promise<StoredContact[]> {
@@ -115,7 +119,9 @@ export class ContactRepository {
       `;
 		}
 
-		return { contact: (await this.byResource(accountId, resourceName))!, created: !existing };
+		const contact = (await this.byResource(accountId, resourceName))!;
+		await this.#changed?.(accountId, contact.id, existing ? "u" : "c");
+		return { contact, created: !existing };
 	}
 
 	async create(accountId: string, input: ContactCardInput): Promise<StoredContact> {
@@ -136,6 +142,7 @@ export class ContactRepository {
 		}
 
 		await this.#database`DELETE FROM rabbitmail_contacts WHERE account_id = ${accountId} AND id = ${existing.id}`;
+		await this.#changed?.(accountId, existing.id, "d");
 		return true;
 	}
 }

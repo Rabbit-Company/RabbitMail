@@ -1,0 +1,17 @@
+{
+	"name": "@rabbitmail/smime",
+	"version": "0.17.0",
+	"description": "S/MIME for RabbitMail with X.509 certificates, CMS signatures and encryption and PKCS #12 files",
+	"private": true,
+	"author": "Rabbit Company <info@rabbit-company.com>",
+	"license": "EUPL-1.2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./roots": "./src/roots.ts"
+	},
+	"scripts": {
+		"check": "bun check --no-script",
+		"test": "bun test"
+	}
+}

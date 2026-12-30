@@ -1,3 +1,5 @@
+import { parseCalendarEvent } from "@rabbitmail/protocol";
+
 export type MailTransportSecurity = "tls" | "starttls";
 
 export interface MailServerSettings {
@@ -52,6 +54,27 @@ export interface OutgoingMailMessage {
 	references?: string[];
 	attachments?: OutgoingAttachment[];
 	openpgp?: string;
+	smime?: OutgoingSmime;
+	openpgpSigned?: OutgoingSignedMail;
+	calendar?: OutgoingCalendar;
+}
+
+export interface OutgoingCalendar {
+	method: "REQUEST" | "REPLY" | "CANCEL";
+	content: string;
+}
+
+export interface OutgoingSignedMail {
+	content: string;
+	signature: string;
+	micalg: string;
+}
+
+export interface OutgoingSmime {
+	type: "signed" | "enveloped" | "auth-enveloped";
+	data: string;
+	content?: string;
+	micalg?: string;
 }
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -224,6 +247,154 @@ function htmlBody(value: unknown, path: string): string {
 }
 
 const PGP_MESSAGE = /^-----BEGIN PGP MESSAGE-----\r?\n(?:[\x20-\x7e]*\r?\n)*-----END PGP MESSAGE-----\r?\n?$/u;
+
+const PGP_SIGNATURE = /^-----BEGIN PGP SIGNATURE-----\r?\n(?:(?!-----)[\x20-\x7e]*\r?\n)*-----END PGP SIGNATURE-----\r?\n?$/u;
+const PGP_MICALGS = ["pgp-sha256", "pgp-sha384", "pgp-sha512"];
+const MAX_PGP_SIGNATURE_LENGTH = 128 * 1024;
+const MAX_CALENDAR_LENGTH = 1024 * 1024;
+
+const SMIME_TYPES: Record<string, string> = {
+	signed: "06092a864886f70d010702",
+	enveloped: "06092a864886f70d010703",
+	"auth-enveloped": "060b2a864886f70d0109100117",
+};
+
+function smimeKind(data: string): string | undefined {
+	const start = Buffer.from(data.slice(0, 64), "base64");
+	if (start[0] !== 0x30) return undefined;
+	const first = start[1] ?? 0;
+	const offset = first < 0x80 ? 2 : 2 + (first & 0x7f);
+	const identifier = start.subarray(offset, offset + 13).toString("hex");
+	return Object.keys(SMIME_TYPES).find((type) => identifier.startsWith(SMIME_TYPES[type]!));
+}
+const SMIME_MICALGS = ["sha-256", "sha-384", "sha-512"];
+
+function signedEntity(value: unknown): value is string {
+	if (typeof value !== "string" || !/^content-type:/iu.test(value)) return false;
+	let line = 0;
+
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+
+		if (code === 13 && value.charCodeAt(index + 1) === 10) {
+			index += 1;
+			line = 0;
+		} else if ((code === 9 || (code >= 32 && code <= 126)) && line < 998) {
+			line += 1;
+		} else {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+function smimeBody(value: unknown, source: RecordValue): OutgoingSmime {
+	const body = value as RecordValue | null;
+
+	if (
+		typeof body !== "object" ||
+		body === null ||
+		Array.isArray(body) ||
+		Object.keys(body).some((key) => !["type", "data", "content", "micalg"].includes(key))
+	) {
+		throw new TypeError("message.smime must be an S/MIME body");
+	}
+
+	const { type, data, content, micalg } = body;
+
+	if (typeof type !== "string" || !Object.hasOwn(SMIME_TYPES, type)) {
+		throw new TypeError("message.smime.type must be signed, enveloped or auth-enveloped");
+	}
+
+	if (typeof data !== "string" || data.length === 0 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(data)) {
+		throw new TypeError("message.smime.data must be base64");
+	}
+
+	if (smimeKind(data) !== type) {
+		throw new TypeError("message.smime.data does not hold the kind of S/MIME message its type names");
+	}
+
+	if (source.html !== undefined || source.attachments !== undefined || source.openpgp !== undefined || source.openpgpSigned !== undefined) {
+		throw new TypeError("An S/MIME message carries its body and attachments inside message.smime");
+	}
+
+	if (type !== "signed") {
+		if (content !== undefined || micalg !== undefined) {
+			throw new TypeError("Only a signed S/MIME message has content and micalg");
+		}
+
+		return { type: type as OutgoingSmime["type"], data };
+	}
+
+	if (!signedEntity(content)) {
+		throw new TypeError("message.smime.content must be the signed MIME part in 7bit form with CRLF line endings");
+	}
+
+	if (typeof micalg !== "string" || !SMIME_MICALGS.includes(micalg)) {
+		throw new TypeError("message.smime.micalg must be sha-256, sha-384 or sha-512");
+	}
+
+	return { type, data, content, micalg };
+}
+
+function signedBody(value: unknown, source: RecordValue): OutgoingSignedMail {
+	const body = value as RecordValue | null;
+
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !["content", "signature", "micalg"].includes(key))) {
+		throw new TypeError("message.openpgpSigned has invalid properties");
+	}
+
+	const { content, signature, micalg } = body;
+
+	if (!signedEntity(content)) {
+		throw new TypeError("message.openpgpSigned.content must be the signed MIME part in 7bit form with CRLF line endings");
+	}
+
+	if (typeof signature !== "string" || signature.length > MAX_PGP_SIGNATURE_LENGTH || !PGP_SIGNATURE.test(signature)) {
+		throw new TypeError("message.openpgpSigned.signature must be one ASCII armored OpenPGP signature");
+	}
+
+	if (typeof micalg !== "string" || !PGP_MICALGS.includes(micalg)) {
+		throw new TypeError("message.openpgpSigned.micalg must be pgp-sha256, pgp-sha384 or pgp-sha512");
+	}
+
+	if (source.html !== undefined || source.attachments !== undefined || source.openpgp !== undefined) {
+		throw new TypeError("A signed message carries its body and attachments inside message.openpgpSigned");
+	}
+
+	return { content, signature, micalg };
+}
+
+function calendarBody(value: unknown, source: RecordValue): OutgoingCalendar {
+	const body = value as RecordValue | null;
+
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !["method", "content"].includes(key))) {
+		throw new TypeError("message.calendar has invalid properties");
+	}
+
+	const { method, content } = body;
+
+	if (method !== "REQUEST" && method !== "REPLY" && method !== "CANCEL") {
+		throw new TypeError("message.calendar.method must be REQUEST, REPLY or CANCEL");
+	}
+
+	if (
+		typeof content !== "string" ||
+		content.length > MAX_CALENDAR_LENGTH ||
+		/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(content) ||
+		!new RegExp(`^METHOD:${method}\\r?$`, "mu").test(content) ||
+		!parseCalendarEvent(content)
+	) {
+		throw new TypeError("message.calendar.content must be one calendar event with the same method");
+	}
+
+	if (source.openpgp !== undefined || source.smime !== undefined || source.openpgpSigned !== undefined) {
+		throw new TypeError("A calendar message cannot be signed or encrypted");
+	}
+
+	return { method, content };
+}
 
 function encryptedBody(value: unknown, source: RecordValue): string {
 	if (typeof value !== "string" || !PGP_MESSAGE.test(value)) {
@@ -461,7 +632,10 @@ export function parseOutgoingMailMessage(
 		"inReplyTo",
 		"references",
 		"attachments",
-		...(options.draft ? [] : ["openpgp"]),
+		"openpgp",
+		"smime",
+		"openpgpSigned",
+		"calendar",
 	];
 
 	if (Object.keys(source).some((key) => !allowed.includes(key)) || ["to", "subject", "text"].some((key) => !Object.hasOwn(source, key))) {
@@ -500,7 +674,11 @@ export function parseOutgoingMailMessage(
 		: [];
 
 	const openpgp = source.openpgp === undefined ? undefined : encryptedBody(source.openpgp, source);
-	const bodies = `${typeof source.text === "string" ? source.text : ""}${typeof source.html === "string" ? source.html : ""}${openpgp ?? ""}`;
+	const smime = source.smime === undefined ? undefined : smimeBody(source.smime, source);
+	const openpgpSigned = source.openpgpSigned === undefined ? undefined : signedBody(source.openpgpSigned, source);
+	const calendar = source.calendar === undefined ? undefined : calendarBody(source.calendar, source);
+	const sealed = `${openpgp ?? ""}${smime?.data ?? ""}${smime?.content ?? ""}${openpgpSigned?.content ?? ""}${openpgpSigned?.signature ?? ""}`;
+	const bodies = `${typeof source.text === "string" ? source.text : ""}${typeof source.html === "string" ? source.html : ""}${sealed}${calendar ? calendar.content.repeat(2) : ""}`;
 
 	if (encodedMessageBytes(bodies, sizes) > maxMessageBytes) {
 		throw new MessageTooLargeError(maxMessageBytes);
@@ -517,8 +695,11 @@ export function parseOutgoingMailMessage(
 		...(cc.length > 0 && { cc }),
 		...(bcc.length > 0 && { bcc }),
 		subject: singleLineText(source.subject, options.draft ? 0 : 1, 998, "message.subject"),
-		text: messageBody(source.text, "message.text", options.draft || attachments.length > 0 || openpgp !== undefined),
+		text: messageBody(source.text, "message.text", options.draft || attachments.length > 0 || sealed.length > 0),
 		...(openpgp !== undefined && { openpgp }),
+		...(smime !== undefined && { smime }),
+		...(openpgpSigned !== undefined && { openpgpSigned }),
+		...(calendar !== undefined && { calendar }),
 		...(source.html !== undefined && { html: htmlBody(source.html, "message.html") }),
 		...(source.inReplyTo !== undefined && {
 			inReplyTo: messageIdentifier(source.inReplyTo, "message.inReplyTo"),

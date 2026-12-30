@@ -1,7 +1,7 @@
 import type { SQL } from "bun";
 
 export type SignInKind = "web" | "app";
-export type SignInProtocol = "web" | "imap" | "smtp" | "caldav" | "carddav";
+export type SignInProtocol = "web" | "imap" | "smtp" | "caldav" | "carddav" | "jmap";
 
 export interface SignInDevice {
 	deviceKey: string;
@@ -69,7 +69,7 @@ interface AuditRow {
 	address: string;
 }
 
-const PROTOCOLS: SignInProtocol[] = ["web", "imap", "smtp", "caldav", "carddav"];
+const PROTOCOLS: SignInProtocol[] = ["web", "imap", "smtp", "caldav", "carddav", "jmap"];
 
 function clip(value: string, length: number): string {
 	return value

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SQL } from "bun";
+import { generateKey, signDetached, verifyDetached } from "@rabbitmail/openpgp";
 import { MemoryBlobStore } from "@rabbitmail/storage";
 import { decodeMailSummary, encodeMailSummary, type EncryptedVaultObject } from "@rabbitmail/protocol";
 import { createStandardVault, createVault, decryptVaultObject, encryptVaultObject, unlockVault, unlockVaultWithKey } from "@rabbitmail/vault";
@@ -243,6 +247,168 @@ describe("webmail API", () => {
 		expect((await save({ ...draft, to: ["not an address"] })).status).toBe(400);
 		expect((await save({ ...draft, draftId: "../../etc" })).status).toBe(400);
 		expect((await save({ to: [], subject: "", text: "" })).status).toBe(200);
+	});
+
+	test("keeps a draft that was encrypted on the device as it is, without a readable copy", async () => {
+		const cookie = await cookieFor(standard);
+		const armored = "-----BEGIN PGP MESSAGE-----\n\nwV4DdraftsOnlyForTheWriter\n=abcd\n-----END PGP MESSAGE-----\n";
+		const save = async (body: unknown) => {
+			const response = await call("POST", "/api/v1/mail/drafts", cookie, body);
+			return { status: response.status, body: (await response.json()) as { draft?: { id: string } } };
+		};
+		const saved = await save({ to: ["friend@remote.example"], bcc: ["hidden@remote.example"], subject: "...", text: "", openpgp: armored });
+		expect(saved.status).toBe(200);
+
+		const vault = await unlockVaultWithKey(standard.vaultRegistration, standardKey);
+		const raw = new TextDecoder().decode((await mailboxStore.load(standard.id, vault, saved.body.draft!.id))!);
+		expect(raw).toContain("multipart/encrypted");
+		expect(raw).toContain("wV4DdraftsOnlyForTheWriter");
+		expect(raw).toContain("Subject: ...");
+		expect(raw).toContain("Bcc: hidden@remote.example");
+		expect((await state(cookie)).messages.find((message) => message.id === saved.body.draft!.id)).toMatchObject({ folder: "Drafts" });
+
+		expect((await save({ to: [], subject: "...", text: "", openpgp: armored })).status).toBe(200);
+		expect((await save({ to: [], subject: "...", text: "", openpgp: "not armored" })).status).toBe(400);
+		expect((await save({ to: [], subject: "...", text: "", html: "<p>Readable</p>", openpgp: armored })).status).toBe(400);
+		expect((await save({ to: [], subject: "...", text: "", attachments: [], openpgp: armored })).status).toBe(400);
+	});
+
+	test.if(Bun.which("openssl") !== null)("keeps S/MIME mail byte for byte, so the signature still matches and the recipient can decrypt it", async () => {
+		const home = mkdtempSync(join(tmpdir(), "rabbitmail-smime-"));
+		const openssl = (args: string[], input?: Uint8Array) => {
+			const result = Bun.spawnSync(["openssl", ...args], { cwd: home, stdin: input ?? "ignore" });
+			if (result.exitCode !== 0) throw new Error(`openssl ${args.join(" ")}\n${result.stderr.toString()}`);
+			return new Uint8Array(result.stdout);
+		};
+
+		try {
+			const cookie = await cookieFor(standard);
+			const content = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSee you at nine\r\n.\r\n  From here on  \r\n";
+			openssl([
+				"req",
+				"-x509",
+				"-newkey",
+				"rsa:2048",
+				"-nodes",
+				"-keyout",
+				"key.pem",
+				"-out",
+				"cert.pem",
+				"-subj",
+				"/CN=Standard",
+				"-addext",
+				"subjectAltName=email:standard@rabbit.example",
+			]);
+			const signature = openssl(["cms", "-sign", "-binary", "-signer", "cert.pem", "-inkey", "key.pem", "-outform", "DER"], new TextEncoder().encode(content));
+			const sealed = openssl(["cms", "-encrypt", "-binary", "-aes-256-cbc", "-outform", "DER", "cert.pem"], new TextEncoder().encode(content));
+			const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+			const save = async (smime: unknown, extra: Record<string, unknown> = {}) => {
+				const response = await call("POST", "/api/v1/mail/drafts", cookie, { to: ["friend@remote.example"], subject: "Plans", text: "", smime, ...extra });
+				return { status: response.status, body: (await response.json()) as { draft?: { id: string } } };
+			};
+			const vault = await unlockVaultWithKey(standard.vaultRegistration, standardKey);
+			const stored = async (id: string) => (await mailboxStore.load(standard.id, vault, id))!;
+
+			const signed = await save({ type: "signed", data: base64(signature), content, micalg: "sha-256" });
+			expect(signed.status).toBe(200);
+			const signedRaw = await stored(signed.body.draft!.id);
+			const signedText = new TextDecoder().decode(signedRaw);
+			expect(signedText).toContain('multipart/signed; protocol="application/pkcs7-signature"');
+			expect(signedText).toContain("micalg=sha-256");
+			expect(signedText).toContain("Subject: Plans");
+			expect(new TextDecoder().decode(openssl(["cms", "-verify", "-noverify", "-inform", "SMIME"], signedRaw))).toBe(content);
+
+			const enveloped = await save({ type: "enveloped", data: base64(sealed) });
+			expect(enveloped.status).toBe(200);
+			const envelopedRaw = await stored(enveloped.body.draft!.id);
+			expect(new TextDecoder().decode(envelopedRaw)).toContain("application/pkcs7-mime; smime-type=enveloped-data");
+			expect(new TextDecoder().decode(openssl(["cms", "-decrypt", "-inform", "SMIME", "-recip", "cert.pem", "-inkey", "key.pem"], envelopedRaw))).toBe(content);
+
+			const refused: Array<[unknown, Record<string, unknown>?]> = [
+				[{ type: "enveloped", data: base64(signature) }],
+				[{ type: "signed", data: base64(sealed), content, micalg: "sha-256" }],
+				[{ type: "signed", data: base64(signature), micalg: "sha-256" }],
+				[{ type: "signed", data: base64(signature), content, micalg: "sha1" }],
+				[{ type: "signed", data: base64(signature), content: content.replaceAll("\r\n", "\n"), micalg: "sha-256" }],
+				[{ type: "signed", data: base64(signature), content: `${content}Caf\u00e9\r\n`, micalg: "sha-256" }],
+				[{ type: "signed", data: base64(signature), content: `Subject: Plans\r\n\r\n${content}`, micalg: "sha-256" }],
+				[{ type: "signed", data: base64(signature), content: `${content}${"x".repeat(999)}\r\n`, micalg: "sha-256" }],
+				[{ type: "enveloped", data: base64(sealed), content }],
+				[{ type: "enveloped", data: `${base64(sealed)}\r\nBcc: x@remote.example` }],
+				[{ type: "enveloped", data: "" }],
+				[{ type: "other", data: base64(sealed) }],
+				[{ type: "enveloped", data: base64(sealed), extra: true }],
+				["text"],
+				[{ type: "enveloped", data: base64(sealed) }, { html: "<p>Readable</p>" }],
+				[{ type: "enveloped", data: base64(sealed) }, { attachments: [] }],
+				[{ type: "enveloped", data: base64(sealed) }, { openpgp: "-----BEGIN PGP MESSAGE-----\n\nwV4D\n-----END PGP MESSAGE-----\n" }],
+			];
+
+			for (const [smime, extra] of refused) {
+				expect((await save(smime, extra)).status).toBe(400);
+			}
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("keeps mail signed with OpenPGP byte for byte, so the signature still matches", async () => {
+		const cookie = await cookieFor(standard);
+		const content = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSee you at nine\r\n.\r\n  From here on  \r\n";
+		const { key } = await generateKey({ email: "standard@rabbit.example" });
+		const signature = await signDetached(new TextEncoder().encode(content), key);
+		const body = { content, signature, micalg: "pgp-sha512" };
+		const save = async (openpgpSigned: unknown, extra: Record<string, unknown> = {}) => {
+			const response = await call("POST", "/api/v1/mail/drafts", cookie, {
+				to: ["friend@remote.example"],
+				subject: "Plans",
+				text: "",
+				openpgpSigned,
+				...extra,
+			});
+			return { status: response.status, body: (await response.json()) as { draft?: { id: string } } };
+		};
+		const vault = await unlockVaultWithKey(standard.vaultRegistration, standardKey);
+		const saved = await save(body);
+		expect(saved.status).toBe(200);
+		const text = new TextDecoder().decode((await mailboxStore.load(standard.id, vault, saved.body.draft!.id))!);
+		expect(text).toContain('multipart/signed; protocol="application/pgp-signature"');
+		expect(text).toContain("micalg=pgp-sha512");
+		expect(text).toContain("Subject: Plans");
+		const marker = /boundary="([^"]+)"/u.exec(text)![1]!;
+		const parts = text.split(`--${marker}`);
+		expect(parts).toHaveLength(4);
+		const part = parts[1]!.slice(2, -2);
+		expect(part).toBe(content);
+		expect(parts[2]).toContain("Content-Type: application/pgp-signature;");
+		const armored = parts[2]!.slice(parts[2]!.indexOf("-----BEGIN PGP SIGNATURE-----"));
+		expect((await verifyDetached(new TextEncoder().encode(part), armored, [key]))[0]?.valid).toBe(true);
+		expect((await verifyDetached(new TextEncoder().encode(part.replace("nine", "ten")), armored, [key]))[0]?.valid).toBe(false);
+
+		const refused: Array<[unknown, Record<string, unknown>?]> = [
+			[{ content, signature }],
+			[{ content, signature, micalg: "pgp-sha1" }],
+			[{ content, signature, micalg: "sha-256" }],
+			[{ signature, micalg: "pgp-sha512" }],
+			[{ content: content.replaceAll("\r\n", "\n"), signature, micalg: "pgp-sha512" }],
+			[{ content: `${content}Caf\u00e9\r\n`, signature, micalg: "pgp-sha512" }],
+			[{ content: `Subject: Plans\r\n\r\n${content}`, signature, micalg: "pgp-sha512" }],
+			[{ content, signature: "", micalg: "pgp-sha512" }],
+			[{ content, signature: signature.replace("SIGNATURE", "MESSAGE"), micalg: "pgp-sha512" }],
+			[{ content, signature: `${signature}\r\nBcc: x@remote.example\r\n`, micalg: "pgp-sha512" }],
+			[{ content, signature: `${signature}${signature}`, micalg: "pgp-sha512" }],
+			[{ content, signature: signature.replace("\r\n\r\n", `\r\n\r\n${"A".repeat(64)}\r\n`.repeat(2100)), micalg: "pgp-sha512" }],
+			[{ ...body, extra: true }],
+			["text"],
+			[body, { html: "<p>Readable</p>" }],
+			[body, { attachments: [] }],
+			[body, { openpgp: "-----BEGIN PGP MESSAGE-----\n\nwV4D\n-----END PGP MESSAGE-----\n" }],
+			[body, { smime: { type: "enveloped", data: "MIIB" } }],
+		];
+
+		for (const [index, [openpgpSigned, extra]] of refused.entries()) {
+			expect([index, (await save(openpgpSigned, extra)).status]).toEqual([index, 400]);
+		}
 	});
 
 	test("stores one signature per account", async () => {

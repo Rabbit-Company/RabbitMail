@@ -5,6 +5,29 @@ import { composeMime, envelopeOf, parseAddress, quotedPrintable } from "../src/m
 const decoder = new TextDecoder();
 
 describe("composeMime", () => {
+	test("carries a calendar event as an alternative and as a file", async () => {
+		const content = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Čaj ob petih\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+		const composed = composeMime({
+			from: { name: "Ana", address: "ana@example.com" },
+			to: ["bor@example.com"],
+			subject: "Invitation: Čaj ob petih",
+			text: "Čaj ob petih",
+			calendar: { method: "REQUEST", content },
+		});
+		const raw = decoder.decode(composed.raw);
+		expect(raw).toContain("Content-Type: text/calendar; charset=utf-8; method=REQUEST");
+		expect(raw.indexOf("multipart/mixed")).toBeLessThan(raw.indexOf("multipart/alternative"));
+		const parsed = await PostalMime.parse(composed.raw, { attachmentEncoding: "utf8" });
+		expect(parsed.text?.trim()).toBe("Čaj ob petih");
+		const plainText = (value: unknown) => String(value).replace(/\r\n/gu, "\n").trim();
+		expect(parsed.attachments.map((part) => [part.mimeType, part.filename, part.method ?? null, plainText(part.content)])).toEqual([
+			["text/calendar", null, "REQUEST", plainText(content)],
+			["application/ics", "invite.ics", null, plainText(content)],
+		]);
+		const plain = composeMime({ from: { name: "", address: "ana@example.com" }, to: ["bor@example.com"], subject: "s", text: "t" });
+		expect(decoder.decode(plain.raw)).not.toContain("multipart");
+	});
+
 	test("round-trips a plain message through a parser", async () => {
 		const composed = composeMime({
 			from: { name: "Žiga Test", address: "ana@example.com" },

@@ -1,4 +1,6 @@
 import {
+	autocryptHeader,
+	autocryptKey,
 	decrypt,
 	encrypt,
 	encryptionKeys,
@@ -10,6 +12,7 @@ import {
 	lockKey,
 	readKey,
 	readKeys,
+	signDetached,
 	signingKeys,
 	summarize,
 	supportsSeipdV2,
@@ -22,9 +25,22 @@ import {
 	type PgpKey,
 	type SignatureResult,
 } from "@rabbitmail/openpgp";
-import type { VaultObjectDescriptor, VaultRegistration } from "@rabbitmail/protocol";
-import { decryptVaultObject, encryptVaultObject, type UnlockedVault } from "@rabbitmail/vault";
+import type { PasswordKdfParameters, VaultObjectDescriptor, VaultRegistration } from "@rabbitmail/protocol";
+import {
+	VaultAuthenticationError,
+	decryptVaultObject,
+	derivePassphraseKey,
+	encryptVaultObject,
+	isPassphraseEnvelope,
+	openWithPassphraseKey,
+	passphraseKdf,
+	sealWithPassphraseKey,
+	type PassphraseEnvelope,
+	type UnlockedVault,
+} from "@rabbitmail/vault";
 import { ApiError, getVaultObject, lookupPublicKey, putVaultObject } from "./api.ts";
+import type { PgpSignedBody } from "./mime-compose.ts";
+import type { SmimeDetails } from "./smime.ts";
 
 export type ContactSource = "imported" | "server" | "wkd";
 
@@ -45,6 +61,7 @@ export interface ContactKey {
 export interface SignatureState {
 	status: "verified" | "mismatch" | "invalid" | "unknown" | "none";
 	signer: string;
+	note?: string;
 	evidence?: Array<Omit<SignatureResult, "signer"> & { signerEmail?: string; matchesSender: boolean | null }>;
 }
 
@@ -53,6 +70,32 @@ export interface PgpState {
 	signature: SignatureState;
 	decryptionKey?: KeyUse;
 	reason?: string;
+	needsUnlock?: boolean;
+	needsKey?: boolean;
+	smime?: SmimeDetails;
+}
+
+export type KeyStoreKind = "private" | "contacts";
+
+export interface DeviceKeys {
+	read(key: Uint8Array): Promise<unknown>;
+	write(key: Uint8Array, value: unknown): Promise<void>;
+	clear(): Promise<void>;
+}
+
+export interface ListedKey {
+	key: PgpKey;
+	summary: KeySummary;
+	addedAt: string;
+}
+
+export interface KeyStore {
+	id: string;
+	passphrase: boolean;
+	device?: DeviceKeys;
+	read(kind: KeyStoreKind): Promise<unknown>;
+	write(kind: KeyStoreKind, value: unknown): Promise<void>;
+	lookup?(email: string): Promise<{ key: string | Uint8Array | null; source: "local" | "wkd" | null }>;
 }
 
 export interface ProtectedContent {
@@ -73,9 +116,40 @@ interface StoredContactKey {
 	addedAt: string;
 }
 
+export interface StoredCertificateKey {
+	key: string;
+	certificates: string[];
+	addedAt: string;
+}
+
+export interface StoredContactCertificate {
+	email: string;
+	certificate: string;
+	chain: string[];
+	source: "imported" | "message";
+	trusted: boolean;
+	authenticated: boolean;
+	addedAt: string;
+}
+
+interface DeviceRecord {
+	document: unknown;
+	fingerprints: string[];
+	unbacked: string[];
+}
+
 const PRIVATE_KEYS: VaultObjectDescriptor = { accountId: "openpgp", objectId: "private-keys", purpose: "private-key" };
 const CONTACT_KEYS: VaultObjectDescriptor = { accountId: "openpgp", objectId: "contact-keys", purpose: "public-key" };
+const DESCRIPTORS: Record<KeyStoreKind, VaultObjectDescriptor> = { private: PRIVATE_KEYS, contacts: CONTACT_KEYS };
+const KEYRING_PURPOSE = "openpgp keys";
 const MAX_KEY_TEXT = 1024 * 1024;
+const LOCKED = "Unlock your OpenPGP keys first";
+const NEEDS_PASSPHRASE = "Choose a passphrase for your OpenPGP keys first";
+const NOT_LOADED = "Your OpenPGP keys are not loaded";
+const UNREADABLE = "Your OpenPGP keys are stored in a form this version of the app cannot read";
+const NO_DEVICE_STORAGE = "Private keys cannot be kept on this device, because its storage is not available";
+const CHANGED = "Your OpenPGP keys were changed on another device and were loaded again. Check them and try once more";
+export const MIN_KEY_PASSPHRASE = 10;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -84,95 +158,383 @@ export const keyring = {
 	contacts: [] as ContactKey[],
 	loaded: false,
 	error: "",
+	protection: "none" as "none" | "locked" | "unlocked",
+	passphraseRequired: false,
+	deviceOnly: false,
+	deviceCapable: false,
+	unbacked: [] as string[],
+	smime: [] as StoredCertificateKey[],
+	certificates: [] as StoredContactCertificate[],
 };
 
-let loading: Promise<void> | undefined;
-let context: { serverUrl: string; vault: UnlockedVault; registration: VaultRegistration } | undefined;
+interface VaultStore extends KeyStore {
+	serverUrl: string;
+	vault: UnlockedVault;
+	registration: VaultRegistration;
+}
 
-async function recordId(descriptor: VaultObjectDescriptor): Promise<string> {
-	const digest = new Uint8Array(
-		await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([descriptor.accountId, descriptor.objectId, descriptor.purpose]))),
-	);
+let loading: Promise<void> | undefined;
+let store: KeyStore | undefined;
+let vaultStore: VaultStore | undefined;
+let sealed: PassphraseEnvelope | undefined;
+let lock: { kdf: PasswordKdfParameters; key: Uint8Array } | undefined;
+let listed: ListedKey[] = [];
+let storageKey: Uint8Array | undefined;
+let heldOnDevice: string[] = [];
+
+function toBase64Url(bytes: Uint8Array): string {
 	let binary = "";
-	for (const byte of digest) binary += String.fromCharCode(byte);
+	for (const byte of bytes) binary += String.fromCharCode(byte);
 	return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
 }
 
-async function readStored<T>(descriptor: VaultObjectDescriptor): Promise<T[]> {
-	if (!context) return [];
-	let stored;
-
-	try {
-		stored = await getVaultObject(context.serverUrl, await recordId(descriptor));
-	} catch (error) {
-		if (error instanceof ApiError && error.status === 404) return [];
-		throw error;
-	}
-
-	const plaintext = await decryptVaultObject(context.vault, stored.object);
-
-	try {
-		const parsed = JSON.parse(decoder.decode(plaintext)) as { version?: number; keys?: T[] };
-		return Array.isArray(parsed.keys) ? parsed.keys : [];
-	} finally {
-		plaintext.fill(0);
-	}
+function fromBase64Url(text: string): Uint8Array {
+	if (!/^[A-Za-z0-9_-]+$/u.test(text)) throw new TypeError("The key is invalid");
+	const binary = atob(text.replace(/-/gu, "+").replace(/_/gu, "/"));
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+	return bytes;
 }
 
-async function writeStored(descriptor: VaultObjectDescriptor, keys: unknown[]): Promise<void> {
-	if (!context) throw new Error("Unlock your mailbox first");
-	const plaintext = encoder.encode(JSON.stringify({ version: 1, keys }));
+async function recordId(descriptor: VaultObjectDescriptor): Promise<string> {
+	return toBase64Url(
+		new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([descriptor.accountId, descriptor.objectId, descriptor.purpose])))),
+	);
+}
+
+function vaultKeyStore(serverUrl: string, vault: UnlockedVault, registration: VaultRegistration, passphrase: boolean, device?: DeviceKeys): VaultStore {
+	const created: VaultStore = {
+		id: `vault:${serverUrl}:${vault.keyId}`,
+		passphrase,
+		...(device && { device }),
+		serverUrl,
+		vault,
+		registration,
+		async read(kind) {
+			let stored;
+
+			try {
+				stored = await getVaultObject(serverUrl, await recordId(DESCRIPTORS[kind]));
+			} catch (error) {
+				if (error instanceof ApiError && error.status === 404) return null;
+				throw error;
+			}
+
+			const plaintext = await decryptVaultObject(vault, stored.object);
+
+			try {
+				return JSON.parse(decoder.decode(plaintext));
+			} finally {
+				plaintext.fill(0);
+			}
+		},
+		async write(kind, value) {
+			const plaintext = encoder.encode(JSON.stringify(value));
+
+			try {
+				await putVaultObject(serverUrl, await encryptVaultObject(created.registration, DESCRIPTORS[kind], plaintext));
+			} finally {
+				plaintext.fill(0);
+			}
+		},
+		lookup: (email) => lookupPublicKey(serverUrl, email),
+	};
+	return created;
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+
+function storedSmime(value: unknown): StoredCertificateKey[] {
+	const list = (value as { smime?: unknown } | null)?.smime;
+	if (!Array.isArray(list)) return [];
+	return (list as Array<Partial<StoredCertificateKey> | null>).filter(
+		(item): item is StoredCertificateKey =>
+			item !== null &&
+			isText(item.key) &&
+			isText(item.addedAt) &&
+			Array.isArray(item.certificates) &&
+			item.certificates.length > 0 &&
+			item.certificates.every(isText),
+	);
+}
+
+function storedCertificates(value: unknown): StoredContactCertificate[] {
+	const list = (value as { certificates?: unknown } | null)?.certificates;
+	if (!Array.isArray(list)) return [];
+	return (list as Array<Partial<StoredContactCertificate> | null>).filter(
+		(item): item is StoredContactCertificate =>
+			item !== null &&
+			isText(item.email) &&
+			isText(item.certificate) &&
+			isText(item.addedAt) &&
+			Array.isArray(item.chain) &&
+			item.chain.every(isText) &&
+			(item.source === "imported" || item.source === "message") &&
+			typeof item.trusted === "boolean" &&
+			typeof item.authenticated === "boolean",
+	);
+}
+
+function storedKeys<T>(value: unknown): T[] {
+	const keys = (value as { keys?: unknown } | null)?.keys;
+	return Array.isArray(keys) ? (keys as T[]) : [];
+}
+
+async function ownFrom(stored: StoredOwnKey[]): Promise<OwnKey[]> {
+	const own: OwnKey[] = [];
+
+	for (const item of stored) {
+		const key = await readKey(item.armored).catch(() => null);
+		if (key && hasSecret(key) && !isLocked(key)) own.push({ key, summary: summarize(key), addedAt: item.addedAt });
+	}
+
+	return own;
+}
+
+function fingerprints(items: Array<{ summary: KeySummary }>): string[] {
+	return items.map((item) => item.summary.fingerprint);
+}
+
+export function missingKeys(): ListedKey[] {
+	if (!keyring.deviceOnly) return [];
+	const held = new Set(keyring.protection === "locked" ? heldOnDevice : fingerprints(keyring.own));
+	return listed.filter((item) => !held.has(item.summary.fingerprint));
+}
+
+async function listedFrom(stored: StoredOwnKey[]): Promise<ListedKey[]> {
+	const found: ListedKey[] = [];
+
+	for (const item of stored) {
+		const key = await readKey(item.armored).catch(() => null);
+		if (key && !hasSecret(key)) found.push({ key, summary: summarize(key), addedAt: item.addedAt });
+	}
+
+	return found;
+}
+
+function deviceMode(value: unknown): boolean {
+	return (value as { device?: unknown } | null)?.device === true;
+}
+
+function storageKeyFrom(value: unknown): Uint8Array {
+	const text = (value as { storageKey?: unknown } | null)?.storageKey;
 
 	try {
-		await putVaultObject(context.serverUrl, await encryptVaultObject(context.registration, descriptor, plaintext));
+		const key = typeof text === "string" ? fromBase64Url(text) : undefined;
+		if (key?.length === 32) return key;
+	} catch {
+		throw new Error(UNREADABLE);
+	}
+
+	throw new Error(UNREADABLE);
+}
+
+function deviceRecord(value: unknown): DeviceRecord | null {
+	const record = value as Partial<DeviceRecord> | null;
+	if (!record || typeof record !== "object" || !Array.isArray(record.fingerprints)) return null;
+	const texts = (list: unknown): string[] => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
+	return { document: record.document ?? null, fingerprints: texts(record.fingerprints), unbacked: texts(record.unbacked) };
+}
+
+function listedDocument(items: ListedKey[], key: Uint8Array): unknown {
+	return {
+		version: 3,
+		device: true,
+		storageKey: toBase64Url(key),
+		keys: items.map((item): StoredOwnKey => ({ armored: exportPublicKey(item.key), addedAt: item.addedAt })),
+	};
+}
+
+async function listedKey(item: OwnKey): Promise<ListedKey> {
+	const key = await publicOnly(item.key);
+	return { key, summary: summarize(key), addedAt: item.addedAt };
+}
+
+function reload(): never {
+	const active = store;
+	const vault = vaultStore;
+	resetKeyring();
+	store = active;
+	vaultStore = vault;
+	throw new Error(CHANGED);
+}
+
+async function stillOnServer(): Promise<void> {
+	if (deviceMode(await store!.read("private"))) reload();
+}
+
+async function freshList(): Promise<ListedKey[]> {
+	const current = await store!.read("private");
+	const known = storageKey;
+	if (!known || !deviceMode(current)) reload();
+	const key = storageKeyFrom(current);
+	if (key.some((byte, index) => byte !== known[index])) reload();
+	return listedFrom(storedKeys<StoredOwnKey>(current));
+}
+
+async function privateDocument(needsPassphrase: boolean): Promise<{ document: unknown; envelope?: PassphraseEnvelope }> {
+	const stored: StoredOwnKey[] = [];
+	for (const item of keyring.own) stored.push({ armored: await exportPrivateKey(item.key), addedAt: item.addedAt });
+
+	const smime = keyring.smime;
+
+	if (!lock) {
+		if (needsPassphrase && (stored.length > 0 || smime.length > 0)) throw new Error(NEEDS_PASSPHRASE);
+		return { document: { version: 1, keys: stored, ...(smime.length > 0 && { smime }) } };
+	}
+
+	const plaintext = encoder.encode(JSON.stringify({ keys: stored, ...(smime.length > 0 && { smime }) }));
+
+	try {
+		const envelope = await sealWithPassphraseKey(plaintext, lock.key, lock.kdf, KEYRING_PURPOSE);
+		return { document: { version: 2, sealed: envelope }, envelope };
 	} finally {
 		plaintext.fill(0);
 	}
 }
 
 async function saveOwn(): Promise<void> {
-	const stored: StoredOwnKey[] = [];
-	for (const item of keyring.own) stored.push({ armored: await exportPrivateKey(item.key), addedAt: item.addedAt });
-	await writeStored(PRIVATE_KEYS, stored);
+	if (!store || !keyring.loaded) throw new Error(NOT_LOADED);
+	if (sealed && !lock) throw new Error(LOCKED);
+	const { document, envelope } = await privateDocument(store.passphrase && !keyring.deviceOnly);
+
+	if (keyring.deviceOnly) {
+		if (!store.device || !storageKey) throw new Error(NO_DEVICE_STORAGE);
+		const record: DeviceRecord = { document, fingerprints: fingerprints(keyring.own), unbacked: keyring.unbacked };
+		await store.device.write(storageKey, record);
+	} else {
+		await stillOnServer();
+		await store.write("private", document);
+	}
+
+	if (envelope) sealed = envelope;
+}
+
+async function updateListed(add: OwnKey[], remove: string[]): Promise<void> {
+	if (!store || !storageKey) throw new Error(NO_DEVICE_STORAGE);
+	const current = await freshList();
+	const known = new Set(fingerprints(current));
+
+	if (add.every((item) => known.has(item.summary.fingerprint)) && !remove.some((fingerprint) => known.has(fingerprint))) {
+		listed = current;
+		return;
+	}
+
+	const changed = new Set([...remove, ...fingerprints(add)]);
+	const next = current.filter((item) => !changed.has(item.summary.fingerprint));
+	for (const item of add) next.push(await listedKey(item));
+	await store.write("private", listedDocument(next, storageKey));
+	listed = next;
+}
+
+async function saveKeys(add: OwnKey[], remove: string[]): Promise<void> {
+	if (!keyring.deviceOnly) return saveOwn();
+	const device = store?.device;
+	if (!device || !storageKey) throw new Error(NO_DEVICE_STORAGE);
+	const key = Uint8Array.from(storageKey);
+	const previous = await device.read(key);
+	await saveOwn();
+
+	try {
+		await updateListed(add, remove);
+	} catch (error) {
+		await (previous === null ? device.clear() : device.write(key, previous)).catch(() => undefined);
+		throw error;
+	}
+}
+
+function restore(own: OwnKey[], unbacked: string[]): void {
+	if (!keyring.loaded) return;
+	keyring.own = own;
+	keyring.unbacked = unbacked;
 }
 
 async function saveContacts(): Promise<void> {
-	await writeStored(
-		CONTACT_KEYS,
-		keyring.contacts.map((item): StoredContactKey => ({ email: item.email, armored: exportPublicKey(item.key), source: item.source, addedAt: item.addedAt })),
-	);
+	if (!store || !keyring.loaded) throw new Error(NOT_LOADED);
+	await store.write("contacts", {
+		version: 1,
+		keys: keyring.contacts.map((item): StoredContactKey => ({
+			email: item.email,
+			armored: exportPublicKey(item.key),
+			source: item.source,
+			addedAt: item.addedAt,
+		})),
+		...(keyring.certificates.length > 0 && { certificates: keyring.certificates }),
+	});
 }
 
-async function load(): Promise<void> {
-	const [own, contacts] = await Promise.all([readStored<StoredOwnKey>(PRIVATE_KEYS), readStored<StoredContactKey>(CONTACT_KEYS)]);
-	const ownKeys: OwnKey[] = [];
-	const contactKeys: ContactKey[] = [];
+export async function saveCertificateKeys(next: StoredCertificateKey[]): Promise<void> {
+	writable();
+	const previous = keyring.smime;
+	keyring.smime = next;
 
-	for (const item of own) {
-		const key = await readKey(item.armored).catch(() => null);
-		if (key && hasSecret(key) && !isLocked(key)) ownKeys.push({ key, summary: summarize(key), addedAt: item.addedAt });
+	try {
+		await saveOwn();
+	} catch (error) {
+		if (keyring.loaded) keyring.smime = previous;
+		throw error;
+	}
+}
+
+export async function saveContactCertificates(next: StoredContactCertificate[]): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error(NOT_LOADED);
+	const previous = keyring.certificates;
+	keyring.certificates = next;
+
+	try {
+		await saveContacts();
+	} catch (error) {
+		if (keyring.loaded) keyring.certificates = previous;
+		throw error;
+	}
+}
+
+async function load(active: KeyStore): Promise<void> {
+	const [privateKeys, contacts] = await Promise.all([active.read("private"), active.read("contacts")]);
+	const deviceOnly = deviceMode(privateKeys);
+	const key = deviceOnly ? storageKeyFrom(privateKeys) : undefined;
+	const published = deviceOnly ? await listedFrom(storedKeys<StoredOwnKey>(privateKeys)) : [];
+	const record = key && active.device ? deviceRecord(await active.device.read(key)) : null;
+	const document = deviceOnly ? (record?.document ?? null) : privateKeys;
+	const envelope = (document as { sealed?: unknown } | null)?.sealed;
+
+	if (envelope !== undefined && !isPassphraseEnvelope(envelope)) {
+		throw new Error(UNREADABLE);
 	}
 
-	for (const item of contacts) {
+	const own = isPassphraseEnvelope(envelope) ? [] : await ownFrom(storedKeys<StoredOwnKey>(document));
+	const smime = isPassphraseEnvelope(envelope) ? [] : storedSmime(document);
+	const contactKeys: ContactKey[] = [];
+
+	for (const item of storedKeys<StoredContactKey>(contacts)) {
 		const key = await readKey(item.armored).catch(() => null);
 		if (key) contactKeys.push({ email: item.email, key, summary: summarize(key), source: item.source, addedAt: item.addedAt });
 	}
 
-	keyring.own = ownKeys;
+	if (store !== active) {
+		for (const item of own) lockKey(item.key);
+		return;
+	}
+
+	sealed = isPassphraseEnvelope(envelope) ? envelope : undefined;
+	listed = published;
+	storageKey = key;
+	heldOnDevice = record?.fingerprints ?? [];
+	keyring.own = own;
+	keyring.smime = smime;
 	keyring.contacts = contactKeys;
+	keyring.certificates = storedCertificates(contacts);
+	keyring.protection = sealed ? "locked" : "none";
+	keyring.passphraseRequired = active.passphrase && !deviceOnly;
+	keyring.deviceOnly = deviceOnly;
+	keyring.deviceCapable = active.device !== undefined;
+	keyring.unbacked = (record?.unbacked ?? []).filter((fingerprint) => heldOnDevice.includes(fingerprint));
 	keyring.loaded = true;
 	keyring.error = "";
 }
 
-export function startKeyring(serverUrl: string, vault: UnlockedVault, registration: VaultRegistration): Promise<void> {
-	if (context?.vault !== vault || context.serverUrl !== serverUrl) {
-		resetKeyring();
-		context = { serverUrl, vault, registration };
-	} else {
-		context.registration = registration;
-	}
-
-	loading ??= load().catch((error: unknown) => {
+function begin(active: KeyStore): Promise<void> {
+	loading ??= load(active).catch((error: unknown) => {
 		loading = undefined;
 		keyring.error = error instanceof Error ? error.message : "Your OpenPGP keys could not be loaded";
 		throw error;
@@ -180,25 +542,259 @@ export function startKeyring(serverUrl: string, vault: UnlockedVault, registrati
 	return loading;
 }
 
-export function resetKeyring(): void {
-	for (const item of keyring.own) lockKey(item.key);
-	keyring.own = [];
-	keyring.contacts = [];
-	keyring.loaded = false;
-	keyring.error = "";
-	loading = undefined;
-	context = undefined;
+export function startKeyring(serverUrl: string, vault: UnlockedVault, registration: VaultRegistration, passphrase = false, device?: DeviceKeys): Promise<void> {
+	if (store && store === vaultStore && vaultStore.vault === vault && vaultStore.serverUrl === serverUrl) {
+		vaultStore.registration = registration;
+		vaultStore.passphrase = passphrase;
+		keyring.passphraseRequired = passphrase && !keyring.deviceOnly;
+	} else {
+		resetKeyring();
+		vaultStore = vaultKeyStore(serverUrl, vault, registration, passphrase, device);
+		store = vaultStore;
+	}
+
+	return begin(store);
 }
 
-export async function createOwnKey(name: string, email: string, profile: KeyProfile): Promise<OwnKey> {
-	const generated = await generateKey({ name, email, profile });
-	const item = { key: generated.key, summary: summarize(generated.key), addedAt: new Date().toISOString() };
-	keyring.own = [...keyring.own, item];
+export function startStoredKeyring(active: KeyStore): Promise<void> {
+	if (store?.id !== active.id) {
+		resetKeyring();
+		store = active;
+	}
+
+	return begin(store);
+}
+
+export function resetKeyring(): void {
+	for (const item of keyring.own) lockKey(item.key);
+	lock?.key.fill(0);
+	lock = undefined;
+	sealed = undefined;
+	keyring.own = [];
+	keyring.smime = [];
+	keyring.contacts = [];
+	keyring.certificates = [];
+	keyring.loaded = false;
+	keyring.error = "";
+	keyring.protection = "none";
+	keyring.passphraseRequired = false;
+	keyring.deviceOnly = false;
+	keyring.deviceCapable = false;
+	keyring.unbacked = [];
+	listed = [];
+	storageKey = undefined;
+	heldOnDevice = [];
+	loading = undefined;
+	store = undefined;
+	vaultStore = undefined;
+	lookedUp.clear();
+}
+
+async function openSealed(key: Uint8Array): Promise<void> {
+	const envelope = sealed;
+	if (!envelope) throw new Error("Your OpenPGP keys are not protected with a passphrase");
+	const plaintext = await openWithPassphraseKey(envelope, key, KEYRING_PURPOSE);
+
+	try {
+		const opened: unknown = JSON.parse(decoder.decode(plaintext));
+		const own = await ownFrom(storedKeys<StoredOwnKey>(opened));
+
+		if (sealed !== envelope) {
+			for (const item of own) lockKey(item.key);
+			throw new Error("Your OpenPGP keys changed. Try again");
+		}
+
+		keyring.own = own;
+		keyring.smime = storedSmime(opened);
+		lock = { kdf: envelope.kdf, key };
+		keyring.protection = "unlocked";
+	} finally {
+		plaintext.fill(0);
+	}
+}
+
+export async function unlockKeyring(passphrase: string): Promise<void> {
+	if (keyring.protection !== "locked" || !sealed) return;
+	const key = await derivePassphraseKey(passphrase, sealed.kdf);
+
+	try {
+		await openSealed(key);
+	} catch (error) {
+		key.fill(0);
+		throw error instanceof VaultAuthenticationError ? new Error("The passphrase is not correct") : error;
+	}
+}
+
+export async function unlockKeyringWithKey(text: string): Promise<boolean> {
+	if (keyring.protection !== "locked") return false;
+	let key: Uint8Array;
+
+	try {
+		key = fromBase64Url(text);
+	} catch {
+		return false;
+	}
+
+	try {
+		await openSealed(key);
+		return true;
+	} catch {
+		key.fill(0);
+		return false;
+	}
+}
+
+export function keyringUnlockKey(): string | null {
+	return lock ? toBase64Url(lock.key) : null;
+}
+
+export async function setKeyringPassphrase(passphrase: string): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	if (passphrase.length < MIN_KEY_PASSPHRASE) throw new Error(`Use a passphrase of at least ${MIN_KEY_PASSPHRASE} characters`);
+	const kdf = passphraseKdf();
+	const next = { kdf, key: await derivePassphraseKey(passphrase, kdf) };
+	const previous = lock;
+	lock = next;
 
 	try {
 		await saveOwn();
 	} catch (error) {
-		keyring.own = keyring.own.filter((entry) => entry !== item);
+		lock = previous;
+		next.key.fill(0);
+		throw error;
+	}
+
+	previous?.key.fill(0);
+	keyring.protection = "unlocked";
+}
+
+export async function clearKeyringPassphrase(): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	if (store.passphrase && !keyring.deviceOnly) throw new Error("This mailbox keeps its OpenPGP keys behind a passphrase");
+	const previous = { lock, sealed };
+	lock = undefined;
+	sealed = undefined;
+
+	try {
+		await saveOwn();
+	} catch (error) {
+		lock = previous.lock;
+		sealed = previous.sealed;
+		throw error;
+	}
+
+	previous.lock?.key.fill(0);
+	keyring.protection = "none";
+}
+
+export async function forgetProtectedKeys(): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+
+	if (keyring.deviceOnly) {
+		await store.device?.clear();
+	} else {
+		await stillOnServer();
+		await store.write("private", { version: 1, keys: [] });
+	}
+
+	for (const item of keyring.own) lockKey(item.key);
+	lock?.key.fill(0);
+	lock = undefined;
+	sealed = undefined;
+	heldOnDevice = [];
+	keyring.own = [];
+	keyring.smime = [];
+	keyring.unbacked = [];
+	keyring.protection = "none";
+}
+
+export async function keepKeysOnDevice(): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (keyring.deviceOnly) return;
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	const device = store.device;
+	if (!device) throw new Error(NO_DEVICE_STORAGE);
+	await stillOnServer();
+	const key = crypto.getRandomValues(new Uint8Array(32));
+	const next: ListedKey[] = [];
+	for (const item of keyring.own) next.push(await listedKey(item));
+	const { document, envelope } = await privateDocument(false);
+	const record: DeviceRecord = { document, fingerprints: fingerprints(keyring.own), unbacked: [] };
+	await device.write(key, record);
+
+	try {
+		await store.write("private", listedDocument(next, key));
+	} catch (error) {
+		await device.clear().catch(() => undefined);
+		throw error;
+	}
+
+	if (envelope) sealed = envelope;
+	listed = next;
+	storageKey = key;
+	heldOnDevice = record.fingerprints;
+	keyring.unbacked = [];
+	keyring.deviceOnly = true;
+	keyring.passphraseRequired = false;
+}
+
+export async function storeKeysOnServer(): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (!keyring.deviceOnly) return;
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	listed = await freshList();
+
+	if (missingKeys().length > 0) {
+		throw new Error("Import the private key of every key in the list on this device first, or remove the keys you no longer use");
+	}
+
+	const { document, envelope } = await privateDocument(store.passphrase);
+	await store.write("private", document);
+	await store.device?.clear().catch(() => undefined);
+	if (envelope) sealed = envelope;
+	listed = [];
+	storageKey = undefined;
+	heldOnDevice = [];
+	keyring.unbacked = [];
+	keyring.deviceOnly = false;
+	keyring.passphraseRequired = store.passphrase;
+}
+
+export async function markKeyBackedUp(fingerprint: string): Promise<void> {
+	if (!keyring.unbacked.includes(fingerprint)) return;
+	const previous = keyring.unbacked;
+	keyring.unbacked = previous.filter((entry) => entry !== fingerprint);
+
+	try {
+		await saveOwn();
+	} catch (error) {
+		restore(keyring.own, previous);
+		throw error;
+	}
+}
+
+function writable(): void {
+	if (!store || !keyring.loaded) throw new Error(NOT_LOADED);
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	if (keyring.deviceOnly && !store.device) throw new Error(NO_DEVICE_STORAGE);
+	if (store.passphrase && !keyring.deviceOnly && !lock) throw new Error(NEEDS_PASSPHRASE);
+}
+
+export async function createOwnKey(name: string, email: string, profile: KeyProfile): Promise<OwnKey> {
+	writable();
+	const generated = await generateKey({ name, email, profile });
+	const item = { key: generated.key, summary: summarize(generated.key), addedAt: new Date().toISOString() };
+	const previous = keyring.own;
+	const unbacked = keyring.unbacked;
+	keyring.own = [...previous, item];
+	if (keyring.deviceOnly) keyring.unbacked = [...unbacked, item.summary.fingerprint];
+
+	try {
+		await saveKeys([item], []);
+	} catch (error) {
+		restore(previous, unbacked);
 		throw error;
 	}
 
@@ -206,6 +802,7 @@ export async function createOwnKey(name: string, email: string, profile: KeyProf
 }
 
 export async function importOwnKeys(text: string, passphrase: string): Promise<OwnKey[]> {
+	writable();
 	if (text.length > MAX_KEY_TEXT) throw new Error("The key file is too large");
 	const keys = await readKeys(text);
 
@@ -226,32 +823,45 @@ export async function importOwnKeys(text: string, passphrase: string): Promise<O
 	const now = new Date().toISOString();
 	const added = keys.map((key) => ({ key, summary: summarize(key), addedAt: now }));
 	const previous = keyring.own;
-	const fingerprints = new Set(added.map((item) => item.summary.fingerprint));
-	keyring.own = [...previous.filter((item) => !fingerprints.has(item.summary.fingerprint)), ...added];
+	const unbacked = keyring.unbacked;
+	const replaced = new Set(fingerprints(added));
+	keyring.own = [...previous.filter((item) => !replaced.has(item.summary.fingerprint)), ...added];
+	keyring.unbacked = unbacked.filter((fingerprint) => !replaced.has(fingerprint));
 
 	try {
-		await saveOwn();
+		await saveKeys(added, []);
 	} catch (error) {
-		keyring.own = previous;
+		restore(previous, unbacked);
 		throw error;
 	}
 
 	for (const item of previous) {
-		if (fingerprints.has(item.summary.fingerprint)) lockKey(item.key);
+		if (replaced.has(item.summary.fingerprint)) lockKey(item.key);
 	}
 
 	return added;
 }
 
 export async function removeOwnKey(fingerprint: string): Promise<void> {
+	if (!store || !keyring.loaded) throw new Error(NOT_LOADED);
+	const onDevice = keyring.protection === "locked" ? heldOnDevice.includes(fingerprint) : keyring.own.some((item) => item.summary.fingerprint === fingerprint);
+
+	if (keyring.deviceOnly && !onDevice) {
+		await updateListed([], [fingerprint]);
+		return;
+	}
+
+	if (keyring.protection === "locked") throw new Error(LOCKED);
 	const previous = keyring.own;
+	const unbacked = keyring.unbacked;
 	const removed = previous.filter((item) => item.summary.fingerprint === fingerprint);
 	keyring.own = previous.filter((item) => item.summary.fingerprint !== fingerprint);
+	keyring.unbacked = unbacked.filter((entry) => entry !== fingerprint);
 
 	try {
-		await saveOwn();
+		await saveKeys([], [fingerprint]);
 	} catch (error) {
-		keyring.own = previous;
+		restore(previous, unbacked);
 		throw error;
 	}
 
@@ -263,9 +873,18 @@ export function ownKey(fingerprint: string): OwnKey | undefined {
 }
 
 export function publicKeyText(fingerprint: string): string {
-	const item = ownKey(fingerprint);
+	const item = ownKey(fingerprint) ?? listed.find((entry) => entry.summary.fingerprint === fingerprint);
 	if (!item) throw new Error("The key was not found");
 	return exportPublicKey(item.key);
+}
+
+export async function privateKeyBackup(passphrase: string): Promise<string> {
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	if (keyring.own.length === 0) throw new Error("There is no private key to back up");
+	if (passphrase.length < 8) throw new Error("Use a passphrase of at least 8 characters to protect the backup");
+	const blocks: string[] = [];
+	for (const item of keyring.own) blocks.push(await exportPrivateKey(item.key, passphrase));
+	return blocks.join("\n");
 }
 
 export async function protectedPrivateKey(fingerprint: string, passphrase: string): Promise<string> {
@@ -355,7 +974,9 @@ export async function findRecipientKeys(emails: string[]): Promise<Map<string, P
 		[...new Set(emails.map((email) => email.toLowerCase()))].map(async (email) => {
 			const known = keyFor(email);
 
-			if (known || !context) {
+			const lookup = store?.lookup;
+
+			if (known || !lookup) {
 				found.set(email, known ?? null);
 				return;
 			}
@@ -368,7 +989,7 @@ export async function findRecipientKeys(emails: string[]): Promise<Map<string, P
 			lookedUp.set(email, Date.now());
 
 			try {
-				const result = await lookupPublicKey(context.serverUrl, email);
+				const result = await lookup(email);
 				const key = result.key ? await readKey(result.key) : null;
 
 				if (key && result.source && summarize(key).emails.includes(email) && usable(summarize(key))) {
@@ -415,9 +1036,35 @@ export interface EncryptedDraft {
 	references?: string[];
 }
 
-export async function encryptDraft(draft: EncryptedDraft): Promise<string> {
-	const visible = [...new Set([...draft.to, ...draft.cc].map((email) => email.toLowerCase()))];
-	const hidden = [...new Set(draft.bcc.map((email) => email.toLowerCase()))].filter((email) => !visible.includes(email));
+function signsFor(item: { key: PgpKey; summary: KeySummary }, email: string): boolean {
+	return !item.summary.revoked && !item.summary.expired && item.summary.emails.includes(email) && signingKeys(item.key).length > 0;
+}
+
+export function canSignWithKey(address: string): boolean {
+	const email = address.trim().toLowerCase();
+	const held = keyring.protection === "locked" ? listed.filter((item) => !keyring.deviceOnly || heldOnDevice.includes(item.summary.fingerprint)) : keyring.own;
+	return held.some((item) => signsFor(item, email));
+}
+
+export async function signDraftOpenPgp(draft: EncryptedDraft): Promise<PgpSignedBody> {
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	const email = draft.from.address.toLowerCase();
+	const candidates = keyring.own.filter((item) => signsFor(item, email));
+	const signer = (newest(candidates.filter((item) => item.summary.version === 4)) ?? newest(candidates))?.key;
+
+	if (!signer) {
+		throw new Error(`You have no OpenPGP key for ${draft.from.address} that can sign. Create or import one under Settings or turn off signing`);
+	}
+
+	const mime = buildMime(draft);
+	return { content: latin1(mime), signature: await signDetached(mime, signer), micalg: "pgp-sha512" };
+}
+
+export async function encryptDraft(draft: EncryptedDraft, options: { selfOnly?: boolean } = {}): Promise<string> {
+	if (keyring.protection === "locked") throw new Error(LOCKED);
+	const everyone = options.selfOnly ? { to: [], cc: [], bcc: [] } : draft;
+	const visible = [...new Set([...everyone.to, ...everyone.cc].map((email) => email.toLowerCase()))];
+	const hidden = [...new Set(everyone.bcc.map((email) => email.toLowerCase()))].filter((email) => !visible.includes(email));
 	const keys = await findRecipientKeys([...visible, ...hidden]);
 	const missing = [...keys].filter(([, key]) => !key).map(([email]) => email);
 
@@ -434,9 +1081,11 @@ export async function encryptDraft(draft: EncryptedDraft): Promise<string> {
 
 	if (!self || !signer) {
 		throw new Error(
-			keyring.own.length === 0
-				? "Create or import your own OpenPGP key under Settings before sending encrypted mail"
-				: "A recipient uses an older OpenPGP app that cannot read post quantum messages. Create a Curve25519 key under Settings to write to them",
+			keyring.own.length > 0
+				? "A recipient uses an older OpenPGP app that cannot read post quantum messages. Create a Curve25519 key under Settings to write to them"
+				: missingKeys().length > 0
+					? "Import your private key on this device under Settings before sending encrypted mail"
+					: "Create or import your own OpenPGP key under Settings before sending encrypted mail",
 		);
 	}
 
@@ -478,13 +1127,13 @@ function mailbox(name: string, address: string): string {
 	return `${shown} <${address}>`;
 }
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
 	let binary = "";
 	for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
 	return btoa(binary);
 }
 
-function wrapped(bytes: Uint8Array): string {
+export function wrapped(bytes: Uint8Array): string {
 	return (base64(bytes).match(/.{1,76}/gu) ?? []).join("\r\n");
 }
 
@@ -493,7 +1142,7 @@ function parameter(name: string, value: string): string {
 	return `${name}*=UTF-8''${encodeURIComponent(value).replace(/['()*]/gu, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
 
-function boundary(): string {
+export function boundary(): string {
 	return `rabbitmail-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
@@ -568,41 +1217,54 @@ function signatureState(results: SignatureResult[], sender: string): SignatureSt
 	return { status: "unknown", signer: results[0]!.fingerprint ?? results[0]!.keyId, evidence };
 }
 
+export function ownAutocrypt(address: string): string | null {
+	const email = address.trim().toLowerCase();
+
+	for (const item of keyring.own) {
+		if (!item.summary.emails.includes(email)) continue;
+		const minimal = autocryptKey(item.key, email);
+		const value = minimal ? autocryptHeader(email, minimal.keydata) : null;
+		if (value) return value;
+	}
+
+	return null;
+}
+
 async function learnSigner(sender: string): Promise<boolean> {
-	if (!sender || !context || keyring.contacts.some((item) => item.email === sender)) return false;
+	if (!sender || !store || keyring.contacts.some((item) => item.email === sender)) return false;
 	const before = keyring.contacts.length;
 	await findRecipientKeys([sender]);
 	return keyring.contacts.length > before;
 }
 
-function latin1(bytes: Uint8Array): string {
+export function latin1(bytes: Uint8Array): string {
 	let text = "";
 	for (let index = 0; index < bytes.length; index += 0x8000) text += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
 	return text;
 }
 
-function fromLatin1(text: string): Uint8Array<ArrayBuffer> {
+export function fromLatin1(text: string): Uint8Array<ArrayBuffer> {
 	const bytes = new Uint8Array(text.length);
 	for (let index = 0; index < text.length; index += 1) bytes[index] = text.charCodeAt(index) & 0xff;
 	return bytes;
 }
 
-function headerBlock(text: string): { headers: string; body: number } {
+export function headerBlock(text: string): { headers: string; body: number } {
 	const match = /\r?\n\r?\n/u.exec(text);
 	return match ? { headers: text.slice(0, match.index), body: match.index + match[0].length } : { headers: text, body: text.length };
 }
 
-function contentType(headers: string): string {
+export function contentType(headers: string): string {
 	const unfolded = headers.replace(/\r?\n[ \t]+/gu, " ");
 	return /^content-type:\s*(.*)$/imu.exec(unfolded)?.[1] ?? "";
 }
 
-function typeParameter(type: string, name: string): string | undefined {
+export function typeParameter(type: string, name: string): string | undefined {
 	const match = new RegExp(`;\\s*${name}\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))`, "iu").exec(type);
 	return match?.[1] ?? match?.[2];
 }
 
-function multipartParts(text: string, start: number, marker: string): Array<{ start: number; end: number }> {
+export function multipartParts(text: string, start: number, marker: string): Array<{ start: number; end: number }> {
 	const delimiter = `--${marker}`;
 	const parts: Array<{ start: number; end: number }> = [];
 	let position = text.indexOf(delimiter, start);
@@ -620,14 +1282,14 @@ function multipartParts(text: string, start: number, marker: string): Array<{ st
 	return parts;
 }
 
-function partBody(text: string, part: { start: number; end: number }): string {
+export function partBody(text: string, part: { start: number; end: number }): string {
 	const slice = text.slice(part.start, part.end);
 	const { headers, body } = headerBlock(slice);
 	const value = slice.slice(body);
 	return /content-transfer-encoding:\s*base64/iu.test(headers) ? atob(value.replace(/\s+/gu, "")) : value;
 }
 
-function canonical(text: string): Uint8Array<ArrayBuffer> {
+export function canonical(text: string): Uint8Array<ArrayBuffer> {
 	return fromLatin1(text.replace(/\r?\n/gu, "\r\n"));
 }
 
@@ -660,14 +1322,25 @@ function armoredBlock(text: string, kind: "MESSAGE" | "SIGNED MESSAGE"): string 
 	return end < 0 ? undefined : text.slice(begin, end + endMarker.length);
 }
 
-function looksLikeMime(data: Uint8Array): boolean {
+export function looksLikeMime(data: Uint8Array): boolean {
 	const head = latin1(data.subarray(0, Math.min(data.length, 4096)));
 	return /^(?:[\w-]+:[^\n]*\r?\n(?:[ \t][^\n]*\r?\n)*)*content-type:/iu.test(head);
 }
 
 async function decryptPayload(payload: Uint8Array | string, sender: string): Promise<ProtectedContent> {
+	if (keyring.protection === "locked") {
+		return {
+			state: { kind: "locked", signature: { status: "none", signer: "" }, reason: "Unlock your OpenPGP keys to read this message", needsUnlock: true },
+		};
+	}
+
 	if (keyring.own.length === 0) {
-		return { state: { kind: "locked", signature: { status: "none", signer: "" }, reason: "Add your OpenPGP key under Settings to read this message" } };
+		return {
+			state:
+				missingKeys().length > 0
+					? { kind: "locked", signature: { status: "none", signer: "" }, reason: "Import your private key on this device to read this message", needsKey: true }
+					: { kind: "locked", signature: { status: "none", signer: "" }, reason: "Add your OpenPGP key under Settings to read this message" },
+		};
 	}
 
 	try {
@@ -704,11 +1377,13 @@ async function decryptPayload(payload: Uint8Array | string, sender: string): Pro
 		result.data.fill(0);
 		return { state, text };
 	} catch (error) {
+		const reason = error instanceof Error ? error.message : "The message could not be decrypted";
 		return {
 			state: {
 				kind: "locked",
 				signature: { status: "none", signer: "" },
-				reason: error instanceof Error ? error.message : "The message could not be decrypted",
+				reason,
+				...(/not encrypted to any of your keys/u.test(reason) && missingKeys().length > 0 && { needsKey: true }),
 			},
 		};
 	}
@@ -722,7 +1397,7 @@ export interface ProtectedSource {
 	sender: string;
 }
 
-function attachmentBytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
+export function attachmentBytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
 	return typeof content === "string" ? encoder.encode(content) : content instanceof Uint8Array ? content : new Uint8Array(content);
 }
 
@@ -768,6 +1443,7 @@ export async function openProtected(source: ProtectedSource): Promise<ProtectedC
 
 export function describeState(state: PgpState): { label: string; detail: string; tone: "good" | "warn" | "bad" | "plain" } {
 	const signature = state.signature;
+	const scheme = state.smime ? "S/MIME" : "OpenPGP";
 	const signed =
 		signature.status === "verified"
 			? `Signed by ${signature.signer}`
@@ -776,16 +1452,24 @@ export function describeState(state: PgpState): { label: string; detail: string;
 				: signature.status === "invalid"
 					? "The signature does not match the message"
 					: signature.status === "unknown"
-						? "Signed with a key you do not have"
+						? state.smime
+							? `Signed with a certificate${signature.signer ? ` for ${signature.signer}` : ""}. ${signature.note ?? "The signature is not trusted"}`
+							: "Signed with a key you do not have"
 						: "";
 
-	if (state.kind === "locked") return { label: "OpenPGP encrypted", detail: state.reason ?? "The message could not be decrypted", tone: "warn" };
-
-	const tone = signature.status === "verified" ? "good" : signature.status === "invalid" || signature.status === "mismatch" ? "bad" : "plain";
+	if (state.kind === "locked") return { label: `${scheme} encrypted`, detail: state.reason ?? "The message could not be decrypted", tone: "warn" };
+	const tone =
+		signature.status === "verified"
+			? "good"
+			: signature.status === "invalid" || signature.status === "mismatch"
+				? "bad"
+				: state.smime && signature.status === "unknown"
+					? "warn"
+					: "plain";
 
 	if (state.kind === "decrypted") {
-		return { label: "OpenPGP encrypted", detail: signed ? `Decrypted. ${signed}` : "Decrypted. The message is not signed", tone };
+		return { label: `${scheme} encrypted`, detail: signed ? `Decrypted. ${signed}` : "Decrypted. The message is not signed", tone };
 	}
 
-	return { label: "OpenPGP signed", detail: signed, tone };
+	return { label: `${scheme} signed`, detail: signed, tone };
 }

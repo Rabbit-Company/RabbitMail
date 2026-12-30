@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,6 +31,13 @@ export function appIconPath(name: (typeof appIconNames)[number]): string {
 
 export async function copyAppIcons(targetDirectory: string): Promise<void> {
 	await Promise.all(appIconNames.map((name) => Bun.write(join(targetDirectory, name), Bun.file(appIconPath(name)))));
+}
+
+const SHELL_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|wasm|svg|png|woff2?|webmanifest)$/u;
+
+export async function writeShellList(targetDirectory: string): Promise<void> {
+	const files = (await readdir(targetDirectory)).filter((name) => SHELL_FILE.test(name) && name !== "sw.js").sort();
+	await Bun.write(join(targetDirectory, "shell.json"), JSON.stringify(files));
 }
 
 if (import.meta.main) {

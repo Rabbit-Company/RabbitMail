@@ -41,6 +41,21 @@ pub fn valid_token(token: &str) -> bool {
 			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+pub fn unlock_name(server: &str, slot: Option<&str>) -> Result<String, String> {
+	Ok(format!("{}|openpgp", session_key(server, slot)?))
+}
+
+pub fn offline_name(server: &str, slot: Option<&str>) -> Result<String, String> {
+	Ok(format!("{}|offline", session_key(server, slot)?))
+}
+
+pub fn valid_unlock_key(key: &str) -> bool {
+	key.len() == 43
+		&& key
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 #[cfg(desktop)]
 async fn keychain<T: Send + 'static>(
 	work: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -105,6 +120,233 @@ pub async fn clear_session_token(server: String, slot: Option<String>) -> Result
 		Err(error) => Err(error.to_string()),
 	})
 	.await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn openpgp_unlock_key(
+	server: String,
+	slot: Option<String>,
+) -> Result<Option<String>, String> {
+	let key = unlock_name(&server, slot.as_deref())?;
+
+	keychain(move || match entry(&key)?.get_password() {
+		Ok(value) if valid_unlock_key(&value) => Ok(Some(value)),
+		Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
+		Err(error) => Err(error.to_string()),
+	})
+	.await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn set_openpgp_unlock_key(
+	server: String,
+	slot: Option<String>,
+	key: String,
+) -> Result<(), String> {
+	let name = unlock_name(&server, slot.as_deref())?;
+
+	if !valid_unlock_key(&key) {
+		return Err("The key is invalid".to_string());
+	}
+
+	keychain(move || {
+		entry(&name)?
+			.set_password(&key)
+			.map_err(|error| error.to_string())
+	})
+	.await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn clear_openpgp_unlock_key(server: String, slot: Option<String>) -> Result<(), String> {
+	let name = unlock_name(&server, slot.as_deref())?;
+
+	keychain(move || match entry(&name)?.delete_credential() {
+		Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+		Err(error) => Err(error.to_string()),
+	})
+	.await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn offline_key(server: String, slot: Option<String>) -> Result<Option<String>, String> {
+	let name = offline_name(&server, slot.as_deref())?;
+
+	keychain(move || match entry(&name)?.get_password() {
+		Ok(value) if valid_unlock_key(&value) => Ok(Some(value)),
+		Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
+		Err(error) => Err(error.to_string()),
+	})
+	.await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn set_offline_key(
+	server: String,
+	slot: Option<String>,
+	key: String,
+) -> Result<(), String> {
+	let name = offline_name(&server, slot.as_deref())?;
+
+	if !valid_unlock_key(&key) {
+		return Err("The key is invalid".to_string());
+	}
+
+	keychain(move || {
+		entry(&name)?
+			.set_password(&key)
+			.map_err(|error| error.to_string())
+	})
+	.await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn clear_offline_key(server: String, slot: Option<String>) -> Result<(), String> {
+	let name = offline_name(&server, slot.as_deref())?;
+
+	keychain(move || match entry(&name)?.delete_credential() {
+		Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+		Err(error) => Err(error.to_string()),
+	})
+	.await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn offline_key<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	slot: Option<String>,
+) -> Result<Option<String>, String> {
+	let name = offline_name(&server, slot.as_deref())?;
+	let result = tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(&app, "sessionToken", serde_json::json!({ "server": name }))
+	})
+	.await
+	.map_err(|error| error.to_string())??;
+	Ok(
+		result
+			.get("token")
+			.and_then(serde_json::Value::as_str)
+			.filter(|key| valid_unlock_key(key))
+			.map(str::to_string),
+	)
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn set_offline_key<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	slot: Option<String>,
+	key: String,
+) -> Result<(), String> {
+	let name = offline_name(&server, slot.as_deref())?;
+	if !valid_unlock_key(&key) {
+		return Err("The key is invalid".to_string());
+	}
+	tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"setSessionToken",
+			serde_json::json!({ "server": name, "token": key }),
+		)
+		.map(|_| ())
+	})
+	.await
+	.map_err(|error| error.to_string())?
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn clear_offline_key<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	slot: Option<String>,
+) -> Result<(), String> {
+	let name = offline_name(&server, slot.as_deref())?;
+	tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"clearSessionToken",
+			serde_json::json!({ "server": name }),
+		)
+		.map(|_| ())
+	})
+	.await
+	.map_err(|error| error.to_string())?
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn openpgp_unlock_key<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	slot: Option<String>,
+) -> Result<Option<String>, String> {
+	let name = unlock_name(&server, slot.as_deref())?;
+	let result = tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(&app, "sessionToken", serde_json::json!({ "server": name }))
+	})
+	.await
+	.map_err(|error| error.to_string())??;
+	Ok(
+		result
+			.get("token")
+			.and_then(serde_json::Value::as_str)
+			.filter(|key| valid_unlock_key(key))
+			.map(str::to_string),
+	)
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn set_openpgp_unlock_key<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	slot: Option<String>,
+	key: String,
+) -> Result<(), String> {
+	let name = unlock_name(&server, slot.as_deref())?;
+	if !valid_unlock_key(&key) {
+		return Err("The key is invalid".to_string());
+	}
+	tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"setSessionToken",
+			serde_json::json!({ "server": name, "token": key }),
+		)
+		.map(|_| ())
+	})
+	.await
+	.map_err(|error| error.to_string())?
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn clear_openpgp_unlock_key<R: tauri::Runtime>(
+	app: tauri::AppHandle<R>,
+	server: String,
+	slot: Option<String>,
+) -> Result<(), String> {
+	let name = unlock_name(&server, slot.as_deref())?;
+	tauri::async_runtime::spawn_blocking(move || {
+		crate::mobile::call(
+			&app,
+			"clearSessionToken",
+			serde_json::json!({ "server": name }),
+		)
+		.map(|_| ())
+	})
+	.await
+	.map_err(|error| error.to_string())?
 }
 
 #[cfg(mobile)]
@@ -223,6 +465,28 @@ mod tests {
 				"{invalid}"
 			);
 		}
+	}
+
+	#[test]
+	fn keeps_the_openpgp_unlock_key_next_to_the_session() {
+		assert_eq!(
+			unlock_name("https://mail.example.com/", None).unwrap(),
+			"https://mail.example.com|openpgp"
+		);
+		assert_eq!(
+			unlock_name("https://mail.example.com/", Some("k3x9q2m7a1")).unwrap(),
+			"https://mail.example.com#k3x9q2m7a1|openpgp"
+		);
+		assert!(unlock_name("mail.example.com", None).is_err());
+		assert_eq!(
+			offline_name("https://mail.example.com/", Some("k3x9q2m7a1")).unwrap(),
+			"https://mail.example.com#k3x9q2m7a1|offline"
+		);
+		assert!(offline_name("mail.example.com", None).is_err());
+		assert!(valid_unlock_key(&"aB3-_".repeat(9)[..43]));
+		assert!(!valid_unlock_key(&"a".repeat(42)));
+		assert!(!valid_unlock_key(&"a".repeat(44)));
+		assert!(!valid_unlock_key(&format!("{}=", "a".repeat(42))));
 	}
 
 	#[test]

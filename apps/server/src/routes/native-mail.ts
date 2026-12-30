@@ -1,12 +1,14 @@
 import type { Context, Web } from "@rabbit-company/web";
 import type { Account } from "../database/account-repository.ts";
 import type { MailUsageRecorder } from "../database/mail-usage-repository.ts";
+import type { SendClaimRepository } from "../database/send-claim-repository.ts";
 import { DEFAULT_MAX_MESSAGE_BYTES, MessageTooLargeError, maxSendRequestBytes, parseOutgoingMailMessage, type OutgoingMailMessage } from "../mail/types.ts";
 import { sendNativeMessage } from "../services/native-send.ts";
 import { NativeSenderUnavailableError, type NativeMailSubmitter } from "../services/outbound-mail.ts";
 import type { SendQuotaPolicy } from "../services/quota-service.ts";
 import { ScheduleError, type ScheduledMailService } from "../services/scheduled-mail.ts";
 import type { SentMessageArchive } from "../services/sent-message-archive.ts";
+import { validIdempotencyKey } from "./send-api.ts";
 import {
 	BODY_TOO_LARGE,
 	currentAccess,
@@ -26,6 +28,7 @@ export interface NativeMailServices {
 	mailUsage?: MailUsageRecorder;
 	mailQuota?: SendQuotaPolicy;
 	maxMessageBytes?: () => number;
+	sendClaims?: SendClaimRepository;
 	scheduledMail?: ScheduledMailService;
 	scheduledLimit?: () => Promise<number>;
 	protectedMessages?: object;
@@ -134,17 +137,44 @@ export function registerNativeMailRoutes(app: Web, config: AuthRouteConfig, serv
 			return context.json({ error: read.error }, read.status);
 		}
 
+		const key = context.req.headers.get("idempotency-key");
+
+		if (key !== null && !validIdempotencyKey(key)) {
+			return context.json({ error: "Idempotency-Key must be 1 to 256 visible ASCII characters" }, 400, { "Cache-Control": "no-store" });
+		}
+
+		const claims = key !== null ? services.sendClaims : undefined;
+		const claim = claims && key !== null ? await claims.claim(owner.id, key) : "new";
+
+		if (claim === "sent") {
+			return context.json({ error: "This message was already sent", alreadySent: true }, 409, { "Cache-Control": "no-store" });
+		}
+
+		if (claim === "busy") {
+			return context.json({ error: "This message is still being sent" }, 409, { "Cache-Control": "no-store" });
+		}
+
 		const message = await delegatedMessage(services, access, read.message);
-		const outcome = await sendNativeMessage(owner, message, {
-			outboundMail: services.outboundMail,
-			...(services.sentMessages && { sentMessages: services.sentMessages }),
-			...(services.mailUsage && { mailUsage: services.mailUsage }),
-			...(services.mailQuota && { mailQuota: services.mailQuota }),
-		});
+		let outcome: Awaited<ReturnType<typeof sendNativeMessage>>;
+
+		try {
+			outcome = await sendNativeMessage(owner, message, {
+				outboundMail: services.outboundMail,
+				...(services.sentMessages && { sentMessages: services.sentMessages }),
+				...(services.mailUsage && { mailUsage: services.mailUsage }),
+				...(services.mailQuota && { mailQuota: services.mailQuota }),
+			});
+		} catch (error) {
+			if (claims && key !== null) await claims.release(owner.id, key);
+			throw error;
+		}
 
 		if (!outcome.ok) {
+			if (claims && key !== null) await claims.release(owner.id, key);
 			return context.json({ error: outcome.error }, outcome.status, { "Cache-Control": "no-store" });
 		}
+
+		if (claims && key !== null) await claims.finish(owner.id, key);
 
 		if (access.delegate) {
 			const member = await services.sharedMailboxes?.member(access.delegate.memberId);

@@ -18,6 +18,7 @@ interface MailboxRow {
 	name: string;
 	uid_validity: number | bigint | string;
 	uid_next: number | bigint | string;
+	mailbox_id: string;
 }
 
 interface MessageRow {
@@ -39,6 +40,7 @@ interface CountRow {
 }
 
 export interface ImapMailbox {
+	id: string;
 	name: string;
 	specialUse: string | null;
 	uidValidity: number;
@@ -116,6 +118,60 @@ const DEFAULT_MAILBOXES: Array<[string, string | null]> = [
 const SPECIAL_USE = new Map(DEFAULT_MAILBOXES);
 const MAX_MAILBOXES = 500;
 const SYNC_BATCH = 500;
+const CHANGE_PAGE = 2000;
+
+export type IndexChangeKind = "e" | "m" | "t" | "s" | "c" | "k" | "v";
+export type IndexChangeAction = "c" | "u" | "d";
+
+export interface IndexChange {
+	seq: number;
+	kind: IndexChangeKind;
+	id: string;
+	action: IndexChangeAction;
+	mailboxId: string | null;
+}
+
+export interface IndexStates {
+	email: number;
+	mailbox: number;
+	thread: number;
+	submission: number;
+	contact: number;
+	calendar: number;
+	calendarEvent: number;
+	floor: number;
+}
+
+interface IndexNote {
+	kind: IndexChangeKind;
+	id: string;
+	action: IndexChangeAction;
+	mailboxId?: string;
+}
+
+interface StateRow {
+	seq: number | bigint | string;
+	email_seq: number | bigint | string;
+	mailbox_seq: number | bigint | string;
+	thread_seq: number | bigint | string;
+	submission_seq: number | bigint | string;
+	contact_seq: number | bigint | string;
+	calendar_seq: number | bigint | string;
+	event_seq: number | bigint | string;
+	floor_seq: number | bigint | string;
+}
+
+interface ChangeRow {
+	seq: number | bigint | string;
+	kind: string;
+	object_id: string;
+	action: string;
+	mailbox_id: string | null;
+}
+
+function randomId(bytes: number): string {
+	return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
+}
 
 function nativeAccount(accountId: string): string {
 	return `native:${accountId}`;
@@ -132,6 +188,7 @@ function validMailboxName(name: string): boolean {
 
 function mailboxFromRow(row: MailboxRow): ImapMailbox {
 	return {
+		id: row.mailbox_id,
 		name: row.name,
 		specialUse: SPECIAL_USE.get(row.name) ?? null,
 		uidValidity: Number(row.uid_validity),
@@ -155,12 +212,313 @@ export class ImapMailboxStore {
 	readonly #messages: EncryptedMessageStore;
 	readonly #quota: StorageQuotaPolicy | undefined;
 	readonly #locks = new Map<string, Promise<unknown>>();
+	#tracking = false;
+	#listener: ((accountId: string) => void) | undefined;
 
 	constructor(database: SQL, objects: VaultObjectRepository, messages: EncryptedMessageStore, quota?: StorageQuotaPolicy) {
 		this.#database = database;
 		this.#objects = objects;
 		this.#messages = messages;
 		this.#quota = quota;
+	}
+
+	trackChanges(listener?: (accountId: string) => void): void {
+		this.#tracking = true;
+		this.#listener = listener;
+	}
+
+	async #note(sql: SQL, accountId: string, notes: IndexNote[]): Promise<void> {
+		if (!this.#tracking || notes.length === 0) {
+			return;
+		}
+
+		await sql`
+      INSERT INTO rabbitmail_jmap_states (account_id, seq, email_seq, mailbox_seq, thread_seq, submission_seq, floor_seq)
+      SELECT ${accountId}, 0, 0, 0, 0, 0, 0
+      WHERE NOT EXISTS (SELECT 1 FROM rabbitmail_jmap_states WHERE account_id = ${accountId})
+    `;
+		await sql`UPDATE rabbitmail_jmap_states SET seq = seq + ${notes.length} WHERE account_id = ${accountId}`;
+		const rows = await sql<Array<{ seq: number | bigint | string }>>`
+      SELECT seq FROM rabbitmail_jmap_states WHERE account_id = ${accountId}
+    `;
+		const last = Number(rows[0]?.seq ?? notes.length);
+		const first = last - notes.length + 1;
+		const at = new Date().toISOString();
+
+		for (const [index, note] of notes.entries()) {
+			await sql`
+        INSERT INTO rabbitmail_jmap_changes (account_id, seq, kind, object_id, action, mailbox_id, created_at)
+        VALUES (${accountId}, ${first + index}, ${note.kind}, ${note.id}, ${note.action}, ${note.mailboxId ?? null}, ${at})
+      `;
+		}
+
+		const kinds = new Set(notes.map((note) => note.kind));
+
+		if (kinds.has("e")) {
+			await sql`UPDATE rabbitmail_jmap_states SET email_seq = ${last}, mailbox_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		if (kinds.has("m")) {
+			await sql`UPDATE rabbitmail_jmap_states SET mailbox_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		if (kinds.has("t")) {
+			await sql`UPDATE rabbitmail_jmap_states SET thread_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		if (kinds.has("s")) {
+			await sql`UPDATE rabbitmail_jmap_states SET submission_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		if (kinds.has("c")) {
+			await sql`UPDATE rabbitmail_jmap_states SET contact_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		if (kinds.has("k")) {
+			await sql`UPDATE rabbitmail_jmap_states SET calendar_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		if (kinds.has("v")) {
+			await sql`UPDATE rabbitmail_jmap_states SET event_seq = ${last} WHERE account_id = ${accountId}`;
+		}
+
+		this.#listener?.(accountId);
+	}
+
+	async #record(accountId: string, notes: IndexNote[]): Promise<void> {
+		if (this.#tracking && notes.length > 0) {
+			await this.#database.begin((transaction) => this.#note(transaction, accountId, notes));
+		}
+	}
+
+	async #mailboxId(sql: SQL, accountId: string, name: string): Promise<string> {
+		const rows = await sql<Array<{ mailbox_id: string }>>`
+      SELECT mailbox_id FROM rabbitmail_imap_mailboxes WHERE account_id = ${accountId} AND name = ${name} LIMIT 1
+    `;
+		return rows[0]?.mailbox_id ?? "";
+	}
+
+	async #forgetThread(sql: SQL, accountId: string, recordId: string): Promise<IndexNote[]> {
+		const rows = await sql<Array<{ thread_id: string }>>`
+      SELECT thread_id FROM rabbitmail_jmap_threads WHERE account_id = ${accountId} AND record_id = ${recordId} LIMIT 1
+    `;
+		const threadId = rows[0]?.thread_id;
+
+		if (!threadId) {
+			return [];
+		}
+
+		await sql`DELETE FROM rabbitmail_jmap_threads WHERE account_id = ${accountId} AND record_id = ${recordId}`;
+		const left = await sql<CountRow[]>`
+      SELECT COUNT(*) AS amount FROM rabbitmail_jmap_threads WHERE account_id = ${accountId} AND thread_id = ${threadId}
+    `;
+
+		if (Number(left[0]?.amount ?? 0) > 0) {
+			return [{ kind: "t", id: threadId, action: "u" }];
+		}
+
+		await sql`DELETE FROM rabbitmail_jmap_thread_keys WHERE account_id = ${accountId} AND thread_id = ${threadId}`;
+		return [{ kind: "t", id: threadId, action: "d" }];
+	}
+
+	async states(accountId: string): Promise<IndexStates> {
+		const rows = await this.#database<StateRow[]>`
+      SELECT seq, email_seq, mailbox_seq, thread_seq, submission_seq, contact_seq, calendar_seq, event_seq, floor_seq
+      FROM rabbitmail_jmap_states WHERE account_id = ${accountId} LIMIT 1
+    `;
+		const row = rows[0];
+		return {
+			email: Number(row?.email_seq ?? 0),
+			mailbox: Number(row?.mailbox_seq ?? 0),
+			thread: Number(row?.thread_seq ?? 0),
+			submission: Number(row?.submission_seq ?? 0),
+			contact: Number(row?.contact_seq ?? 0),
+			calendar: Number(row?.calendar_seq ?? 0),
+			calendarEvent: Number(row?.event_seq ?? 0),
+			floor: Number(row?.floor_seq ?? 0),
+		};
+	}
+
+	async changesSince(accountId: string, kinds: IndexChangeKind[], since: number): Promise<IndexChange[]> {
+		const changes: IndexChange[] = [];
+		let after = since;
+
+		for (;;) {
+			const rows = await this.#database<ChangeRow[]>`
+        SELECT seq, kind, object_id, action, mailbox_id FROM rabbitmail_jmap_changes
+        WHERE account_id = ${accountId} AND seq > ${after} AND kind IN ${this.#database(kinds)}
+        ORDER BY seq ASC
+        LIMIT ${CHANGE_PAGE}
+      `;
+
+			for (const row of rows) {
+				changes.push({
+					seq: Number(row.seq),
+					kind: row.kind as IndexChangeKind,
+					id: row.object_id,
+					action: row.action as IndexChangeAction,
+					mailboxId: row.mailbox_id,
+				});
+			}
+
+			if (rows.length < CHANGE_PAGE) {
+				return changes;
+			}
+
+			after = Number(rows.at(-1)!.seq);
+		}
+	}
+
+	async noteChanges(accountId: string, notes: Array<{ kind: IndexChangeKind; id: string; action: IndexChangeAction }>): Promise<void> {
+		await this.#record(accountId, notes);
+	}
+
+	async pruneChanges(before: Date): Promise<void> {
+		const cutoff = before.toISOString();
+		await this.#database.begin(async (transaction) => {
+			await transaction`
+        UPDATE rabbitmail_jmap_states
+        SET floor_seq = (
+          SELECT MAX(seq) FROM rabbitmail_jmap_changes
+          WHERE rabbitmail_jmap_changes.account_id = rabbitmail_jmap_states.account_id AND created_at < ${cutoff}
+        )
+        WHERE EXISTS (
+          SELECT 1 FROM rabbitmail_jmap_changes
+          WHERE rabbitmail_jmap_changes.account_id = rabbitmail_jmap_states.account_id AND created_at < ${cutoff}
+        )
+      `;
+			await transaction`DELETE FROM rabbitmail_jmap_changes WHERE created_at < ${cutoff}`;
+		});
+	}
+
+	async forgetChanges(): Promise<void> {
+		const rows = await this.#database<CountRow[]>`SELECT COUNT(*) AS amount FROM rabbitmail_jmap_states WHERE floor_seq < seq`;
+
+		if (Number(rows[0]?.amount ?? 0) === 0) {
+			return;
+		}
+
+		await this.#database.begin(async (transaction) => {
+			await transaction`DELETE FROM rabbitmail_jmap_changes`;
+			await transaction`UPDATE rabbitmail_jmap_states SET seq = seq + 1`;
+			await transaction`
+        UPDATE rabbitmail_jmap_states
+        SET email_seq = seq, mailbox_seq = seq, thread_seq = seq, submission_seq = seq, contact_seq = seq, calendar_seq = seq, event_seq = seq,
+          floor_seq = seq
+      `;
+		});
+	}
+
+	async threadsOf(accountId: string, recordIds: string[]): Promise<Map<string, string>> {
+		const found = new Map<string, string>();
+		const wanted = [...new Set(recordIds)];
+
+		for (let start = 0; start < wanted.length; start += 100) {
+			const rows = await this.#database<Array<{ record_id: string; thread_id: string }>>`
+        SELECT record_id, thread_id FROM rabbitmail_jmap_threads
+        WHERE account_id = ${accountId} AND record_id IN ${this.#database(wanted.slice(start, start + 100))}
+      `;
+
+			for (const row of rows) {
+				found.set(row.record_id, row.thread_id);
+			}
+		}
+
+		return found;
+	}
+
+	async allThreads(accountId: string): Promise<Map<string, string>> {
+		const rows = await this.#database<Array<{ record_id: string; thread_id: string }>>`
+      SELECT record_id, thread_id FROM rabbitmail_jmap_threads WHERE account_id = ${accountId}
+    `;
+		return new Map(rows.map((row) => [row.record_id, row.thread_id]));
+	}
+
+	async threadMembers(accountId: string, threadIds: string[]): Promise<Map<string, string[]>> {
+		const members = new Map<string, Array<{ id: string; date: string }>>();
+		const wanted = [...new Set(threadIds)];
+
+		for (let start = 0; start < wanted.length; start += 100) {
+			const rows = await this.#database<Array<{ record_id: string; thread_id: string; internal_date: string | null }>>`
+        SELECT thread.record_id, thread.thread_id, MIN(listed.internal_date) AS internal_date
+        FROM rabbitmail_jmap_threads thread
+        JOIN rabbitmail_imap_messages listed
+          ON listed.account_id = thread.account_id AND listed.record_id = thread.record_id
+        WHERE thread.account_id = ${accountId} AND thread.thread_id IN ${this.#database(wanted.slice(start, start + 100))}
+        GROUP BY thread.record_id, thread.thread_id
+      `;
+
+			for (const row of rows) {
+				members.set(row.thread_id, [...(members.get(row.thread_id) ?? []), { id: row.record_id, date: row.internal_date ?? "" }]);
+			}
+		}
+
+		return new Map(
+			[...members].map(([threadId, list]) => [
+				threadId,
+				list.sort((left, right) => left.date.localeCompare(right.date) || left.id.localeCompare(right.id)).map((item) => item.id),
+			]),
+		);
+	}
+
+	async unthreaded(accountId: string, limit: number): Promise<string[]> {
+		const rows = await this.#database<RecordIdRow[]>`
+      SELECT DISTINCT listed.record_id
+      FROM rabbitmail_imap_messages listed
+      LEFT JOIN rabbitmail_jmap_threads thread
+        ON thread.account_id = listed.account_id AND thread.record_id = listed.record_id
+      WHERE listed.account_id = ${accountId} AND thread.record_id IS NULL
+      LIMIT ${limit}
+    `;
+		return rows.map((row) => row.record_id);
+	}
+
+	assignThread(accountId: string, recordId: string, digests: string[]): Promise<string | null> {
+		return this.#exclusive(accountId, () =>
+			this.#database.begin(async (transaction) => {
+				const existing = await transaction<Array<{ thread_id: string }>>`
+          SELECT thread_id FROM rabbitmail_jmap_threads WHERE account_id = ${accountId} AND record_id = ${recordId} LIMIT 1
+        `;
+
+				if (existing[0]) {
+					return existing[0].thread_id;
+				}
+
+				const listed = await transaction<CountRow[]>`
+          SELECT COUNT(*) AS amount FROM rabbitmail_imap_messages WHERE account_id = ${accountId} AND record_id = ${recordId}
+        `;
+
+				if (Number(listed[0]?.amount ?? 0) === 0) {
+					return null;
+				}
+
+				const keys = [...new Set(digests)].slice(0, 200);
+				const known =
+					keys.length > 0
+						? await transaction<Array<{ digest: string; thread_id: string }>>`
+                SELECT digest, thread_id FROM rabbitmail_jmap_thread_keys
+                WHERE account_id = ${accountId} AND digest IN ${transaction(keys)}
+              `
+						: [];
+				const byDigest = new Map(known.map((row) => [row.digest, row.thread_id]));
+				const joined = keys.map((key) => byDigest.get(key)).find((thread) => thread !== undefined);
+				const threadId = joined ?? `T${randomId(15)}`;
+				await transaction`
+          INSERT INTO rabbitmail_jmap_threads (account_id, record_id, thread_id) VALUES (${accountId}, ${recordId}, ${threadId})
+        `;
+
+				for (const key of keys) {
+					if (!byDigest.has(key)) {
+						await transaction`
+              INSERT INTO rabbitmail_jmap_thread_keys (account_id, digest, thread_id) VALUES (${accountId}, ${key}, ${threadId})
+            `;
+					}
+				}
+
+				await this.#note(transaction, accountId, [{ kind: "t", id: threadId, action: joined ? "u" : "c" }]);
+				return threadId;
+			}),
+		);
 	}
 
 	#exclusive<T>(accountId: string, task: () => Promise<T>): Promise<T> {
@@ -178,7 +536,7 @@ export class ImapMailboxStore {
 
 	async #ensureDefaults(accountId: string): Promise<void> {
 		const rows = await this.#database<MailboxRow[]>`
-      SELECT name, uid_validity, uid_next FROM rabbitmail_imap_mailboxes
+      SELECT name, uid_validity, uid_next, mailbox_id FROM rabbitmail_imap_mailboxes
       WHERE account_id = ${accountId}
     `;
 		const existing = new Set(rows.map((row) => row.name));
@@ -187,9 +545,18 @@ export class ImapMailboxStore {
 		for (const [name] of DEFAULT_MAILBOXES) {
 			if (!existing.has(name)) {
 				await this.#database`
-          INSERT INTO rabbitmail_imap_mailboxes (account_id, name, uid_validity, uid_next)
-          VALUES (${accountId}, ${name}, ${uidValidity}, 1)
+          INSERT INTO rabbitmail_imap_mailboxes (account_id, name, uid_validity, uid_next, mailbox_id)
+          VALUES (${accountId}, ${name}, ${uidValidity}, 1, ${randomId(12)})
         `.catch(() => undefined);
+			}
+		}
+
+		for (const row of rows) {
+			if (!row.mailbox_id) {
+				await this.#database`
+          UPDATE rabbitmail_imap_mailboxes SET mailbox_id = ${randomId(12)}
+          WHERE account_id = ${accountId} AND name = ${row.name} AND mailbox_id = ''
+        `;
 			}
 		}
 	}
@@ -197,7 +564,7 @@ export class ImapMailboxStore {
 	async mailboxes(accountId: string): Promise<ImapMailbox[]> {
 		await this.#ensureDefaults(accountId);
 		const rows = await this.#database<MailboxRow[]>`
-      SELECT name, uid_validity, uid_next FROM rabbitmail_imap_mailboxes
+      SELECT name, uid_validity, uid_next, mailbox_id FROM rabbitmail_imap_mailboxes
       WHERE account_id = ${accountId}
       ORDER BY name ASC
     `;
@@ -208,7 +575,7 @@ export class ImapMailboxStore {
 	async mailbox(accountId: string, nameValue: string): Promise<ImapMailbox | null> {
 		await this.#ensureDefaults(accountId);
 		const rows = await this.#database<MailboxRow[]>`
-      SELECT name, uid_validity, uid_next FROM rabbitmail_imap_mailboxes
+      SELECT name, uid_validity, uid_next, mailbox_id FROM rabbitmail_imap_mailboxes
       WHERE account_id = ${accountId} AND name = ${normalizeMailboxName(nameValue)}
       LIMIT 1
     `;
@@ -257,10 +624,12 @@ export class ImapMailboxStore {
 			throw new ImapMailboxError("Mailbox limit has been reached");
 		}
 
+		const id = randomId(12);
 		await this.#database`
-      INSERT INTO rabbitmail_imap_mailboxes (account_id, name, uid_validity, uid_next)
-      VALUES (${accountId}, ${name}, ${Math.floor(Date.now() / 1000)}, 1)
+      INSERT INTO rabbitmail_imap_mailboxes (account_id, name, uid_validity, uid_next, mailbox_id)
+      VALUES (${accountId}, ${name}, ${Math.floor(Date.now() / 1000)}, 1, ${id})
     `;
+		await this.#record(accountId, [{ kind: "m", id, action: "c" }]);
 	}
 
 	async deleteMailbox(accountId: string, nameValue: string): Promise<void> {
@@ -284,6 +653,7 @@ export class ImapMailboxStore {
       DELETE FROM rabbitmail_imap_mailboxes
       WHERE account_id = ${accountId} AND name = ${mailbox.name}
     `;
+		await this.#record(accountId, [{ kind: "m", id: mailbox.id, action: "d" }]);
 	}
 
 	async renameMailbox(accountId: string, fromValue: string, toValue: string): Promise<void> {
@@ -311,6 +681,7 @@ export class ImapMailboxStore {
         UPDATE rabbitmail_imap_messages SET mailbox = ${to}
         WHERE account_id = ${accountId} AND mailbox = ${from.name}
       `;
+			await this.#note(transaction, accountId, [{ kind: "m", id: from.id, action: "u" }]);
 		});
 	}
 
@@ -331,7 +702,7 @@ export class ImapMailboxStore {
         WHERE account_id = ${accountId} AND name = ${mailbox}
       `;
 			const rows = await transaction<MailboxRow[]>`
-        SELECT name, uid_validity, uid_next FROM rabbitmail_imap_mailboxes
+        SELECT name, uid_validity, uid_next, mailbox_id FROM rabbitmail_imap_mailboxes
         WHERE account_id = ${accountId} AND name = ${mailbox}
         LIMIT 1
       `;
@@ -340,13 +711,16 @@ export class ImapMailboxStore {
 				throw new ImapMailboxError("Mailbox does not exist");
 			}
 
-			if (onlyIfUnindexed) {
+			let known = 0;
+
+			if (onlyIfUnindexed || this.#tracking) {
 				const indexed = await transaction<CountRow[]>`
           SELECT COUNT(*) AS amount FROM rabbitmail_imap_messages
           WHERE account_id = ${accountId} AND record_id = ${recordId}
         `;
+				known = Number(indexed[0]?.amount ?? 0);
 
-				if (Number(indexed[0]?.amount ?? 0) > 0) {
+				if (onlyIfUnindexed && known > 0) {
 					return;
 				}
 			}
@@ -360,6 +734,7 @@ export class ImapMailboxStore {
           ${flags.join(" ")}, ${internalDate}, ${size}
         )
       `;
+			await this.#note(transaction, accountId, [{ kind: "e", id: recordId, action: known > 0 ? "u" : "c", mailboxId: rows[0].mailbox_id }]);
 			assigned = uid;
 		});
 
@@ -433,10 +808,34 @@ export class ImapMailboxStore {
 	}
 
 	async setFlags(accountId: string, mailbox: string, uid: number, flags: string[]): Promise<void> {
-		await this.#database`
-      UPDATE rabbitmail_imap_messages SET flags = ${flags.join(" ")}
-      WHERE account_id = ${accountId} AND mailbox = ${mailbox} AND uid = ${uid}
-    `;
+		if (!this.#tracking) {
+			await this.#database`
+        UPDATE rabbitmail_imap_messages SET flags = ${flags.join(" ")}
+        WHERE account_id = ${accountId} AND mailbox = ${mailbox} AND uid = ${uid}
+      `;
+			return;
+		}
+
+		await this.#database.begin(async (transaction) => {
+			const rows = await transaction<Array<{ record_id: string; flags: string }>>`
+        SELECT record_id, flags FROM rabbitmail_imap_messages
+        WHERE account_id = ${accountId} AND mailbox = ${mailbox} AND uid = ${uid}
+        LIMIT 1
+      `;
+			const next = flags.join(" ");
+
+			if (!rows[0] || rows[0].flags === next) {
+				return;
+			}
+
+			await transaction`
+        UPDATE rabbitmail_imap_messages SET flags = ${next}
+        WHERE account_id = ${accountId} AND mailbox = ${mailbox} AND uid = ${uid}
+      `;
+			await this.#note(transaction, accountId, [
+				{ kind: "e", id: rows[0].record_id, action: "u", mailboxId: await this.#mailboxId(transaction, accountId, mailbox) },
+			]);
+		});
 	}
 
 	async append(
@@ -542,13 +941,30 @@ export class ImapMailboxStore {
 	}
 
 	async move(accountId: string, from: string, uids: number[], toName: string): Promise<{ uidValidity: number; pairs: Array<[number, number]> }> {
+		const moved = this.#tracking
+			? new Map((await this.messages(accountId, from)).map((message) => [message.uid, message.recordId]))
+			: new Map<number, string>();
 		const result = await this.copy(accountId, from, uids, toName);
+		const notes: IndexNote[] = [];
 
 		for (const [uid] of result.pairs) {
 			await this.#database`
         DELETE FROM rabbitmail_imap_messages
         WHERE account_id = ${accountId} AND mailbox = ${from} AND uid = ${uid}
       `;
+			const recordId = moved.get(uid);
+
+			if (recordId) {
+				notes.push({ kind: "e", id: recordId, action: "u" });
+			}
+		}
+
+		if (notes.length > 0) {
+			const mailboxId = await this.#mailboxId(this.#database, accountId, from);
+			await this.#record(
+				accountId,
+				notes.map((note) => ({ ...note, mailboxId })),
+			);
 		}
 
 		return result;
@@ -556,6 +972,7 @@ export class ImapMailboxStore {
 
 	async expunge(accountId: string, mailbox: string, uids: number[]): Promise<void> {
 		const wanted = new Set(uids);
+		const mailboxId = this.#tracking && uids.length > 0 ? await this.#mailboxId(this.#database, accountId, mailbox) : "";
 
 		for (const message of await this.messages(accountId, mailbox)) {
 			if (!wanted.has(message.uid)) {
@@ -572,7 +989,15 @@ export class ImapMailboxStore {
       `;
 
 			if (Number(remaining[0]?.amount ?? 0) > 0) {
+				await this.#record(accountId, [{ kind: "e", id: message.recordId, action: "u", mailboxId }]);
 				continue;
+			}
+
+			if (this.#tracking) {
+				await this.#database.begin(async (transaction) => {
+					const threads = await this.#forgetThread(transaction, accountId, message.recordId);
+					await this.#note(transaction, accountId, [{ kind: "e", id: message.recordId, action: "d", mailboxId }, ...threads]);
+				});
 			}
 
 			const record = await this.#objects.find(accountId, message.recordId);
@@ -803,7 +1228,7 @@ export class ImapMailboxStore {
           WHERE account_id = ${accountId} AND name = ${to.name}
         `;
 				const rows = await transaction<MailboxRow[]>`
-          SELECT name, uid_validity, uid_next FROM rabbitmail_imap_mailboxes
+          SELECT name, uid_validity, uid_next, mailbox_id FROM rabbitmail_imap_mailboxes
           WHERE account_id = ${accountId} AND name = ${to.name}
           LIMIT 1
         `;
@@ -824,6 +1249,10 @@ export class ImapMailboxStore {
           DELETE FROM rabbitmail_imap_messages
           WHERE account_id = ${accountId} AND mailbox = ${from.name} AND uid = ${entry.uid}
         `;
+				await this.#note(transaction, accountId, [
+					{ kind: "e", id: recordId, action: "u", mailboxId: from.id },
+					{ kind: "e", id: recordId, action: "u", mailboxId: to.id },
+				]);
 			});
 		}
 

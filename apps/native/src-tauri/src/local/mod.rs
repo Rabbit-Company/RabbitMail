@@ -5,7 +5,11 @@ mod dav;
 mod discover;
 mod http;
 mod imap;
+mod jmap;
+#[cfg(any(target_os = "android", test))]
+mod jmap_unseen;
 mod oauth;
+mod openpgp;
 mod secret;
 mod smtp;
 mod tls;
@@ -26,6 +30,7 @@ use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Runtime, State};
 
 const STALE_AFTER: Duration = Duration::from_secs(240);
+const QUIET_AFTER: Duration = Duration::from_secs(10);
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_MESSAGE: usize = 60 * 1024 * 1024;
 
@@ -35,6 +40,7 @@ type Slot = Arc<tokio::sync::Mutex<Option<Connection>>>;
 pub struct LocalMail {
 	pool: Mutex<HashMap<String, Slot>>,
 	watchers: Mutex<HashMap<String, JoinHandle<()>>>,
+	jmap: Mutex<HashMap<String, Arc<Vec<String>>>>,
 }
 
 impl LocalMail {
@@ -52,6 +58,30 @@ impl LocalMail {
 			.lock()
 			.unwrap_or_else(|poisoned| poisoned.into_inner());
 		pool.remove(id);
+		self
+			.jmap
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
+			.remove(id);
+	}
+
+	fn jmap_origins(&self, id: &str) -> Option<Arc<Vec<String>>> {
+		self
+			.jmap
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
+			.get(id)
+			.cloned()
+	}
+
+	fn keep_jmap_origins(&self, id: &str, origins: Vec<String>) -> Arc<Vec<String>> {
+		let origins = Arc::new(origins);
+		self
+			.jmap
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
+			.insert(id.to_string(), origins.clone());
+		origins
 	}
 
 	fn stop_watcher(&self, id: &str) {
@@ -88,6 +118,18 @@ async fn imap_credential<R: Runtime>(
 	}
 }
 
+async fn jmap_access<R: Runtime>(
+	app: &AppHandle<R>,
+	id: &str,
+) -> Result<(account::Jmap, String), String> {
+	let account = existing(app, id)?;
+	let jmap = account.jmap.ok_or("This account does not use JMAP")?;
+	let password = secret::get(app, id, "imap")
+		.await?
+		.ok_or("The password for this account is missing. Enter it again in the account settings")?;
+	Ok((jmap, password))
+}
+
 async fn smtp_credential<R: Runtime>(
 	app: &AppHandle<R>,
 	account: &Account,
@@ -109,16 +151,49 @@ async fn with<R, T, F>(
 ) -> Result<T, String>
 where
 	R: Runtime,
+	F: for<'a> Fn(&'a mut Connection) -> BoxFuture<'a, Result<T, String>>,
+{
+	match attempt(app, state, id, STALE_AFTER, &work).await {
+		Err(error) if error == imap::LOST => attempt(app, state, id, STALE_AFTER, &work).await,
+		result => result,
+	}
+}
+
+async fn once<R, T, F>(
+	app: &AppHandle<R>,
+	state: &LocalMail,
+	id: &str,
+	work: F,
+) -> Result<T, String>
+where
+	R: Runtime,
+	F: for<'a> FnOnce(&'a mut Connection) -> BoxFuture<'a, Result<T, String>>,
+{
+	attempt(app, state, id, QUIET_AFTER, work).await
+}
+
+async fn attempt<R, T, F>(
+	app: &AppHandle<R>,
+	state: &LocalMail,
+	id: &str,
+	probe_after: Duration,
+	work: F,
+) -> Result<T, String>
+where
+	R: Runtime,
 	F: for<'a> FnOnce(&'a mut Connection) -> BoxFuture<'a, Result<T, String>>,
 {
 	let account = existing(app, id)?;
+	if account.jmap.is_some() {
+		return Err("This account uses JMAP".to_string());
+	}
 	let slot = state.slot(id);
 	let mut guard = slot.lock().await;
 
 	if let Some(connection) = guard.as_mut()
-		&& connection.used.elapsed() > STALE_AFTER
+		&& connection.used.elapsed() > probe_after
 	{
-		let alive = tokio::time::timeout(Duration::from_secs(15), connection.session.noop()).await;
+		let alive = tokio::time::timeout(Duration::from_secs(15), imap::alive(connection)).await;
 		if !matches!(alive, Ok(Ok(()))) {
 			*guard = None;
 		}
@@ -181,6 +256,9 @@ pub async fn local_account_save<R: Runtime>(
 ) -> Result<Saved, String> {
 	account.email = account.email.trim().to_string();
 	account.display_name = account.display_name.trim().to_string();
+	if account.jmap.is_some() {
+		return save_jmap(app, state, account, imap_password).await;
+	}
 	account.imap.host = account.imap.host.trim().to_ascii_lowercase();
 	account.smtp.host = account.smtp.host.trim().to_ascii_lowercase();
 	account.validate()?;
@@ -273,6 +351,152 @@ pub async fn local_account_save<R: Runtime>(
 		account,
 		capabilities,
 	})
+}
+
+async fn save_jmap<R: Runtime>(
+	app: AppHandle<R>,
+	state: State<'_, LocalMail>,
+	mut account: Account,
+	password: Option<String>,
+) -> Result<Saved, String> {
+	let Some(mut settings) = account.jmap.take() else {
+		return Err("The account is invalid".to_string());
+	};
+	let address = jmap::session_address(&settings.url)?;
+	settings.url = address.to_string();
+	settings.username = settings.username.trim().to_string();
+	if settings.username.is_empty() {
+		settings.username = account.email.clone();
+	}
+	let placeholder = account::Server {
+		host: address.host_str().unwrap_or("").to_ascii_lowercase(),
+		port: address.port_or_known_default().unwrap_or(443),
+		security: account::Security::Tls,
+		username: settings.username.clone(),
+		pinned_certificate: settings.pinned_certificate.clone(),
+	};
+	account.imap = placeholder.clone();
+	account.smtp = placeholder;
+	account.auth = Auth::Password;
+	account.oauth_provider = None;
+	account.jmap = Some(settings.clone());
+	account.validate()?;
+	let password = password.filter(|value| !value.is_empty());
+	account::Secrets {
+		imap_password: password.clone(),
+		smtp_password: None,
+		refresh_token: None,
+	}
+	.validate()?;
+	let kept = account::read(&app, &account.id)
+		.ok()
+		.is_some_and(|previous| {
+			previous.jmap.is_some_and(|previous| {
+				previous.username == settings.username
+					&& jmap::session_address(&previous.url)
+						.is_ok_and(|url| url.host_str() == address.host_str() && url.port() == address.port())
+			})
+		});
+	let stored = if kept {
+		secret::get(&app, &account.id, "imap").await?
+	} else {
+		None
+	};
+	let secret = password
+		.clone()
+		.or(stored)
+		.ok_or("Enter the password again, because the JMAP server changed")?;
+	settings.token = false;
+	let opened = match jmap::open(&settings, &secret).await {
+		Err(error) if error == jmap::REFUSED && jmap::token(&secret) => {
+			settings.token = true;
+			jmap::open(&settings, &secret).await.map_err(|_| error)
+		}
+		result => result,
+	}
+	.map_err(|error| labelled(error, "jmap", "JMAP"))?;
+	account.jmap = Some(settings.clone());
+
+	if let Some(password) = &password {
+		secret::set(&app, &account.id, "imap", password).await?;
+	}
+	secret::clear(&app, &account.id, "smtp").await?;
+	secret::clear(&app, &account.id, "refresh").await?;
+	oauth::forget(&account.id);
+	account::write(&app, &account)?;
+	state.stop_watcher(&account.id);
+	state.drop_connection(&account.id);
+	state.keep_jmap_origins(&account.id, opened.origins);
+	Ok(Saved {
+		account,
+		capabilities: imap::Capabilities {
+			idle: true,
+			r#move: true,
+			uidplus: true,
+			condstore: true,
+			special_use: true,
+		},
+	})
+}
+
+async fn jmap_origins(
+	state: &LocalMail,
+	id: &str,
+	settings: &account::Jmap,
+	password: &str,
+) -> Result<Arc<Vec<String>>, String> {
+	if let Some(origins) = state.jmap_origins(id) {
+		return Ok(origins);
+	}
+	let opened = jmap::open(settings, password).await?;
+	Ok(state.keep_jmap_origins(id, opened.origins))
+}
+
+#[tauri::command]
+pub async fn local_jmap_session<R: Runtime>(
+	app: AppHandle<R>,
+	state: State<'_, LocalMail>,
+	id: String,
+) -> Result<jmap::Session, String> {
+	let (settings, password) = jmap_access(&app, &id).await?;
+	let opened = jmap::open(&settings, &password).await?;
+	state.keep_jmap_origins(&id, opened.origins);
+	Ok(opened.session)
+}
+
+#[tauri::command]
+pub async fn local_jmap_request<R: Runtime>(
+	app: AppHandle<R>,
+	state: State<'_, LocalMail>,
+	id: String,
+	request: jmap::Request,
+) -> Result<jmap::Answer, String> {
+	let (settings, password) = jmap_access(&app, &id).await?;
+	let origins = jmap_origins(&state, &id, &settings, &password).await?;
+	tokio::time::timeout(
+		OPERATION_TIMEOUT,
+		jmap::request(&settings, &password, &origins, request, MAX_MESSAGE),
+	)
+	.await
+	.map_err(|_| "The mail server took too long to answer".to_string())?
+}
+
+#[tauri::command]
+pub async fn local_jmap_download<R: Runtime>(
+	app: AppHandle<R>,
+	state: State<'_, LocalMail>,
+	id: String,
+	url: String,
+) -> Result<Response, String> {
+	let (settings, password) = jmap_access(&app, &id).await?;
+	let origins = jmap_origins(&state, &id, &settings, &password).await?;
+	let raw = tokio::time::timeout(
+		OPERATION_TIMEOUT,
+		jmap::download(&settings, &password, &origins, &url, MAX_MESSAGE as u64),
+	)
+	.await
+	.map_err(|_| "The mail server took too long to answer".to_string())??;
+	Ok(Response::new(raw))
 }
 
 #[tauri::command]
@@ -390,6 +614,7 @@ pub async fn local_folder_status<R: Runtime>(
 	path: String,
 ) -> Result<Opened, String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
 		Box::pin(async move {
 			let status = imap::select(connection, &path).await?;
 			Ok(Opened {
@@ -409,6 +634,7 @@ pub async fn local_folder_counts<R: Runtime>(
 	paths: Vec<String>,
 ) -> Result<Vec<imap::FolderCount>, String> {
 	with(&app, &state, &id, |connection| {
+		let paths = paths.clone();
 		Box::pin(async move { imap::counts(connection, &paths).await })
 	})
 	.await
@@ -422,6 +648,7 @@ pub async fn local_folder_uids<R: Runtime>(
 	path: String,
 ) -> Result<Vec<u32>, String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
 		Box::pin(async move { imap::uids(connection, &path).await })
 	})
 	.await
@@ -437,6 +664,8 @@ pub async fn local_fetch_summaries<R: Runtime>(
 	preview: bool,
 ) -> Result<Vec<imap::Summary>, String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
+		let uids = uids.clone();
 		Box::pin(async move { imap::summaries(connection, &path, &uids, preview).await })
 	})
 	.await
@@ -452,6 +681,8 @@ pub async fn local_fetch_flags<R: Runtime>(
 	changed_since: Option<u64>,
 ) -> Result<Vec<imap::FlagState>, String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
+		let uids = uids.clone();
 		Box::pin(async move { imap::flags(connection, &path, &uids, changed_since).await })
 	})
 	.await
@@ -466,6 +697,7 @@ pub async fn local_fetch_message<R: Runtime>(
 	uid: u32,
 ) -> Result<Response, String> {
 	let raw = with(&app, &state, &id, |connection| {
+		let path = path.clone();
 		Box::pin(async move { imap::message(connection, &path, uid).await })
 	})
 	.await?;
@@ -483,6 +715,10 @@ pub async fn local_store_flags<R: Runtime>(
 	remove: Vec<String>,
 ) -> Result<(), String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
+		let uids = uids.clone();
+		let add = add.clone();
+		let remove = remove.clone();
 		Box::pin(async move { imap::store(connection, &path, &uids, &add, &remove).await })
 	})
 	.await
@@ -497,7 +733,7 @@ pub async fn local_move<R: Runtime>(
 	uids: Vec<u32>,
 	target: String,
 ) -> Result<(), String> {
-	with(&app, &state, &id, |connection| {
+	once(&app, &state, &id, |connection| {
 		Box::pin(async move { imap::r#move(connection, &path, &uids, &target).await })
 	})
 	.await
@@ -512,6 +748,8 @@ pub async fn local_delete<R: Runtime>(
 	uids: Vec<u32>,
 ) -> Result<(), String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
+		let uids = uids.clone();
 		Box::pin(async move { imap::delete(connection, &path, &uids).await })
 	})
 	.await
@@ -527,7 +765,7 @@ pub async fn local_append<R: Runtime>(
 	flags: Vec<String>,
 ) -> Result<(), String> {
 	let raw = decode(&raw)?;
-	with(&app, &state, &id, |connection| {
+	once(&app, &state, &id, |connection| {
 		Box::pin(async move { imap::append(connection, &path, &raw, &flags).await })
 	})
 	.await
@@ -542,6 +780,8 @@ pub async fn local_search<R: Runtime>(
 	text: String,
 ) -> Result<Vec<u32>, String> {
 	with(&app, &state, &id, |connection| {
+		let path = path.clone();
+		let text = text.clone();
 		Box::pin(async move { imap::search(connection, &path, &text).await })
 	})
 	.await
@@ -554,7 +794,7 @@ pub async fn local_create_folder<R: Runtime>(
 	id: String,
 	name: String,
 ) -> Result<String, String> {
-	with(&app, &state, &id, |connection| {
+	once(&app, &state, &id, |connection| {
 		Box::pin(async move { imap::create(connection, &name).await })
 	})
 	.await
@@ -569,6 +809,9 @@ pub async fn local_send<R: Runtime>(
 	raw: String,
 ) -> Result<smtp::SendResult, String> {
 	let account = existing(&app, &id)?;
+	if account.jmap.is_some() {
+		return Err("This account uses JMAP".to_string());
+	}
 	let raw = decode(&raw)?;
 	let credential = smtp_credential(&app, &account).await?;
 	smtp::send(&account.smtp, &credential, &from, &recipients, &raw).await
@@ -581,11 +824,36 @@ pub async fn local_watch<R: Runtime>(
 	id: String,
 	channel: Channel<watch::Event>,
 ) -> Result<(), String> {
-	existing(&app, &id)?;
+	let account = existing(&app, &id)?;
 	state.stop_watcher(&id);
 	let worker = app.clone();
 	let account_id = id.clone();
-	let handle = tauri::async_runtime::spawn(async move {
+	let handle = if account.jmap.is_some() {
+		tauri::async_runtime::spawn(async move {
+			let connect = || {
+				let app = worker.clone();
+				let id = account_id.clone();
+				async move { jmap_access(&app, &id).await }
+			};
+			jmap::watch(connect, channel).await;
+		})
+	} else {
+		watch_imap(worker, account_id, channel)
+	};
+	state
+		.watchers
+		.lock()
+		.unwrap_or_else(|poisoned| poisoned.into_inner())
+		.insert(id, handle);
+	Ok(())
+}
+
+fn watch_imap<R: Runtime>(
+	worker: AppHandle<R>,
+	account_id: String,
+	channel: Channel<watch::Event>,
+) -> JoinHandle<()> {
+	tauri::async_runtime::spawn(async move {
 		let connect = || {
 			let app = worker.clone();
 			let id = account_id.clone();
@@ -596,13 +864,7 @@ pub async fn local_watch<R: Runtime>(
 			}
 		};
 		watch::run(connect, channel).await;
-	});
-	state
-		.watchers
-		.lock()
-		.unwrap_or_else(|poisoned| poisoned.into_inner())
-		.insert(id, handle);
-	Ok(())
+	})
 }
 
 #[tauri::command]
@@ -631,6 +893,15 @@ pub async fn local_unsubscribe(url: String) -> Result<(), String> {
 			response.status
 		))
 	}
+}
+
+#[tauri::command]
+pub async fn local_openpgp_lookup(
+	domain: String,
+	hash: String,
+	local: String,
+) -> Result<Option<String>, String> {
+	openpgp::lookup(&domain, &hash, &local).await
 }
 
 #[tauri::command]

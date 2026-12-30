@@ -206,6 +206,7 @@
 							</div>
 							<ul class="checks">
 								<li>IMAP and SMTP for Thunderbird, Apple Mail, Outlook and phones</li>
+								<li>JMAP for the mail, contacts and calendar apps that use it</li>
 								<li>Separate app passwords for each app or device</li>
 								<li>Stored mail is still encrypted, with the key held by the server</li>
 								<li>Convert to zero-access later and replace the key</li>
@@ -290,7 +291,8 @@
 								<li>Mail travelling between servers, before it reaches your vault</li>
 							</ul>
 							<p class="note">
-								Vault encryption protects stored mail. For end-to-end encryption between people, RabbitMail also supports OpenPGP, including post-quantum keys.
+								Vault encryption protects stored mail. For end-to-end encryption between people, RabbitMail also supports OpenPGP, including post-quantum keys,
+								and S/MIME.
 							</p>
 						</div>
 					</div>
@@ -336,7 +338,10 @@
 						<article class="feature">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4" /></svg>
 							<h3>Calendars with CalDAV</h3>
-							<p>Use calendars in the RabbitMail apps or connect them to other apps through CalDAV. Email invitations work both ways.</p>
+							<p>
+								Use calendars in the RabbitMail apps or connect them to other apps through CalDAV. Invite guests by email, see their answers on the event, and
+								accept or decline invitations right in the message.
+							</p>
 						</article>
 						<article class="feature">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
@@ -353,9 +358,10 @@
 						</article>
 						<article class="feature">
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11a4 4 0 1 1 3.9-5M11 9h10l-2 2 2 2-2 2h-2l-2-2" /></svg>
-							<h3>OpenPGP built in</h3>
+							<h3>OpenPGP and S/MIME built in</h3>
 							<p>
 								Create, import and publish OpenPGP keys through Web Key Directory and Autocrypt, including post-quantum keys with ML-KEM-1024 and ML-DSA-87.
+								Sign and encrypt with S/MIME certificates for people on Outlook and Apple Mail.
 							</p>
 						</article>
 						<article class="feature">
@@ -544,6 +550,7 @@ docker compose logs rabbitmail</code></pre>
 							<span>Signed APK</span>
 						</a>
 					</div>
+					<p class="center"><a class="link" href="#compare-apps">See how the apps compare with other mail clients</a></p>
 				</div>
 			</section>
 
@@ -570,7 +577,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.16.0</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.17.0</small></th>
 									<th scope="col">Mailu<small>2024.06</small></th>
 									<th scope="col">Stalwart<small>1.3</small></th>
 									<th scope="col">mailcow<small>2026-12</small></th>
@@ -1137,13 +1144,15 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">JMAP</th>
 									<td class="ours">
-										<span class="mark mark-no"><span class="sr-only">No</span></span>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Mail, contacts and calendars</small>
 									</td>
 									<td>
 										<span class="mark mark-no"><span class="sr-only">No</span></span>
 									</td>
 									<td>
-										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Mail, contacts and calendars</small>
 									</td>
 									<td>
 										<span class="mark mark-no"><span class="sr-only">No</span></span>
@@ -1941,11 +1950,862 @@ docker compose logs rabbitmail</code></pre>
 						</table>
 					</div>
 					<div class="matrix-notes">
-						<p>RabbitMail may not fit you yet if you need POP3, JMAP, Exchange ActiveSync or Sieve scripts. Stalwart and mailcow cover most of those.</p>
+						<p>RabbitMail may not fit you yet if you need POP3, Exchange ActiveSync or Sieve scripts. Stalwart and mailcow cover most of those.</p>
 						<p>
 							Checked in December 2026 against the documentation of Mailu 2024.06.82, Stalwart 1.3.2, mailcow 2026-12a, docker-mailserver 18.0.1 and
 							Mail-in-a-Box v78. Many of these features can be added to any server by hand, and this table only counts what each project includes or documents.
 							Spotted a mistake?
+							<a class="link" href="https://github.com/Rabbit-Company/RabbitMail/issues">Open an issue</a> and it will be fixed.
+						</p>
+					</div>
+				</div>
+			</section>
+
+			<section class="section section-tint" id="compare-apps">
+				<div class="wrap">
+					<div class="section-head">
+						<p class="eyebrow">Compare apps</p>
+						<h2>How the apps compare</h2>
+						<p>
+							Thunderbird, FairEmail and Mailspring open mail from any provider, as the RabbitMail desktop and Android apps do. Proton Mail and Tuta Mail work
+							only with their own service. This table shows what each app includes, and what RabbitMail does not do yet.
+						</p>
+					</div>
+					<ul class="matrix-legend" aria-label="Legend">
+						<li><span class="mark mark-yes" aria-hidden="true"></span>Included</li>
+						<li><span class="mark mark-part" aria-hidden="true"></span>Partly, with the limit shown</li>
+						<li><span class="mark mark-no" aria-hidden="true"></span>Not included or not documented</li>
+					</ul>
+					<div class="matrix-frame">
+						<table class="matrix matrix-apps">
+							<caption class="sr-only">
+								Features of the RabbitMail apps, Thunderbird, Thunderbird for Android, FairEmail, Mailspring, Proton Mail and Tuta Mail
+							</caption>
+							<thead>
+								<tr>
+									<th scope="col"><span class="sr-only">Feature</span></th>
+									<th scope="col" class="ours">RabbitMail<small>0.17.0</small></th>
+									<th scope="col">Thunderbird<small>162.0</small></th>
+									<th scope="col">Thunderbird for Android<small>26.1</small></th>
+									<th scope="col">FairEmail<small>1.2345</small></th>
+									<th scope="col">Mailspring<small>2.0.3</small></th>
+									<th scope="col">Proton Mail<small>2026-12</small></th>
+									<th scope="col">Tuta Mail<small>377</small></th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr class="matrix-group">
+									<th scope="colgroup" colspan="8"><span>Getting the app</span></th>
+								</tr>
+								<tr>
+									<th scope="row">Windows, macOS and Linux</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Paid plans, Linux in beta</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Android</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">iPhone and iPad</th>
+									<td class="ours">
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Web app on the Home Screen</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">In a browser</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>With a RabbitMail server</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">License</th>
+									<td class="ours"><span class="matrix-text">EUPL-1.2</span></td>
+									<td><span class="matrix-text">MPL-2.0</span></td>
+									<td><span class="matrix-text">Apache-2.0</span></td>
+									<td><span class="matrix-text">GPL-3.0</span></td>
+									<td><span class="matrix-text">GPL-3.0</span></td>
+									<td><span class="matrix-text">GPL-3.0</span></td>
+									<td><span class="matrix-text">GPL-3.0</span></td>
+								</tr>
+								<tr>
+									<th scope="row">Every feature free</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Pro features, one payment</small>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Pro subscription</small>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Paid plans</small>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Paid plans</small>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Translated into other languages</th>
+									<td class="ours">
+										<span class="mark mark-no"><span class="sr-only">No</span></span
+										><small>English only</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+							</tbody>
+							<tbody>
+								<tr class="matrix-group">
+									<th scope="colgroup" colspan="8"><span>Accounts</span></th>
+								</tr>
+								<tr>
+									<th scope="row">Mail from any provider over IMAP and SMTP</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Desktop and Android apps</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span
+										><small>Proton accounts only</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span
+										><small>Tuta accounts only</small>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Mail from any provider over JMAP</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Desktop and Android apps</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">POP3</th>
+									<td class="ours">
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Several accounts in one app</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">One inbox for all accounts</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Calendar</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Separate app</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Calendars and contacts over CalDAV and CardDAV</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+							</tbody>
+							<tbody>
+								<tr class="matrix-group">
+									<th scope="colgroup" colspan="8"><span>Privacy and encryption</span></th>
+								</tr>
+								<tr>
+									<th scope="row">Protects against tracking images</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>As a setting</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">OpenPGP</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>With OpenKeychain</small>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>With OpenKeychain</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">S/MIME</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Pro</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Post-quantum encryption</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>OpenPGP keys with ML-KEM-1024 and X448</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Turned on in settings</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Stored mail the provider cannot read</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Zero-access mailboxes</small>
+									</td>
+									<td><span class="matrix-text">Up to the provider</span></td>
+									<td><span class="matrix-text">Up to the provider</span></td>
+									<td><span class="matrix-text">Up to the provider</span></td>
+									<td><span class="matrix-text">Up to the provider</span></td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Password-protected mail to anyone</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>RabbitMail mailboxes only</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Pro, not in the Play Store version</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+							</tbody>
+							<tbody>
+								<tr class="matrix-group">
+									<th scope="colgroup" colspan="8"><span>Reading and writing</span></th>
+								</tr>
+								<tr>
+									<th scope="row">Conversation view</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Search across all mail</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Unlimited on paid plans</small>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Labels or tags</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Gmail accounts</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Filter rules</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Pro</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Snooze</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Pro</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Pro</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Send later</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>RabbitMail mailboxes only</small>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Pro</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Pro</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Paid plans</small>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Undo send</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Signature</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Works offline</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-part"><span class="sr-only">Partly</span></span
+										><small>Mobile apps</small>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>Paid plans</small>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">New mail notifications</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Dark theme</th>
+									<td class="ours">
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+								</tr>
+								<tr>
+									<th scope="row">Add-ons or plugins</th>
+									<td class="ours">
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+									<td>
+										<span class="mark mark-no"><span class="sr-only">No</span></span>
+									</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+					<div class="matrix-notes">
+						<p>
+							The RabbitMail apps may not fit you yet if you need an iPhone app, POP3 or an app in your own language. Thunderbird covers most of those on a
+							computer, and FairEmail on Android.
+						</p>
+						<p>
+							A feature counts when the app itself includes it, without an add-on or a second app. A note under a mark shows when it needs a paid plan or works
+							only for some accounts. In the RabbitMail apps, the features marked RabbitMail mailboxes only do not work yet for accounts at other providers.
+						</p>
+						<p>
+							Checked in December 2026 against the documentation of Thunderbird 162.0, Thunderbird for Android 26.1, FairEmail 1.2345, Mailspring 2.0.3, the
+							Proton Mail apps and Tuta Mail 377. Spotted a mistake?
 							<a class="link" href="https://github.com/Rabbit-Company/RabbitMail/issues">Open an issue</a> and it will be fixed.
 						</p>
 					</div>

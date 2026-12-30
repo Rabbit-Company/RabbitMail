@@ -182,6 +182,20 @@ describe("hosted CalDAV", () => {
 		expect((await details.json()).event.ical).toContain("BEGIN:VEVENT");
 	});
 
+	test("finds an event of the mailbox by its event id", async () => {
+		const find = (uid: string, authorization = `Bearer ${token}`) =>
+			app.handle(new Request(`https://mail.example.org/api/v1/calendars/event?uid=${encodeURIComponent(uid)}`, { headers: { Authorization: authorization } }));
+		expect(await (await find(sample.uid)).json()).toEqual({ event: null });
+		await calendars.put(accountId, accountId, "found.ics", createCalendarData(sample));
+		const found = await (await find(sample.uid)).json();
+		expect(found.event).toMatchObject({ calendarId: accountId, resourceName: "found.ics" });
+		expect(Object.keys(found.event).sort()).toEqual(["calendarId", "ical", "resourceName"]);
+		expect(found.event.ical).toContain(`UID:${sample.uid}`);
+		expect((await find("")).status).toBe(400);
+		expect((await find("x".repeat(256))).status).toBe(400);
+		expect((await find(sample.uid, "Bearer wrong")).status).toBe(401);
+	});
+
 	test("lists every occurrence of a repeating event in the range", async () => {
 		const series = createCalendarData(sample, { rule: "FREQ=WEEKLY;COUNT=4", timeZone: "Europe/Ljubljana" });
 		await calendars.ensureHosted(accountId);

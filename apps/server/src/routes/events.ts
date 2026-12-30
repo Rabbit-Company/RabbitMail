@@ -1,6 +1,6 @@
 import type { Web } from "@rabbit-company/web";
 import type { LiveEvent, LiveEvents } from "../services/live-events.ts";
-import { currentAccount, originAllowed, sessionToken, type AuthRouteConfig, type AuthServices } from "./auth.ts";
+import { currentAccount, originAllowed, otherSessionCookies, sessionToken, type AuthRouteConfig, type AuthServices } from "./auth.ts";
 
 export interface LiveEventServices {
 	liveEvents: LiveEvents;
@@ -35,6 +35,24 @@ export function registerLiveEventRoutes(app: Web, config: AuthRouteConfig, servi
 			return context.json({ error: "Too many open connections" }, 429);
 		}
 
+		const signedIn = async (accountId: string, session: string) =>
+			(await services.sessions.resolve(session).catch(() => null)) === accountId && (await services.accounts.isEnabled(accountId).catch(() => false));
+		const others = new Map<string, { slot: string; token: string }>();
+
+		for (const session of otherSessionCookies(context.req)) {
+			const accountId = await services.sessions.resolve(session.token).catch(() => null);
+
+			if (
+				accountId &&
+				accountId !== account.id &&
+				!others.has(accountId) &&
+				services.liveEvents.connections(accountId) < maxConnections &&
+				(await services.accounts.isEnabled(accountId).catch(() => false))
+			) {
+				others.set(accountId, session);
+			}
+		}
+
 		const encoder = new TextEncoder();
 		let close = () => undefined as void;
 
@@ -50,14 +68,29 @@ export function registerLiveEventRoutes(app: Web, config: AuthRouteConfig, servi
 						}
 					}
 				};
-				const unsubscribe = services.liveEvents.subscribe(account.id, (event: LiveEvent) => send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
+				const announce = (event: LiveEvent) => send(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+				const unsubscribe = services.liveEvents.subscribe(account.id, announce);
+				const watching = new Map<string, () => void>();
+
+				for (const [accountId, session] of others) {
+					watching.set(
+						accountId,
+						services.liveEvents.subscribe(accountId, (event: LiveEvent) => announce({ ...event, slot: session.slot })),
+					);
+				}
+
 				const timer = setInterval(() => {
 					void (async () => {
-						const accountId = await services.sessions.resolve(token).catch(() => null);
-
-						if (accountId !== account.id || !(await services.accounts.isEnabled(account.id).catch(() => false))) {
+						if (!(await signedIn(account.id, token))) {
 							close();
 							return;
+						}
+
+						for (const [accountId, session] of others) {
+							if (watching.has(accountId) && !(await signedIn(accountId, session.token))) {
+								watching.get(accountId)?.();
+								watching.delete(accountId);
+							}
 						}
 
 						send(": keepalive\n\n");
@@ -72,6 +105,12 @@ export function registerLiveEventRoutes(app: Web, config: AuthRouteConfig, servi
 					open = false;
 					clearInterval(timer);
 					unsubscribe();
+
+					for (const stop of watching.values()) {
+						stop();
+					}
+
+					watching.clear();
 
 					try {
 						controller.close();

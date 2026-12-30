@@ -15,7 +15,7 @@ export interface ContactCardInput {
 	note: string;
 }
 
-interface VCardLine {
+export interface VCardLine {
 	group: string;
 	name: string;
 	params: string;
@@ -30,6 +30,7 @@ export const MAX_CONTACT_VALUES = 20;
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/u;
 const PHONE = /^[+0-9()./\s-]{3,40}$/u;
 const MANAGED = new Set(["FN", "N", "EMAIL", "TEL", "ORG", "NOTE", "UID", "VERSION", "REV", "PRODID"]);
+const STALE_POINTER = /JSPTR="?\/?(?:name|emails|phones|organizations|notes|updated|prodId)(?:[\/";]|$)/iu;
 
 function unfold(text: string): string[] {
 	return text
@@ -72,11 +73,11 @@ function quotedIndex(text: string, character: string): number {
 	return -1;
 }
 
-function unescapeValue(value: string): string {
+export function unescapeValue(value: string): string {
 	return value.replace(/\\([\\,;nN])/gu, (_match, character: string) => (character === "n" || character === "N" ? "\n" : character));
 }
 
-function escapeValue(value: string): string {
+export function escapeValue(value: string): string {
 	return value.replace(/\\/gu, "\\\\").replace(/;/gu, "\\;").replace(/,/gu, "\\,").replace(/\r?\n/gu, "\\n");
 }
 
@@ -101,7 +102,7 @@ function splitComponents(value: string): string[] {
 	return [...parts, current].map(unescapeValue);
 }
 
-function fold(line: string): string {
+export function fold(line: string): string {
 	const bytes = new TextEncoder().encode(line);
 
 	if (bytes.length <= 75) {
@@ -128,7 +129,7 @@ function fold(line: string): string {
 	return [...pieces, current].join("\r\n ");
 }
 
-function cardLines(text: string): VCardLine[] | null {
+export function cardLines(text: string): VCardLine[] | null {
 	if (new TextEncoder().encode(text).length > MAX_VCARD_BYTES) {
 		return null;
 	}
@@ -235,7 +236,12 @@ export function validContactInput(value: unknown): ContactCardInput | null {
 
 export function buildVCard(uid: string, contact: ContactCardInput, existing = "", now = new Date()): string {
 	const kept = (existing ? (cardLines(existing) ?? []) : []).filter(
-		(line) => line.name !== "BEGIN" && line.name !== "END" && !MANAGED.has(line.name) && !(line.group && line.name.startsWith("X-AB")),
+		(line) =>
+			line.name !== "BEGIN" &&
+			line.name !== "END" &&
+			!MANAGED.has(line.name) &&
+			!(line.group && line.name.startsWith("X-AB")) &&
+			!(line.name === "JSPROP" && STALE_POINTER.test(line.params)),
 	);
 	const name = contact.name || contact.organization || contact.emails[0] || contact.phones[0] || "Contact";
 	const parts = name.split(/\s+/u);

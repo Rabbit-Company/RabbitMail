@@ -87,6 +87,75 @@ describe("live events", () => {
 		expect(liveEvents.connections(owner.account.id)).toBe(0);
 	});
 
+	test("also announces mail for the other mailboxes signed in from the same browser", async () => {
+		const owner = await createUser("owner@example.com");
+		const second = await createUser("second@example.com");
+		const stranger = await createUser("stranger@example.com");
+		const events = new LiveEvents();
+		const response = await open(
+			configuredApp(events, { keepaliveMs: 20 }),
+			`${owner.cookie}; rabbitmail_session_abcdefgh12=${second.token}; rabbitmail_session_zzzzzzzz99=missing-session-token`,
+		);
+		const reader = response.body!.getReader();
+
+		await readUntil(reader, ": connected", { text: "" });
+		expect(events.connections(second.account.id)).toBe(1);
+		expect(events.connections(stranger.account.id)).toBe(0);
+		await events.newMail({ accountId: stranger.account.id, mailbox: "stranger@example.com", count: 9 });
+		await events.newMail({ accountId: second.account.id, mailbox: "second@example.com", count: 4 });
+		await events.newMail({ accountId: owner.account.id, mailbox: "owner@example.com", count: 2 });
+
+		const seen = await readUntil(reader, '"count":2}\n\n', { text: "" });
+		expect(seen).toContain(`event: mail\ndata: {"type":"mail","count":4,"slot":"abcdefgh12"}\n\n`);
+		expect(seen).toContain(`event: mail\ndata: {"type":"mail","count":2}\n\n`);
+		expect(seen).not.toContain('"count":9');
+
+		await sessions.delete(second.token);
+
+		while (events.connections(second.account.id) > 0) {
+			await Bun.sleep(5);
+		}
+
+		await events.newMail({ accountId: owner.account.id, mailbox: "owner@example.com", count: 3 });
+		expect(await readUntil(reader, '"count":3}\n\n', { text: "" })).toContain(`data: {"type":"mail","count":3}`);
+		await reader.cancel();
+		expect(events.connections(owner.account.id)).toBe(0);
+	});
+
+	test("names the first mailbox with an empty slot when another one is open", async () => {
+		const first = await createUser("first@example.com");
+		const active = await createUser("open@example.com");
+		const events = new LiveEvents();
+		const response = await configuredApp(events, {}).handle(
+			new Request("http://localhost/api/v1/events", {
+				headers: { Cookie: `${first.cookie}; rabbitmail_session_abcdefgh12=${active.token}`, Origin: allowedOrigin, "RabbitMail-Slot": "abcdefgh12" },
+			}),
+		);
+		const reader = response.body!.getReader();
+
+		await readUntil(reader, ": connected", { text: "" });
+		await events.newMail({ accountId: first.account.id, mailbox: "first@example.com", count: 1 });
+		expect(await readUntil(reader, "\n\n", { text: "" })).toBe(`event: mail\ndata: {"type":"mail","count":1,"slot":""}\n\n`);
+		await events.newMail({ accountId: active.account.id, mailbox: "open@example.com", count: 5 });
+		expect(await readUntil(reader, "\n\n", { text: "" })).toBe(`event: mail\ndata: {"type":"mail","count":5}\n\n`);
+		await reader.cancel();
+	});
+
+	test("ignores other session cookies when the request carries a token", async () => {
+		const owner = await createUser("owner@example.com");
+		const second = await createUser("second@example.com");
+		const events = new LiveEvents();
+		const response = await configuredApp(events, {}).handle(
+			new Request("http://localhost/api/v1/events", { headers: { Authorization: `Bearer ${owner.token}`, Cookie: second.cookie, Origin: allowedOrigin } }),
+		);
+
+		expect(response.status).toBe(200);
+		await readUntil(response.body!.getReader(), ": connected", { text: "" });
+		expect(events.connections(owner.account.id)).toBe(1);
+		expect(events.connections(second.account.id)).toBe(0);
+		await response.body!.cancel().catch(() => undefined);
+	});
+
 	test("requires a session and limits open connections", async () => {
 		const owner = await createUser("owner@example.com");
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodeMailSummary, encodeMailSummary, summarizeMail, validMailSummary, type StoredMailMessageMetadata } from "../src/index.ts";
+import { decodeMailSummary, encodeMailSummary, smimeEncrypted, summarizeMail, validMailSummary, type StoredMailMessageMetadata } from "../src/index.ts";
 
 const metadata: StoredMailMessageMetadata = {
 	version: 1,
@@ -74,6 +74,32 @@ describe("mail summaries", () => {
 		expect(encrypted.encrypted).toBe(true);
 		expect(encrypted.attachments).toEqual([]);
 		expect(signed.attachments.map((item) => item.name)).toEqual(["data.csv"]);
+	});
+
+	test("S/MIME parts are not listed as attachments, and only encrypted S/MIME mail counts as encrypted", () => {
+		const part = (mimeType: string, filename: string) => ({ mimeType, filename, content: "x" });
+		const summary = (type: string, attachments: Array<ReturnType<typeof part>>) =>
+			summarizeMail({ headers: [{ key: "content-type", value: type }], attachments }, metadata);
+		const sealed = [part("application/pkcs7-mime", "smime.p7m")];
+		const enveloped = summary('application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"', sealed);
+		const authenticated = summary('application/pkcs7-mime; smime-type="authEnveloped-data"; name=smime.p7m', sealed);
+		const older = summary("application/x-pkcs7-mime; name=smime.p7m", sealed);
+		const opaque = summary("application/pkcs7-mime; smime-type=signed-data; name=smime.p7m", sealed);
+		const signed = summary('multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256', [
+			part("application/pkcs7-signature", "smime.p7s"),
+			part("application/x-pkcs7-signature", "smime.p7s"),
+			part("text/csv", "data.csv"),
+		]);
+
+		for (const item of [enveloped, authenticated, older]) {
+			expect(item.encrypted).toBe(true);
+			expect(item.attachments).toEqual([]);
+		}
+
+		expect(opaque.encrypted).toBe(false);
+		expect(signed.encrypted).toBe(false);
+		expect(signed.attachments.map((item) => item.name)).toEqual(["data.csv"]);
+		expect(smimeEncrypted("text/plain")).toBe(false);
 	});
 
 	test("reject malformed summaries", () => {

@@ -343,6 +343,7 @@ mod tests {
 			smtp: server(imap),
 			auth,
 			oauth_provider: None,
+			jmap: None,
 		}
 	}
 

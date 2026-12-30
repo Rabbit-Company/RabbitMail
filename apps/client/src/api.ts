@@ -1,7 +1,8 @@
 import type { AuthenticationResponseJSON, CreationOptionsJSON, RegistrationResponseJSON, RequestOptionsJSON } from "@rabbit-company/webauthn";
 import type { CalendarOccurrence, EncryptedVaultObject, MailLabel, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
 import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
-import { forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders, sessionSlot } from "./native.ts";
+import { forgetOpenPgpUnlockKey, forgetSessionToken, loadNativeSession, nativeApp, rememberSessionToken, sessionHeaders, sessionSlot } from "./native.ts";
+import type { PgpSignedBody, SmimeBody } from "./mime-compose.ts";
 
 export type MailboxMode = "standard" | "zero-access";
 
@@ -26,6 +27,10 @@ export interface CalendarEntry extends CalendarOccurrence {
 export interface StoredCalendarEntry {
 	resourceName: string;
 	ical: string;
+}
+
+export interface FoundCalendarEntry extends StoredCalendarEntry {
+	calendarId: string;
 }
 
 export interface ServerAccount {
@@ -144,6 +149,9 @@ export interface OutgoingMailMessage {
 	references?: string[];
 	attachments?: OutgoingAttachment[];
 	openpgp?: string;
+	smime?: SmimeBody;
+	openpgpSigned?: PgpSignedBody;
+	calendar?: { method: "REQUEST" | "REPLY" | "CANCEL"; content: string };
 }
 
 export interface MailboxEntry {
@@ -408,6 +416,8 @@ export interface ScheduledMessageContent {
 	references?: string[];
 	attachments?: Array<{ filename: string; contentType: string; content: string }>;
 	openpgp?: string;
+	smime?: SmimeBody;
+	openpgpSigned?: PgpSignedBody;
 }
 
 export interface ManagedDomain {
@@ -486,13 +496,15 @@ export class ApiError extends Error {
 	readonly status: number;
 	readonly twoFactorRequired: boolean;
 	readonly turnstileRequired: boolean;
+	readonly alreadySent: boolean;
 
-	constructor(status: number, message: string, twoFactorRequired = false, turnstileRequired = false) {
+	constructor(status: number, message: string, twoFactorRequired = false, turnstileRequired = false, alreadySent = false) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
 		this.twoFactorRequired = twoFactorRequired;
 		this.turnstileRequired = turnstileRequired;
+		this.alreadySent = alreadySent;
 	}
 }
 
@@ -568,22 +580,142 @@ export async function currentSessionOnly<T>(work: Promise<T>): Promise<T> {
 	}
 }
 
-function request<T>(serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
-	return currentSessionOnly(requestIn<T>(sessionSlot(), serverUrl, path, options));
+export interface OfflineSource {
+	serverUrl: string;
+	slot: string;
+	has(path: string): Promise<boolean>;
+	get(path: string): Promise<unknown>;
+	put(path: string, text: string): Promise<void>;
+	remove(path: string): Promise<void>;
 }
 
-async function requestIn<T>(slot: string, serverUrl: string, path: string, options: RequestInit = {}): Promise<T> {
+export const UNREACHABLE = "RabbitMail Server could not be reached. Check your connection and try again";
+const OFFLINE_TIMEOUT_MS = 10_000;
+const UNREACHABLE_STATUSES = [502, 503, 504];
+const OFFLINE_PATHS = [
+	/^\/api\/v1\/mailbox(?:\/(?:overview|page|storage|reminders))?(?:\?|$)/u,
+	/^\/api\/v1\/vault\/objects(?:\?|$)/u,
+	/^\/api\/v1\/vault\/objects\/[^/?]+$/u,
+	/^\/api\/v1\/(?:labels|contacts|filter-rules|mail-accounts|mail-accounts\/messages|mail\/native|mail\/scheduled|settings\/signature|openpgp\/published)$/u,
+];
+
+let offlineSource: OfflineSource | null = null;
+let offline = false;
+const connectionListeners = new Set<() => void>();
+
+export function useOfflineSource(source: OfflineSource | null): void {
+	offlineSource = source;
+}
+
+export function isOffline(): boolean {
+	return offline;
+}
+
+export function setOffline(value: boolean): void {
+	if (offline === value) {
+		return;
+	}
+
+	offline = value;
+
+	for (const listener of connectionListeners) {
+		listener();
+	}
+}
+
+export function onConnectionChange(listener: () => void): void {
+	connectionListeners.add(listener);
+}
+
+function request<T>(serverUrl: string, path: string, options: RequestInit = {}, storedFirst = false): Promise<T> {
+	return currentSessionOnly(requestIn<T>(sessionSlot(), serverUrl, path, options, storedFirst));
+}
+
+async function requestIn<T>(slot: string, serverUrl: string, path: string, options: RequestInit = {}, storedFirst = false): Promise<T> {
 	await loadNativeSession(serverUrl, slot);
-	const response = await fetch(endpoint(serverUrl, path), {
-		...options,
-		credentials: nativeApp ? "omit" : "include",
-		headers: {
-			...(options.body ? { "Content-Type": "application/json" } : {}),
-			...sessionHeaders(serverUrl, slot),
-			...options.headers,
-		},
-	});
-	const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+	const source = offlineSource?.serverUrl === serverUrl && offlineSource.slot === slot ? offlineSource : null;
+	const reading = (options.method ?? "GET") === "GET";
+	const kept = source !== null && reading && OFFLINE_PATHS.some((pattern) => pattern.test(path));
+	const stored = kept && (await source.has(path));
+
+	if (stored && (offline || storedFirst)) {
+		const body = await source.get(path);
+
+		if (body !== undefined) {
+			return body as T;
+		}
+	}
+
+	const fallback = async (): Promise<T | undefined> => {
+		const body = stored ? await source.get(path) : undefined;
+
+		if (source && offlineSource === source) {
+			setOffline(true);
+		}
+
+		return body as T | undefined;
+	};
+	const waiting = (stored || (offline && reading)) && !options.signal ? new AbortController() : undefined;
+	const timer = waiting && setTimeout(() => waiting.abort(), OFFLINE_TIMEOUT_MS);
+	let response: Response;
+
+	try {
+		response = await fetch(endpoint(serverUrl, path), {
+			...options,
+			...(waiting && { signal: waiting.signal }),
+			credentials: nativeApp ? "omit" : "include",
+			headers: {
+				...(options.body ? { "Content-Type": "application/json" } : {}),
+				...sessionHeaders(serverUrl, slot),
+				...options.headers,
+			},
+		});
+	} catch (error) {
+		if (options.signal?.aborted) {
+			throw error;
+		}
+
+		const body = await fallback();
+
+		if (body !== undefined) {
+			return body;
+		}
+
+		throw source ? new Error(UNREACHABLE) : error;
+	} finally {
+		clearTimeout(timer);
+	}
+
+	if (source && UNREACHABLE_STATUSES.includes(response.status)) {
+		const body = await fallback();
+
+		if (body !== undefined) {
+			return body;
+		}
+	} else if (source && offlineSource === source) {
+		setOffline(false);
+	}
+
+	const text = await response.text().catch(() => "");
+	let body: Record<string, unknown> = {};
+	let complete = false;
+
+	try {
+		const parsed: unknown = JSON.parse(text);
+
+		if (typeof parsed === "object" && parsed !== null) {
+			body = parsed as Record<string, unknown>;
+			complete = true;
+		}
+	} catch {
+		body = {};
+	}
+
+	if (kept && response.ok && complete) {
+		void source.put(path, text);
+	} else if (stored && response.status === 404) {
+		void source.remove(path);
+	}
 
 	if (response.ok && "sessionToken" in body) {
 		await rememberSessionToken(serverUrl, body.sessionToken, slot);
@@ -601,6 +733,7 @@ async function requestIn<T>(slot: string, serverUrl: string, path: string, optio
 			typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`,
 			body.twoFactorRequired === true,
 			body.turnstileRequired === true,
+			body.alreadySent === true,
 		);
 	}
 
@@ -619,6 +752,10 @@ export async function listCalendarEvents(serverUrl: string, from: string, to: st
 export async function getCalendarData(serverUrl: string, calendarId: string, resourceName: string): Promise<string> {
 	const path = `/api/v1/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(resourceName)}`;
 	return (await request<{ event: { ical: string } }>(serverUrl, path)).event.ical;
+}
+
+export async function findCalendarEvent(serverUrl: string, uid: string): Promise<FoundCalendarEntry | null> {
+	return (await request<{ event: FoundCalendarEntry | null }>(serverUrl, `/api/v1/calendars/event?uid=${encodeURIComponent(uid)}`)).event;
 }
 
 export async function connectCalendar(serverUrl: string, input: { name: string; url: string; username: string; password: string }): Promise<CalendarSource> {
@@ -661,6 +798,32 @@ export async function currentAccount(serverUrl: string): Promise<ServerAccount |
 	}
 }
 
+export class UnreachableError extends Error {
+	constructor() {
+		super(UNREACHABLE);
+		this.name = "UnreachableError";
+	}
+}
+
+export async function reachAccount(serverUrl: string, timeoutMs: number): Promise<ServerAccount | null> {
+	try {
+		const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/me", { signal: AbortSignal.timeout(timeoutMs) });
+		return response.account;
+	} catch (error) {
+		if (error instanceof ApiError) {
+			if (error.status === 401) {
+				return null;
+			}
+
+			if (!UNREACHABLE_STATUSES.includes(error.status)) {
+				throw error;
+			}
+		}
+
+		throw new UnreachableError();
+	}
+}
+
 export async function updateAccountDisplayName(serverUrl: string, displayName: string): Promise<ServerAccount> {
 	const response = await request<AccountResponse>(serverUrl, "/api/v1/auth/profile", {
 		method: "PUT",
@@ -669,7 +832,7 @@ export async function updateAccountDisplayName(serverUrl: string, displayName: s
 	return response.account;
 }
 
-export type SignInProtocol = "web" | "imap" | "smtp" | "caldav" | "carddav";
+export type SignInProtocol = "web" | "imap" | "smtp" | "caldav" | "carddav" | "jmap";
 
 export interface SignInHistory {
 	retentionDays: number;
@@ -1035,19 +1198,26 @@ export interface MailAppImap {
 	security: "tls";
 }
 
+export interface MailAppJmap {
+	url: string;
+}
+
 export interface MailAppSettings {
 	submission: MailAppSubmission | null;
 	imap: MailAppImap | null;
+	jmap: MailAppJmap | null;
 }
 
 export async function mailAppSettings(serverUrl: string): Promise<MailAppSettings> {
 	const response = await request<{
 		mailAppSubmission?: MailAppSubmission | null;
 		mailAppImap?: MailAppImap | null;
+		mailAppJmap?: MailAppJmap | null;
 	}>(serverUrl, "/api/v1/capabilities");
 	return {
 		submission: response.mailAppSubmission ?? null,
 		imap: response.mailAppImap ?? null,
+		jmap: response.mailAppJmap ?? null,
 	};
 }
 
@@ -1207,6 +1377,7 @@ export async function deleteAccount(serverUrl: string, password: string, code: s
 		body: JSON.stringify(code === null ? { password } : { password, code: code.trim() }),
 	});
 	await forgetSessionToken(serverUrl);
+	await forgetOpenPgpUnlockKey(serverUrl);
 }
 
 export async function logout(serverUrl: string, slot = sessionSlot()): Promise<void> {
@@ -1214,6 +1385,7 @@ export async function logout(serverUrl: string, slot = sessionSlot()): Promise<v
 		await requestIn(slot, serverUrl, "/api/v1/auth/logout", { method: "POST" });
 	} finally {
 		await forgetSessionToken(serverUrl, slot);
+		await forgetOpenPgpUnlockKey(serverUrl, slot);
 	}
 }
 
@@ -1248,6 +1420,69 @@ export async function removePushSubscription(serverUrl: string, endpoint: string
 
 export async function testPushSubscription(serverUrl: string, endpoint: string): Promise<void> {
 	await request(serverUrl, "/api/v1/push/test", { method: "POST", body: JSON.stringify({ endpoint }) });
+}
+
+export interface MailboxApi {
+	account(): Promise<ServerAccount | null>;
+	vaultKey(): Promise<string>;
+	overview(): Promise<MailboxOverview | null>;
+	index(messages: MailboxEntry[]): Promise<void>;
+	inbox(before: string | null): Promise<MailboxPage>;
+	connected(): Promise<ConnectedMessageState[]>;
+	otherRecords(): Promise<VaultObjectRecord[]>;
+	summaries(ids: string[]): Promise<Record<string, EncryptedVaultObject | null>>;
+	flags(ids: string[], add: string[], remove: string[], connected: boolean): Promise<void>;
+}
+
+export function mailboxApi(serverUrl: string, slot: string): MailboxApi {
+	const call = <T>(path: string, options: RequestInit = {}) => requestIn<T>(slot, serverUrl, path, options);
+	return {
+		async account() {
+			try {
+				return (await call<AccountResponse>("/api/v1/auth/me")).account;
+			} catch (error) {
+				if (error instanceof ApiError && error.status === 401) {
+					return null;
+				}
+
+				throw error;
+			}
+		},
+		async vaultKey() {
+			return (await call<{ vaultKey: string }>("/api/v1/auth/vault-key")).vaultKey;
+		},
+		async overview() {
+			try {
+				return await call<MailboxOverview>("/api/v1/mailbox/overview");
+			} catch (error) {
+				if (error instanceof ApiError && error.status === 401) {
+					return null;
+				}
+
+				throw error;
+			}
+		},
+		async index(messages) {
+			await call("/api/v1/mailbox/index", { method: "POST", body: JSON.stringify({ messages }) });
+		},
+		inbox(before) {
+			return call<MailboxPage>(`/api/v1/mailbox/page?folder=INBOX&limit=200${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+		},
+		async connected() {
+			return (await call<{ messages: ConnectedMessageState[] }>("/api/v1/mail-accounts/messages")).messages;
+		},
+		async otherRecords() {
+			return (await call<{ records: VaultObjectRecord[] }>(`/api/v1/vault/objects?limit=${VAULT_PAGE_SIZE}&offset=0&scope=other-accounts`)).records;
+		},
+		async summaries(ids) {
+			return (
+				await call<{ summaries: Record<string, EncryptedVaultObject | null> }>("/api/v1/vault/summaries", { method: "POST", body: JSON.stringify({ ids }) })
+			).summaries;
+		},
+		async flags(ids, add, remove, connected) {
+			await call(connected ? "/api/v1/mail-accounts/messages/flags" : "/api/v1/mailbox/flags", { method: "POST", body: JSON.stringify({ ids, add, remove }) });
+		},
+	};
 }
 
 export async function inboxUnread(serverUrl: string, slot: string): Promise<number | null> {
@@ -1290,8 +1525,12 @@ export async function listVaultObjects(
 	return records;
 }
 
-export async function getVaultObject(serverUrl: string, id: string): Promise<{ record: VaultObjectRecord; object: EncryptedVaultObject }> {
-	return request(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`);
+export async function getVaultObject(serverUrl: string, id: string, storedFirst = false): Promise<{ record: VaultObjectRecord; object: EncryptedVaultObject }> {
+	return request(serverUrl, `/api/v1/vault/objects/${encodeURIComponent(id)}`, {}, storedFirst);
+}
+
+export async function hasStoredVaultObject(serverUrl: string, id: string): Promise<boolean> {
+	return offlineSource?.serverUrl === serverUrl ? offlineSource.has(`/api/v1/vault/objects/${encodeURIComponent(id)}`) : false;
 }
 
 export interface DraftMessage extends Partial<OutgoingMailMessage> {
@@ -1357,6 +1596,10 @@ export async function deleteVaultObject(serverUrl: string, id: string): Promise<
 			}
 		}),
 	);
+
+	if (offlineSource?.serverUrl === serverUrl && offlineSource.slot === slot) {
+		void offlineSource.remove(`/api/v1/vault/objects/${encodeURIComponent(id)}`);
+	}
 }
 
 export async function listMailAccounts(serverUrl: string): Promise<ServerMailAccount[]> {
@@ -1442,12 +1685,25 @@ export async function nativeMailStatus(serverUrl: string): Promise<NativeMailSta
 	return response.native;
 }
 
-export async function sendNativeMail(serverUrl: string, message: OutgoingMailMessage): Promise<MailSendResult> {
+export async function sendNativeMail(serverUrl: string, message: OutgoingMailMessage, key?: string): Promise<MailSendResult> {
 	const response = await request<{ result: MailSendResult }>(serverUrl, "/api/v1/mail/send", {
 		method: "POST",
 		body: JSON.stringify(message),
+		...(key && { headers: { "Idempotency-Key": key } }),
 	});
 	return response.result;
+}
+
+export async function sendQueuedMail(serverUrl: string, message: OutgoingMailMessage, key: string): Promise<MailSendResult | null> {
+	try {
+		return await sendNativeMail(serverUrl, message, key);
+	} catch (error) {
+		if (error instanceof ApiError && error.alreadySent) {
+			return null;
+		}
+
+		throw error;
+	}
 }
 
 export interface ProtectedLink {

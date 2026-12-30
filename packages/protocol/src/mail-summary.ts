@@ -161,6 +161,10 @@ function isoDate(value: string | undefined): string | null {
 	return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
+export function smimeEncrypted(contentType: string): boolean {
+	return /^\s*application\/(?:x-)?pkcs7-mime/iu.test(contentType) && !/smime-type\s*=\s*"?(?:signed-data|certs-only|compressed-data)/iu.test(contentType);
+}
+
 export function summarizeMail(email: SummarySourceEmail, metadata: StoredMailMessageMetadata): MailSummary {
 	const from = flatten(email.from ? [email.from] : [])[0];
 	const contentType = email.headers.find((header) => header.key === "content-type")?.value ?? "";
@@ -178,13 +182,14 @@ export function summarizeMail(email: SummarySourceEmail, metadata: StoredMailMes
 		messageId: identifier(email.messageId),
 		inReplyTo: identifier(email.inReplyTo),
 		references: (email.references ?? "").match(/<[^\s<>]{1,990}>/gu)?.slice(-MAX_REFERENCES) ?? [],
-		attachments: (/multipart\/encrypted/iu.test(contentType) ? [] : email.attachments)
+		attachments: (/multipart\/encrypted/iu.test(contentType) || smimeEncrypted(contentType) ? [] : email.attachments)
 			.filter((attachment) => attachment.disposition !== "inline" || !attachment.contentId)
-			.filter((attachment) => !/^application\/pgp-(?:signature|encrypted)$/iu.test(attachment.mimeType))
+			.filter((attachment) => !/^application\/(?:pgp-(?:signature|encrypted)|(?:x-)?pkcs7-signature)$/iu.test(attachment.mimeType))
 			.slice(0, MAX_ATTACHMENTS)
 			.map((attachment) => ({ name: clean(attachment.filename ?? "", 255), size: byteSize(attachment.content, attachment.encoding) })),
 		encrypted:
 			/multipart\/encrypted|application\/pgp-encrypted/iu.test(contentType) ||
+			smimeEncrypted(contentType) ||
 			email.attachments.some((attachment) => attachment.mimeType === "application/pgp-encrypted"),
 		source: metadata.source,
 		mailbox: metadata.mailbox,

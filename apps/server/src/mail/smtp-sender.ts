@@ -99,8 +99,8 @@ export async function composeRawMail(
 	signingKey?: MailSigningKey,
 	options: ComposeOptions = {},
 ): Promise<ComposedMail> {
-	if (message.openpgp) {
-		return composeEncryptedMail(account, message, sentAt, signingKey, options);
+	if (message.openpgp || message.smime || message.openpgpSigned) {
+		return composeSealedMail(account, message, sentAt, signingKey, options);
 	}
 
 	const compiler = createTransport({
@@ -130,6 +130,7 @@ export async function composeRawMail(
 			subject: message.subject,
 			text: message.text,
 			...(message.html && { html: message.html }),
+			...(message.calendar && { icalEvent: { method: message.calendar.method, content: message.calendar.content } }),
 			date: sentAt,
 			...(message.inReplyTo && { inReplyTo: message.inReplyTo }),
 			...(message.references && { references: message.references }),
@@ -166,17 +167,26 @@ export async function composeRawMail(
 	}
 }
 
-async function composeEncryptedMail(
+function sealedType(message: OutgoingMailMessage): string {
+	const smime = message.smime;
+	if (message.openpgpSigned) return `multipart/signed; protocol="application/pgp-signature"; micalg=${message.openpgpSigned.micalg}`;
+	if (!smime) return 'multipart/encrypted; protocol="application/pgp-encrypted"';
+	if (smime.type === "signed") return `multipart/signed; protocol="application/pkcs7-signature"; micalg=${smime.micalg}`;
+	return `application/pkcs7-mime; smime-type=${smime.type === "enveloped" ? "enveloped-data" : "authEnveloped-data"}; name="smime.p7m"`;
+}
+
+async function composeSealedMail(
 	account: MailIdentity,
 	message: OutgoingMailMessage,
 	sentAt: Date,
 	signingKey: MailSigningKey | undefined,
 	options: ComposeOptions,
 ): Promise<ComposedMail> {
-	const root = new MimeNode('multipart/encrypted; protocol="application/pgp-encrypted"', {
+	const root = new MimeNode(sealedType(message), {
 		newline: "\r\n",
 		disableFileAccess: true,
 		disableUrlAccess: true,
+		keepBcc: options.keepBcc === true,
 	});
 	const domain = account.email.slice(account.email.lastIndexOf("@") + 1) || "localhost";
 	const messageId = `<${randomUUID()}@${domain}>`;
@@ -215,15 +225,38 @@ async function composeEncryptedMail(
 		root.setHeader("Autocrypt", { prepared: true, value: options.autocrypt });
 	}
 
-	const version = root.createChild("application/pgp-encrypted");
-	version.setHeader("Content-Description", "PGP/MIME version identification");
-	version.setHeader("Content-Transfer-Encoding", "7bit");
-	version.setContent("Version: 1\r\n");
-	const body = root.createChild('application/octet-stream; name="encrypted.asc"');
-	body.setHeader("Content-Description", "OpenPGP encrypted message");
-	body.setHeader("Content-Disposition", 'inline; filename="encrypted.asc"');
-	body.setHeader("Content-Transfer-Encoding", "7bit");
-	body.setContent(message.openpgp!.replace(/\r?\n/gu, "\r\n"));
+	const smime = message.smime;
+	const signedMail = message.openpgpSigned;
+
+	if (signedMail) {
+		root.createChild("text/plain").setRaw(signedMail.content);
+		const signature = root.createChild('application/pgp-signature; name="signature.asc"');
+		signature.setHeader("Content-Description", "OpenPGP digital signature");
+		signature.setHeader("Content-Disposition", 'attachment; filename="signature.asc"');
+		signature.setHeader("Content-Transfer-Encoding", "7bit");
+		signature.setContent(signedMail.signature.replace(/\r?\n/gu, "\r\n"));
+	} else if (smime?.type === "signed") {
+		root.createChild("text/plain").setRaw(smime.content!);
+		const signature = root.createChild('application/pkcs7-signature; name="smime.p7s"');
+		signature.setHeader("Content-Disposition", 'attachment; filename="smime.p7s"');
+		signature.setHeader("Content-Transfer-Encoding", "base64");
+		signature.setContent(Buffer.from(smime.data, "base64"));
+	} else if (smime) {
+		root.setHeader("Content-Disposition", 'attachment; filename="smime.p7m"');
+		root.setHeader("Content-Transfer-Encoding", "base64");
+		root.setContent(Buffer.from(smime.data, "base64"));
+	} else {
+		const version = root.createChild("application/pgp-encrypted");
+		version.setHeader("Content-Description", "PGP/MIME version identification");
+		version.setHeader("Content-Transfer-Encoding", "7bit");
+		version.setContent("Version: 1\r\n");
+		const body = root.createChild('application/octet-stream; name="encrypted.asc"');
+		body.setHeader("Content-Description", "OpenPGP encrypted message");
+		body.setHeader("Content-Disposition", 'inline; filename="encrypted.asc"');
+		body.setHeader("Content-Transfer-Encoding", "7bit");
+		body.setContent(message.openpgp!.replace(/\r?\n/gu, "\r\n"));
+	}
+
 	const raw = await new Promise<Buffer>((resolve, reject) => {
 		root.build((error, built) => (error ? reject(error) : resolve(built)));
 	});

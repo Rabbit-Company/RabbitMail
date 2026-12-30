@@ -21,8 +21,14 @@ interface NotificationEventLike extends ExtendableEventLike {
 	notification: { data: unknown; close(): void };
 }
 
+interface FetchEventLike extends ExtendableEventLike {
+	request: Request;
+	respondWith(response: Promise<Response>): void;
+}
+
 interface WorkerScope {
 	registration: {
+		scope: string;
 		showNotification(title: string, options: Record<string, unknown>): Promise<void>;
 		pushManager: { getSubscription(): Promise<{ endpoint: string } | null> };
 	};
@@ -45,6 +51,59 @@ scope.addEventListener("install", () => {
 
 scope.addEventListener("activate", (event: ExtendableEventLike) => {
 	event.waitUntil(scope.clients.claim());
+});
+
+const SHELL = "rabbitmail-shell";
+const SHELL_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|wasm|svg|png|woff2?|webmanifest)$/u;
+
+function shellUrl(request: Request): string | null {
+	if (request.method !== "GET") {
+		return null;
+	}
+
+	const base = new URL(scope.registration.scope);
+	const url = new URL(request.url);
+
+	if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) {
+		return null;
+	}
+
+	const rest = url.pathname.slice(base.pathname.length);
+
+	if (rest === "" || rest === "index.html" || (request.mode === "navigate" && !/[/.]/u.test(rest))) {
+		return base.href;
+	}
+
+	return SHELL_FILE.test(rest) ? new URL(rest, base).href : null;
+}
+
+async function fromShell(request: Request, url: string): Promise<Response> {
+	if (!(await caches.has(SHELL))) {
+		return fetch(request);
+	}
+
+	const kept = async () => (await caches.open(SHELL)).match(url);
+
+	try {
+		const response = await fetch(request);
+		return response.status >= 502 && response.status <= 504 ? ((await kept()) ?? response) : response;
+	} catch (error) {
+		const stored = await kept();
+
+		if (stored) {
+			return stored;
+		}
+
+		throw error;
+	}
+}
+
+scope.addEventListener("fetch", (event: FetchEventLike) => {
+	const url = shellUrl(event.request);
+
+	if (url !== null) {
+		event.respondWith(fromShell(event.request, url));
+	}
 });
 
 async function windows(): Promise<WindowClientLike[]> {

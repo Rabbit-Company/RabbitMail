@@ -40,6 +40,7 @@ export const SESSION_MODE_HEADER = "RabbitMail-Session";
 export const SESSION_SLOT_HEADER = "RabbitMail-Slot";
 export const DEVICE_HEADER = "RabbitMail-Device";
 const SESSION_SLOT_PATTERN = /^[a-z0-9]{8,32}$/;
+const MAX_OTHER_SESSIONS = 20;
 export const NATIVE_APP_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
 export interface AuthServices {
@@ -153,6 +154,29 @@ function bearerToken(request: Request): string | null {
 
 export function sessionToken(request: Request): string | null {
 	return bearerToken(request) ?? cookieValue(request);
+}
+
+export function otherSessionCookies(request: Request): Array<{ slot: string; token: string }> {
+	const header = request.headers.get("cookie");
+
+	if (!header || bearerToken(request)) {
+		return [];
+	}
+
+	const own = sessionCookieName(request);
+	const found: Array<{ slot: string; token: string }> = [];
+
+	for (const part of header.split(";")) {
+		const [name, ...value] = part.trim().split("=");
+		const token = value.join("=");
+		const slot = name === SESSION_COOKIE ? "" : name?.startsWith(`${SESSION_COOKIE}_`) ? name.slice(SESSION_COOKIE.length + 1) : null;
+
+		if (slot !== null && name !== own && (slot === "" || SESSION_SLOT_PATTERN.test(slot)) && SESSION_TOKEN_PATTERN.test(token)) {
+			found.push({ slot, token });
+		}
+	}
+
+	return found.slice(0, MAX_OTHER_SESSIONS);
 }
 
 function wantsSessionToken(context: Context): boolean {

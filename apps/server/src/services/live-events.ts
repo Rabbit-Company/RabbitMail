@@ -3,6 +3,7 @@ import type { NewMailNotice, NewMailNotifier } from "./push-notifier.ts";
 export interface LiveEvent {
 	type: "mail";
 	count: number;
+	slot?: string;
 }
 
 type Listener = (event: LiveEvent) => void;

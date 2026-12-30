@@ -7,12 +7,57 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{StreamExt, TryStreamExt};
 use serde::Serialize;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Instant;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
-pub type Stream = TlsStream<TcpStream>;
+pub const LOST: &str = "The connection to the mail server was lost";
+
+#[derive(Debug)]
+pub struct Checked<S>(S);
+
+impl<S: AsyncRead + Unpin> AsyncRead for Checked<S> {
+	fn poll_read(
+		self: Pin<&mut Self>,
+		context: &mut Context<'_>,
+		buffer: &mut ReadBuf<'_>,
+	) -> Poll<io::Result<()>> {
+		if buffer.remaining() == 0 {
+			return Poll::Ready(Ok(()));
+		}
+		let before = buffer.filled().len();
+		match Pin::new(&mut self.get_mut().0).poll_read(context, buffer) {
+			Poll::Ready(Ok(())) if buffer.filled().len() == before => {
+				Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into()))
+			}
+			other => other,
+		}
+	}
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Checked<S> {
+	fn poll_write(
+		self: Pin<&mut Self>,
+		context: &mut Context<'_>,
+		bytes: &[u8],
+	) -> Poll<io::Result<usize>> {
+		Pin::new(&mut self.get_mut().0).poll_write(context, bytes)
+	}
+
+	fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+		Pin::new(&mut self.get_mut().0).poll_flush(context)
+	}
+
+	fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+		Pin::new(&mut self.get_mut().0).poll_shutdown(context)
+	}
+}
+
+pub type Stream = Checked<TlsStream<TcpStream>>;
 
 pub enum Credential {
 	Password(String),
@@ -113,8 +158,8 @@ pub fn describe(error: async_imap::error::Error) -> String {
 				format!("The mail server answered: {text}")
 			}
 		}
-		Error::ConnectionLost => "The connection to the mail server was lost".to_string(),
-		Error::Io(error) => format!("The connection to the mail server failed: {error}"),
+		Error::ConnectionLost => LOST.to_string(),
+		Error::Io(error) => io_error(error),
 		other => format!("The mail server sent an unexpected answer: {other}"),
 	}
 }
@@ -162,7 +207,7 @@ pub async fn connect(server: &Server, credential: &Credential) -> Result<Connect
 	let tcp = tls::tcp(&server.host, server.port).await?;
 	let pinned = server.pinned_certificate.as_deref();
 	let stream = match server.security {
-		Security::Tls => tls::upgrade(tcp, &server.host, pinned).await?,
+		Security::Tls => Checked(tls::upgrade(tcp, &server.host, pinned).await?),
 		Security::Starttls => {
 			let mut client = Client::new(tcp);
 			greeting(&mut client).await?;
@@ -173,7 +218,7 @@ pub async fn connect(server: &Server, credential: &Credential) -> Result<Connect
 			.await
 			.map_err(|_| "The mail server did not answer STARTTLS".to_string())?
 			.map_err(|_| "The mail server does not offer STARTTLS on this port".to_string())?;
-			tls::upgrade(client.into_inner(), &server.host, pinned).await?
+			Checked(tls::upgrade(client.into_inner(), &server.host, pinned).await?)
 		}
 	};
 	let mut client = Client::new(stream);
@@ -367,6 +412,10 @@ async fn ensure(connection: &mut Connection, path: &str) -> Result<(), String> {
 		select(connection, path).await?;
 	}
 	Ok(())
+}
+
+pub async fn alive(connection: &mut Connection) -> Result<(), String> {
+	connection.session.noop().await.map_err(describe)
 }
 
 pub async fn counts(
@@ -749,7 +798,7 @@ async fn next_reply(
 ) -> Result<Reply, String> {
 	let response = match session.read_response().await {
 		Ok(Some(response)) => response,
-		Ok(None) => return Err("The connection to the mail server was lost".to_string()),
+		Ok(None) => return Err(LOST.to_string()),
 		Err(error) => return Err(io_error(error)),
 	};
 	Ok(match response.parsed() {
@@ -766,8 +815,12 @@ async fn next_reply(
 	})
 }
 
-fn io_error(error: std::io::Error) -> String {
-	format!("The connection to the mail server failed: {error}")
+fn io_error(error: io::Error) -> String {
+	use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+	match error.kind() {
+		UnexpectedEof | BrokenPipe | ConnectionReset | ConnectionAborted => LOST.to_string(),
+		_ => format!("The connection to the mail server failed: {error}"),
+	}
 }
 
 fn refused(text: Option<&str>) -> String {
@@ -954,5 +1007,73 @@ mod tests {
 		assert!(valid_path("&AMk-l&AOk-ments"));
 		assert!(!valid_path("a\r\nb"));
 		assert!(!valid_path("Pošta"));
+	}
+
+	async fn closing(answers: usize) -> Session<Checked<tokio::io::DuplexStream>> {
+		use tokio::io::AsyncBufReadExt;
+		let (near, far) = tokio::io::duplex(4096);
+		tokio::spawn(async move {
+			let (read, mut write) = tokio::io::split(far);
+			let mut lines = tokio::io::BufReader::new(read).lines();
+			write.write_all(b"* OK ready\r\n").await.unwrap();
+			for _ in 0..answers {
+				let Ok(Some(line)) = lines.next_line().await else {
+					return;
+				};
+				let tag = line.split(' ').next().unwrap_or_default().to_string();
+				write
+					.write_all(format!("{tag} OK done\r\n").as_bytes())
+					.await
+					.unwrap();
+			}
+			let _ = lines.next_line().await;
+		});
+		let mut client = Client::new(Checked(near));
+		client.read_response().await.unwrap();
+		client
+			.login("user", "secret")
+			.await
+			.map_err(|(error, _)| error)
+			.unwrap()
+	}
+
+	fn lost<T>(result: Result<T, async_imap::error::Error>) -> bool {
+		matches!(result.map_err(describe), Err(error) if error == LOST)
+	}
+
+	#[tokio::test]
+	async fn an_answered_command_passes_through() {
+		let mut session = closing(2).await;
+		assert!(session.noop().await.is_ok());
+		assert!(lost(session.noop().await));
+	}
+
+	#[tokio::test]
+	async fn a_closed_connection_is_an_error_and_never_an_empty_answer() {
+		assert!(lost(closing(1).await.noop().await));
+		assert!(lost(closing(1).await.select("INBOX").await));
+		assert!(lost(
+			closing(1).await.status("INBOX", "(MESSAGES UNSEEN)").await
+		));
+		assert!(lost(closing(1).await.uid_search("ALL").await));
+
+		let mut session = closing(1).await;
+		let fetched = session.uid_fetch("1:4", "(UID FLAGS)").await.unwrap();
+		assert!(lost(fetched.try_collect::<Vec<_>>().await));
+
+		let mut session = closing(1).await;
+		let stored = session
+			.uid_store("1", "+FLAGS.SILENT (\\Seen)")
+			.await
+			.unwrap();
+		assert!(lost(stored.try_collect::<Vec<_>>().await));
+
+		let mut session = closing(1).await;
+		let removed = session.uid_expunge("1").await.unwrap();
+		assert!(lost(removed.try_collect::<Vec<_>>().await));
+
+		let mut session = closing(1).await;
+		let names = session.list(Some(""), Some("*")).await.unwrap();
+		assert!(lost(names.try_collect::<Vec<_>>().await));
 	}
 }
