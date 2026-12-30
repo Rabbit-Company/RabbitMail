@@ -9395,7 +9395,7 @@ function flushQueue(): Promise<void> {
 			try {
 				await deliverQueued(change);
 			} catch (error) {
-				if (offlineCopy !== copy || isOffline() || unreachable(error) || (error instanceof ApiError && [401, 409, 429].includes(error.status))) {
+				if (offlineCopy !== copy || isOffline() || unreachable(error) || (error instanceof ApiError && [401, 409, 429, 502, 503, 504].includes(error.status))) {
 					break;
 				}
 
@@ -9605,6 +9605,32 @@ async function probeServer(): Promise<void> {
 	}
 }
 
+let resuming = false;
+let resumeAgain = false;
+
+async function resumeAfterOffline(): Promise<void> {
+	if (resuming) {
+		resumeAgain = true;
+		return;
+	}
+
+	resuming = true;
+
+	try {
+		do {
+			resumeAgain = false;
+
+			if (isOffline() || state.auth.stage !== "ready" || !unlockedVault || serverless()) {
+				break;
+			}
+
+			await synchronizeVaultIndex();
+		} while (resumeAgain);
+	} finally {
+		resuming = false;
+	}
+}
+
 onConnectionChange(() => {
 	clearInterval(offlineProbe);
 
@@ -9612,10 +9638,7 @@ onConnectionChange(() => {
 		offlineProbe = setInterval(() => void probeServer(), 15_000);
 	} else {
 		notKeptOffline.clear();
-
-		if (state.auth.stage === "ready" && unlockedVault && !serverless()) {
-			void synchronizeVaultIndex();
-		}
+		void resumeAfterOffline();
 	}
 
 	queueMicrotask(render);

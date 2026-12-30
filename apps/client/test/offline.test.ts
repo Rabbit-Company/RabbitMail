@@ -409,6 +409,90 @@ describe("requests while RabbitMail Server cannot be reached", () => {
 		expect(kept.stored.size).toBe(1);
 	});
 
+	test("one failed request leaves the connection online while the server still answers", async () => {
+		const kept = memorySource();
+		kept.stored.set("/api/v1/vault/objects/m1", JSON.stringify({ record: { id: "m1" }, object: { v: 1 } }));
+		useOfflineSource(kept);
+		const changes: boolean[] = [];
+		onConnectionChange(() => changes.push(isOffline()));
+		let probes = 0;
+		let reply: () => Promise<Response> = async () => {
+			throw new TypeError("Failed to fetch");
+		};
+		scope.fetch = (async (url: string) => {
+			if (String(url).endsWith("/health")) {
+				probes += 1;
+				return answer(200, { status: "ok" });
+			}
+
+			return reply();
+		}) as unknown as typeof fetch;
+
+		expect(await getVaultObject(SERVER, "m1")).toEqual({ record: { id: "m1" }, object: { v: 1 } } as never);
+		await expect(getVaultObject(SERVER, "m2")).rejects.toThrow(UNREACHABLE);
+		await expect(saveDraft(SERVER, { subject: "Later" })).rejects.toThrow(UNREACHABLE);
+		expect(isOffline()).toBe(false);
+		expect(probes).toBe(1);
+
+		reply = async () => answer(503, { error: "Calendar sync failed" });
+		expect(await getVaultObject(SERVER, "m1")).toEqual({ record: { id: "m1" }, object: { v: 1 } } as never);
+		await expect(getVaultObject(SERVER, "m2")).rejects.toThrow("Calendar sync failed");
+		expect(isOffline()).toBe(false);
+		expect(probes).toBe(1);
+		expect(changes).toEqual([]);
+	});
+
+	test("requests that fail together ask the server once", async () => {
+		const kept = memorySource();
+		useOfflineSource(kept);
+		let probes = 0;
+		scope.fetch = (async (url: string) => {
+			if (String(url).endsWith("/health")) {
+				probes += 1;
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				return answer(502, { error: "Bad gateway" });
+			}
+
+			throw new TypeError("Failed to fetch");
+		}) as unknown as typeof fetch;
+
+		const results = await Promise.allSettled(["m1", "m2", "m3", "m4"].map((id) => getVaultObject(SERVER, id)));
+		expect(results.every((result) => result.status === "rejected")).toBe(true);
+		expect(isOffline()).toBe(true);
+		expect(probes).toBe(1);
+	});
+
+	test("a connection that keeps dropping does not flip back and forth", async () => {
+		const kept = memorySource();
+		useOfflineSource(kept);
+		const changes: boolean[] = [];
+		onConnectionChange(() => changes.push(isOffline()));
+		let down = true;
+		scope.fetch = (async () => {
+			if (down) {
+				throw new TypeError("Failed to fetch");
+			}
+
+			return answer(200, { record: { id: "m1" }, object: { v: 1 } });
+		}) as unknown as typeof fetch;
+
+		await expect(getVaultObject(SERVER, "m2")).rejects.toThrow(UNREACHABLE);
+		down = false;
+		await getVaultObject(SERVER, "m1");
+		expect(changes).toEqual([true, false]);
+
+		down = true;
+		await expect(getVaultObject(SERVER, "m2")).rejects.toThrow(UNREACHABLE);
+		down = false;
+		await getVaultObject(SERVER, "m3");
+		await getVaultObject(SERVER, "m4");
+		expect(isOffline()).toBe(true);
+		expect(changes).toEqual([true, false, true]);
+
+		setOffline(false);
+		expect(changes).toEqual([true, false, true, false]);
+	});
+
 	test("a kept message is read without asking the server, and a removed one is forgotten", async () => {
 		const kept = memorySource();
 		kept.stored.set("/api/v1/vault/objects/m1", JSON.stringify({ record: { id: "m1" }, object: { v: 1 } }));

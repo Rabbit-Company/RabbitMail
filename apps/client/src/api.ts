@@ -591,6 +591,9 @@ export interface OfflineSource {
 
 export const UNREACHABLE = "RabbitMail Server could not be reached. Check your connection and try again";
 const OFFLINE_TIMEOUT_MS = 10_000;
+const PROBE_TIMEOUT_MS = 5000;
+const PROBE_FRESH_MS = 3000;
+const RECOVERY_GAP_MS = 10_000;
 const UNREACHABLE_STATUSES = [502, 503, 504];
 const OFFLINE_PATHS = [
 	/^\/api\/v1\/mailbox(?:\/(?:overview|page|storage|reminders))?(?:\?|$)/u,
@@ -601,10 +604,20 @@ const OFFLINE_PATHS = [
 
 let offlineSource: OfflineSource | null = null;
 let offline = false;
+let probe: { serverUrl: string; run: number; result: Promise<boolean> } | undefined;
+let probeRuns = 0;
+let answered: { serverUrl: string; at: number } | undefined;
+let recoveredAt = 0;
+let recovery: ReturnType<typeof setTimeout> | undefined;
 const connectionListeners = new Set<() => void>();
 
 export function useOfflineSource(source: OfflineSource | null): void {
 	offlineSource = source;
+	probe = undefined;
+	answered = undefined;
+	recoveredAt = 0;
+	clearTimeout(recovery);
+	recovery = undefined;
 }
 
 export function isOffline(): boolean {
@@ -617,10 +630,72 @@ export function setOffline(value: boolean): void {
 	}
 
 	offline = value;
+	clearTimeout(recovery);
+	recovery = undefined;
 
 	for (const listener of connectionListeners) {
 		listener();
 	}
+}
+
+async function askServer(serverUrl: string): Promise<boolean> {
+	try {
+		const response = await fetch(endpoint(serverUrl, "/health"), { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+		void response.body?.cancel().catch(() => undefined);
+		return response.ok;
+	} catch {
+		return false;
+	}
+}
+
+function serverAnswers(serverUrl: string): Promise<boolean> {
+	if (answered?.serverUrl === serverUrl && Date.now() - answered.at < PROBE_FRESH_MS) {
+		return Promise.resolve(true);
+	}
+
+	if (probe?.serverUrl !== serverUrl) {
+		const run = ++probeRuns;
+		const result = askServer(serverUrl).then((answers) => {
+			if (probe?.run === run) {
+				probe = undefined;
+				answered = answers ? { serverUrl, at: Date.now() } : undefined;
+			}
+
+			return answers;
+		});
+		probe = { serverUrl, run, result };
+	}
+
+	return probe.result;
+}
+
+function serverReached(source: OfflineSource): void {
+	if (!offline || offlineSource !== source) {
+		return;
+	}
+
+	const wait = recoveredAt + RECOVERY_GAP_MS - Date.now();
+
+	if (wait <= 0) {
+		recoveredAt = Date.now();
+		setOffline(false);
+		return;
+	}
+
+	recovery ??= setTimeout(() => {
+		recovery = undefined;
+
+		if (!offline || offlineSource !== source) {
+			return;
+		}
+
+		void serverAnswers(source.serverUrl).then((answers) => {
+			if (answers && offline && offlineSource === source) {
+				recoveredAt = Date.now();
+				setOffline(false);
+			}
+		});
+	}, wait);
 }
 
 export function onConnectionChange(listener: () => void): void {
@@ -649,7 +724,7 @@ async function requestIn<T>(slot: string, serverUrl: string, path: string, optio
 	const fallback = async (): Promise<T | undefined> => {
 		const body = stored ? await source.get(path) : undefined;
 
-		if (source && offlineSource === source) {
+		if (source && offlineSource === source && !offline && !(await serverAnswers(serverUrl)) && offlineSource === source) {
 			setOffline(true);
 		}
 
@@ -692,8 +767,8 @@ async function requestIn<T>(slot: string, serverUrl: string, path: string, optio
 		if (body !== undefined) {
 			return body;
 		}
-	} else if (source && offlineSource === source) {
-		setOffline(false);
+	} else if (source) {
+		serverReached(source);
 	}
 
 	const text = await response.text().catch(() => "");
