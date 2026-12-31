@@ -476,7 +476,7 @@ function mailTab(): string {
     </div>
     <div class="chart-grid-two">
       ${chartCard("incoming", "Incoming mail", "Rejected and asked to retry count messages that never reached a mailbox.")}
-      ${chartCard("outgoing", "Outgoing deliveries")}
+      ${chartCard("outgoing", "Outgoing deliveries", "Counted per recipient and attempt, so a retry shows up more than once.")}
     </div>
     ${chartCard("volume", "Mail volume", "Size of the messages received and sent.")}
     <section class="card">
