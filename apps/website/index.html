@@ -8,7 +8,7 @@
 		<meta name="color-scheme" content="light dark" />
 		<meta
 			name="description"
-			content="RabbitMail is a self-hosted mail server with web, desktop and Android apps. Zero-access mailboxes are encrypted with X448 and ML-KEM-1024, so only your devices can read them."
+			content="RabbitMail is a self-hosted mail server with web, desktop and Android apps. Zero-access mailboxes are encrypted so only your devices can read them."
 		/>
 		<link rel="canonical" href="https://rabbitemail.org/" />
 		<meta property="og:type" content="website" />
@@ -31,16 +31,39 @@
 		<script type="application/ld+json">
 			{
 				"@context": "https://schema.org",
-				"@type": "SoftwareApplication",
-				"name": "RabbitMail",
-				"applicationCategory": "CommunicationApplication",
-				"operatingSystem": "Linux, Windows, macOS, Android",
-				"description": "Self-hosted mail server with web, desktop and Android apps. Zero-access mailboxes are encrypted with X448 and ML-KEM-1024, so only your devices can read them.",
-				"url": "https://rabbitemail.org/",
-				"image": "https://rabbitemail.org/og-image.png",
-				"sameAs": ["https://github.com/Rabbit-Company/RabbitMail"],
-				"license": "https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12",
-				"offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+				"@graph": [
+					{
+						"@type": "Organization",
+						"@id": "https://rabbitemail.org/#organization",
+						"name": "RabbitMail",
+						"url": "https://rabbitemail.org/",
+						"logo": "https://rabbitemail.org/apple-touch-icon.png",
+						"email": "info@rabbit-company.com",
+						"sameAs": ["https://github.com/Rabbit-Company/RabbitMail"],
+						"parentOrganization": { "@type": "Organization", "name": "Rabbit Company", "url": "https://rabbit-company.com" }
+					},
+					{
+						"@type": "WebSite",
+						"@id": "https://rabbitemail.org/#website",
+						"name": "RabbitMail",
+						"url": "https://rabbitemail.org/",
+						"inLanguage": "en",
+						"publisher": { "@id": "https://rabbitemail.org/#organization" }
+					},
+					{
+						"@type": "SoftwareApplication",
+						"name": "RabbitMail",
+						"applicationCategory": "CommunicationApplication",
+						"operatingSystem": "Linux, Windows, macOS, Android",
+						"description": "Self-hosted mail server with web, desktop and Android apps. Zero-access mailboxes are encrypted with X448 and ML-KEM-1024, so only your devices can read them.",
+						"url": "https://rabbitemail.org/",
+						"image": "https://rabbitemail.org/og-image.png",
+						"sameAs": ["https://github.com/Rabbit-Company/RabbitMail"],
+						"license": "https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12",
+						"offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+						"publisher": { "@id": "https://rabbitemail.org/#organization" }
+					}
+				]
 			}
 		</script>
 	</head>

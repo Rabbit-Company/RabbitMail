@@ -1,22 +1,26 @@
-RabbitMail is the app for RabbitMail, mail software you run on your own server or that someone you trust runs for you. Sign in to your server and keep all your mail, calendars and contacts in one calm app. You can also connect straight to Gmail, Outlook, Fastmail, Stalwart, Mailu or any other IMAP and SMTP server.
+RabbitMail is the app for RabbitMail, mail software you run on your own server or that someone you trust runs for you. Sign in to your server and keep all your mail, calendars and contacts in one calm app. You can also connect straight to Gmail, Outlook, Fastmail, Stalwart, Mailu or any other mail server over IMAP and SMTP or JMAP.
 
 With a zero-access mailbox, mail is encrypted with X448 and ML-KEM-1024 as soon as it arrives, so only your devices can read it, and the server never sees your master password. A standard mailbox works like classic mail and can be searched on the server.
 
 <b>Features</b>
 
 - Zero-access mailboxes with post-quantum encryption, or standard mailboxes
-- Several mailboxes and accounts from other providers in one app
-- Direct IMAP, SMTP, CalDAV and CardDAV accounts, with mail checks in the background
+- Several mailboxes and accounts from other providers in one app, with All inboxes in one list
+- Direct IMAP, SMTP, JMAP, CalDAV and CardDAV accounts, with mail checks in the background
 - Calendars and contacts that sync with your server
+- Calendar invitations by email, with Accept, Maybe and Decline in the message
+- Works offline with an encrypted copy of your mail on the device, and sends your changes when you are back online
+- OpenPGP and S/MIME built in, to encrypt a message or only sign it
+- Password-protected messages for anyone
 - Private aliases that keep your real address hidden
-- OpenPGP built in, and password-protected messages for anyone
 - Schedule, snooze and undo send
-- Filters, forwarding and auto-replies
+- Filters, signatures, forwarding and auto-replies
 - Shared mailboxes with read, reply and manage roles
 - Sign in with a passkey, and two-factor sign-in with any authenticator app
 - Remote images blocked until you allow them, and sender logos looked up by your server
 - Push notifications through UnifiedPush, without Google services
 - Import mail over IMAP and export your whole mailbox
+- In English, German, French, Spanish and Slovenian
 
 <b>Your server, or any mail server</b>
 

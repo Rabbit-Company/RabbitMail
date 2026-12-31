@@ -1,0 +1,1 @@
+First release of RabbitMail on Google Play. Mail, calendars and contacts for your own RabbitMail server, or for Gmail, Outlook, Fastmail and any other mail account. With zero-access encryption, OpenPGP and S/MIME, an encrypted offline copy of your mail, All inboxes in one list and calendar invitations. Now also in German, French, Spanish and Slovenian.
