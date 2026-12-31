@@ -937,6 +937,54 @@ code {
 	font-size: 0.88rem;
 }
 
+.store {
+	display: flex;
+	align-items: center;
+	gap: 28px;
+	max-width: 760px;
+	margin: 24px auto 0;
+	padding: 24px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.store-code {
+	flex: none;
+	width: 164px;
+	height: 164px;
+	padding: 8px;
+	border-radius: 12px;
+	background: #ffffff;
+}
+
+.store-text h3 {
+	font-size: 1.2rem;
+}
+
+.store-text p {
+	margin-top: 8px;
+	color: var(--muted);
+}
+
+.store-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin-top: 18px;
+}
+
+@media (max-width: 640px) {
+	.store-code,
+	.store-scan {
+		display: none;
+	}
+
+	.store-actions .button {
+		flex: 1 1 100%;
+	}
+}
+
 .matrix-legend {
 	display: flex;
 	flex-wrap: wrap;
