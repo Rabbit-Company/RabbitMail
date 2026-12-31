@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export interface ExportItem {
 	id: string;
 	path: string;
@@ -135,7 +136,7 @@ export class ZipStream {
 		const entry = this.#current;
 
 		if (!entry) {
-			throw new Error("No file is open in the archive");
+			throw new Error(t("No file is open in the archive"));
 		}
 
 		entry.crc = crc32(bytes, entry.crc);
@@ -268,7 +269,7 @@ export function safeName(value: string): string {
 		.replace(/^\.+/u, "")
 		.slice(0, 80)
 		.trim();
-	return cleaned || "Folder";
+	return cleaned || t("Folder");
 }
 
 export async function exportMailbox(
@@ -305,7 +306,7 @@ export async function exportMailbox(
 					void waiting.then((bytes) => bytes?.fill(0));
 				}
 
-				throw new DOMException("The export was stopped", "AbortError");
+				throw new DOMException(t("The export was stopped"), "AbortError");
 			}
 
 			fetch(index);

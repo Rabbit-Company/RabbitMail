@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import {
 	autocryptHeader,
 	autocryptKey,
@@ -143,12 +144,12 @@ const CONTACT_KEYS: VaultObjectDescriptor = { accountId: "openpgp", objectId: "c
 const DESCRIPTORS: Record<KeyStoreKind, VaultObjectDescriptor> = { private: PRIVATE_KEYS, contacts: CONTACT_KEYS };
 const KEYRING_PURPOSE = "openpgp keys";
 const MAX_KEY_TEXT = 1024 * 1024;
-const LOCKED = "Unlock your OpenPGP keys first";
-const NEEDS_PASSPHRASE = "Choose a passphrase for your OpenPGP keys first";
-const NOT_LOADED = "Your OpenPGP keys are not loaded";
-const UNREADABLE = "Your OpenPGP keys are stored in a form this version of the app cannot read";
-const NO_DEVICE_STORAGE = "Private keys cannot be kept on this device, because its storage is not available";
-const CHANGED = "Your OpenPGP keys were changed on another device and were loaded again. Check them and try once more";
+const LOCKED = t("Unlock your OpenPGP keys first");
+const NEEDS_PASSPHRASE = t("Choose a passphrase for your OpenPGP keys first");
+const NOT_LOADED = t("Your OpenPGP keys are not loaded");
+const UNREADABLE = t("Your OpenPGP keys are stored in a form this version of the app cannot read");
+const NO_DEVICE_STORAGE = t("Private keys cannot be kept on this device, because its storage is not available");
+const CHANGED = t("Your OpenPGP keys were changed on another device and were loaded again. Check them and try once more");
 export const MIN_KEY_PASSPHRASE = 10;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -189,7 +190,7 @@ function toBase64Url(bytes: Uint8Array): string {
 }
 
 function fromBase64Url(text: string): Uint8Array {
-	if (!/^[A-Za-z0-9_-]+$/u.test(text)) throw new TypeError("The key is invalid");
+	if (!/^[A-Za-z0-9_-]+$/u.test(text)) throw new TypeError(t("The key is invalid"));
 	const binary = atob(text.replace(/-/gu, "+").replace(/_/gu, "/"));
 	const bytes = new Uint8Array(binary.length);
 	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -536,7 +537,7 @@ async function load(active: KeyStore): Promise<void> {
 function begin(active: KeyStore): Promise<void> {
 	loading ??= load(active).catch((error: unknown) => {
 		loading = undefined;
-		keyring.error = error instanceof Error ? error.message : "Your OpenPGP keys could not be loaded";
+		keyring.error = error instanceof Error ? error.message : t("Your OpenPGP keys could not be loaded");
 		throw error;
 	});
 	return loading;
@@ -592,7 +593,7 @@ export function resetKeyring(): void {
 
 async function openSealed(key: Uint8Array): Promise<void> {
 	const envelope = sealed;
-	if (!envelope) throw new Error("Your OpenPGP keys are not protected with a passphrase");
+	if (!envelope) throw new Error(t("Your OpenPGP keys are not protected with a passphrase"));
 	const plaintext = await openWithPassphraseKey(envelope, key, KEYRING_PURPOSE);
 
 	try {
@@ -601,7 +602,7 @@ async function openSealed(key: Uint8Array): Promise<void> {
 
 		if (sealed !== envelope) {
 			for (const item of own) lockKey(item.key);
-			throw new Error("Your OpenPGP keys changed. Try again");
+			throw new Error(t("Your OpenPGP keys changed. Try again"));
 		}
 
 		keyring.own = own;
@@ -621,7 +622,7 @@ export async function unlockKeyring(passphrase: string): Promise<void> {
 		await openSealed(key);
 	} catch (error) {
 		key.fill(0);
-		throw error instanceof VaultAuthenticationError ? new Error("The passphrase is not correct") : error;
+		throw error instanceof VaultAuthenticationError ? new Error(t("The passphrase is not correct")) : error;
 	}
 }
 
@@ -649,9 +650,9 @@ export function keyringUnlockKey(): string | null {
 }
 
 export async function setKeyringPassphrase(passphrase: string): Promise<void> {
-	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (!store || !keyring.loaded) throw new Error(t("Unlock your mailbox first"));
 	if (keyring.protection === "locked") throw new Error(LOCKED);
-	if (passphrase.length < MIN_KEY_PASSPHRASE) throw new Error(`Use a passphrase of at least ${MIN_KEY_PASSPHRASE} characters`);
+	if (passphrase.length < MIN_KEY_PASSPHRASE) throw new Error(t("Use a passphrase of at least {length} characters", { length: MIN_KEY_PASSPHRASE }));
 	const kdf = passphraseKdf();
 	const next = { kdf, key: await derivePassphraseKey(passphrase, kdf) };
 	const previous = lock;
@@ -670,9 +671,9 @@ export async function setKeyringPassphrase(passphrase: string): Promise<void> {
 }
 
 export async function clearKeyringPassphrase(): Promise<void> {
-	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (!store || !keyring.loaded) throw new Error(t("Unlock your mailbox first"));
 	if (keyring.protection === "locked") throw new Error(LOCKED);
-	if (store.passphrase && !keyring.deviceOnly) throw new Error("This mailbox keeps its OpenPGP keys behind a passphrase");
+	if (store.passphrase && !keyring.deviceOnly) throw new Error(t("This mailbox keeps its OpenPGP keys behind a passphrase"));
 	const previous = { lock, sealed };
 	lock = undefined;
 	sealed = undefined;
@@ -690,7 +691,7 @@ export async function clearKeyringPassphrase(): Promise<void> {
 }
 
 export async function forgetProtectedKeys(): Promise<void> {
-	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (!store || !keyring.loaded) throw new Error(t("Unlock your mailbox first"));
 
 	if (keyring.deviceOnly) {
 		await store.device?.clear();
@@ -711,7 +712,7 @@ export async function forgetProtectedKeys(): Promise<void> {
 }
 
 export async function keepKeysOnDevice(): Promise<void> {
-	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (!store || !keyring.loaded) throw new Error(t("Unlock your mailbox first"));
 	if (keyring.deviceOnly) return;
 	if (keyring.protection === "locked") throw new Error(LOCKED);
 	const device = store.device;
@@ -741,13 +742,13 @@ export async function keepKeysOnDevice(): Promise<void> {
 }
 
 export async function storeKeysOnServer(): Promise<void> {
-	if (!store || !keyring.loaded) throw new Error("Unlock your mailbox first");
+	if (!store || !keyring.loaded) throw new Error(t("Unlock your mailbox first"));
 	if (!keyring.deviceOnly) return;
 	if (keyring.protection === "locked") throw new Error(LOCKED);
 	listed = await freshList();
 
 	if (missingKeys().length > 0) {
-		throw new Error("Import the private key of every key in the list on this device first, or remove the keys you no longer use");
+		throw new Error(t("Import the private key of every key in the list on this device first, or remove the keys you no longer use"));
 	}
 
 	const { document, envelope } = await privateDocument(store.passphrase);
@@ -803,11 +804,11 @@ export async function createOwnKey(name: string, email: string, profile: KeyProf
 
 export async function importOwnKeys(text: string, passphrase: string): Promise<OwnKey[]> {
 	writable();
-	if (text.length > MAX_KEY_TEXT) throw new Error("The key file is too large");
+	if (text.length > MAX_KEY_TEXT) throw new Error(t("The key file is too large"));
 	const keys = await readKeys(text);
 
-	if (keys.length === 0) throw new Error("No OpenPGP key was found");
-	if (keys.some((key) => !hasSecret(key))) throw new Error("This is a public key. Add it under contact keys instead");
+	if (keys.length === 0) throw new Error(t("No OpenPGP key was found"));
+	if (keys.some((key) => !hasSecret(key))) throw new Error(t("This is a public key. Add it under contact keys instead"));
 
 	for (const key of keys) {
 		if (isLocked(key)) {
@@ -815,7 +816,7 @@ export async function importOwnKeys(text: string, passphrase: string): Promise<O
 				await unlockKey(key, passphrase);
 			} catch (error) {
 				for (const unlocked of keys) lockKey(unlocked);
-				throw error instanceof Error && /passphrase|decrypt|integrity/iu.test(error.message) ? new Error("The passphrase is not correct") : error;
+				throw error instanceof Error && /passphrase|decrypt|integrity/iu.test(error.message) ? new Error(t("The passphrase is not correct")) : error;
 			}
 		}
 	}
@@ -874,14 +875,14 @@ export function ownKey(fingerprint: string): OwnKey | undefined {
 
 export function publicKeyText(fingerprint: string): string {
 	const item = ownKey(fingerprint) ?? listed.find((entry) => entry.summary.fingerprint === fingerprint);
-	if (!item) throw new Error("The key was not found");
+	if (!item) throw new Error(t("The key was not found"));
 	return exportPublicKey(item.key);
 }
 
 export async function privateKeyBackup(passphrase: string): Promise<string> {
 	if (keyring.protection === "locked") throw new Error(LOCKED);
-	if (keyring.own.length === 0) throw new Error("There is no private key to back up");
-	if (passphrase.length < 8) throw new Error("Use a passphrase of at least 8 characters to protect the backup");
+	if (keyring.own.length === 0) throw new Error(t("There is no private key to back up"));
+	if (passphrase.length < 8) throw new Error(t("Use a passphrase of at least 8 characters to protect the backup"));
 	const blocks: string[] = [];
 	for (const item of keyring.own) blocks.push(await exportPrivateKey(item.key, passphrase));
 	return blocks.join("\n");
@@ -889,8 +890,8 @@ export async function privateKeyBackup(passphrase: string): Promise<string> {
 
 export async function protectedPrivateKey(fingerprint: string, passphrase: string): Promise<string> {
 	const item = ownKey(fingerprint);
-	if (!item) throw new Error("The key was not found");
-	if (passphrase.length < 8) throw new Error("Use a passphrase of at least 8 characters to protect the exported key");
+	if (!item) throw new Error(t("The key was not found"));
+	if (passphrase.length < 8) throw new Error(t("Use a passphrase of at least 8 characters to protect the exported key"));
 	return exportPrivateKey(item.key, passphrase);
 }
 
@@ -907,16 +908,16 @@ function addContact(key: PgpKey, emails: string[], source: ContactSource): Conta
 }
 
 export async function importContactKeys(text: string): Promise<ContactKey[]> {
-	if (text.length > MAX_KEY_TEXT) throw new Error("The key file is too large");
+	if (text.length > MAX_KEY_TEXT) throw new Error(t("The key file is too large"));
 	const keys = await readKeys(text);
-	if (keys.length === 0) throw new Error("No OpenPGP key was found");
+	if (keys.length === 0) throw new Error(t("No OpenPGP key was found"));
 	const previous = keyring.contacts;
 	const added: ContactKey[] = [];
 
 	for (const key of keys) {
 		const shared = await publicOnly(key);
 		const emails = summarize(shared).emails;
-		if (emails.length === 0) throw new Error("The key does not name an email address");
+		if (emails.length === 0) throw new Error(t("The key does not name an email address"));
 		added.push(...addContact(shared, emails, "imported"));
 	}
 
@@ -944,7 +945,7 @@ export async function removeContactKey(email: string, fingerprint: string): Prom
 
 export function contactKeyText(email: string, fingerprint: string): string {
 	const item = keyring.contacts.find((entry) => entry.email === email && entry.summary.fingerprint === fingerprint);
-	if (!item) throw new Error("The key was not found");
+	if (!item) throw new Error(t("The key was not found"));
 	return exportPublicKey(item.key);
 }
 
@@ -1053,7 +1054,9 @@ export async function signDraftOpenPgp(draft: EncryptedDraft): Promise<PgpSigned
 	const signer = (newest(candidates.filter((item) => item.summary.version === 4)) ?? newest(candidates))?.key;
 
 	if (!signer) {
-		throw new Error(`You have no OpenPGP key for ${draft.from.address} that can sign. Create or import one under Settings or turn off signing`);
+		throw new Error(
+			t("You have no OpenPGP key for {address} that can sign. Create or import one under Settings or turn off signing", { address: draft.from.address }),
+		);
 	}
 
 	const mime = buildMime(draft);
@@ -1069,7 +1072,7 @@ export async function encryptDraft(draft: EncryptedDraft, options: { selfOnly?: 
 	const missing = [...keys].filter(([, key]) => !key).map(([email]) => email);
 
 	if (missing.length > 0) {
-		throw new Error(`No OpenPGP key was found for ${missing.join(", ")}. Add their key under Settings or turn off encryption`);
+		throw new Error(t("No OpenPGP key was found for {missing}. Add their key under Settings or turn off encryption", { missing: missing.join(", ") }));
 	}
 
 	const recipientKeys = visible.map((email) => keys.get(email)!);
@@ -1082,10 +1085,10 @@ export async function encryptDraft(draft: EncryptedDraft, options: { selfOnly?: 
 	if (!self || !signer) {
 		throw new Error(
 			keyring.own.length > 0
-				? "A recipient uses an older OpenPGP app that cannot read post quantum messages. Create a Curve25519 key under Settings to write to them"
+				? t("A recipient uses an older OpenPGP app that cannot read post quantum messages. Create a Curve25519 key under Settings to write to them")
 				: missingKeys().length > 0
-					? "Import your private key on this device under Settings before sending encrypted mail"
-					: "Create or import your own OpenPGP key under Settings before sending encrypted mail",
+					? t("Import your private key on this device under Settings before sending encrypted mail")
+					: t("Create or import your own OpenPGP key under Settings before sending encrypted mail"),
 		);
 	}
 
@@ -1330,7 +1333,7 @@ export function looksLikeMime(data: Uint8Array): boolean {
 async function decryptPayload(payload: Uint8Array | string, sender: string): Promise<ProtectedContent> {
 	if (keyring.protection === "locked") {
 		return {
-			state: { kind: "locked", signature: { status: "none", signer: "" }, reason: "Unlock your OpenPGP keys to read this message", needsUnlock: true },
+			state: { kind: "locked", signature: { status: "none", signer: "" }, reason: t("Unlock your OpenPGP keys to read this message"), needsUnlock: true },
 		};
 	}
 
@@ -1338,8 +1341,13 @@ async function decryptPayload(payload: Uint8Array | string, sender: string): Pro
 		return {
 			state:
 				missingKeys().length > 0
-					? { kind: "locked", signature: { status: "none", signer: "" }, reason: "Import your private key on this device to read this message", needsKey: true }
-					: { kind: "locked", signature: { status: "none", signer: "" }, reason: "Add your OpenPGP key under Settings to read this message" },
+					? {
+							kind: "locked",
+							signature: { status: "none", signer: "" },
+							reason: t("Import your private key on this device to read this message"),
+							needsKey: true,
+						}
+					: { kind: "locked", signature: { status: "none", signer: "" }, reason: t("Add your OpenPGP key under Settings to read this message") },
 		};
 	}
 
@@ -1377,7 +1385,7 @@ async function decryptPayload(payload: Uint8Array | string, sender: string): Pro
 		result.data.fill(0);
 		return { state, text };
 	} catch (error) {
-		const reason = error instanceof Error ? error.message : "The message could not be decrypted";
+		const reason = error instanceof Error ? error.message : t("The message could not be decrypted");
 		return {
 			state: {
 				kind: "locked",
@@ -1410,7 +1418,7 @@ export async function openProtected(source: ProtectedSource): Promise<ProtectedC
 		const payload = armored ? armoredBlock(armored, "MESSAGE") : candidates[0] ? attachmentBytes(candidates[0].content) : undefined;
 
 		if (!payload) {
-			return { state: { kind: "locked", signature: { status: "none", signer: "" }, reason: "The encrypted part of this message is missing" } };
+			return { state: { kind: "locked", signature: { status: "none", signer: "" }, reason: t("The encrypted part of this message is missing") } };
 		}
 
 		return decryptPayload(payload, sender);
@@ -1446,18 +1454,19 @@ export function describeState(state: PgpState): { label: string; detail: string;
 	const scheme = state.smime ? "S/MIME" : "OpenPGP";
 	const signed =
 		signature.status === "verified"
-			? `Signed by ${signature.signer}`
+			? t("Signed by {signer}", { signer: signature.signer })
 			: signature.status === "mismatch"
-				? `Signed by ${signature.signer}, which is not the sender address`
+				? t("Signed by {signer}, which is not the sender address", { signer: signature.signer })
 				: signature.status === "invalid"
-					? "The signature does not match the message"
+					? t("The signature does not match the message")
 					: signature.status === "unknown"
 						? state.smime
-							? `Signed with a certificate${signature.signer ? ` for ${signature.signer}` : ""}. ${signature.note ?? "The signature is not trusted"}`
-							: "Signed with a key you do not have"
+							? `${signature.signer ? t("Signed with a certificate for {signer}.", { signer: signature.signer }) : t("Signed with a certificate.")} ${signature.note ?? t("The signature is not trusted")}`
+							: t("Signed with a key you do not have")
 						: "";
 
-	if (state.kind === "locked") return { label: `${scheme} encrypted`, detail: state.reason ?? "The message could not be decrypted", tone: "warn" };
+	if (state.kind === "locked")
+		return { label: t("{scheme} encrypted", { scheme }), detail: state.reason ?? t("The message could not be decrypted"), tone: "warn" };
 	const tone =
 		signature.status === "verified"
 			? "good"
@@ -1468,8 +1477,12 @@ export function describeState(state: PgpState): { label: string; detail: string;
 					: "plain";
 
 	if (state.kind === "decrypted") {
-		return { label: `${scheme} encrypted`, detail: signed ? `Decrypted. ${signed}` : "Decrypted. The message is not signed", tone };
+		return {
+			label: t("{scheme} encrypted", { scheme }),
+			detail: signed ? t("Decrypted. {signed}", { signed }) : t("Decrypted. The message is not signed"),
+			tone,
+		};
 	}
 
-	return { label: `${scheme} signed`, detail: signed, tone };
+	return { label: t("{scheme} signed", { scheme }), detail: signed, tone };
 }

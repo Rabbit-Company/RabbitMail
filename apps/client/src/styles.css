@@ -2540,7 +2540,7 @@ button {
 }
 
 .editor-toolbar select {
-	max-width: 120px;
+	max-width: 150px;
 	height: 30px;
 	padding: 0 7px;
 	border: 1px solid transparent;

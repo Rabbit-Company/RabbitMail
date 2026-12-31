@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { buildVCard, calendarEventUids, calendarObjectData, calendarOccurrences, parseVCard } from "@rabbitmail/protocol";
 import type { CalendarEntry, CalendarSource, ContactInput, FoundCalendarEntry, ServerContact, StoredCalendarEntry } from "./api.ts";
@@ -112,16 +113,16 @@ function hostOf(url: string): string {
 
 export function davErrorText(error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error);
-	if (UNTRUSTED.test(message)) return "The calendar server uses a certificate this device does not trust";
-	return message || "The calendar server could not be reached";
+	if (UNTRUSTED.test(message)) return t("The calendar server uses a certificate this device does not trust");
+	return message || t("The calendar server could not be reached");
 }
 
 function statusError(status: number): Error {
-	if (status === 401 || status === 403) return new Error("The calendar server refused the user name or password");
-	if (status === 404) return new Error("The calendar server could not find this address");
-	if (status === 412) return new Error("This item changed on the server. It was reloaded, so try again");
-	if (status === 507) return new Error("The calendar server is out of space");
-	return new Error(`The calendar server answered with status ${status}`);
+	if (status === 401 || status === 403) return new Error(t("The calendar server refused the user name or password"));
+	if (status === 404) return new Error(t("The calendar server could not find this address"));
+	if (status === 412) return new Error(t("This item changed on the server. It was reloaded, so try again"));
+	if (status === 507) return new Error(t("The calendar server is out of space"));
+	return new Error(t("The calendar server answered with status {status}", { status }));
 }
 
 export function localDavConfig(id: string): Promise<DavConfig | null> {
@@ -148,10 +149,10 @@ class Transport {
 			const answer = await this.send({ ...input, url });
 			if (![301, 302, 307, 308].includes(answer.status) || !answer.location) return { answer, url };
 			const next = new URL(answer.location);
-			if (next.protocol !== "https:") throw new Error("The calendar server redirected to an insecure address");
+			if (next.protocol !== "https:") throw new Error(t("The calendar server redirected to an insecure address"));
 			url = next.href;
 		}
-		throw new Error("The calendar server redirected too many times");
+		throw new Error(t("The calendar server redirected too many times"));
 	}
 
 	async multistatus(input: DavInput): Promise<{ list: ReturnType<typeof responses>; url: string }> {
@@ -213,9 +214,9 @@ export async function connectDav(account: LocalAccount, input: DavConnectInput):
 		try {
 			parsed = new URL(/^https?:\/\//iu.test(address) ? address : `https://${address}`);
 		} catch {
-			throw new Error("Enter a valid server address");
+			throw new Error(t("Enter a valid server address"));
 		}
-		if (parsed.protocol !== "https:") throw new Error("The calendar server must use HTTPS");
+		if (parsed.protocol !== "https:") throw new Error(t("The calendar server must use HTTPS"));
 		input = { ...input, address: parsed.href };
 	}
 	const setup: DavSetup = { username: input.username.trim() || account.imap.username || account.email };
@@ -239,7 +240,7 @@ export async function connectDav(account: LocalAccount, input: DavConnectInput):
 	if (!found.calendarHome && !found.contactHome) {
 		throw lastError && input.address
 			? lastError
-			: new Error("No calendars or address books were found. Enter the server address from your provider's settings");
+			: new Error(t("No calendars or address books were found. Enter the server address from your provider's settings"));
 	}
 	const hosts = [...new Set([found.calendarHome, found.contactHome].filter((url): url is string => Boolean(url)).map(hostOf))];
 	const config: DavConfig = { username: setup.username, hosts, ownPassword: Boolean(input.password) };
@@ -255,10 +256,13 @@ export function untrustedDav(error: unknown): string | null {
 
 export function trustQuestion(host: string, fingerprint: string): DialogOptions {
 	return {
-		title: "Trust this certificate for calendars and contacts?",
-		message: `The certificate of ${host} is not signed by an authority this device trusts. Only continue if you run this server or your provider gave you this fingerprint.`,
+		title: t("Trust this certificate for calendars and contacts?"),
+		message: t(
+			"The certificate of {host} is not signed by an authority this device trusts. Only continue if you run this server or your provider gave you this fingerprint.",
+			{ host },
+		),
 		code: `SHA-256 ${groupedFingerprint(fingerprint)}`,
-		confirm: "Trust certificate",
+		confirm: t("Trust certificate"),
 	};
 }
 
@@ -364,7 +368,7 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 			return [
 				{
 					url: collection,
-					name: text(response.props, "displayname") || segment || (kind === "calendar" ? "Calendar" : "Contacts"),
+					name: text(response.props, "displayname") || segment || (kind === "calendar" ? t("Calendar") : t("Contacts")),
 					tag: text(response.props, "getctag") || text(response.props, "sync-token"),
 				},
 			];
@@ -478,7 +482,7 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 
 	#collection(id: string, kind: Kind): Collection {
 		const collection = this.#state.collections.find((item) => item.id === id && item.kind === kind);
-		if (!collection) throw new Error(kind === "calendar" ? "Calendar not found" : "Address book not found");
+		if (!collection) throw new Error(kind === "calendar" ? t("Calendar not found") : t("Address book not found"));
 		return collection;
 	}
 
@@ -558,7 +562,7 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 	async getCalendarData(calendarId: string, resourceName: string): Promise<string> {
 		await this.#load();
 		const item = this.#collection(calendarId, "calendar").items[resourceName];
-		if (!item) throw new Error("Event not found");
+		if (!item) throw new Error(t("Event not found"));
 		return item.data;
 	}
 
@@ -577,7 +581,8 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 		await this.connect({ address: input.url, username: input.username, password: input.password });
 		const calendars = await this.listCalendars();
 		const first = calendars[0];
-		if (!first) throw new Error(this.#state.collections.length ? "Your address books were connected, but no calendars were found" : "No calendars were found");
+		if (!first)
+			throw new Error(this.#state.collections.length ? t("Your address books were connected, but no calendars were found") : t("No calendars were found"));
 		return first;
 	}
 
@@ -613,7 +618,7 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 		await this.#load();
 		const collection = this.#collection(calendarId, "calendar");
 		const known = collection.items[resourceName];
-		if (!known) throw new Error("Event not found");
+		if (!known) throw new Error(t("Event not found"));
 		await this.#put(collection, resourceName, calendarObjectData(ical), known.etag, false);
 	}
 
@@ -650,7 +655,7 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 
 	async listContacts(): Promise<ServerContact[]> {
 		await this.#ready();
-		if (!this.#config?.contactHome) throw new Error("Connect a contacts server in Settings to see your address book here");
+		if (!this.#config?.contactHome) throw new Error(t("Connect a contacts server in Settings to see your address book here"));
 		return this.#contacts()
 			.map((entry) => entry.contact)
 			.sort((left, right) => left.name.localeCompare(right.name));
@@ -660,13 +665,13 @@ export class LocalDav implements CalendarBackend, ContactBackend {
 		await this.#load();
 		if (id) {
 			const entry = this.#contacts().find((item) => item.contact.id === id);
-			if (!entry) throw new Error("Contact not found");
+			if (!entry) throw new Error(t("Contact not found"));
 			const uid = parseVCard(entry.item.data)?.uid || crypto.randomUUID();
 			await this.#put(entry.collection, entry.href, buildVCard(uid, input, entry.item.data), entry.item.etag, false);
 			return { ...input, id, updatedAt: "" };
 		}
 		const collection = this.#state.collections.find((item) => item.kind === "contacts");
-		if (!collection) throw new Error("No address book was found on your contacts server");
+		if (!collection) throw new Error(t("No address book was found on your contacts server"));
 		const uid = crypto.randomUUID();
 		const href = new URL(`${uid}.vcf`, collection.url).pathname;
 		await this.#put(collection, href, buildVCard(uid, input), null, true);

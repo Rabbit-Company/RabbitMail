@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export interface RailReorderOptions {
 	move(slot: string, index: number): boolean;
 }
@@ -127,7 +128,7 @@ export function enableRailReorder(root: HTMLElement, options: RailReorderOptions
 
 		const moved = [...root.querySelectorAll<HTMLElement>(ITEM)].find((item) => item.dataset.slot === slot);
 		moved?.focus();
-		liveRegion().textContent = `Moved to place ${index + 1} of ${count}`;
+		liveRegion().textContent = t("Moved to place {index} of {count}", { index: index + 1, count });
 	};
 
 	root.addEventListener("pointerdown", (event) => {

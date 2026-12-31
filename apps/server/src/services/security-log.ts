@@ -48,6 +48,7 @@ export interface SecurityLogOptions {
 	accounts: { findByEmail(email: string): Promise<SignInAccount | null> };
 	deliver?: (recipient: string, raw: Uint8Array) => Promise<void>;
 	serverName: string;
+	onFailure?: (protocol: SignInProtocol | "admin") => void;
 	log?: (message: string) => void;
 	now?: () => Date;
 }
@@ -155,6 +156,7 @@ export class SecurityLog {
 	readonly #deliver: SecurityLogOptions["deliver"];
 	readonly #serverName: string;
 	readonly #log: (message: string) => void;
+	readonly #onFailure: SecurityLogOptions["onFailure"];
 	readonly #now: () => Date;
 	readonly #written = new Map<string, { at: number; address: string; protocols: string }>();
 	readonly #alerted = new Map<string, number>();
@@ -172,6 +174,7 @@ export class SecurityLog {
 		this.#deliver = options.deliver;
 		this.#serverName = options.serverName;
 		this.#log = options.log ?? (() => undefined);
+		this.#onFailure = options.onFailure;
 		this.#now = options.now ?? (() => new Date());
 	}
 
@@ -441,6 +444,7 @@ export class SecurityLog {
 	}
 
 	failure(username: string, protocol: SignInProtocol, address: string | undefined | null): void {
+		this.#onFailure?.(protocol);
 		const email = signInName(username);
 
 		if (!email) {
@@ -464,6 +468,7 @@ export class SecurityLog {
 	}
 
 	adminFailure(address: string | undefined | null): void {
+		this.#onFailure?.("admin");
 		const now = this.#now().valueOf();
 		this.#adminFailures = this.#adminFailures
 			? { ...this.#adminFailures, attempts: this.#adminFailures.attempts + 1, address: plainAddress(address) }

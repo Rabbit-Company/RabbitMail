@@ -1,3 +1,4 @@
+import { locale, plural, t } from "./i18n.ts";
 import { listProtectedMessages, revokeProtectedMessage, type ProtectedMessageSummary } from "./api.ts";
 import { icon } from "./icons.ts";
 import { toast } from "./toast.ts";
@@ -16,7 +17,7 @@ function escape(value: string): string {
 }
 
 function day(value: string): string {
-	return new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+	return new Date(value).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
 export function resetProtectedLinks(): void {
@@ -38,7 +39,7 @@ export async function loadProtectedLinks(serverUrl: string, repaint: () => void)
 		links.items = await listProtectedMessages(serverUrl);
 		links.error = "";
 	} catch (error) {
-		links.error = error instanceof Error ? error.message : "Secure links could not be loaded";
+		links.error = error instanceof Error ? error.message : t("Secure links could not be loaded");
 	} finally {
 		links.loaded = true;
 		links.loading = false;
@@ -52,29 +53,29 @@ function row(message: ProtectedMessageSummary): string {
 	const recipients = message.links
 		.map(
 			(link) =>
-				`<span class="protected-recipient${link.openedAt ? " opened" : ""}" title="${link.openedAt ? `Opened ${escape(day(link.openedAt))}` : "Not opened yet"}">${link.openedAt ? icon("check", 12) : ""}${escape(link.recipient)}</span>`,
+				`<span class="protected-recipient${link.openedAt ? " opened" : ""}" title="${link.openedAt ? t("Opened {day}", { day: escape(day(link.openedAt)) }) : t("Not opened yet")}">${link.openedAt ? icon("check", 12) : ""}${escape(link.recipient)}</span>`,
 		)
 		.join("");
 	const status = [
-		message.links.length === 0 ? "No working links left" : `Opened by ${opened} of ${message.links.length}`,
-		...(replies > 0 ? [`${replies} ${replies === 1 ? "reply" : "replies"}`] : []),
-		`expires ${day(message.expiresAt)}`,
+		message.links.length === 0 ? t("No working links left") : t("Opened by {opened} of {links}", { opened, links: message.links.length }),
+		...(replies > 0 ? [plural(replies, "{count} reply", "{count} replies")] : []),
+		t("expires {day}", { day: day(message.expiresAt) }),
 	].join(", ");
-	return `<li class="protected-row"><div class="protected-main"><div class="protected-recipients">${recipients || `<span class="protected-recipient">No recipients</span>`}</div><small>Sent ${escape(day(message.createdAt))} from ${escape(message.sender)}. ${escape(status)}.</small></div><button type="button" class="secondary-button protected-withdraw" data-action="protected-revoke" data-id="${escape(message.id)}" ${links.busy === message.id ? "disabled" : ""}>${icon("trash", 14)}<span>${links.busy === message.id ? "Withdrawing" : "Withdraw"}</span></button></li>`;
+	return `<li class="protected-row"><div class="protected-main"><div class="protected-recipients">${recipients || `<span class="protected-recipient">${t("No recipients")}</span>`}</div><small>${t("Sent {day} from {sender}. {status}.", { day: escape(day(message.createdAt)), sender: escape(message.sender), status: escape(status) })}</small></div><button type="button" class="secondary-button protected-withdraw" data-action="protected-revoke" data-id="${escape(message.id)}" ${links.busy === message.id ? "disabled" : ""}>${icon("trash", 14)}<span>${links.busy === message.id ? t("Withdrawing") : t("Withdraw")}</span></button></li>`;
 }
 
 export function protectedLinksSection(): string {
 	const body = !links.loaded
-		? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading secure links</p></div>`
+		? `<div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading secure links")}</p></div>`
 		: links.error
 			? `<p class="domain-help">${escape(links.error)}</p>`
 			: links.items.length === 0
-				? `<p class="domain-help alias-empty">You have no active password-protected messages.</p>`
+				? `<p class="domain-help alias-empty">${t("You have no active password-protected messages.")}</p>`
 				: `<ul class="alias-items">${links.items.map(row).join("")}</ul>`;
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Password-protected messages</span><h3>Secure links</h3></div></div>
-      <p class="domain-help">Messages you sent with Password protect, and who has opened them. Withdraw a message to delete it from the server at once, so its links stop working.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Password-protected messages")}</span><h3>${t("Secure links")}</h3></div></div>
+      <p class="domain-help">${t("Messages you sent with Password protect, and who has opened them. Withdraw a message to delete it from the server at once, so its links stop working.")}</p>
       ${body}
     </section>`;
 }
@@ -87,9 +88,9 @@ export function handleProtectedAction(action: string, target: HTMLElement, serve
 	}
 
 	void confirmDialog({
-		title: "Withdraw this message?",
-		message: "Its links stop working for every recipient, and this cannot be undone.",
-		confirm: "Withdraw",
+		title: t("Withdraw this message?"),
+		message: t("Its links stop working for every recipient, and this cannot be undone."),
+		confirm: t("Withdraw"),
 		danger: true,
 	}).then((withdraw) => {
 		if (withdraw) withdrawProtected(id, serverUrl, repaint);
@@ -103,9 +104,9 @@ function withdrawProtected(id: string, serverUrl: string, repaint: () => void): 
 	void revokeProtectedMessage(serverUrl, id)
 		.then((items) => {
 			links.items = items;
-			toast("Message withdrawn", "success");
+			toast(t("Message withdrawn"), "success");
 		})
-		.catch((error: unknown) => toast(error instanceof Error ? error.message : "The message could not be withdrawn", "error"))
+		.catch((error: unknown) => toast(error instanceof Error ? error.message : t("The message could not be withdrawn"), "error"))
 		.finally(() => {
 			links.busy = "";
 			repaint();

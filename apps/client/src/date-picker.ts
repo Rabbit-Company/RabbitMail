@@ -1,3 +1,4 @@
+import { locale, t } from "./i18n.ts";
 import { displayDate, displayDateTime, displayTime, firstWeekday, twelveHourClock } from "./date-time-format.ts";
 
 type Kind = "date" | "time" | "datetime-local";
@@ -6,7 +7,7 @@ type Area = "days" | "hours" | "minutes" | "period";
 const FINE_POINTER = "(hover: hover) and (pointer: fine)";
 const SOURCES = 'input[type="date"], input[type="time"], input[type="datetime-local"]';
 const IDENTITY = ["id", "name", "data-input", "data-change", "data-calendar-field", "data-id"];
-const PLACEHOLDER: Record<Kind, string> = { date: "Pick a date", time: "Pick a time", "datetime-local": "Pick a date and time" };
+const PLACEHOLDER: Record<Kind, string> = { date: t("Pick a date"), time: t("Pick a time"), "datetime-local": t("Pick a date and time") };
 const TYPING_PAUSE = 1000;
 const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
 
@@ -192,15 +193,15 @@ function calendar(open: OpenPicker, selected: string): HTMLElement {
 	const grid = element("div", "moment-days");
 	back.dataset.step = "-1";
 	back.setAttribute("role", "button");
-	back.setAttribute("aria-label", "Previous month");
+	back.setAttribute("aria-label", t("Previous month"));
 	forward.dataset.step = "1";
 	forward.setAttribute("role", "button");
-	forward.setAttribute("aria-label", "Next month");
-	head.append(back, element("div", "moment-title", first.toLocaleDateString(undefined, { month: "long", year: "numeric" })), forward);
+	forward.setAttribute("aria-label", t("Next month"));
+	head.append(back, element("div", "moment-title", first.toLocaleDateString(locale(), { month: "long", year: "numeric" })), forward);
 	grid.setAttribute("role", "grid");
 
 	for (let index = 0; index < 7; index++) {
-		week.append(element("span", "", dayDate(addDays(start, index)).toLocaleDateString(undefined, { weekday: "short" })));
+		week.append(element("span", "", dayDate(addDays(start, index)).toLocaleDateString(locale(), { weekday: "short" })));
 	}
 
 	for (let index = 0; index < 42; index++) {
@@ -208,7 +209,7 @@ function calendar(open: OpenPicker, selected: string): HTMLElement {
 		const cell = element("div", "moment-day", String(Number(day.slice(8, 10))));
 		cell.dataset.day = day;
 		cell.setAttribute("role", "gridcell");
-		cell.setAttribute("aria-label", dayDate(day).toLocaleDateString(undefined, { dateStyle: "full" }));
+		cell.setAttribute("aria-label", dayDate(day).toLocaleDateString(locale(), { dateStyle: "full" }));
 		cell.setAttribute("aria-selected", String(day === selected));
 		cell.classList.toggle("outside", day.slice(0, 7) !== open.month.slice(0, 7));
 		cell.classList.toggle("today", day === today);
@@ -302,13 +303,13 @@ function footer(open: OpenPicker): HTMLElement {
 	};
 
 	if (!open.anchor.required) {
-		bar.append(action("clear", "Clear"));
+		bar.append(action("clear", t("Clear")));
 	}
 
 	bar.append(element("span", "moment-gap"));
 
 	if (open.kind !== "time") {
-		const today = action("today", "Today");
+		const today = action("today", t("Today"));
 
 		if (!dayAllowed(open, dayText(new Date()))) {
 			today.setAttribute("aria-disabled", "true");
@@ -318,7 +319,7 @@ function footer(open: OpenPicker): HTMLElement {
 	}
 
 	if (open.kind !== "date") {
-		bar.append(action("done", "Done", "moment-action primary"));
+		bar.append(action("done", t("Done"), "moment-action primary"));
 	}
 
 	return bar;

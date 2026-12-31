@@ -1,3 +1,4 @@
+import { chooseLanguage, formatNumber, languageChoice, languages, locale, plural, systemLanguage, t } from "./i18n.ts";
 import { demoMode, leaveDemo, startDemo } from "./demo.ts";
 import "./styles.css";
 import {
@@ -664,13 +665,13 @@ function normalizeServerUrl(value: string): string {
 }
 
 const builtInFolderItems: Array<{ id: Folder; label: string; icon: string }> = [
-	{ id: "inbox", label: "Inbox", icon: "inbox" },
-	{ id: "snoozed", label: "Snoozed", icon: "clock" },
-	{ id: "sent", label: "Sent", icon: "send" },
-	{ id: "drafts", label: "Drafts", icon: "draft" },
-	{ id: "archive", label: "Archive", icon: "archive" },
-	{ id: "junk", label: "Junk", icon: "shield" },
-	{ id: "trash", label: "Trash", icon: "trash" },
+	{ id: "inbox", label: t("Inbox"), icon: "inbox" },
+	{ id: "snoozed", label: t("Snoozed"), icon: "clock" },
+	{ id: "sent", label: t("Sent"), icon: "send" },
+	{ id: "drafts", label: t("Drafts"), icon: "draft" },
+	{ id: "archive", label: t("Archive"), icon: "archive" },
+	{ id: "junk", label: t("Junk"), icon: "shield" },
+	{ id: "trash", label: t("Trash"), icon: "trash" },
 ];
 
 const STARRED_VIEW = "starred";
@@ -682,7 +683,7 @@ function crossFolderView(folder: string): boolean {
 function navigationItems(): Array<{ id: Folder; label: string; icon: string }> {
 	const items = folderItems();
 	const after = items.findIndex((item) => item.id === "snoozed") + 1 || items.findIndex((item) => item.id === "inbox") + 1;
-	return [...items.slice(0, after), { id: STARRED_VIEW, label: "Starred", icon: "star" }, ...items.slice(after)];
+	return [...items.slice(0, after), { id: STARRED_VIEW, label: t("Starred"), icon: "star" }, ...items.slice(after)];
 }
 
 function folderItems(): Array<{ id: Folder; label: string; icon: string }> {
@@ -713,19 +714,19 @@ function rangeDay(value: string): string {
 
 function rangeText(): string {
 	const { from, to } = state.range;
-	if (from && to) return `${rangeDay(from)} to ${rangeDay(to)}`;
-	return from ? `Since ${rangeDay(from)}` : `Until ${rangeDay(to)}`;
+	if (from && to) return t("{from} to {until}", { from: rangeDay(from), until: rangeDay(to) });
+	return from ? t("Since {date}", { date: rangeDay(from) }) : t("Until {date}", { date: rangeDay(to) });
 }
 
 function rangeChip(): string {
 	if (serverless() || !rangeActive()) return "";
 	const text = rangeText();
-	return `<button type="button" class="range-chip" data-action="clear-range" aria-label="Only showing mail ${escape(text.charAt(0).toLowerCase() + text.slice(1))}. Show mail from every date" title="Show mail from every date">${icon("calendar", 13)}<span>${escape(text)}</span>${icon("x", 13)}</button>`;
+	return `<button type="button" class="range-chip" data-action="clear-range" aria-label="${t("Only showing mail in this range: {range}. Show mail from every date", { range: escape(text) })}" title="${t("Show mail from every date")}">${icon("calendar", 13)}<span>${escape(text)}</span>${icon("x", 13)}</button>`;
 }
 
 function rangePanel(): string {
 	if (serverless() || !rangeOpen) return "";
-	return `<div class="range-bar"><label for="range-from"><span>From</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>To</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${rangeActive() ? `<button type="button" data-action="clear-range">Clear</button>` : ""}</div>`;
+	return `<div class="range-bar"><label for="range-from"><span>${t("From")}</span><input id="range-from" name="range-from" data-change="range-from" type="date" value="${escape(state.range.from)}" max="${escape(state.range.to || localDay(new Date()))}"></label><label for="range-to"><span>${t("To")}</span><input id="range-to" name="range-to" data-change="range-to" type="date" value="${escape(state.range.to)}" min="${escape(state.range.from)}"></label>${rangeActive() ? `<button type="button" data-action="clear-range">${t("Clear")}</button>` : ""}</div>`;
 }
 
 function selectedRange(): DateRange {
@@ -1265,7 +1266,7 @@ async function submitSsoSignIn(providerId: string): Promise<void> {
 		const challenge = await beginSso(state.auth.serverUrl, sessionSlot());
 		location.assign(await startSso(state.auth.serverUrl, providerId, challenge, ssoReturnUrl()));
 	} catch (error) {
-		state.auth.error = error instanceof Error ? error.message : "Single sign-on could not be started";
+		state.auth.error = error instanceof Error ? error.message : t("Single sign-on could not be started");
 		state.auth.busy = false;
 		render();
 	}
@@ -1276,7 +1277,7 @@ async function finishSsoSignIn(handoff: string): Promise<void> {
 
 	if (!saved || saved.slot !== sessionSlot()) {
 		state.auth.stage = "login";
-		state.auth.error = "This sign-in was started in another tab or has expired. Start it again";
+		state.auth.error = t("This sign-in was started in another tab or has expired. Start it again");
 		render();
 		return;
 	}
@@ -1325,7 +1326,7 @@ async function submitSsoCode(): Promise<void> {
 			state.auth.twoFactorRequired = false;
 		}
 
-		state.auth.error = firstPrompt ? "" : error instanceof Error ? error.message : "Single sign-on failed";
+		state.auth.error = firstPrompt ? "" : error instanceof Error ? error.message : t("Single sign-on failed");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -1352,7 +1353,7 @@ async function loadSsoIdentities(): Promise<void> {
 		ssoForm.provider = loaded.providers.some((provider) => provider.id === ssoForm.provider) ? ssoForm.provider : (loaded.providers[0]?.id ?? "");
 		ssoForm.loadError = "";
 	} catch (error) {
-		ssoForm.loadError = error instanceof Error ? error.message : "Linked sign-ins could not be loaded";
+		ssoForm.loadError = error instanceof Error ? error.message : t("Linked sign-ins could not be loaded");
 	}
 
 	render();
@@ -1369,7 +1370,7 @@ async function submitLinkSso(): Promise<void> {
 	try {
 		location.assign(await linkSso(state.auth.serverUrl, ssoForm.provider, ssoReturnUrl(), ssoForm.password, twoFactor.status?.enabled ? ssoForm.code : ""));
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The sign-in could not be linked", "error");
+		toast(error instanceof Error ? error.message : t("The sign-in could not be linked"), "error");
 		ssoForm.busy = false;
 		render();
 	}
@@ -1381,9 +1382,9 @@ async function removeSsoIdentity(id: string): Promise<void> {
 	if (
 		!identity ||
 		!(await confirmDialog({
-			title: `Remove the ${identity.providerName} sign-in?`,
-			message: "Sessions started with it are signed out at once. You can link it again later.",
-			confirm: "Remove sign-in",
+			title: t("Remove the {providerName} sign-in?", { providerName: identity.providerName }),
+			message: t("Sessions started with it are signed out at once. You can link it again later."),
+			confirm: t("Remove sign-in"),
 			danger: true,
 		}))
 	) {
@@ -1395,9 +1396,9 @@ async function removeSsoIdentity(id: string): Promise<void> {
 
 	try {
 		ssoForm.identities = await unlinkSso(state.auth.serverUrl, id);
-		toast(`The ${identity.providerName} sign-in was removed.`);
+		toast(t("The {providerName} sign-in was removed.", { providerName: identity.providerName }));
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The sign-in could not be removed", "error");
+		toast(error instanceof Error ? error.message : t("The sign-in could not be removed"), "error");
 	} finally {
 		ssoForm.busy = false;
 		render();
@@ -1417,7 +1418,7 @@ function ssoSection(): string {
 		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="${type}" value="${escape(value)}" autocomplete="${autocomplete}" spellcheck="false" autocapitalize="off" required></label>`;
 	const items = linked.map(
 		(identity) =>
-			`<li><span><strong>${escape(identity.providerName)}</strong><small>${escape(identity.label)}</small><small>Linked ${escape(displayDate(new Date(identity.createdAt)))}${identity.lastUsedAt ? `, last used ${escape(displayDate(new Date(identity.lastUsedAt)))}` : ""}</small></span><button type="button" class="text-button" data-action="sso-unlink" data-identity="${escape(identity.id)}" ${disabled}>Remove</button></li>`,
+			`<li><span><strong>${escape(identity.providerName)}</strong><small>${escape(identity.label)}</small><small>${identity.lastUsedAt ? t("Linked {date}, last used {used}", { date: escape(displayDate(new Date(identity.createdAt))), used: escape(displayDate(new Date(identity.lastUsedAt))) }) : t("Linked {date}", { date: escape(displayDate(new Date(identity.createdAt))) })}</small></span><button type="button" class="text-button" data-action="sso-unlink" data-identity="${escape(identity.id)}" ${disabled}>${t("Remove")}</button></li>`,
 	);
 	const selected = unlinked.find((provider) => provider.id === ssoForm.provider) ?? unlinked[0];
 	const form = selected
@@ -1425,21 +1426,19 @@ function ssoSection(): string {
       <form class="license-redeem-form security-form" data-form="link-sso">
         ${
 					unlinked.length > 1
-						? `<label for="sso-provider"><span>Provider</span><select id="sso-provider" name="sso-provider" data-input="sso-provider">${unlinked.map((provider) => `<option value="${escape(provider.id)}" ${provider.id === selected.id ? "selected" : ""}>${escape(provider.name)}</option>`).join("")}</select></label>`
+						? `<label for="sso-provider"><span>${t("Provider")}</span><select id="sso-provider" name="sso-provider" data-input="sso-provider">${unlinked.map((provider) => `<option value="${escape(provider.id)}" ${provider.id === selected.id ? "selected" : ""}>${escape(provider.name)}</option>`).join("")}</select></label>`
 						: ""
 				}
-        ${field("Your password", "sso-password", ssoForm.password, "password", "current-password")}
-        ${twoFactor.status?.enabled ? field("Code or recovery code", "sso-code", ssoForm.code, "text", "one-time-code") : ""}
-        <button class="secondary-button" type="submit" ${disabled}>${ssoForm.busy ? "Opening the provider" : `Link ${escape(selected.name)}`}</button>
+        ${field(t("Your password"), "sso-password", ssoForm.password, "password", "current-password")}
+        ${twoFactor.status?.enabled ? field(t("Code or recovery code"), "sso-code", ssoForm.code, "text", "one-time-code") : ""}
+        <button class="secondary-button" type="submit" ${disabled}>${ssoForm.busy ? t("Opening the provider") : t("Link {name}", { name: escape(selected.name) })}</button>
       </form>`
 		: "";
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Sign in</span><h3>Single sign-on</h3></div></div>
-      <p class="domain-help">Sign in to this mailbox with your organization's account instead of your password.${
-				zeroAccess ? " The master password is still needed to unlock the mailbox, because the provider never sees your keys." : ""
-			}${twoFactor.status?.enabled ? " The code from your authenticator app is still asked for." : ""} Mail apps keep using app passwords. Linking asks for your password${twoFactor.status?.enabled ? " and a code" : ""} and sends you an email.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Sign in")}</span><h3>${t("Single sign-on")}</h3></div></div>
+      <p class="domain-help">${t("Sign in to this mailbox with your organization's account instead of your password.")}${zeroAccess ? ` ${t("The master password is still needed to unlock the mailbox, because the provider never sees your keys.")}` : ""}${twoFactor.status?.enabled ? ` ${t("The code from your authenticator app is still asked for.")}` : ""} ${twoFactor.status?.enabled ? t("Mail apps keep using app passwords. Linking asks for your password and a code and sends you an email.") : t("Mail apps keep using app passwords. Linking asks for your password and sends you an email.")}</p>
       ${ssoForm.loadError ? `<p class="domain-help">${escape(ssoForm.loadError)}</p>` : ""}
       ${items.length > 0 ? `<ul class="passkey-list">${items.join("")}</ul>` : ""}
       ${form}
@@ -1455,7 +1454,7 @@ async function loadPasskeys(): Promise<void> {
 		passkeyForm.signIn = await signInPasskeys(state.auth.serverUrl);
 		passkeyForm.loadError = "";
 	} catch (error) {
-		passkeyForm.loadError = error instanceof Error ? error.message : "Passkeys could not be loaded";
+		passkeyForm.loadError = error instanceof Error ? error.message : t("Passkeys could not be loaded");
 	}
 
 	render();
@@ -1478,7 +1477,7 @@ const keyRotation = fresh({
 const rootElement = document.querySelector<HTMLDivElement>("#root");
 
 if (!rootElement) {
-	throw new Error("RabbitMail root element is missing");
+	throw new Error(t("RabbitMail root element is missing"));
 }
 
 const root = rootElement;
@@ -1495,8 +1494,8 @@ function accountById(id: string): MailAccount {
 	if (!account) {
 		return {
 			id,
-			address: "Unknown account",
-			label: "Unknown account",
+			address: t("Unknown account"),
+			label: t("Unknown account"),
 			color: accountColor(id),
 			initials: "?",
 		};
@@ -1529,7 +1528,7 @@ function nativeAccountView(): MailAccount | null {
 	return {
 		id: `native:${account.id}`,
 		address: account.email,
-		label: displayName || "RabbitMail mailbox",
+		label: displayName || t("RabbitMail mailbox"),
 		color: accountColor(account.id),
 		initials: initials || account.email.slice(0, 2).toUpperCase(),
 	};
@@ -1575,7 +1574,7 @@ function canWrite(): boolean {
 	return sharedAccess()?.role !== "read";
 }
 
-const SHARED_ROLES: Record<SharedRole, string> = { read: "Read and sort", reply: "Read and reply", manage: "Manage" };
+const SHARED_ROLES: Record<SharedRole, string> = { read: t("Read and sort"), reply: t("Read and reply"), manage: t("Manage") };
 
 const shared = fresh({
 	memberships: [] as SharedMembership[],
@@ -1604,8 +1603,9 @@ function sharedActivityNote(message: MailMessage): string {
 		return "";
 	}
 
-	const who = entry.member.toLowerCase() === sharedAccess()?.memberEmail.toLowerCase() ? "you" : entry.member;
-	return `<p class="shared-activity">${icon("user", 14)}<span>${entry.action === "sent" ? "Sent" : "Moved to Trash"} by ${escape(who)}, ${escape(new Date(entry.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</span></p>`;
+	const who = entry.member.toLowerCase() === sharedAccess()?.memberEmail.toLowerCase() ? t("you") : entry.member;
+	const when = new Date(entry.createdAt).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
+	return `<p class="shared-activity">${icon("user", 14)}<span>${entry.action === "sent" ? t("Sent by {who}, {date}", { who: escape(who), date: escape(when) }) : t("Moved to Trash by {who}, {date}", { who: escape(who), date: escape(when) })}</span></p>`;
 }
 
 async function loadSharedActivity(): Promise<void> {
@@ -1630,7 +1630,7 @@ async function loadSharedMemberships(): Promise<void> {
 		shared.memberships = await fetchSharedMailboxes(state.auth.serverUrl);
 		shared.error = "";
 	} catch (error) {
-		shared.error = error instanceof Error ? error.message : "Shared mailboxes could not be loaded";
+		shared.error = error instanceof Error ? error.message : t("Shared mailboxes could not be loaded");
 	}
 
 	render();
@@ -1651,12 +1651,12 @@ async function openShared(sharedId: string): Promise<void> {
 	}
 
 	if (!canAddMailbox()) {
-		toast("Remove a mailbox from the list before opening another one.", "error");
+		toast(t("Remove a mailbox from the list before opening another one."), "error");
 		return;
 	}
 
 	if (state.compose.open) {
-		toast("Send or close the message you are writing before opening another mailbox.", "error");
+		toast(t("Send or close the message you are writing before opening another mailbox."), "error");
 		return;
 	}
 
@@ -1671,7 +1671,7 @@ async function openShared(sharedId: string): Promise<void> {
 		void switchMailbox(slot);
 	} catch (error) {
 		shared.busy = "";
-		toast(error instanceof Error ? error.message : "The shared mailbox could not be opened", "error");
+		toast(error instanceof Error ? error.message : t("The shared mailbox could not be opened"), "error");
 		render();
 	}
 }
@@ -1690,7 +1690,7 @@ async function toggleSharedNotifications(sharedId: string): Promise<void> {
 		await setSharedNotifications(state.auth.serverUrl, sharedId, !membership.notify);
 		membership.notify = !membership.notify;
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The setting could not be saved", "error");
+		toast(error instanceof Error ? error.message : t("The setting could not be saved"), "error");
 	}
 
 	shared.busy = "";
@@ -1707,7 +1707,7 @@ async function loadDomainShared(domainId: string): Promise<void> {
 			Object.assign(domainShared, { domainId, items, error: "" });
 		}
 	} catch (error) {
-		Object.assign(domainShared, { domainId, items: [], error: error instanceof Error ? error.message : "Shared mailboxes could not be loaded" });
+		Object.assign(domainShared, { domainId, items: [], error: error instanceof Error ? error.message : t("Shared mailboxes could not be loaded") });
 	}
 
 	render();
@@ -1730,7 +1730,7 @@ async function changeDomainShared(task: (domainId: string) => Promise<DomainShar
 		form?.reset();
 		toast(message);
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The change could not be saved", "error");
+		toast(error instanceof Error ? error.message : t("The change could not be saved"), "error");
 	}
 
 	domainShared.busy = false;
@@ -1744,31 +1744,31 @@ function domainSharedSection(domainName: string): string {
 			const members = item.members
 				.map(
 					(member) =>
-						`<tr><td>${escape(member.email)}</td><td><select data-domain-shared-role="${escape(item.id)}" data-member-email="${escape(member.email)}" aria-label="Access for ${escape(member.email)}" ${disabled}>${(Object.keys(SHARED_ROLES) as SharedRole[]).map((role) => `<option value="${role}" ${role === member.role ? "selected" : ""}>${SHARED_ROLES[role]}</option>`).join("")}</select></td><td><button type="button" class="text-button" data-action="domain-shared-remove" data-shared="${escape(item.id)}" data-member="${escape(member.id)}" data-member-email="${escape(member.email)}" ${disabled}>Remove</button></td></tr>`,
+						`<tr><td>${escape(member.email)}</td><td><select data-domain-shared-role="${escape(item.id)}" data-member-email="${escape(member.email)}" aria-label="${t("Access for {email}", { email: escape(member.email) })}" ${disabled}>${(Object.keys(SHARED_ROLES) as SharedRole[]).map((role) => `<option value="${role}" ${role === member.role ? "selected" : ""}>${SHARED_ROLES[role]}</option>`).join("")}</select></td><td><button type="button" class="text-button" data-action="domain-shared-remove" data-shared="${escape(item.id)}" data-member="${escape(member.id)}" data-member-email="${escape(member.email)}" ${disabled}>${t("Remove")}</button></td></tr>`,
 				)
 				.join("");
 			return `
         <div class="domain-shared-card">
-          <div class="domain-section-heading"><div><h4>${escape(item.email)}</h4>${item.displayName ? `<p class="domain-help">Sends as ${escape(item.displayName)}</p>` : ""}</div></div>
-          <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Member</th><th>Access</th><th></th></tr></thead><tbody>${members || '<tr><td colspan="3">Nobody can open it yet</td></tr>'}</tbody></table></div>
+          <div class="domain-section-heading"><div><h4>${escape(item.email)}</h4>${item.displayName ? `<p class="domain-help">${t("Sends as {displayName}", { displayName: escape(item.displayName) })}</p>` : ""}</div></div>
+          <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Member")}</th><th>${t("Access")}</th><th></th></tr></thead><tbody>${members || `<tr><td colspan="3">${t("Nobody can open it yet")}</td></tr>`}</tbody></table></div>
           <form class="domain-invite-form" data-form="domain-shared-member" data-shared="${escape(item.id)}">
-            <label><span>Mailbox</span><input name="email" type="email" placeholder="name@${escape(domainName)}" required autocomplete="off"></label>
-            <label><span>Access</span><select name="role">${(Object.keys(SHARED_ROLES) as SharedRole[]).map((role) => `<option value="${role}" ${role === "reply" ? "selected" : ""}>${SHARED_ROLES[role]}</option>`).join("")}</select></label>
-            <button class="secondary-button" type="submit" ${disabled}>Add member</button>
+            <label><span>${t("Mailbox")}</span><input name="email" type="email" placeholder="name@${escape(domainName)}" required autocomplete="off"></label>
+            <label><span>${t("Access")}</span><select name="role">${(Object.keys(SHARED_ROLES) as SharedRole[]).map((role) => `<option value="${role}" ${role === "reply" ? "selected" : ""}>${SHARED_ROLES[role]}</option>`).join("")}</select></label>
+            <button class="secondary-button" type="submit" ${disabled}>${t("Add member")}</button>
           </form>
-          <label class="shared-notify"><input type="checkbox" data-action="domain-shared-name" data-shared="${escape(item.id)}" ${item.showMemberName ? "checked" : ""} ${disabled}><span>Show who replied, for example Ana from ${escape(item.displayName || item.email.slice(0, item.email.indexOf("@")))}</span></label>
+          <label class="shared-notify"><input type="checkbox" data-action="domain-shared-name" data-shared="${escape(item.id)}" ${item.showMemberName ? "checked" : ""} ${disabled}><span>${t("Show who replied, for example Ana from {displayName}", { displayName: escape(item.displayName || item.email.slice(0, item.email.indexOf("@"))) })}</span></label>
         </div>`;
 		})
 		.join("");
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Shared mailboxes</span><h3>Addresses your team reads together</h3></div></div>
-      <p class="domain-help">Members open a shared mailbox from their own standard mailbox on ${escape(domainName)}. Read status, folders and drafts are the same for everyone, and replies come from the shared address.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Shared mailboxes")}</span><h3>${t("Addresses your team reads together")}</h3></div></div>
+      <p class="domain-help">${t("Members open a shared mailbox from their own standard mailbox on {domainName}. Read status, folders and drafts are the same for everyone, and replies come from the shared address.", { domainName: escape(domainName) })}</p>
       ${domainShared.error ? `<p class="auth-error">${escape(domainShared.error)}</p>` : cards}
       <form class="domain-invite-form" data-form="domain-shared-create">
-        <label><span>Address</span><input name="email" type="email" placeholder="support@${escape(domainName)}" required autocomplete="off"></label>
-        <label><span>Name on sent mail</span><input name="displayName" type="text" maxlength="200" placeholder="Support" autocomplete="off"></label>
-        <button class="primary-button" type="submit" ${disabled}>Add shared mailbox</button>
+        <label><span>${t("Address")}</span><input name="email" type="email" placeholder="support@${escape(domainName)}" required autocomplete="off"></label>
+        <label><span>${t("Name on sent mail")}</span><input name="displayName" type="text" maxlength="200" placeholder="${t("Support")}" autocomplete="off"></label>
+        <button class="primary-button" type="submit" ${disabled}>${t("Add shared mailbox")}</button>
       </form>
     </section>`;
 }
@@ -1783,15 +1783,15 @@ function sharedMailboxesSection(): string {
 			(item) => `
         <li>
           <div><strong>${escape(item.displayName || item.email)}</strong><span>${escape(item.email)}, ${escape(SHARED_ROLES[item.role])}</span></div>
-          <label class="shared-notify"><input type="checkbox" data-action="shared-notify" data-shared="${escape(item.accountId)}" ${item.notify ? "checked" : ""} ${shared.busy ? "disabled" : ""}><span>Notify me</span></label>
-          <button type="button" class="secondary-button" data-action="open-shared" data-shared="${escape(item.accountId)}" ${shared.busy ? "disabled" : ""}>${shared.busy === item.accountId ? "Opening" : "Open"}</button>
+          <label class="shared-notify"><input type="checkbox" data-action="shared-notify" data-shared="${escape(item.accountId)}" ${item.notify ? "checked" : ""} ${shared.busy ? "disabled" : ""}><span>${t("Notify me")}</span></label>
+          <button type="button" class="secondary-button" data-action="open-shared" data-shared="${escape(item.accountId)}" ${shared.busy ? "disabled" : ""}>${shared.busy === item.accountId ? t("Opening") : t("Open")}</button>
         </li>`,
 		)
 		.join("");
 	return `
     <section class="domain-section shared-mailboxes">
-      <div class="domain-section-heading"><div><span class="eyebrow">Team</span><h3>Shared mailboxes</h3></div></div>
-      <p class="domain-help">Mailboxes your team reads together. Read status, folders and drafts are the same for everyone, and replies come from the shared address.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Team")}</span><h3>${t("Shared mailboxes")}</h3></div></div>
+      <p class="domain-help">${t("Mailboxes your team reads together. Read status, folders and drafts are the same for everyone, and replies come from the shared address.")}</p>
       ${shared.error ? `<p class="auth-error">${escape(shared.error)}</p>` : `<ul class="shared-mailbox-list">${rows}</ul>`}
     </section>`;
 }
@@ -1806,7 +1806,7 @@ function sendingAccounts(): MailAccount[] {
 	const aliases = native
 		? state.mailAccounts.nativeAddresses
 				.filter((address) => address !== native.address)
-				.map((address) => ({ ...native, id: `${native.id}:${address}`, address, label: "Alias" }))
+				.map((address) => ({ ...native, id: `${native.id}:${address}`, address, label: t("Alias") }))
 		: [];
 	return [...(native ? [native, ...aliases] : []), ...state.mailAccounts.items.map(serverAccountView)];
 }
@@ -1815,7 +1815,7 @@ function activeProfiles() {
 	return [
 		{
 			id: "all",
-			name: "All accounts",
+			name: t("All accounts"),
 			initials: "RM",
 			color: "#2f6fec",
 			accountIds: activeAccounts().map((account) => account.id),
@@ -1878,26 +1878,30 @@ function filterAccount(id: string): void {
 
 function emptyFolderHint(account: MailAccount | null): string {
 	if (!serverless() && rangeActive() && !state.query.trim()) {
-		return `Nothing ${rangeText().charAt(0).toLowerCase() + rangeText().slice(1)}. Clear the date filter to see mail from every date.`;
+		return t("No mail in this range: {range}. Clear the date filter to see mail from every date.", { range: rangeText() });
 	}
 
 	if (state.folder === STARRED_VIEW && !state.query.trim()) {
-		return "Star a message to find it here. Starred mail from every folder shows up, except Trash and Junk.";
+		return t("Star a message to find it here. Starred mail from every folder shows up, except Trash and Junk.");
 	}
 
 	if (!account || account.id.startsWith("native:") || state.query.trim()) {
-		return "Try another folder or clear your search.";
+		return t("Try another folder or clear your search.");
 	}
 
 	if (state.folder === "inbox") {
-		return `No mail from ${account.label} yet. The server checks it on its own, or use the refresh button next to it.`;
+		return t("No mail from {label} yet. The server checks it on its own, or use the refresh button next to it.", { label: account.label });
 	}
 
 	if (state.folder === "sent") {
-		return `Mail you send through ${account.label} from RabbitMail is kept here. Its Sent folder at the provider is not copied.`;
+		return t("Mail you send through {label} from RabbitMail is kept here. Its Sent folder at the provider is not copied.", { label: account.label });
 	}
 
-	return `Only the inbox of ${account.label} is copied, so ${folderLabel(state.folder)} holds just the ${account.label} mail you move here.`;
+	return t("Only the inbox of {label} is copied, so {folderLabel} holds just the {label2} mail you move here.", {
+		label: account.label,
+		folderLabel: folderLabel(state.folder),
+		label2: account.label,
+	});
 }
 
 function accountColor(id: string): string {
@@ -2003,7 +2007,7 @@ function mailboxRailButtons(): string {
 				: mailbox.kind === "imap"
 					? (unified.source(mailbox.slot)?.unread ?? undefined)
 					: otherMailboxUnread.get(mailbox.slot);
-			const status = unread === null ? "signed out" : `${unread ?? 0} unread`;
+			const status = unread === null ? t("signed out") : t("{count} unread", { count: unread ?? 0 });
 			return `
       <button class="profile-button${current ? " profile-active" : ""}${mailbox.shared ? " profile-shared" : ""}" data-action="open-mailbox" data-slot="${escape(mailbox.slot)}" ${reorderable ? 'data-reorder aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"' : ""} aria-label="${escape(mailbox.email)}, ${status}" aria-current="${current ? "true" : "false"}" title="${escape(mailbox.email)}">
         ${mailboxBadge(mailbox.email)}
@@ -2016,14 +2020,14 @@ function mailboxRailButtons(): string {
 		.filter((item) => !savedKeys.has(`${state.auth.serverUrl}|${item.accountId}`))
 		.map(
 			(item) => `
-      <button class="profile-button profile-shared profile-unopened" data-action="open-shared" data-shared="${escape(item.accountId)}" aria-label="Open shared mailbox ${escape(item.email)}" title="Open shared mailbox ${escape(item.email)}">
+      <button class="profile-button profile-shared profile-unopened" data-action="open-shared" data-shared="${escape(item.accountId)}" aria-label="${t("Open shared mailbox {email}", { email: escape(item.email) })}" title="${t("Open shared mailbox {email}", { email: escape(item.email) })}">
         ${mailboxBadge(item.email)}
       </button>`,
 		)
 		.join("");
 	const add =
 		!demoMode && canAddMailbox()
-			? `<button class="profile-button add-profile" data-action="add-mailbox" aria-label="Add mailbox" title="Add mailbox"><span>${icon("plus", 17)}</span></button>`
+			? `<button class="profile-button add-profile" data-action="add-mailbox" aria-label="${t("Add mailbox")}" title="${t("Add mailbox")}"><span>${icon("plus", 17)}</span></button>`
 			: "";
 	return `${buttons}${unopened}${add}`;
 }
@@ -2033,10 +2037,10 @@ function profileRail(): string {
 	return `
     <aside class="profile-rail">
       <div class="logo" role="img" aria-label="RabbitMail">${LOGO_SVG}</div>
-      <div class="profile-stack" aria-label="Mailboxes">
+      <div class="profile-stack" aria-label="${t("Mailboxes")}">
         ${buttons}
       </div>
-      <button class="rail-settings" data-action="open-domain-management" aria-label="Account and domain settings" title="Account and domain settings">${icon("settings", 20)}</button>
+      <button class="rail-settings" data-action="open-domain-management" aria-label="${t("Account and domain settings")}" title="${t("Account and domain settings")}">${icon("settings", 20)}</button>
     </aside>`;
 }
 
@@ -2047,8 +2051,8 @@ function navigation(): string {
 	const everyUnread = unifiedAvailable() ? unifiedUnread(folderCount(shownAccountIds(profile.accountIds), "inbox", true)) : 0;
 	const allInboxesHtml = unifiedAvailable()
 		? `
-      <button class="${together ? "folder-active" : ""}" data-action="all-inboxes" title="The inbox of every mailbox in this app">
-        ${icon("mail")}<span>All inboxes</span>${everyUnread > 0 ? `<b>${everyUnread}</b>` : ""}
+      <button class="${together ? "folder-active" : ""}" data-action="all-inboxes" title="${t("The inbox of every mailbox in this app")}">
+        ${icon("mail")}<span>${t("All inboxes")}</span>${everyUnread > 0 ? `<b>${everyUnread}</b>` : ""}
       </button>`
 		: "";
 	const folderHtml =
@@ -2069,7 +2073,7 @@ function navigation(): string {
 		return filterable
 			? `
       <div class="account-row account-filterable${selected?.id === account.id ? " account-selected" : ""}">
-        <button type="button" class="account-select" data-action="filter-account" data-account="${escape(account.id)}" aria-pressed="${selected?.id === account.id}" title="Show only mail of ${escape(account.label)}">${details}</button>
+        <button type="button" class="account-select" data-action="filter-account" data-account="${escape(account.id)}" aria-pressed="${selected?.id === account.id}" title="${t("Show only mail of {label}", { label: escape(account.label) })}">${details}</button>
         ${actions}
       </div>`
 			: `
@@ -2086,9 +2090,9 @@ function navigation(): string {
 				serverAccountView(account),
 				unreadForAccount(account.id),
 				`<span class="account-actions">
-          <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="Test ${escape(account.label)} connections" title="Test IMAP and SMTP" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
-          <button class="account-icon-button${syncing ? " account-working" : ""}" ${syncing ? spinOffset() : ""} data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="Synchronize ${escape(account.label)}" title="Synchronize INBOX. ${escape(mailAccountSyncStatus(account))}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
-          <button class="account-icon-button" data-action="edit-mail-account" data-mail-account="${escape(account.id)}" aria-label="Edit ${escape(account.label)}" title="Edit account" ${testing || syncing ? "disabled" : ""}>${icon("pen", 14)}</button>
+          <button class="account-icon-button${testing ? " account-working" : ""}" data-action="test-mail-account" data-mail-account="${escape(account.id)}" aria-label="${t("Test {label} connections", { label: escape(account.label) })}" title="${t("Test IMAP and SMTP")}" ${testing || syncing ? "disabled" : ""}>${icon("shield", 14)}</button>
+          <button class="account-icon-button${syncing ? " account-working" : ""}" ${syncing ? spinOffset() : ""} data-action="sync-mail-account" data-mail-account="${escape(account.id)}" aria-label="${t("Synchronize {label}", { label: escape(account.label) })}" title="${t("Synchronize INBOX. {status}", { status: escape(mailAccountSyncStatus(account)) })}" ${testing || syncing ? "disabled" : ""}>${icon("refresh", 14)}</button>
+          <button class="account-icon-button" data-action="edit-mail-account" data-mail-account="${escape(account.id)}" aria-label="${t("Edit {label}", { label: escape(account.label) })}" title="${t("Edit account")}" ${testing || syncing ? "disabled" : ""}>${icon("pen", 14)}</button>
         </span>`,
 			);
 		})
@@ -2098,7 +2102,7 @@ function navigation(): string {
 	const allAccountsHtml = filterable
 		? `
       <div class="account-row account-filterable${selected ? "" : " account-selected"}">
-        <button type="button" class="account-select" data-action="filter-account" data-account="" aria-pressed="${!selected}" title="Show mail of every account"><span class="avatar avatar-small account-all-avatar">${icon("inbox", 15)}</span><span><strong>All accounts</strong><small>${filterableAccounts().length} accounts together</small></span></button>
+        <button type="button" class="account-select" data-action="filter-account" data-account="" aria-pressed="${!selected}" title="${t("Show mail of every account")}"><span class="avatar avatar-small account-all-avatar">${icon("inbox", 15)}</span><span><strong>${t("All accounts")}</strong><small>${plural(filterableAccounts().length, "{count} account together", "{count} accounts together")}</small></span></button>
       </div>`
 		: "";
 	const localView = localAccountView();
@@ -2107,21 +2111,21 @@ function navigation(): string {
 			? accountRow(
 					localView,
 					local.mailbox?.count("inbox", true) ?? unreadForAccount(localView.id),
-					`<span class="account-actions"><button class="account-icon-button" data-action="local-edit" aria-label="Change server settings of ${escape(localView.address)}" title="Server settings">${icon("pen", 14)}</button></span>`,
+					`<span class="account-actions"><button class="account-icon-button" data-action="local-edit" aria-label="${t("Change server settings of {address}", { address: escape(localView.address) })}" title="${t("Server settings")}">${icon("pen", 14)}</button></span>`,
 				)
 			: `${allAccountsHtml}${nativeAccountHtml}${serverAccountHtml}` ||
-				`<div class="account-empty">${state.mailAccounts.loading ? "Loading accounts" : "No mail accounts yet"}</div>`;
+				`<div class="account-empty">${state.mailAccounts.loading ? t("Loading accounts") : t("No mail accounts yet")}</div>`;
 	const syncTitle = isOffline()
-		? "Offline"
+		? t("Offline")
 		: state.sync.status === "syncing"
-			? "Syncing"
+			? t("Syncing")
 			: state.sync.status === "error"
 				? localMode()
-					? "Offline"
-					: "Sync issue"
+					? t("Offline")
+					: t("Sync issue")
 				: failedSends().length > 0
-					? "Not sent"
-					: "Synced";
+					? t("Not sent")
+					: t("Synced");
 	const storage = state.auth.stage === "ready" ? state.sync.storage : null;
 	const storagePercent = storage ? Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100))) : 0;
 	const storageHtml = storage
@@ -2133,25 +2137,25 @@ function navigation(): string {
       <div class="profile-heading">
         ${
 					localMode() && localView
-						? `<div><span class="eyebrow">Mail server</span><h1 title="${escape(localView.address)}">${escape(localView.address)}</h1></div>`
+						? `<div><span class="eyebrow">${t("Mail server")}</span><h1 title="${escape(localView.address)}">${escape(localView.address)}</h1></div>`
 						: !state.auth.account
-							? `<div><span class="eyebrow">Current profile</span><h1>${escape(profile.name)}</h1></div>`
-							: `<div><span class="eyebrow">${sharedAccess() ? "Shared mailbox" : "Mailbox"}</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1>${sharedAccess() ? `<p class="shared-role">${escape(SHARED_ROLES[sharedAccess()!.role])} as ${escape(sharedAccess()!.memberEmail)}</p>` : ""}</div>`
+							? `<div><span class="eyebrow">${t("Current profile")}</span><h1>${escape(profile.name)}</h1></div>`
+							: `<div><span class="eyebrow">${sharedAccess() ? t("Shared mailbox") : t("Mailbox")}</span><h1 title="${escape(state.auth.account.email)}">${escape(state.auth.account.email)}</h1>${sharedAccess() ? `<p class="shared-role">${t("{role} as {member}", { role: escape(SHARED_ROLES[sharedAccess()!.role]), member: escape(sharedAccess()!.memberEmail) })}</p>` : ""}</div>`
 				}
       </div>
-      ${canWrite() ? `<button class="compose-button" data-action="compose">${icon("pen")}Compose</button>` : ""}
+      ${canWrite() ? `<button class="compose-button" data-action="compose">${icon("pen")}${t("Compose")}</button>` : ""}
       ${
 				sharedAccess()
 					? ""
-					: `<button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}Calendar</button>
-      <button class="calendar-nav-button contacts-nav-button${state.view === "contacts" ? " active" : ""}" data-action="open-contacts">${icon("contacts")}Contacts</button>`
+					: `<button class="calendar-nav-button${state.view === "calendar" ? " active" : ""}" data-action="open-calendar">${icon("calendar")}${t("Calendar")}</button>
+      <button class="calendar-nav-button contacts-nav-button${state.view === "contacts" ? " active" : ""}" data-action="open-contacts">${icon("contacts")}${t("Contacts")}</button>`
 			}
-      ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>Scheduled</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
-      <nav class="folder-list" aria-label="Mail folders">${folderHtml}</nav>
+      ${showScheduledNav() ? `<button class="calendar-nav-button scheduled-nav-button${state.view === "scheduled" ? " active" : ""}" data-action="open-scheduled">${icon("clock")}<span>${t("Scheduled")}</span>${scheduledState.items.length > 0 ? `<b>${scheduledState.items.length}</b>` : ""}</button>` : ""}
+      <nav class="folder-list" aria-label="${t("Mail folders")}">${folderHtml}</nav>
       ${labelNavigation(state.folder, (keyword) => labelCount(shownAccountIds(profile.accountIds), keyword, true), labelsEditable() && (localMode() || state.auth.stage === "ready"))}
-      <div class="accounts-heading"><span>Accounts</span>${serverless() || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="Add account">${icon("plus", 15)}</button>`}</div>
+      <div class="accounts-heading"><span>${t("Accounts")}</span>${serverless() || sharedAccess() ? "" : `<button data-action="add-mail-account" aria-label="${t("Add account")}">${icon("plus", 15)}</button>`}</div>
       <div class="account-list">${accountHtml}</div>
-			<div class="sync-status">${demoMode ? `<div class="demo-notice" title="Nothing you do here leaves this page, and it all resets when you close it."><p><strong>Demo</strong> with sample mail</p><button type="button" data-action="leave-demo">Leave</button></div>` : ""}<button type="button" class="sync-status-button${syncTrouble() ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? `${storagePercent}% storage used.` : ""} View vault and storage details"><span class="sync-status-icon">${icon(syncTrouble() ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
+			<div class="sync-status">${demoMode ? `<div class="demo-notice" title="${t("Nothing you do here leaves this page, and it all resets when you close it.")}"><p>${t("<strong>Demo</strong> with sample mail")}</p><button type="button" data-action="leave-demo">${t("Leave")}</button></div>` : ""}<button type="button" class="sync-status-button${syncTrouble() ? " sync-status-error" : ""}" data-action="open-storage-details" aria-label="${escape(syncTitle)}. ${storage ? t("{storagePercent}% storage used.", { storagePercent }) : ""} ${t("View vault and storage details")}"><span class="sync-status-icon">${icon(syncTrouble() ? "x" : "check", 13)}</span><strong>${escape(syncTitle)}</strong>${storageHtml}</button></div>
     </aside>`;
 }
 
@@ -2426,7 +2430,7 @@ async function runDeepSearch(more = false): Promise<void> {
 	} catch (error) {
 		if (token === deepSearch.token) {
 			deepSearch.status = "error";
-			deepSearch.error = error instanceof Error ? error.message : "Search failed";
+			deepSearch.error = error instanceof Error ? error.message : t("Search failed");
 		}
 	}
 
@@ -2443,45 +2447,56 @@ function deepSearchBar(count: number): string {
 	const zeroAccess = state.auth.account?.mode === "zero-access";
 
 	if (!deepSearchActive()) {
-		return `<div class="search-scope"><p>${zeroAccess ? "Only the mail shown above the list is searched." : "Only sender, subject and preview of the mail shown above the list are searched."}</p><button type="button" class="secondary-button" data-action="deep-search">${zeroAccess ? "Search all dates" : "Search all mail"}</button></div>`;
+		return `<div class="search-scope"><p>${zeroAccess ? t("Only the mail shown above the list is searched.") : t("Only sender, subject and preview of the mail shown above the list are searched.")}</p><button type="button" class="secondary-button" data-action="deep-search">${zeroAccess ? t("Search all dates") : t("Search all mail")}</button></div>`;
 	}
 
 	if (deepSearch.status === "running") {
-		return `<div class="search-scope search-running"><p>${deepSearch.mode === "server" ? `Searching message text on the server${deepSearch.scanned ? `, ${deepSearch.scanned.toLocaleString()} messages checked` : ""}` : "Loading every date to search it"}</p></div>`;
+		return `<div class="search-scope search-running"><p>${deepSearch.mode === "server" ? (deepSearch.scanned ? plural(deepSearch.scanned, "Searching message text on the server, {count} message checked", "Searching message text on the server, {count} messages checked") : t("Searching message text on the server")) : t("Loading every date to search it")}</p></div>`;
 	}
 
 	if (deepSearch.status === "error") {
-		return `<div class="search-scope search-failed"><p>${escape(deepSearch.error)}</p><button type="button" class="secondary-button" data-action="deep-search">Try again</button></div>`;
+		return `<div class="search-scope search-failed"><p>${escape(deepSearch.error)}</p><button type="button" class="secondary-button" data-action="deep-search">${t("Try again")}</button></div>`;
 	}
 
 	const scope =
 		deepSearch.mode === "server"
-			? `${count.toLocaleString()} ${count === 1 ? "result" : "results"} in all folders, searched in message text too${deepSearch.next !== null ? `, ${deepSearch.scanned.toLocaleString()} messages checked so far` : ""}.`
-			: `${count.toLocaleString()} ${count === 1 ? "result" : "results"} in all folders and dates. A zero-access mailbox can only be searched by sender, subject and preview.`;
-	return `<div class="search-scope"><p>${scope}</p>${deepSearch.next !== null ? `<button type="button" class="secondary-button" data-action="deep-search-more">Search older mail</button>` : ""}</div>`;
+			? deepSearch.next !== null
+				? plural(
+						count,
+						"{count} result in all folders, searched in message text too, {scanned} messages checked so far.",
+						"{count} results in all folders, searched in message text too, {scanned} messages checked so far.",
+						{ scanned: formatNumber(deepSearch.scanned) },
+					)
+				: plural(count, "{count} result in all folders, searched in message text too.", "{count} results in all folders, searched in message text too.")
+			: plural(
+					count,
+					"{count} result in all folders and dates. A zero-access mailbox can only be searched by sender, subject and preview.",
+					"{count} results in all folders and dates. A zero-access mailbox can only be searched by sender, subject and preview.",
+				);
+	return `<div class="search-scope"><p>${scope}</p>${deepSearch.next !== null ? `<button type="button" class="secondary-button" data-action="deep-search-more">${t("Search older mail")}</button>` : ""}</div>`;
 }
 
 const RATING_LABELS: Record<MailRating, string> = {
-	trusted: "Trusted sender",
-	neutral: "No strong signals",
-	suspicious: "Suspicious",
-	dangerous: "Dangerous",
+	trusted: t("Trusted sender"),
+	neutral: t("No strong signals"),
+	suspicious: t("Suspicious"),
+	dangerous: t("Dangerous"),
 };
 
 const REASON_TEXT: Record<MailAnalysisReason, string> = {
-	"dangerous-attachment": "It carries a file that can run programs on your computer.",
-	"blocked-sender": "Your administrator blocked this sender.",
-	"prompt-injection": "It contains text that tries to give instructions to an AI filter, a common trick in attacks.",
-	"ai-phishing": "The AI review found signs of phishing.",
-	"ai-malware": "The AI review found signs of malware.",
-	"ai-spam": "The AI review rated it as spam.",
-	"ai-untrusted": "The AI review has little trust in it.",
-	"high-spam-score": "The spam filter score is very high.",
-	"spam-score": "The spam filter score is high.",
-	"authentication-failed": "The sender's domain did not confirm this message, so the From address may be forged.",
-	"not-scanned": "No spam filter checked this message.",
-	"allowed-sender": "Your administrator marked this sender as trusted.",
-	authenticated: "The sender's domain confirmed that it sent this message.",
+	"dangerous-attachment": t("It carries a file that can run programs on your computer."),
+	"blocked-sender": t("Your administrator blocked this sender."),
+	"prompt-injection": t("It contains text that tries to give instructions to an AI filter, a common trick in attacks."),
+	"ai-phishing": t("The AI review found signs of phishing."),
+	"ai-malware": t("The AI review found signs of malware."),
+	"ai-spam": t("The AI review rated it as spam."),
+	"ai-untrusted": t("The AI review has little trust in it."),
+	"high-spam-score": t("The spam filter score is very high."),
+	"spam-score": t("The spam filter score is high."),
+	"authentication-failed": t("The sender's domain did not confirm this message, so the From address may be forged."),
+	"not-scanned": t("No spam filter checked this message."),
+	"allowed-sender": t("Your administrator marked this sender as trusted."),
+	authenticated: t("The sender's domain confirmed that it sent this message."),
 };
 
 function riskBadge(message: MailMessage): string {
@@ -2513,16 +2528,16 @@ function trustSection(message: MailMessage): string {
 		.map((name) => `<span class="auth-chip auth-${analysis.auth[name]}">${name.toUpperCase()} ${escape(analysis.auth[name])}</span>`)
 		.join("");
 	const ai = analysis.ai
-		? `<div class="trust-ai"><p class="trust-ai-title">${icon("sparkle", 14)}AI review by ${escape(analysis.ai.model)}</p>${analysis.ai.summary ? `<p class="trust-ai-summary">${escape(analysis.ai.summary)}</p>` : ""}<div class="trust-scores">${scoreBar("Spam", analysis.ai.spam)}${scoreBar("Phishing", analysis.ai.phishing)}${scoreBar("Malware", analysis.ai.malware)}${scoreBar("Trust", analysis.ai.trust, true)}</div></div>`
+		? `<div class="trust-ai"><p class="trust-ai-title">${icon("sparkle", 14)}${t("AI review by {model}", { model: escape(analysis.ai.model) })}</p>${analysis.ai.summary ? `<p class="trust-ai-summary">${escape(analysis.ai.summary)}</p>` : ""}<div class="trust-scores">${scoreBar(t("Spam"), analysis.ai.spam)}${scoreBar(t("Phishing"), analysis.ai.phishing)}${scoreBar(t("Malware"), analysis.ai.malware)}${scoreBar(t("Trust"), analysis.ai.trust, true)}</div></div>`
 		: "";
 	const attachments =
 		analysis.attachments.length > 0
-			? `<p class="trust-files">${icon("alert", 14)}Do not open: ${analysis.attachments.map((name) => `<code>${escape(name)}</code>`).join(", ")}</p>`
+			? `<p class="trust-files">${icon("alert", 14)}${t("Do not open:")} ${analysis.attachments.map((name) => `<code>${escape(name)}</code>`).join(", ")}</p>`
 			: "";
 
 	return `
     <section class="trust-panel trust-${rating}">
-      <div class="trust-panel-heading">${icon(rating === "dangerous" ? "alert" : rating === "suspicious" ? "shieldAlert" : "shield", 16)}<strong>${escape(RATING_LABELS[rating])}</strong>${analysis.score === null ? "" : `<span class="trust-score-value">Spam score ${escape(String(analysis.score))}</span>`}</div>
+      <div class="trust-panel-heading">${icon(rating === "dangerous" ? "alert" : rating === "suspicious" ? "shieldAlert" : "shield", 16)}<strong>${escape(RATING_LABELS[rating])}</strong>${analysis.score === null ? "" : `<span class="trust-score-value">${t("Spam score {score}", { score: escape(String(analysis.score)) })}</span>`}</div>
       <div class="trust-body">
         ${reasons.length > 0 ? `<ul>${reasons.map((reason) => `<li>${escape(reason)}</li>`).join("")}</ul>` : ""}
         ${attachments}
@@ -2536,14 +2551,14 @@ function conversationNames(conversation: Conversation<MailMessage>): string {
 	const names: string[] = [];
 
 	for (const member of conversation.members) {
-		const name = ownMessage(member) ? "me" : (member.sender.split(/\s+/u)[0] ?? member.sender);
+		const name = ownMessage(member) ? t("me") : (member.sender.split(/\s+/u)[0] ?? member.sender);
 
 		if (!names.includes(name)) {
 			names.push(name);
 		}
 	}
 
-	return names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ");
+	return names.length > 3 ? t("{names} and {count} more", { names: names.slice(0, 2).join(", "), count: names.length - 2 }) : names.join(", ");
 }
 
 function messageCard(conversation: Conversation<MailMessage>): string {
@@ -2559,10 +2574,10 @@ function messageCard(conversation: Conversation<MailMessage>): string {
 	const replied = thread && ownMessage(latest) && !ownMessage(message);
 	return `
     <article class="${selected ? "message-selected " : ""}${unread ? "message-unread" : ""}" data-action="message" data-message="${message.id}">
-      <span class="unread-marker"></span>${unread ? `<span class="visually-hidden">Unread. </span>` : ""}
-      <div class="message-topline"><div class="sender-wrap">${senderAvatar(avatar, true)}<strong>${escape(sender)}</strong>${thread ? `<span class="thread-count" aria-label="${conversation.members.length} messages">${conversation.members.length}</span>` : ""}</div><time>${escape(latest.time)}</time></div>
+      <span class="unread-marker"></span>${unread ? `<span class="visually-hidden">${t("Unread.")} </span>` : ""}
+      <div class="message-topline"><div class="sender-wrap">${senderAvatar(avatar, true)}<strong>${escape(sender)}</strong>${thread ? `<span class="thread-count" aria-label="${plural(conversation.members.length, "{count} message", "{count} messages")}">${conversation.members.length}</span>` : ""}</div><time>${escape(latest.time)}</time></div>
       <h3>${escape(conversation.members[0]?.subject ?? message.subject)}</h3>
-      <p>${replied ? `<span class="replied-note">${icon("reply", 13)}You replied</span>` : ""}${escape(previewWithoutQuote(latest.preview))}</p>
+      <p>${replied ? `<span class="replied-note">${icon("reply", 13)}${t("You replied")}</span>` : ""}${escape(previewWithoutQuote(latest.preview))}</p>
       <div class="message-meta">
         <span class="account-pill"><i style="background-color:${account.color}"></i>${escape(unifiedShown() && message.accountId === (localMode() ? localAccountView() : nativeAccountView())?.id ? account.address : account.label)}</span>
         ${conversation.members.some((member) => member.encrypted) ? icon("lock", 14) : ""}
@@ -2571,7 +2586,7 @@ function messageCard(conversation: Conversation<MailMessage>): string {
         ${reminderTag(conversation)}
         ${deepSearchActive() ? `<span class="tag folder-tag">${escape(folderItems().find((item) => item.id === message.folder)?.label ?? folderNameFor(message.folder))}</span>` : ""}
         ${riskBadge(message)}
-        <button class="${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${thread ? ` data-thread="1"` : ""} aria-label="Toggle star">${icon("star", 15, starred)}</button>
+        <button class="${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${thread ? ` data-thread="1"` : ""} aria-label="${t("Toggle star")}">${icon("star", 15, starred)}</button>
       </div>
     </article>`;
 }
@@ -2583,12 +2598,12 @@ function messageColumn(): string {
 	const together = unifiedShown() && !deepSearchActive() ? unifiedList(messages) : null;
 	const viewLabel = labelView(state.folder);
 	const label = together
-		? "All inboxes"
+		? t("All inboxes")
 		: deepSearchActive()
-			? "Search results"
+			? t("Search results")
 			: viewLabel
 				? labelFor(viewLabel).name
-				: (navigationItems().find((item) => item.id === state.folder)?.label ?? "Mail");
+				: (navigationItems().find((item) => item.id === state.folder)?.label ?? t("Mail"));
 	const loading = state.sync.status === "syncing" && state.messages.length < state.sync.objectCount;
 	const availableProfiles = activeProfiles();
 	const profile = availableProfiles.find((item) => item.id === state.profileId) ?? availableProfiles[0]!;
@@ -2599,13 +2614,13 @@ function messageColumn(): string {
 			(state.auth.stage === "ready" && shownIds.includes(nativeAccountId()) && folderPages.get(pageKey(state.folder))?.next));
 	const more =
 		messages.length > state.listLimit
-			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
+			? `<button class="list-more" data-action="show-more-messages">${t("Show more messages")}</button>`
 			: pageLoading === state.folder
-				? `<p class="list-progress">Loading messages</p>`
+				? `<p class="list-progress">${t("Loading messages")}</p>`
 				: older
-					? `<button class="list-more" data-action="load-older-messages">Load older messages</button>`
+					? `<button class="list-more" data-action="load-older-messages">${t("Load older messages")}</button>`
 					: loading
-						? `<p class="list-progress">Loading messages, ${state.messages.length} of ${state.sync.objectCount}</p>`
+						? `<p class="list-progress">${t("Loading messages, {messages} of {objectCount}", { messages: state.messages.length, objectCount: state.sync.objectCount })}</p>`
 						: "";
 	const shown = messages.reduce((count, conversation) => count + conversation.inFolder.length, 0);
 	const total = together
@@ -2623,28 +2638,32 @@ function messageColumn(): string {
 						.map((card) => card.html())
 						.join("") + together.more
 				: together.loading
-					? `<p class="list-progress">Loading messages</p>`
-					: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>New mail in any of your mailboxes shows here.</p></div>${together.more}`)
+					? `<p class="list-progress">${t("Loading messages")}</p>`
+					: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>${t("No messages here")}</h3><p>${t("New mail in any of your mailboxes shows here.")}</p></div>${together.more}`)
 		: messages.length > 0
 			? messages.slice(0, state.listLimit).map(messageCard).join("") + more
 			: loading || pageLoading === state.folder
-				? `<p class="list-progress">Loading messages</p>`
+				? `<p class="list-progress">${t("Loading messages")}</p>`
 				: notKeptOffline.has(state.folder) && isOffline()
-					? `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>Not kept for offline use</h3><p>This folder shows again when RabbitMail Server can be reached.</p></div>`
-					: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>No messages here</h3><p>${escape(emptyFolderHint(filtered))}</p></div>`;
+					? `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>${t("Not kept for offline use")}</h3><p>${t("This folder shows again when RabbitMail Server can be reached.")}</p></div>`
+					: `<div class="empty-state"><span>${icon("inbox", 24)}</span><h3>${t("No messages here")}</h3><p>${escape(emptyFolderHint(filtered))}</p></div>`;
+
+	const headingCount = filtered
+		? plural(total, "{count} message in {account}", "{count} messages in {account}", { account: escape(filtered.label) })
+		: plural(total, "{count} message", "{count} messages");
 
 	return `
     <section class="message-column">
       <header class="message-toolbar">
-        <button class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
-        <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="Search mail"></label>${serverless() ? "" : `<button type="button" class="icon-button range-toggle${rangeActive() ? " active" : ""}" data-action="toggle-range" aria-label="Filter by date" title="Filter by date" aria-expanded="${rangeOpen}">${icon("calendar", 18)}</button>`}
+        <button class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="${t("Open navigation")}">${icon("menu", 20)}</button>
+        <label class="search-box" for="mail-search">${icon("search")}<input id="mail-search" name="mail-search" data-input="search" value="${escape(state.query)}" placeholder="${t("Search mail")}"></label>${serverless() ? "" : `<button type="button" class="icon-button range-toggle${rangeActive() ? " active" : ""}" data-action="toggle-range" aria-label="${t("Filter by date")}" title="${t("Filter by date")}" aria-expanded="${rangeOpen}">${icon("calendar", 18)}</button>`}
       </header>
       ${rangePanel()}
-		<div class="list-heading"><div><h2 title="${escape(label)}">${escape(label)}</h2><span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}${filtered ? ` in ${escape(filtered.label)}` : ""}${isOffline() && !localMode() ? ", offline" : ""}</span>${rangeChip()}</div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="Permanently delete the RabbitMail mailbox's Trash" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? "Emptying" : "Empty Trash"}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" title="${refreshingMail ? "Synchronizing" : "Synchronize all accounts"}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
-		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">Messages stay in Trash until you delete them.</p>` : ""}
+		<div class="list-heading"><div><h2 title="${escape(label)}">${escape(label)}</h2><span>${isOffline() && !localMode() ? t("{summary}, offline", { summary: headingCount }) : headingCount}</span>${rangeChip()}</div><div class="list-heading-actions">${canEmptyTrash ? `<button type="button" class="empty-trash-button" data-action="empty-trash" title="${t("Permanently delete the RabbitMail mailbox's Trash")}" ${emptyTrashBusy ? "disabled" : ""}>${emptyTrashBusy ? t("Emptying") : t("Empty Trash")}</button>` : ""}<button class="icon-button${refreshingMail ? " refreshing" : ""}" ${refreshingMail ? spinOffset() : ""} data-action="refresh-mail" aria-label="${refreshingMail ? t("Synchronizing") : t("Synchronize all accounts")}" title="${refreshingMail ? t("Synchronizing") : t("Synchronize all accounts")}" aria-busy="${refreshingMail}" ${refreshingMail ? "disabled" : ""}>${icon("refresh", 17)}</button></div></div>
+		${state.folder === "trash" && !deepSearchActive() ? `<p class="trash-retention">${t("Messages stay in Trash until you delete them.")}</p>` : ""}
       ${deepSearchBar(messages.length)}
       <div class="message-list">${content}</div>
-      <div class="column-resizer" role="separator" aria-orientation="vertical" aria-label="Width of the message list" aria-valuemin="${LIST_WIDTH_MIN}" aria-valuemax="${LIST_WIDTH_MAX}" aria-valuenow="${savedListWidth() ?? LIST_WIDTH_DEFAULT}" tabindex="0" title="Drag to resize the message list. Double-click to reset"></div>
+      <div class="column-resizer" role="separator" aria-orientation="vertical" aria-label="${t("Width of the message list")}" aria-valuemin="${LIST_WIDTH_MIN}" aria-valuemax="${LIST_WIDTH_MAX}" aria-valuenow="${savedListWidth() ?? LIST_WIDTH_DEFAULT}" tabindex="0" title="${t("Drag to resize the message list. Double-click to reset")}"></div>
     </section>`;
 }
 
@@ -2720,14 +2739,14 @@ function htmlWithoutQuote(message: MailMessage): string | null {
 }
 
 function quoteToggle(id: string, open: boolean): string {
-	const label = open ? "Hide quoted text" : "Show quoted text";
+	const label = open ? t("Hide quoted text") : t("Show quoted text");
 	return `<button type="button" class="quote-toggle" data-action="toggle-quoted" data-message="${escape(id)}" aria-expanded="${open}" aria-label="${label}" title="${label}">${icon("more", 16)}</button>`;
 }
 
 function messageDisplayControls(message: MailMessage): string {
 	const wrap = messageWrapEnabled(message.id);
 	const quote = message.html ? htmlWithoutQuote(message) !== null : splitQuotedText(message.body) !== null;
-	return `<div class="message-display-controls">${quote ? quoteToggle(message.id, quotedShown.has(message.id)) : ""}<button type="button" class="message-wrap-toggle" data-action="toggle-message-wrap" data-message="${escape(message.id)}" aria-label="Wrap text" aria-pressed="${wrap}" title="${wrap ? "Show original layout" : "Wrap text"}">${icon("wrapText", 16)}</button></div>`;
+	return `<div class="message-display-controls">${quote ? quoteToggle(message.id, quotedShown.has(message.id)) : ""}<button type="button" class="message-wrap-toggle" data-action="toggle-message-wrap" data-message="${escape(message.id)}" aria-label="${t("Wrap text")}" aria-pressed="${wrap}" title="${wrap ? t("Show original layout") : t("Wrap text")}">${icon("wrapText", 16)}</button></div>`;
 }
 
 function messageContent(message: MailMessage): string {
@@ -2751,17 +2770,17 @@ function messageContent(message: MailMessage): string {
 	const notice = !remote
 		? ""
 		: unchecked
-			? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content stays blocked, because this message was encrypted in a way that does not detect changes made to it.</span></div>`
+			? `<div class="remote-notice"><span>${icon("shield", 15)}${t("Remote content stays blocked, because this message was encrypted in a way that does not detect changes made to it.")}</span></div>`
 			: trusted
-				? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded because you trust ${sender}.</span><div class="remote-actions"><button data-action="distrust-sender" data-address="${sender}">Stop trusting</button></div></div>`
+				? `<div class="remote-notice"><span>${icon("shield", 15)}${t("Remote content is loaded because you trust {sender}.", { sender })}</span><div class="remote-actions"><button data-action="distrust-sender" data-address="${sender}">${t("Stop trusting")}</button></div></div>`
 				: showImages
-					? `<div class="remote-notice"><span>${icon("shield", 15)}Remote content is loaded for this message only.</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button></div>` : ""}</div>`
-					: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? "Remote content is blocked so the sender cannot see when you open this message." : "Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once."}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">Load once</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">Always load from ${sender}</button>` : ""}</div></div>`;
+					? `<div class="remote-notice"><span>${icon("shield", 15)}${t("Remote content is loaded for this message only.")}</span>${verifiedSender(message) ? `<div class="remote-actions"><button data-action="trust-sender" data-address="${sender}">${t("Always load from {sender}", { sender })}</button></div>` : ""}</div>`
+					: `<div class="remote-notice"><span>${icon("shield", 15)}${verifiedSender(message) ? t("Remote content is blocked so the sender cannot see when you open this message.") : t("Remote content is blocked so the sender cannot see when you open this message. The sender is not verified, so it can only be loaded once.")}</span><div class="remote-actions"><button data-action="show-remote-images" data-message="${message.id}">${t("Load once")}</button>${verifiedSender(message) ? `<button data-action="trust-sender" data-address="${sender}">${t("Always load from {sender}", { sender })}</button>` : ""}</div></div>`;
 	const key = `${message.id}:${showImages}:${shortened ? "short" : "full"}:${wrap ? "wrap" : "original"}`;
 	const height = frameHeights.get(key) ?? 240;
 	const html = shortened ? trimmed : (message.html ?? "");
 	pendingFrames.set(key, () => mailFrameDocument(html, showImages, wrap));
-	return `${notice}<iframe class="mail-frame" title="Message content" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`;
+	return `${notice}<iframe class="mail-frame" title="${t("Message content")}" data-frame="${escape(key)}" style="height:${height}px" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`;
 }
 
 function readerMenu(message: MailMessage, conversation?: Conversation<MailMessage>): string {
@@ -2773,31 +2792,31 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 	const item = (action: string, label: string, name: string, attributes = scope) =>
 		`<button data-action="${action}" data-message="${message.id}"${attributes}>${icon(name, 15)}<span class="menu-text">${label}</span></button>`;
 	const unread = conversation ? conversation.inFolder.some((member) => member.unread) : message.unread;
-	const items = [unread ? item("mark-read", "Mark as read", "check") : item("mark-unread", "Mark as unread", "mail")];
+	const items = [unread ? item("mark-read", t("Mark as read"), "check") : item("mark-unread", t("Mark as unread"), "mail")];
 
 	const followed = followUpTarget(message, conversation);
 
 	if (followed) {
 		items.push(
 			followUpFor(followed)
-				? item("follow-up-cancel", "Cancel the reply reminder", "bell", ` data-hash="${escape(followUpHash(followed) ?? "")}"`)
-				: `<button data-action="follow-up-message" data-message="${followed.id}">${icon("bell", 15)}<span class="menu-text">Remind me if nobody replies</span></button>`,
+				? item("follow-up-cancel", t("Cancel the reply reminder"), "bell", ` data-hash="${escape(followUpHash(followed) ?? "")}"`)
+				: `<button data-action="follow-up-message" data-message="${followed.id}">${icon("bell", 15)}<span class="menu-text">${t("Remind me if nobody replies")}</span></button>`,
 		);
 	}
 
 	if (canMove(message)) {
 		if (message.folder !== "inbox" && message.folder !== "snoozed") {
-			items.push(item("move-inbox", message.folder === "junk" ? "Not junk" : "Move to Inbox", "inbox"));
+			items.push(item("move-inbox", message.folder === "junk" ? t("Not junk") : t("Move to Inbox"), "inbox"));
 		}
 
 		if (message.folder !== "junk" && message.folder !== "sent" && message.folder !== "drafts") {
-			items.push(item("move-junk", "Mark as junk", "shield"));
+			items.push(item("move-junk", t("Mark as junk"), "shield"));
 		}
 
 		for (const name of message.connected ? [] : state.customFolders) {
 			if (message.folder !== `custom:${name}`) {
 				items.push(
-					`<button data-action="move-folder" data-message="${message.id}"${scope} data-folder="custom:${escape(name)}" title="Move to ${escape(name)}">${icon("folder", 15)}<span class="menu-text">Move to ${escape(name)}</span></button>`,
+					`<button data-action="move-folder" data-message="${message.id}"${scope} data-folder="custom:${escape(name)}" title="${t("Move to {name}", { name: escape(name) })}">${icon("folder", 15)}<span class="menu-text">${t("Move to {name}", { name: escape(name) })}</span></button>`,
 				);
 			}
 		}
@@ -2808,27 +2827,27 @@ function readerMenu(message: MailMessage, conversation?: Conversation<MailMessag
 		items.push(
 			item(
 				blocked ? "unblock-sender" : "block-sender",
-				`${blocked ? "Unblock" : "Block"} ${escape(sender)}`,
+				`${blocked ? t("Unblock") : t("Block")} ${escape(sender)}`,
 				"shield",
-				` data-address="${escape(sender)}" title="${blocked ? "Unblock" : "Block"} ${escape(sender)}"`,
+				` data-address="${escape(sender)}" title="${blocked ? t("Unblock") : t("Block")} ${escape(sender)}"`,
 			),
 		);
 	}
 
 	if (state.auth.stage === "ready" && message.folder !== "sent" && message.folder !== "drafts" && /^[^\s<>@"']+@[^\s<>@"']+$/u.test(sender)) {
 		const saved = savedContacts().some((contact) => contact.emails.includes(sender));
-		items.push(item("add-contact", saved ? "Edit contact" : "Add to contacts", "contacts", ""));
+		items.push(item("add-contact", saved ? t("Edit contact") : t("Add to contacts"), "contacts", ""));
 	}
 
-	items.push(item("show-details", "View details and headers", "info", ""), item("download-original", "Download original (.eml)", "download", ""));
+	items.push(item("show-details", t("View details and headers"), "info", ""), item("download-original", t("Download original (.eml)"), "download", ""));
 	return `<div class="reader-menu" role="menu">${items.join("")}</div>`;
 }
 
 const DETAILS_TABS: Array<[DetailsTab, string]> = [
-	["overview", "Overview"],
-	["route", "Route"],
-	["headers", "Headers"],
-	["source", "Source"],
+	["overview", t("Overview")],
+	["route", t("Route")],
+	["headers", t("Headers")],
+	["source", t("Source")],
 ];
 
 function domainOf(value: string): string {
@@ -2852,25 +2871,27 @@ function detailsOverview(data: MessageDetails): string {
 	const notes: string[] = [];
 
 	if (replyTo && fromDomain && organizational(domainOf(replyTo)) !== organizational(fromDomain)) {
-		notes.push(`Replies go to ${domainOf(replyTo)}, not to ${fromDomain}.`);
+		notes.push(t("Replies go to {domainOf}, not to {fromDomain}.", { domainOf: domainOf(replyTo), fromDomain }));
 	}
 
 	if (returnPath && returnPath !== "<>" && fromDomain && organizational(domainOf(returnPath)) !== organizational(fromDomain)) {
-		notes.push(`Bounces go to ${domainOf(returnPath)}. This is normal for newsletters and mail services, but unusual for personal mail.`);
+		notes.push(
+			t("Bounces go to {domainOf}. This is normal for newsletters and mail services, but unusual for personal mail.", { domainOf: domainOf(returnPath) }),
+		);
 	}
 
 	const rows: Array<[string, string]> = [
-		["From", from],
-		["To", firstHeader(data, "to")],
-		["Cc", firstHeader(data, "cc")],
+		[t("From"), from],
+		[t("To"), firstHeader(data, "to")],
+		[t("Cc"), firstHeader(data, "cc")],
 		["Reply-To", replyTo],
 		["Return-Path", returnPath],
-		["Date", firstHeader(data, "date")],
-		["Subject", firstHeader(data, "subject")],
+		[t("Date"), firstHeader(data, "date")],
+		[t("Subject"), firstHeader(data, "subject")],
 		["Message-ID", firstHeader(data, "message-id")],
 		["In-Reply-To", firstHeader(data, "in-reply-to")],
-		["Mailer", firstHeader(data, "x-mailer") || firstHeader(data, "user-agent")],
-		["Size", `${humanSize(data.size)}, headers ${humanSize(data.headerBytes)}`],
+		[t("Mailer"), firstHeader(data, "x-mailer") || firstHeader(data, "user-agent")],
+		[t("Size"), t("{size}, headers {headerBytes}", { size: humanSize(data.size), headerBytes: humanSize(data.headerBytes) })],
 	];
 	const summary = `<dl class="details-summary">${rows
 		.filter(([, value]) => value)
@@ -2879,47 +2900,47 @@ function detailsOverview(data: MessageDetails): string {
 	const warnings = notes.length > 0 ? `<ul class="details-warnings">${notes.map((note) => `<li>${icon("alert", 14)}${escape(note)}</li>`).join("")}</ul>` : "";
 	const authentication =
 		data.authentication.length > 0
-			? `<table class="details-table"><thead><tr><th>Check</th><th>Result</th><th>Details</th><th>Checked by</th></tr></thead><tbody>${data.authentication
+			? `<table class="details-table"><thead><tr><th>${t("Check")}</th><th>${t("Result")}</th><th>${t("Details")}</th><th>${t("Checked by")}</th></tr></thead><tbody>${data.authentication
 					.map(
 						(result) =>
 							`<tr><td>${escape(result.method.toUpperCase())}</td><td>${authChip(result.result)}</td><td class="details-wide"><code>${escape([...result.properties, result.comment ? `(${result.comment})` : ""].filter(Boolean).join(" "))}</code></td><td>${escape(result.server)}</td></tr>`,
 					)
 					.join(
 						"",
-					)}</tbody></table><p class="details-empty">These results were recorded in the message headers. RabbitMail does not use historical headers as its own sender verification for imported mail.</p>`
-			: `<p class="details-empty">This message has no Authentication-Results header.</p>`;
+					)}</tbody></table><p class="details-empty">${t("These results were recorded in the message headers. RabbitMail does not use historical headers as its own sender verification for imported mail.")}</p>`
+			: `<p class="details-empty">${t("This message has no Authentication-Results header.")}</p>`;
 	const dkim =
 		data.dkim.length > 0
-			? `<table class="details-table"><thead><tr><th>Domain</th><th>Selector</th><th>Algorithm</th><th>Signed headers</th></tr></thead><tbody>${data.dkim
+			? `<table class="details-table"><thead><tr><th>${t("Domain")}</th><th>${t("Selector")}</th><th>${t("Algorithm")}</th><th>${t("Signed headers")}</th></tr></thead><tbody>${data.dkim
 					.map(
 						(signature) =>
-							`<tr><td>${escape(signature.domain)}${fromDomain && organizational(signature.domain.toLowerCase()) !== organizational(fromDomain) ? ` <span class="auth-chip auth-neutral">not the From domain</span>` : ""}</td><td><code>${escape(signature.selector)}</code></td><td>${escape(signature.algorithm)}</td><td class="details-wide"><code>${escape(signature.headers.join(", "))}</code></td></tr>`,
+							`<tr><td>${escape(signature.domain)}${fromDomain && organizational(signature.domain.toLowerCase()) !== organizational(fromDomain) ? ` <span class="auth-chip auth-neutral">${t("not the From domain")}</span>` : ""}</td><td><code>${escape(signature.selector)}</code></td><td>${escape(signature.algorithm)}</td><td class="details-wide"><code>${escape(signature.headers.join(", "))}</code></td></tr>`,
 					)
 					.join("")}</tbody></table>`
-			: `<p class="details-empty">The message is not DKIM signed.</p>`;
+			: `<p class="details-empty">${t("The message is not DKIM signed.")}</p>`;
 	const spam =
 		data.spam.length > 0
 			? `<dl class="details-summary">${data.spam.map((header) => `<dt>${escape(header.name)}</dt><dd><code>${escape(header.value)}</code></dd>`).join("")}</dl>`
-			: `<p class="details-empty">No spam filter headers.</p>`;
+			: `<p class="details-empty">${t("No spam filter headers.")}</p>`;
 	const parts = `<ol class="details-parts">${data.parts
 		.map(
 			(part) =>
 				`<li style="--depth:${part.depth}"><code>${escape(part.type)}</code>${part.charset ? `<span>${escape(part.charset)}</span>` : ""}${part.encoding ? `<span>${escape(part.encoding)}</span>` : ""}${part.disposition ? `<span>${escape(part.disposition)}</span>` : ""}${part.filename ? `<strong>${escape(part.filename)}</strong>` : ""}<small>${escape(humanSize(part.size))}</small></li>`,
 		)
-		.join("")}</ol>${data.partsTruncated ? `<p class="details-empty">Only the first ${data.parts.length} parts are shown.</p>` : ""}`;
+		.join("")}</ol>${data.partsTruncated ? `<p class="details-empty">${t("Only the first {parts} parts are shown.", { parts: data.parts.length })}</p>` : ""}`;
 
 	return `
     ${warnings}
-    <section><h3>Summary</h3>${summary}</section>
-    <section><h3>Authentication</h3>${authentication}</section>
-    <section><h3>DKIM signatures</h3>${dkim}</section>
-    <section><h3>Spam filter</h3>${spam}</section>
-    <section><h3>MIME structure</h3>${parts}</section>`;
+    <section><h3>${t("Summary")}</h3>${summary}</section>
+    <section><h3>${t("Authentication")}</h3>${authentication}</section>
+    <section><h3>${t("DKIM signatures")}</h3>${dkim}</section>
+    <section><h3>${t("Spam filter")}</h3>${spam}</section>
+    <section><h3>${t("MIME structure")}</h3>${parts}</section>`;
 }
 
 function detailsRoute(data: MessageDetails): string {
 	if (data.route.length === 0) {
-		return `<p class="details-empty">This message has no Received headers, so its route is unknown.</p>`;
+		return `<p class="details-empty">${t("This message has no Received headers, so its route is unknown.")}</p>`;
 	}
 
 	const times = data.route.map((hop) => hop.time).filter((time): time is number => time !== null);
@@ -2930,9 +2951,9 @@ function detailsRoute(data: MessageDetails): string {
       <li class="${hop.warnings.length > 0 ? "hop-warning" : ""}">
         <span class="hop-number">${index + 1}</span>
         <div>
-          <p class="hop-path"><strong>${escape(hop.from || "unknown")}</strong>${hop.address ? ` <code>${escape(hop.address)}</code>` : ""} ${icon("arrowLeft", 13).replace("<svg", '<svg class="hop-arrow"')} <strong>${escape(hop.by || "unknown")}</strong></p>
-          <p class="hop-meta">${[hop.protocol && `<span>${escape(hop.protocol)}</span>`, hop.tls && `<span>${escape(hop.tls)}</span>`, hop.id && `<span>id ${escape(hop.id)}</span>`, hop.recipient && `<span>for ${escape(hop.recipient)}</span>`].filter(Boolean).join("")}</p>
-          <p class="hop-time">${escape(hop.date || "No time")}${hop.delay !== null ? ` <b>${escape(formatDelay(hop.delay))}</b>` : ""}</p>
+          <p class="hop-path"><strong>${escape(hop.from || t("unknown"))}</strong>${hop.address ? ` <code>${escape(hop.address)}</code>` : ""} ${icon("arrowLeft", 13).replace("<svg", '<svg class="hop-arrow"')} <strong>${escape(hop.by || t("unknown"))}</strong></p>
+          <p class="hop-meta">${[hop.protocol && `<span>${escape(hop.protocol)}</span>`, hop.tls && `<span>${escape(hop.tls)}</span>`, hop.id && `<span>${t("id {id}", { id: escape(hop.id) })}</span>`, hop.recipient && `<span>${t("for {recipient}", { recipient: escape(hop.recipient) })}</span>`].filter(Boolean).join("")}</p>
+          <p class="hop-time">${escape(hop.date || t("No time"))}${hop.delay !== null ? ` <b>${escape(formatDelay(hop.delay))}</b>` : ""}</p>
           ${hop.warnings.map((warning) => `<p class="hop-alert">${icon("alert", 13)}${escape(warning)}</p>`).join("")}
         </div>
       </li>`,
@@ -2940,7 +2961,7 @@ function detailsRoute(data: MessageDetails): string {
 		.join("");
 
 	return `
-    <p class="details-help">From the first server to yours. Only the last hops, added by your own server, can be trusted. Earlier hops are written by servers along the way and can be forged.${total !== null ? ` Total time ${escape(formatDelay(total).replace(/^\+/u, ""))}.` : ""}</p>
+    <p class="details-help">${t("From the first server to yours. Only the last hops, added by your own server, can be trusted. Earlier hops are written by servers along the way and can be forged.")}${total !== null ? ` ${t("Total time {duration}.", { duration: escape(formatDelay(total).replace(/^\+/u, "")) })}` : ""}</p>
     <ol class="details-route">${hops}</ol>`;
 }
 
@@ -2975,23 +2996,26 @@ function detailsHeaders(data: MessageDetails): string {
 	const rows = data.headers.filter((header) => !query || header.name.toLowerCase().includes(query) || header.value.toLowerCase().includes(query));
 	return rows.length > 0
 		? `<table class="details-table details-headers"><tbody>${rows.map((header) => `<tr><th>${highlighted(header.name, details.query.trim()).html}</th><td>${highlighted(header.value, details.query.trim()).html}</td></tr>`).join("")}</tbody></table>`
-		: `<p class="details-empty">No header matches.</p>`;
+		: `<p class="details-empty">${t("No header matches.")}</p>`;
 }
 
 function detailsSource(data: MessageDetails): string {
 	const { html, matches } = highlighted(data.source, details.query.trim());
-	const status = details.query.trim().length >= 2 ? `<p class="details-help">${matches === 1000 ? "1000 or more" : matches} matches</p>` : "";
-	const truncated = data.sourceTruncated ? `<p class="details-help">Only the first 2 MB are shown. Download the original to see everything.</p>` : "";
+	const status =
+		details.query.trim().length >= 2
+			? `<p class="details-help">${matches === 1000 ? t("1000 or more matches") : plural(matches, "{count} match", "{count} matches")}</p>`
+			: "";
+	const truncated = data.sourceTruncated ? `<p class="details-help">${t("Only the first 2 MB are shown. Download the original to see everything.")}</p>` : "";
 	return `${status}${truncated}<pre class="details-source">${html}</pre>`;
 }
 
 function detailsContent(): string {
 	if (details.loading) {
-		return `<div class="message-loading"><span class="auth-spinner"></span>Decrypting the original message</div>`;
+		return `<div class="message-loading"><span class="auth-spinner"></span>${t("Decrypting the original message")}</div>`;
 	}
 
 	if (details.error || !details.data) {
-		return `<p class="auth-error">${escape(details.error || "The message could not be read")}</p>`;
+		return `<p class="auth-error">${escape(details.error || t("The message could not be read"))}</p>`;
 	}
 
 	return details.tab === "overview"
@@ -3014,12 +3038,12 @@ function detailsDialog(): string {
 		([tab, label]) =>
 			`<button type="button" role="tab" aria-selected="${details.tab === tab}" class="${details.tab === tab ? "active" : ""}" data-action="details-tab" data-tab="${tab}">${label}</button>`,
 	).join("");
-	const tools = `${searchable ? `<label class="search-box details-search" for="details-query">${icon("search", 16)}<input id="details-query" name="details-query" data-input="details-query" value="${escape(details.query)}" placeholder="${details.tab === "headers" ? "Filter headers" : "Find in source"}" spellcheck="false" autocomplete="off"></label>` : ""}<button type="button" class="secondary-button" data-action="copy-details" ${details.data ? "" : "disabled"}>${details.tab === "source" ? "Copy source" : "Copy headers"}</button><button type="button" class="secondary-button" data-action="download-original" data-message="${escape(details.messageId)}">${icon("download", 15)}Download .eml</button>`;
+	const tools = `${searchable ? `<label class="search-box details-search" for="details-query">${icon("search", 16)}<input id="details-query" name="details-query" data-input="details-query" value="${escape(details.query)}" placeholder="${details.tab === "headers" ? t("Filter headers") : t("Find in source")}" spellcheck="false" autocomplete="off"></label>` : ""}<button type="button" class="secondary-button" data-action="copy-details" ${details.data ? "" : "disabled"}>${details.tab === "source" ? t("Copy source") : t("Copy headers")}</button><button type="button" class="secondary-button" data-action="download-original" data-message="${escape(details.messageId)}">${icon("download", 15)}${t("Download .eml")}</button>`;
 
 	return `
     <div class="compose-overlay">
       <section class="compose-card details-card" role="dialog" aria-modal="true" aria-labelledby="details-title">
-        <div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="details-title">${escape(message?.subject ?? "Message")}</h2></div><button class="icon-button" data-action="close-details" aria-label="Close details">${icon("x", 19)}</button></div>
+        <div class="compose-header"><div><span class="eyebrow">${t("Message details")}</span><h2 id="details-title">${escape(message?.subject ?? t("Message"))}</h2></div><button class="icon-button" data-action="close-details" aria-label="${t("Close details")}">${icon("x", 19)}</button></div>
         <div class="details-bar"><div class="details-tabs" role="tablist">${tabs}</div><div class="details-tools">${tools}</div></div>
         <div class="details-content">${detailsContent()}</div>
       </section>
@@ -3030,16 +3054,16 @@ async function originalMessage(id: string): Promise<Uint8Array<ArrayBuffer>> {
 	const listed = state.messages.find((item) => item.id === id);
 
 	if (!listed) {
-		throw new Error("The message was not found");
+		throw new Error(t("The message was not found"));
 	}
 
 	if (localMode()) {
-		if (!local.mailbox) throw new Error("The mailbox is not open");
+		if (!local.mailbox) throw new Error(t("The mailbox is not open"));
 		return local.mailbox.raw(id);
 	}
 
 	if (!unlockedVault) {
-		throw new Error("Vault is locked");
+		throw new Error(t("Vault is locked"));
 	}
 
 	const stored = await getVaultObject(state.auth.serverUrl, id);
@@ -3077,7 +3101,7 @@ async function showDetails(id: string): Promise<void> {
 		details.raw = raw;
 		details.data = messageDetails(raw);
 	} catch (error) {
-		details.error = error instanceof Error ? error.message : "The message could not be read";
+		details.error = error instanceof Error ? error.message : t("The message could not be read");
 	} finally {
 		details.loading = false;
 	}
@@ -3141,8 +3165,8 @@ function readerBody(message: MailMessage, full: MailMessage | undefined): string
 
 	const error = messageErrors.get(message.id);
 	return error
-		? `<div class="message-loading message-loading-error"><p>${escape(error)}</p><button data-action="retry-message" data-message="${message.id}">Try again</button></div>`
-		: `<div class="message-loading"><span class="auth-spinner"></span><p>Opening message</p></div>`;
+		? `<div class="message-loading message-loading-error"><p>${escape(error)}</p><button data-action="retry-message" data-message="${message.id}">${t("Try again")}</button></div>`
+		: `<div class="message-loading"><span class="auth-spinner"></span><p>${t("Opening message")}</p></div>`;
 }
 
 function securityButton(message: MailMessage): string {
@@ -3154,67 +3178,67 @@ function securityButton(message: MailMessage): string {
 	const scheme = pgp?.smime ? "S/MIME" : "OpenPGP";
 	let label =
 		pgp?.kind === "signed"
-			? `${scheme} signed`
+			? t("{scheme} signed", { scheme })
 			: message.encrypted
 				? pgp
-					? `${scheme} encrypted`
-					: "Encrypted"
+					? t("{scheme} encrypted", { scheme })
+					: t("Encrypted")
 				: localMode()
-					? "Fetched over TLS"
-					: "Vault protected";
+					? t("Fetched over TLS")
+					: t("Vault protected");
 	let tone = "good";
 	let symbol = message.encrypted ? "lock" : "shield";
 
-	if (pgp?.kind === "decrypted" && signature === "verified") label = "Encrypted & signed";
-	if (pgp?.kind === "signed" && signature === "verified") label = "Signature verified";
+	if (pgp?.kind === "decrypted" && signature === "verified") label = t("Encrypted & signed");
+	if (pgp?.kind === "signed" && signature === "verified") label = t("Signature verified");
 	if (rating === "dangerous" || rating === "suspicious") {
 		label = RATING_LABELS[rating];
 		tone = rating === "dangerous" ? "bad" : "warn";
 		symbol = rating === "dangerous" ? "alert" : "shieldAlert";
 	} else if (pgp?.kind === "locked") {
-		label = pgp.needsUnlock ? "Keys locked" : pgp.needsKey ? "Key not on this device" : "Cannot decrypt";
+		label = pgp.needsUnlock ? t("Keys locked") : pgp.needsKey ? t("Key not on this device") : t("Cannot decrypt");
 		tone = "warn";
 		symbol = "shieldAlert";
 	} else if (signature === "invalid" || signature === "mismatch") {
-		label = signature === "mismatch" ? "Signer mismatch" : "Invalid signature";
+		label = signature === "mismatch" ? t("Signer mismatch") : t("Invalid signature");
 		tone = "bad";
 		symbol = "alert";
 	} else if (pgp?.smime && signature === "unknown") {
-		label = "Signature not trusted";
+		label = t("Signature not trusted");
 		tone = "warn";
 		symbol = "shieldAlert";
 	} else if (logoUnverified) {
-		label = logo.certified ? "Sender unverified" : "Logo unverified";
+		label = logo.certified ? t("Sender unverified") : t("Logo unverified");
 		tone = "warn";
 		symbol = "shieldAlert";
 	}
 
-	return `<div class="message-security-row" data-message-security="${escape(message.id)}"><button type="button" class="message-security-button security-${tone}" data-action="open-security" data-message="${escape(message.id)}" aria-haspopup="dialog" title="${escape(label)}. Open security details"><span class="message-security-main">${icon(symbol, 15)}<span>${escape(label)}</span></span><span class="message-security-separator" aria-hidden="true">|</span><span class="message-security-action">Security details</span></button></div>`;
+	return `<div class="message-security-row" data-message-security="${escape(message.id)}"><button type="button" class="message-security-button security-${tone}" data-action="open-security" data-message="${escape(message.id)}" aria-haspopup="dialog" title="${t("{label}. Open security details", { label: escape(label) })}"><span class="message-security-main">${icon(symbol, 15)}<span>${escape(label)}</span></span><span class="message-security-separator" aria-hidden="true">|</span><span class="message-security-action">${t("Security details")}</span></button></div>`;
 }
 
 function securityFingerprint(label: string, fingerprint: string): string {
 	const grouped = fingerprint.match(/.{1,4}/gu)?.join(" ") ?? fingerprint;
-	return `<div><dt>${escape(label)}</dt><dd class="security-fingerprint"><code>${escape(grouped)}</code><button type="button" class="text-button" data-action="copy-pgp-fingerprint" data-fingerprint="${escape(fingerprint)}" aria-label="Copy ${escape(label.toLowerCase())}">Copy</button></dd></div>`;
+	return `<div><dt>${escape(label)}</dt><dd class="security-fingerprint"><code>${escape(grouped)}</code><button type="button" class="text-button" data-action="copy-pgp-fingerprint" data-fingerprint="${escape(fingerprint)}" aria-label="${t("Copy {label}", { label: escape(label.toLowerCase()) })}">${t("Copy")}</button></dd></div>`;
 }
 
 function securityKeyFacts(key: KeyUse): string {
 	return `<dl class="security-key-facts">
-		<div><dt>Key format</dt><dd>OpenPGP v${key.version}</dd></div>
-		<div><dt>Algorithm</dt><dd>${escape(key.algorithm)}</dd></div>
-		<div><dt>Quantum status</dt><dd><span class="security-quantum ${key.postQuantum ? "security-quantum-hybrid" : ""}">${key.postQuantum ? "Hybrid post-quantum algorithm" : "Classical algorithm"}</span></dd></div>
-		${securityFingerprint("Key fingerprint", key.fingerprint)}
-		${key.primaryFingerprint !== key.fingerprint ? securityFingerprint("Primary key fingerprint", key.primaryFingerprint) : ""}
+		<div><dt>${t("Key format")}</dt><dd>${t("OpenPGP v{version}", { version: key.version })}</dd></div>
+		<div><dt>${t("Algorithm")}</dt><dd>${escape(key.algorithm)}</dd></div>
+		<div><dt>${t("Quantum status")}</dt><dd><span class="security-quantum ${key.postQuantum ? "security-quantum-hybrid" : ""}">${key.postQuantum ? t("Hybrid post-quantum algorithm") : t("Classical algorithm")}</span></dd></div>
+		${securityFingerprint(t("Key fingerprint"), key.fingerprint)}
+		${key.primaryFingerprint !== key.fingerprint ? securityFingerprint(t("Primary key fingerprint"), key.primaryFingerprint) : ""}
 	</dl>`;
 }
 
 function certificateFacts(facts: CertificateFacts): string {
 	return `<dl class="security-key-facts">
-		<div><dt>Issued to</dt><dd>${escape(facts.name)}</dd></div>
-		<div><dt>Addresses</dt><dd>${escape(facts.emails.join(", ") || "None")}</dd></div>
-		<div><dt>Issued by</dt><dd>${escape(facts.issuer)}</dd></div>
-		<div><dt>Valid</dt><dd>${escape(keyDate(facts.notBefore))} to ${escape(keyDate(facts.notAfter))}</dd></div>
-		<div><dt>Key</dt><dd>${escape(facts.key)}</dd></div>
-		${securityFingerprint("SHA-256 fingerprint", facts.fingerprint)}
+		<div><dt>${t("Issued to")}</dt><dd>${escape(facts.name)}</dd></div>
+		<div><dt>${t("Addresses")}</dt><dd>${escape(facts.emails.join(", ") || t("None"))}</dd></div>
+		<div><dt>${t("Issued by")}</dt><dd>${escape(facts.issuer)}</dd></div>
+		<div><dt>${t("Valid")}</dt><dd>${t("{from} to {until}", { from: escape(keyDate(facts.notBefore)), until: escape(keyDate(facts.notAfter)) })}</dd></div>
+		<div><dt>${t("Key")}</dt><dd>${escape(facts.key)}</dd></div>
+		${securityFingerprint(t("SHA-256 fingerprint"), facts.fingerprint)}
 	</dl>`;
 }
 
@@ -3228,27 +3252,27 @@ function smimeSecurity(messageId: string, held: PgpState): string {
 			const status =
 				signer.status === "verified"
 					? signer.trust === "you"
-						? "Verified, trusted by you"
-						: "Verified signature"
+						? t("Verified, trusted by you")
+						: t("Verified signature")
 					: signer.status === "mismatch"
-						? "Valid signature, sender mismatch"
+						? t("Valid signature, sender mismatch")
 						: signer.status === "invalid"
-							? "Invalid signature"
+							? t("Invalid signature")
 							: signer.status === "untrusted"
-								? "Signature not trusted"
-								: "Signature could not be checked";
+								? t("Signature not trusted")
+								: t("Signature could not be checked");
 			const tone = signer.status === "verified" ? "good" : signer.status === "invalid" ? "bad" : "warn";
 			const fingerprint = signer.certificate?.fingerprint ?? "";
 			const action = signer.canTrust
-				? `<p><button type="button" class="secondary-button" data-action="smime-trust" data-fingerprint="${escape(fingerprint)}">Trust this certificate</button></p><p class="security-key-note">Trust it only after you compared the fingerprint with the sender in another way, such as a phone call.</p>`
+				? `<p><button type="button" class="secondary-button" data-action="smime-trust" data-fingerprint="${escape(fingerprint)}">${t("Trust this certificate")}</button></p><p class="security-key-note">${t("Trust it only after you compared the fingerprint with the sender in another way, such as a phone call.")}</p>`
 				: signer.trust === "you"
-					? `<p><button type="button" class="secondary-button" data-action="smime-distrust" data-fingerprint="${escape(fingerprint)}">Stop trusting this certificate</button></p>`
+					? `<p><button type="button" class="secondary-button" data-action="smime-distrust" data-fingerprint="${escape(fingerprint)}">${t("Stop trusting this certificate")}</button></p>`
 					: "";
-			return `<section class="security-modal-section${signer.status === "invalid" ? " security-modal-invalid" : signer.status === "verified" ? "" : " security-modal-warning"}"><h3>${details.signers.length > 1 ? `Signature ${index + 1}` : "Signature"}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${tone}">${escape(status)}</span>${signer.certificate?.emails[0] ? `<span>${escape(signer.certificate.emails[0])}</span>` : ""}</p>${signer.reason ? `<p>${escape(signer.reason)}</p>` : ""}${signer.certificate ? certificateFacts(signer.certificate) : ""}<dl class="security-key-facts"><div><dt>Signature</dt><dd>${escape(signer.algorithm)}</dd></div>${signer.signedAt ? `<div><dt>Signed</dt><dd>${escape(displayDateTime(new Date(signer.signedAt)))}</dd></div>` : ""}${signer.chain.length > 0 ? `<div><dt>Issued through</dt><dd>${escape(signer.chain.join(", "))}</dd></div>` : ""}</dl>${action}</section>`;
+			return `<section class="security-modal-section${signer.status === "invalid" ? " security-modal-invalid" : signer.status === "verified" ? "" : " security-modal-warning"}"><h3>${details.signers.length > 1 ? `${t("Signature")} ${index + 1}` : t("Signature")}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${tone}">${escape(status)}</span>${signer.certificate?.emails[0] ? `<span>${escape(signer.certificate.emails[0])}</span>` : ""}</p>${signer.reason ? `<p>${escape(signer.reason)}</p>` : ""}${signer.certificate ? certificateFacts(signer.certificate) : ""}<dl class="security-key-facts"><div><dt>${t("Signature")}</dt><dd>${escape(signer.algorithm)}</dd></div>${signer.signedAt ? `<div><dt>${t("Signed")}</dt><dd>${escape(displayDateTime(new Date(signer.signedAt)))}</dd></div>` : ""}${signer.chain.length > 0 ? `<div><dt>${t("Issued through")}</dt><dd>${escape(signer.chain.join(", "))}</dd></div>` : ""}</dl>${action}</section>`;
 		})
 		.join("");
 	const encryption = details.cipher
-		? `<section class="security-modal-section${details.authenticated || !withoutIntegrity(messageId) ? "" : " security-modal-warning"}"><h3>Encryption</h3><p>This copy was decrypted with your certificate.</p><dl class="security-key-facts"><div><dt>Cipher</dt><dd>${escape(details.cipher)}</dd></div>${details.keyAlgorithm ? `<div><dt>Key exchange</dt><dd>${escape(details.keyAlgorithm)}</dd></div>` : ""}</dl>${details.authenticated ? "" : `<p class="security-key-note">This cipher does not detect changes made to the message on the way. ${withoutIntegrity(messageId) ? "Remote content stays blocked for this message." : "The verified signature shows that this message was not changed."}</p>`}${details.recipient ? certificateFacts(details.recipient) : ""}</section>`
+		? `<section class="security-modal-section${details.authenticated || !withoutIntegrity(messageId) ? "" : " security-modal-warning"}"><h3>${t("Encryption")}</h3><p>${t("This copy was decrypted with your certificate.")}</p><dl class="security-key-facts"><div><dt>${t("Cipher")}</dt><dd>${escape(details.cipher)}</dd></div>${details.keyAlgorithm ? `<div><dt>${t("Key exchange")}</dt><dd>${escape(details.keyAlgorithm)}</dd></div>` : ""}</dl>${details.authenticated ? "" : `<p class="security-key-note">${t("This cipher does not detect changes made to the message on the way.")} ${withoutIntegrity(messageId) ? t("Remote content stays blocked for this message.") : t("The verified signature shows that this message was not changed.")}</p>`}${details.recipient ? certificateFacts(details.recipient) : ""}</section>`
 		: "";
 	return `${encryption}${signers}`;
 }
@@ -3277,18 +3301,20 @@ function securityDialog(): string {
 
 	const pgp = pgpStates.get(message.id);
 	const described = pgp ? describeState(pgp) : null;
-	const protectionLabel = described?.label ?? (message.encrypted ? "OpenPGP encrypted" : localMode() ? "Fetched over TLS" : "Vault protected");
+	const protectionLabel = described?.label ?? (message.encrypted ? t("OpenPGP encrypted") : localMode() ? t("Fetched over TLS") : t("Vault protected"));
 	const protectionDetail =
 		described?.detail ??
 		(message.encrypted
 			? localMode()
-				? "This message is OpenPGP encrypted. Mail servers you sign in to directly cannot use your RabbitMail OpenPGP keys, so it cannot be opened here."
-				: "OpenPGP details are not available yet."
+				? t("This message is OpenPGP encrypted. Mail servers you sign in to directly cannot use your RabbitMail OpenPGP keys, so it cannot be opened here.")
+				: t("OpenPGP details are not available yet.")
 			: localMode()
-				? `This device read it from ${local.mailbox?.account.imap.host ?? "your mail server"} over an encrypted connection. Your mail provider stores it and can read it.`
-				: "This message is protected in your vault.");
+				? t("This device read it from {host} over an encrypted connection. Your mail provider stores it and can read it.", {
+						host: local.mailbox?.account.imap.host ?? t("your mail server"),
+					})
+				: t("This message is protected in your vault."));
 	const encryption = pgp?.decryptionKey
-		? `<section class="security-modal-section"><h3>Encryption key</h3><p>This copy was decrypted with your key.</p>${securityKeyFacts(pgp.decryptionKey)}${pgp.decryptionKey.postQuantum ? '<p class="security-key-note">This describes your recipient key. Other recipients may have received copies encrypted to different algorithms.</p>' : ""}</section>`
+		? `<section class="security-modal-section"><h3>${t("Encryption key")}</h3><p>${t("This copy was decrypted with your key.")}</p>${securityKeyFacts(pgp.decryptionKey)}${pgp.decryptionKey.postQuantum ? `<p class="security-key-note">${t("This describes your recipient key. Other recipients may have received copies encrypted to different algorithms.")}</p>` : ""}</section>`
 		: "";
 	const evidence = pgp?.signature.evidence ?? [];
 	const signatures = evidence
@@ -3296,28 +3322,28 @@ function securityDialog(): string {
 			const status =
 				proof.valid === true
 					? proof.matchesSender === false
-						? "Valid signature, sender mismatch"
-						: "Verified signature"
+						? t("Valid signature, sender mismatch")
+						: t("Verified signature")
 					: proof.valid === false
-						? "Invalid signature"
-						: "Signer key unavailable";
+						? t("Invalid signature")
+						: t("Signer key unavailable");
 			const statusTone = proof.valid === false ? "bad" : proof.valid !== true || proof.matchesSender === false ? "warn" : "good";
 			const facts = proof.signingKey
 				? securityKeyFacts(proof.signingKey)
-				: `<dl class="security-key-facts"><div><dt>Claimed algorithm</dt><dd>${escape(proof.signatureAlgorithm)}</dd></div>${proof.fingerprint ? securityFingerprint("Claimed fingerprint", proof.fingerprint) : proof.keyId ? `<div><dt>Claimed key ID</dt><dd><code>${escape(proof.keyId)}</code></dd></div>` : ""}</dl>`;
-			return `<section class="security-modal-section${proof.valid === false ? " security-modal-invalid" : proof.matchesSender === false ? " security-modal-warning" : ""}"><h3>${evidence.length > 1 ? `Signature ${index + 1}` : "Signature"}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${statusTone}">${escape(status)}</span>${proof.signerEmail ? `<span>${escape(proof.signerEmail)}</span>` : ""}</p>${facts}<dl class="security-key-facts"><div><dt>Signature packet</dt><dd>OpenPGP v${proof.signatureVersion}</dd></div><div><dt>Hash</dt><dd>${escape(proof.hashAlgorithm)}</dd></div>${proof.created ? `<div><dt>Signed at</dt><dd>${escape(displayDateTime(new Date(proof.created)))}</dd></div>` : ""}</dl>${proof.valid !== true ? '<p class="security-key-note">These signature fields do not establish the sender’s identity until the signature is verified.</p>' : ""}</section>`;
+				: `<dl class="security-key-facts"><div><dt>${t("Claimed algorithm")}</dt><dd>${escape(proof.signatureAlgorithm)}</dd></div>${proof.fingerprint ? securityFingerprint(t("Claimed fingerprint"), proof.fingerprint) : proof.keyId ? `<div><dt>${t("Claimed key ID")}</dt><dd><code>${escape(proof.keyId)}</code></dd></div>` : ""}</dl>`;
+			return `<section class="security-modal-section${proof.valid === false ? " security-modal-invalid" : proof.matchesSender === false ? " security-modal-warning" : ""}"><h3>${evidence.length > 1 ? `${t("Signature")} ${index + 1}` : t("Signature")}</h3><p class="security-signature-summary"><span class="security-proof-status security-proof-${statusTone}">${escape(status)}</span>${proof.signerEmail ? `<span>${escape(proof.signerEmail)}</span>` : ""}</p>${facts}<dl class="security-key-facts"><div><dt>${t("Signature packet")}</dt><dd>${t("OpenPGP v{signatureVersion}", { signatureVersion: proof.signatureVersion })}</dd></div><div><dt>${t("Hash")}</dt><dd>${escape(proof.hashAlgorithm)}</dd></div>${proof.created ? `<div><dt>${t("Signed at")}</dt><dd>${escape(displayDateTime(new Date(proof.created)))}</dd></div>` : ""}</dl>${proof.valid !== true ? `<p class="security-key-note">${t("These signature fields do not establish the sender’s identity until the signature is verified.")}</p>` : ""}</section>`;
 		})
 		.join("");
 	const formatNote =
 		pgp && (encryption || signatures)
-			? '<p class="security-format-note">OpenPGP v6 describes the key format. Post-quantum protection depends on the algorithm used, not the version number.</p>'
+			? `<p class="security-format-note">${t("OpenPGP v6 describes the key format. Post-quantum protection depends on the algorithm used, not the version number.")}</p>`
 			: "";
 	const picture = senderIcon(message);
 	const logo = picture
-		? `<section class="security-modal-section${picture.kind === "unverified" ? " security-modal-warning" : ""}"><h3>Sender logo</h3><p>${escape(picture.heading)}</p>${picture.details.length > 0 ? `<ul>${picture.details.map((detail) => `<li>${escape(detail)}</li>`).join("")}</ul>` : ""}</section>`
+		? `<section class="security-modal-section${picture.kind === "unverified" ? " security-modal-warning" : ""}"><h3>${t("Sender logo")}</h3><p>${escape(picture.heading)}</p>${picture.details.length > 0 ? `<ul>${picture.details.map((detail) => `<li>${escape(detail)}</li>`).join("")}</ul>` : ""}</section>`
 		: "";
 
-	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">Message details</span><h2 id="security-modal-title">Security and sender</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="Close security details">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>Message protection</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${encryption}${signatures}${pgp ? smimeSecurity(message.id, pgp) : ""}${formatNote}${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">Done</button></div></section></div>`;
+	return `<div class="compose-overlay security-modal-overlay"><section class="compose-card security-modal-card" role="dialog" aria-modal="true" aria-labelledby="security-modal-title"><div class="compose-header"><div><span class="eyebrow">${t("Message details")}</span><h2 id="security-modal-title">${t("Security and sender")}</h2></div><button type="button" class="icon-button" data-action="close-security" aria-label="${t("Close security details")}">${icon("x", 19)}</button></div><div class="security-modal-content"><section class="security-modal-section"><h3>${t("Message protection")}</h3><p><strong>${escape(protectionLabel)}</strong></p><p>${escape(protectionDetail)}</p></section>${encryption}${signatures}${pgp ? smimeSecurity(message.id, pgp) : ""}${formatNote}${trustSection(message)}${logo}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-security">${t("Done")}</button></div></section></div>`;
 }
 
 function invitationCard(message: MailMessage, invite: NonNullable<MailMessage["calendarInvite"]>): string {
@@ -3343,34 +3369,35 @@ function invitationCard(message: MailMessage, invite: NonNullable<MailMessage["c
 	const info: InvitationInfo = calendarInviteInfo.get(message.id) ?? { kind: "event", answer: null, note: "", action: "" };
 	const kind = info.kind === "event" && invite.method === "cancel" ? "cancel" : info.kind === "event" && invite.method === "reply" ? "reply" : info.kind;
 	const answer = status?.answer ?? info.answer;
-	const open = day ? `<button type="button" class="secondary-button" data-action="open-calendar" data-day="${day}">Open calendar</button>` : "";
+	const open = day ? `<button type="button" class="secondary-button" data-action="open-calendar" data-day="${day}">${t("Open calendar")}</button>` : "";
 	const choice = (value: string, label: string) =>
 		`<button type="button" class="${answer === value ? "primary-button" : "secondary-button"}" data-action="calendar-invite-answer" data-message="${id}" data-answer="${value}" aria-pressed="${answer === value}" ${busy ? "disabled" : ""}>${label}</button>`;
-	const answers: Record<string, string> = { accepted: "accepted", declined: "declined", tentative: "answered maybe", delegated: "sent someone else" };
-	const headline =
-		kind === "reply"
-			? `${message.sender || message.senderAddress} ${answers[info.answer ?? ""] ?? "answered"}`
-			: kind === "cancel"
-				? "This event was cancelled"
-				: "";
+	const name = message.sender || message.senderAddress;
+	const answers: Record<string, string> = {
+		accepted: t("{name} accepted", { name }),
+		declined: t("{name} declined", { name }),
+		tentative: t("{name} answered maybe", { name }),
+		delegated: t("{name} sent someone else", { name }),
+	};
+	const headline = kind === "reply" ? (answers[info.answer ?? ""] ?? t("{name} answered", { name })) : kind === "cancel" ? t("This event was cancelled") : "";
 	const actions =
 		kind === "request"
-			? `${info.action === "update" && !status ? `<button type="button" class="primary-button" data-action="calendar-invite-update" data-message="${id}">Update calendar</button>` : ""}${choice("accepted", "Accept")}${choice("tentative", "Maybe")}${choice("declined", "Decline")}${answer === "accepted" || answer === "tentative" ? open : ""}`
+			? `${info.action === "update" && !status ? `<button type="button" class="primary-button" data-action="calendar-invite-update" data-message="${id}">${t("Update calendar")}</button>` : ""}${choice("accepted", t("Accept"))}${choice("tentative", t("Maybe"))}${choice("declined", t("Decline"))}${answer === "accepted" || answer === "tentative" ? open : ""}`
 			: kind === "outdated"
 				? open
 				: kind === "reply"
 					? info.action === "record" && status?.state !== "added"
-						? `<button type="button" class="primary-button" data-action="calendar-invite-record" data-message="${id}" ${busy ? "disabled" : ""}>Record answer</button>`
+						? `<button type="button" class="primary-button" data-action="calendar-invite-record" data-message="${id}" ${busy ? "disabled" : ""}>${t("Record answer")}</button>`
 						: open
 					: kind === "cancel"
 						? info.action === "remove" && status?.state !== "added"
-							? `<button type="button" class="primary-button" data-action="calendar-invite-remove" data-message="${id}" ${busy ? "disabled" : ""}>Remove from calendar</button>`
+							? `<button type="button" class="primary-button" data-action="calendar-invite-remove" data-message="${id}" ${busy ? "disabled" : ""}>${t("Remove from calendar")}</button>`
 							: ""
 						: status?.state === "added" || ownMessage(message)
 							? open
-							: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${id}" ${busy ? "disabled" : ""}>${busy ? "Adding" : "Add to calendar"}</button>`;
+							: `<button type="button" class="primary-button" data-action="calendar-add-invite" data-message="${id}" ${busy ? "disabled" : ""}>${busy ? t("Adding") : t("Add to calendar")}</button>`;
 	const note = status && !busy ? status.text : info.note;
-	return `<div class="calendar-invite${kind === "cancel" ? " cancelled" : ""}"><div class="calendar-invite-date"><span>${escape(start.toLocaleDateString([], { month: "short" }))}</span><strong>${start.getDate()}</strong></div><div class="calendar-invite-text">${headline ? `<em>${escape(headline)}</em>` : ""}<strong>${escape(invite.event.summary)}</strong><span>${icon("clock", 13)}${escape(eventSchedule(invite.event))}</span>${invite.event.location ? `<span>${icon("pin", 13)}${escape(invite.event.location)}</span>` : ""}${note ? `<small class="${status?.state === "failed" ? "failed" : ""}">${escape(note)}</small>` : ""}</div>${actions ? `<div class="calendar-invite-actions">${actions}</div>` : ""}</div>`;
+	return `<div class="calendar-invite${kind === "cancel" ? " cancelled" : ""}"><div class="calendar-invite-date"><span>${escape(start.toLocaleDateString(locale(), { month: "short" }))}</span><strong>${start.getDate()}</strong></div><div class="calendar-invite-text">${headline ? `<em>${escape(headline)}</em>` : ""}<strong>${escape(invite.event.summary)}</strong><span>${icon("clock", 13)}${escape(eventSchedule(invite.event))}</span>${invite.event.location ? `<span>${icon("pin", 13)}${escape(invite.event.location)}</span>` : ""}${note ? `<small class="${status?.state === "failed" ? "failed" : ""}">${escape(note)}</small>` : ""}</div>${actions ? `<div class="calendar-invite-actions">${actions}</div>` : ""}</div>`;
 }
 
 function calendarIdentity(): { addresses: string[]; primary: string; name: string } | null {
@@ -3399,7 +3426,7 @@ async function sendCalendarMail(message: SchedulingMessage): Promise<void> {
 		const mailbox = local.mailbox;
 
 		if (!mailbox) {
-			throw new Error("The mailbox is not open");
+			throw new Error(t("The mailbox is not open"));
 		}
 
 		const account = mailbox.account;
@@ -3415,7 +3442,7 @@ async function sendCalendarMail(message: SchedulingMessage): Promise<void> {
 		const result = await mailbox.send(account.email, composed.envelope, composed.raw);
 
 		if (result.accepted.length === 0) {
-			throw new Error(`${account.smtp.host} refused every recipient`);
+			throw new Error(t("{host} refused every recipient", { host: account.smtp.host }));
 		}
 
 		if (!mailbox.sentIsAutomatic() && mailbox.pathOf("sent") !== undefined) {
@@ -3430,7 +3457,7 @@ async function sendCalendarMail(message: SchedulingMessage): Promise<void> {
 	const sender = sendingAccounts().find((account) => account.address.toLowerCase() === message.from);
 
 	if (!native || !sender) {
-		throw new Error(`This mailbox cannot send from ${message.from}`);
+		throw new Error(t("This mailbox cannot send from {from}", { from: message.from }));
 	}
 
 	const outgoing = { to: message.to, subject: message.subject, text: message.text, calendar };
@@ -3439,7 +3466,7 @@ async function sendCalendarMail(message: SchedulingMessage): Promise<void> {
 		: await sendMail(state.auth.serverUrl, sender.id, outgoing);
 
 	if (result.accepted.length === 0) {
-		throw new Error("The mail server refused every recipient");
+		throw new Error(t("The mail server refused every recipient"));
 	}
 
 	if (result.archived) {
@@ -3458,25 +3485,29 @@ function messageBlock(message: MailMessage, footer = { notice: "", actions: "" }
 	const shown = full ?? message;
 	const attachments = (shown.attachments ?? (shown.attachment ? [shown.attachment] : []))
 		.map((attachment, index) =>
-			full?.calendarInvite && attachment.name === "Attachment"
+			full?.calendarInvite && attachment.name === t("Attachment")
 				? ""
-				: `<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div><button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}Download</button></div>`,
+				: `<div class="attachment-card"><span>${icon("paperclip", 20)}</span><div><strong>${escape(attachment.name)}</strong><small>${escape(attachment.size)}</small></div><button data-action="download-attachment" data-message="${message.id}" data-index="${index}">${icon("download", 14)}${t("Download")}</button></div>`,
 		)
 		.join("");
-	const copies = message.cc && message.cc.length > 0 ? `, Cc ${message.cc.join(", ")}` : "";
+	const recipients = escape(message.recipients.join(", ") || t("undisclosed recipients"));
+	const recipientLine =
+		message.cc && message.cc.length > 0
+			? t("To {recipients}, Cc {copies}", { recipients, copies: escape(message.cc.join(", ")) })
+			: t("To {recipients}", { recipients });
 	const inviteNotice = full?.calendarInvite ? invitationCard(message, full.calendarInvite) : "";
 	return `
-        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}${unsubscribeButton(message, full)}</p><span class="recipient-line">To ${escape(message.recipients.join(", ") || "undisclosed recipients")}${escape(copies)}</span></div><time>${escape(message.date)}</time></div>
+        <div class="sender-detail">${senderAvatar(message)}<div><p class="sender-line"><strong>${escape(message.sender)}</strong>${senderAddressButton(message)}${unsubscribeButton(message, full)}</p><span class="recipient-line">${recipientLine}</span></div><time>${escape(message.date)}</time></div>
         ${securityButton(message)}
-        ${pgpStates.get(message.id)?.needsUnlock ? `<div class="pgp-unlock-notice"><p>Unlock your keys to read this message</p><button type="button" data-action="pgp-unlock">Unlock</button></div>` : ""}
-        ${pgpStates.get(message.id)?.needsKey ? (pgpStates.get(message.id)?.smime ? `<div class="pgp-unlock-notice"><p>Your S/MIME certificate is not on this device. Import its file to read this message</p><button type="button" data-action="smime-import-key">Import certificate</button></div>` : `<div class="pgp-unlock-notice"><p>Your private key is not on this device. Import it from your backup to read this message</p><button type="button" data-action="pgp-import-key">Import key</button></div>`) : ""}
+        ${pgpStates.get(message.id)?.needsUnlock ? `<div class="pgp-unlock-notice"><p>${t("Unlock your keys to read this message")}</p><button type="button" data-action="pgp-unlock">${t("Unlock")}</button></div>` : ""}
+        ${pgpStates.get(message.id)?.needsKey ? (pgpStates.get(message.id)?.smime ? `<div class="pgp-unlock-notice"><p>${t("Your S/MIME certificate is not on this device. Import its file to read this message")}</p><button type="button" data-action="smime-import-key">${t("Import certificate")}</button></div>` : `<div class="pgp-unlock-notice"><p>${t("Your private key is not on this device. Import it from your backup to read this message")}</p><button type="button" data-action="pgp-import-key">${t("Import key")}</button></div>`) : ""}
         ${inviteNotice}
         ${readerBody(message, full)}
 		${full ? messageDisplayControls(full) : ""}
         ${attachments}
         ${footer.notice}
         ${sharedActivityNote(message)}
-        ${full && (canWrite() || footer.actions) ? `<div class="reply-row">${canWrite() ? `<button data-action="reply" data-message="${message.id}">${icon("reply", 17)}Reply</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}Reply all</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}Forward</button>` : ""}${footer.actions}</div>` : ""}`;
+        ${full && (canWrite() || footer.actions) ? `<div class="reply-row">${canWrite() ? `<button data-action="reply" data-message="${message.id}">${icon("reply", 17)}${t("Reply")}</button><button data-action="reply-all" data-message="${message.id}">${icon("replyAll", 17)}${t("Reply all")}</button><button data-action="forward" data-message="${message.id}">${icon("forward", 17)}${t("Forward")}</button>` : ""}${footer.actions}</div>` : ""}`;
 }
 
 function folderLabel(folder: string): string {
@@ -3487,10 +3518,10 @@ function threadEntry(message: MailMessage, footer?: { notice: string; actions: s
 	const elsewhere = message.folder !== state.folder ? `<span class="tag folder-tag">${escape(folderLabel(message.folder))}</span>` : "";
 
 	if (!threadView.expanded.has(message.id)) {
-		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? "me" : message.sender)}</strong>${elsewhere}<span class="thread-preview">${escape(previewWithoutQuote(message.preview))}</span><time>${escape(message.time)}</time></button>`;
+		return `<button type="button" class="thread-collapsed${message.unread ? " thread-unread" : ""}" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="false">${senderAvatar(message, true)}<strong>${escape(ownMessage(message) ? t("me") : message.sender)}</strong>${elsewhere}<span class="thread-preview">${escape(previewWithoutQuote(message.preview))}</span><time>${escape(message.time)}</time></button>`;
 	}
 
-	return `<section class="thread-message" data-thread-message="${message.id}"><button type="button" class="thread-message-top" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="Collapse message from ${escape(message.sender)}" title="Collapse message">${elsewhere}<span class="thread-fold" aria-hidden="true">${icon("chevronUp", 16)}</span></button>${messageBlock(message, footer)}</section>`;
+	return `<section class="thread-message" data-thread-message="${message.id}"><button type="button" class="thread-message-top" data-action="toggle-thread-message" data-message="${message.id}" aria-expanded="true" aria-label="${t("Collapse message from {sender}", { sender: escape(message.sender) })}" title="${t("Collapse message")}">${elsewhere}<span class="thread-fold" aria-hidden="true">${icon("chevronUp", 16)}</span></button>${messageBlock(message, footer)}</section>`;
 }
 
 function reader(): string {
@@ -3498,7 +3529,7 @@ function reader(): string {
 	const message = conversation?.inFolder.at(-1) ?? conversation?.latest;
 
 	if (!conversation || !message) {
-		return `<section class="reader-column"><div class="reader-empty"><span>${icon("inbox", 26)}</span><h2>Select a message</h2><p>Choose a conversation to read it here.</p></div></section>`;
+		return `<section class="reader-column"><div class="reader-empty"><span>${icon("inbox", 26)}</span><h2>${t("Select a message")}</h2><p>${t("Choose a conversation to read it here.")}</p></div></section>`;
 	}
 
 	const thread = conversation.members.length > 1;
@@ -3509,7 +3540,13 @@ function reader(): string {
 	const labelling = labelTargets.some(canLabel);
 	const subjectLabels = labelChips([...labelled.some], undefined, labelling ? { message: message.id, thread } : undefined);
 	const permanent = message.folder === "trash" || !canMove(message);
-	const deleteLabel = permanent ? (thread ? "Delete conversation permanently" : "Delete permanently") : thread ? "Move conversation to Trash" : "Move to Trash";
+	const deleteLabel = permanent
+		? thread
+			? t("Delete conversation permanently")
+			: t("Delete permanently")
+		: thread
+			? t("Move conversation to Trash")
+			: t("Move to Trash");
 
 	if (thread) {
 		syncThreadView(conversation);
@@ -3517,7 +3554,7 @@ function reader(): string {
 
 	const footer = { notice: reminderNotice(message, thread ? conversation : undefined), actions: reminderActions(message, thread ? conversation : undefined) };
 	const body = thread
-		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${conversation.members.length} messages</span></div>${subjectLabels ? `<div class="reader-labels">${subjectLabels}</div>` : ""}
+		? `<div class="reader-subject"><h2>${escape(conversation.members[0]?.subject ?? message.subject)}</h2><span class="thread-size">${plural(conversation.members.length, "{count} message", "{count} messages")}</span></div>${subjectLabels ? `<div class="reader-labels">${subjectLabels}</div>` : ""}
         <div class="thread-list">${conversation.members.map((member) => threadEntry(member, member.id === message.id ? footer : undefined)).join("")}</div>`
 		: `<div class="reader-subject"><h2>${escape(message.subject)}</h2></div>${subjectLabels ? `<div class="reader-labels">${subjectLabels}</div>` : ""}
         ${messageBlock(message, footer)}`;
@@ -3525,15 +3562,15 @@ function reader(): string {
 	return `
     <section class="reader-column">
       <header class="reader-toolbar">
-        <button class="mobile-back icon-button" data-action="mobile-messages" aria-label="Back to messages">${icon("arrowLeft", 20)}</button>
+        <button class="mobile-back icon-button" data-action="mobile-messages" aria-label="${t("Back to messages")}">${icon("arrowLeft", 20)}</button>
         <div class="reader-actions">
-          ${canSnooze(message) ? `<button class="icon-button" data-action="snooze-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Snooze conversation" : "Snooze"}" title="${thread ? "Snooze conversation" : "Snooze"}">${icon("clock")}</button>` : ""}
-          ${message.folder === "snoozed" && (message.indexed || localMode()) ? `<button class="icon-button" data-action="unsnooze-message" data-message="${message.id}"${threadAttribute} aria-label="Unsnooze" title="Unsnooze">${icon("inbox")}</button>` : ""}
-          ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? "Archive conversation" : "Archive"}" title="${thread ? "Archive conversation" : "Archive"}">${icon("archive")}</button>` : ""}
+          ${canSnooze(message) ? `<button class="icon-button" data-action="snooze-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? t("Snooze conversation") : t("Snooze")}" title="${thread ? t("Snooze conversation") : t("Snooze")}">${icon("clock")}</button>` : ""}
+          ${message.folder === "snoozed" && (message.indexed || localMode()) ? `<button class="icon-button" data-action="unsnooze-message" data-message="${message.id}"${threadAttribute} aria-label="${t("Unsnooze")}" title="${t("Unsnooze")}">${icon("inbox")}</button>` : ""}
+          ${canMove(message) && message.folder !== "archive" ? `<button class="icon-button" data-action="archive-message" data-message="${message.id}"${threadAttribute} aria-label="${thread ? t("Archive conversation") : t("Archive")}" title="${thread ? t("Archive conversation") : t("Archive")}">${icon("archive")}</button>` : ""}
           <button class="icon-button" data-action="delete-message" data-message="${message.id}"${threadAttribute} aria-label="${deleteLabel}" title="${deleteLabel}">${icon("trash")}</button><span></span>
-          <button class="icon-button ${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${threadAttribute} aria-label="Toggle star" title="Star">${icon("star", 18, starred)}</button>
-          ${labelling ? `<div class="reader-menu-anchor"><button class="icon-button${labelled.some.size > 0 ? " label-active" : ""}" data-action="label-menu" data-message="${message.id}"${threadAttribute} aria-label="Labels" title="Labels" aria-haspopup="menu" aria-expanded="${labelState.menuFor === message.id}">${icon("tag", 18)}</button>${labelMenu(message.id, labelled.all, labelled.some, thread, labelsEditable())}</div>` : ""}
-          <div class="reader-menu-anchor"><button class="icon-button" data-action="reader-menu" aria-label="More actions" title="More actions" aria-expanded="${state.readerMenuOpen}">${icon("more", 19)}</button>${readerMenu(message, thread ? conversation : undefined)}</div>
+          <button class="icon-button ${starred ? "star-active" : ""}" data-action="star" data-message="${message.id}"${threadAttribute} aria-label="${t("Toggle star")}" title="${t("Star")}">${icon("star", 18, starred)}</button>
+          ${labelling ? `<div class="reader-menu-anchor"><button class="icon-button${labelled.some.size > 0 ? " label-active" : ""}" data-action="label-menu" data-message="${message.id}"${threadAttribute} aria-label="${t("Labels")}" title="${t("Labels")}" aria-haspopup="menu" aria-expanded="${labelState.menuFor === message.id}">${icon("tag", 18)}</button>${labelMenu(message.id, labelled.all, labelled.some, thread, labelsEditable())}</div>` : ""}
+          <div class="reader-menu-anchor"><button class="icon-button" data-action="reader-menu" aria-label="${t("More actions")}" title="${t("More actions")}" aria-expanded="${state.readerMenuOpen}">${icon("more", 19)}</button>${readerMenu(message, thread ? conversation : undefined)}</div>
         </div>
       </header>
       <article class="message-reader${thread ? " thread-reader" : ""}">
@@ -3544,15 +3581,15 @@ function reader(): string {
 
 function editorToolbar(editor: string): string {
 	const button = (format: string, label: string, name: string, toggle = true) =>
-		`<button type="button" class="icon-button" data-format="${format}" data-editor-target="${editor}" aria-label="${label}" title="${label}"${toggle ? ' aria-pressed="false"' : ""}>${icon(name, 16)}</button>`;
-	return `<div class="editor-toolbar" role="toolbar" aria-label="Formatting" data-editor-toolbar="${editor}">
-		<select data-format-select="block" data-editor-target="${editor}" aria-label="Paragraph style" title="Paragraph style"><option value="p">Normal text</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option></select>
-		<select data-format-select="size" data-editor-target="${editor}" aria-label="Font size" title="Font size"><option value="">Font size</option><option value="1">10 px</option><option value="2">13 px</option><option value="3">16 px</option><option value="4">18 px</option><option value="5">24 px</option><option value="6">32 px</option><option value="7">48 px</option></select>
-		<span></span>${button("bold", "Bold", "bold")}${button("italic", "Italic", "italic")}${button("underline", "Underline", "underline")}${button("strikeThrough", "Strikethrough", "strike")}
-		<span></span><label class="editor-color-control" title="Text color"><span>Text color</span><input type="color" value="#1c2536" data-format-color="foreColor" data-editor-target="${editor}" aria-label="Text color"></label><label class="editor-color-control" title="Highlight color"><span>Highlight</span><input type="color" value="#fff2a8" data-format-color="hiliteColor" data-editor-target="${editor}" aria-label="Highlight color"></label>
-		<span></span>${button("insertUnorderedList", "Bulleted list", "list")}${button("insertOrderedList", "Numbered list", "listOrdered")}${button("blockquote", "Quote", "quote")}
-		<span></span>${button("justifyLeft", "Align left", "alignLeft")}${button("justifyCenter", "Center", "alignCenter")}${button("justifyRight", "Align right", "alignRight")}
-		<span></span>${button("createLink", "Insert link", "link")}${button("unlink", "Remove link", "unlink", false)}${button("removeFormat", "Clear formatting", "eraser", false)}
+		`<button type="button" class="icon-button" data-format="${format}" data-editor-target="${editor}" aria-label="${label}" title="${label}"${toggle ? ` aria-pressed="false"` : ""}>${icon(name, 16)}</button>`;
+	return `<div class="editor-toolbar" role="toolbar" aria-label="${t("Formatting")}" data-editor-toolbar="${editor}">
+		<select data-format-select="block" data-editor-target="${editor}" aria-label="${t("Paragraph style")}" title="${t("Paragraph style")}"><option value="p">${t("Normal text")}</option><option value="h1">${t("Heading 1")}</option><option value="h2">${t("Heading 2")}</option><option value="h3">${t("Heading 3")}</option></select>
+		<select data-format-select="size" data-editor-target="${editor}" aria-label="${t("Font size")}" title="${t("Font size")}"><option value="">${t("Font size")}</option><option value="1">10 px</option><option value="2">13 px</option><option value="3">16 px</option><option value="4">18 px</option><option value="5">24 px</option><option value="6">32 px</option><option value="7">48 px</option></select>
+		<span></span>${button("bold", t("Bold"), "bold")}${button("italic", t("Italic"), "italic")}${button("underline", t("Underline"), "underline")}${button("strikeThrough", t("Strikethrough"), "strike")}
+		<span></span><label class="editor-color-control" title="${t("Text color")}"><span>${t("Text color")}</span><input type="color" value="#1c2536" data-format-color="foreColor" data-editor-target="${editor}" aria-label="${t("Text color")}"></label><label class="editor-color-control" title="${t("Highlight color")}"><span>${t("Highlight")}</span><input type="color" value="#fff2a8" data-format-color="hiliteColor" data-editor-target="${editor}" aria-label="${t("Highlight color")}"></label>
+		<span></span>${button("insertUnorderedList", t("Bulleted list"), "list")}${button("insertOrderedList", t("Numbered list"), "listOrdered")}${button("blockquote", t("Quote"), "quote")}
+		<span></span>${button("justifyLeft", t("Align left"), "alignLeft")}${button("justifyCenter", t("Center"), "alignCenter")}${button("justifyRight", t("Align right"), "alignRight")}
+		<span></span>${button("createLink", t("Insert link"), "link")}${button("unlink", t("Remove link"), "unlink", false)}${button("removeFormat", t("Clear formatting"), "eraser", false)}
 	</div>`;
 }
 
@@ -3564,7 +3601,7 @@ function composeDialog(): string {
 	if (state.compose.sent) {
 		return `
       <div class="compose-overlay">
-        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.protect ? "lock" : state.compose.scheduledFor || state.compose.waiting ? "clock" : "check", 22)}</span><h2>${state.compose.protect ? "Secure link sent" : state.compose.waiting ? "Message waits for the server" : state.compose.scheduledFor ? "Message scheduled" : "Message submitted"}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">Done</button></div>
+        <div class="compose-card compose-success" role="dialog" aria-modal="true"><span class="success-icon">${icon(state.compose.protect ? "lock" : state.compose.scheduledFor || state.compose.waiting ? "clock" : "check", 22)}</span><h2>${state.compose.protect ? t("Secure link sent") : state.compose.waiting ? t("Message waits for the server") : state.compose.scheduledFor ? t("Message scheduled") : t("Message submitted")}</h2><p>${escape(state.compose.result)}</p><button class="primary-button" data-action="close-compose">${t("Done")}</button></div>
       </div>`;
 	}
 
@@ -3582,45 +3619,48 @@ function composeDialog(): string {
 	const attachmentItems = state.compose.attachments
 		.map(
 			(attachment, index) =>
-				`<li><span>${icon("paperclip", 14)}</span><strong title="${escape(attachment.name)}">${escape(attachment.name)}</strong><small>${humanSize(attachment.content.byteLength)}</small><button type="button" class="icon-button" data-action="remove-compose-attachment" data-index="${index}" aria-label="Remove ${escape(attachment.name)}" ${attachDisabled}>${icon("x", 14)}</button></li>`,
+				`<li><span>${icon("paperclip", 14)}</span><strong title="${escape(attachment.name)}">${escape(attachment.name)}</strong><small>${humanSize(attachment.content.byteLength)}</small><button type="button" class="icon-button" data-action="remove-compose-attachment" data-index="${index}" aria-label="${t("Remove {name}", { name: escape(attachment.name) })}" ${attachDisabled}>${icon("x", 14)}</button></li>`,
 		)
 		.join("");
 	const attachments =
 		state.compose.attachments.length > 0 || state.compose.attaching
 			? `<div class="compose-attachments">${attachmentItems ? `<ul>${attachmentItems}</ul>` : ""}<p>${
 					state.compose.attaching
-						? "Adding attachments"
-						: `${humanSize(composeAttachmentBytes())} attached. This server accepts messages up to ${humanSize(state.mailAccounts.maxMessageBytes)}.`
+						? t("Adding attachments")
+						: t("{composeAttachmentBytes} attached. This server accepts messages up to {maxMessageBytes}.", {
+								composeAttachmentBytes: humanSize(composeAttachmentBytes()),
+								maxMessageBytes: humanSize(state.mailAccounts.maxMessageBytes),
+							})
 				}</p></div>`
 			: "";
 
 	return `
     <div class="compose-overlay">
-      <div class="compose-card" role="dialog" aria-modal="true" aria-label="New message">
-        <div class="compose-header"><div><span class="eyebrow">New message</span><h2>Write something thoughtful</h2></div><button class="icon-button" data-action="close-compose" aria-label="Close compose" ${pending ? "disabled" : ""}>${icon("x", 19)}</button></div>
+      <div class="compose-card" role="dialog" aria-modal="true" aria-label="${t("New message")}">
+        <div class="compose-header"><div><span class="eyebrow">${t("New message")}</span><h2>${t("Write something thoughtful")}</h2></div><button class="icon-button" data-action="close-compose" aria-label="${t("Close compose")}" ${pending ? "disabled" : ""}>${icon("x", 19)}</button></div>
         <div class="compose-fields"${pending ? " inert" : ""}>
-        <label class="compose-field" for="compose-account"><span>From</span><select id="compose-account" name="compose-account" class="from-picker" data-input="compose-account" ${availableAccounts.length === 0 ? "disabled" : ""}>${accountOptions || "<option>No sending account configured</option>"}</select></label>
-        <label class="compose-field" for="compose-to"><span>To</span><input id="compose-to" name="compose-to" data-input="compose-to" value="${escape(state.compose.to)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-to"><div class="address-suggestions" id="suggest-compose-to" role="listbox" aria-label="Suggested addresses" hidden></div>${state.compose.showCopies ? "" : `<button type="button" class="copies-toggle" data-action="show-copies">Cc Bcc</button>`}</label>
+        <label class="compose-field" for="compose-account"><span>${t("From")}</span><select id="compose-account" name="compose-account" class="from-picker" data-input="compose-account" ${availableAccounts.length === 0 ? "disabled" : ""}>${accountOptions || `<option>${t("No sending account configured")}</option>`}</select></label>
+        <label class="compose-field" for="compose-to"><span>${t("To")}</span><input id="compose-to" name="compose-to" data-input="compose-to" value="${escape(state.compose.to)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-to"><div class="address-suggestions" id="suggest-compose-to" role="listbox" aria-label="${t("Suggested addresses")}" hidden></div>${state.compose.showCopies ? "" : `<button type="button" class="copies-toggle" data-action="show-copies">${t("Cc Bcc")}</button>`}</label>
         ${
 					state.compose.showCopies
 						? `
-        <label class="compose-field" for="compose-cc"><span>Cc</span><input id="compose-cc" name="compose-cc" data-input="compose-cc" value="${escape(state.compose.cc)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-cc"><div class="address-suggestions" id="suggest-compose-cc" role="listbox" aria-label="Suggested addresses" hidden></div></label>
-        <label class="compose-field" for="compose-bcc"><span>Bcc</span><input id="compose-bcc" name="compose-bcc" data-input="compose-bcc" value="${escape(state.compose.bcc)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-bcc"><div class="address-suggestions" id="suggest-compose-bcc" role="listbox" aria-label="Suggested addresses" hidden></div></label>`
+        <label class="compose-field" for="compose-cc"><span>${t("Cc")}</span><input id="compose-cc" name="compose-cc" data-input="compose-cc" value="${escape(state.compose.cc)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-cc"><div class="address-suggestions" id="suggest-compose-cc" role="listbox" aria-label="${t("Suggested addresses")}" hidden></div></label>
+        <label class="compose-field" for="compose-bcc"><span>${t("Bcc")}</span><input id="compose-bcc" name="compose-bcc" data-input="compose-bcc" value="${escape(state.compose.bcc)}" placeholder="name@example.com" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest-compose-bcc"><div class="address-suggestions" id="suggest-compose-bcc" role="listbox" aria-label="${t("Suggested addresses")}" hidden></div></label>`
 						: ""
 				}
-        <label class="compose-field" for="compose-subject"><span>Subject</span><input id="compose-subject" name="compose-subject" data-input="compose-subject" value="${escape(state.compose.subject)}" placeholder="What is this about?" autocomplete="off"></label>
-		<div class="editor-mode-switch" role="group" aria-label="Message editor mode"><button type="button" class="${state.compose.htmlMode ? "" : "active"}" data-action="compose-editor-mode" data-mode="visual" aria-pressed="${!state.compose.htmlMode}">Visual</button><button type="button" class="${state.compose.htmlMode ? "active" : ""}" data-action="compose-editor-mode" data-mode="html" aria-pressed="${state.compose.htmlMode}">HTML</button></div>
-		${state.compose.htmlMode ? `<textarea id="compose-body" class="compose-html-source" data-input="compose-html-source" aria-label="Message HTML source" spellcheck="false" placeholder="Paste HTML here">${escape(state.compose.html)}</textarea>` : isHtmlDocument(state.compose.html) ? `<div class="html-template-note">Complete HTML template preview. Edit its source in the HTML tab.</div><iframe class="compose-html-preview" title="Message HTML preview" sandbox="" referrerpolicy="no-referrer" srcdoc="${escape(sanitizeEmailDocument(state.compose.html))}"></iframe>` : `${editorToolbar("compose")}<div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" data-editor="compose" data-placeholder="Write your message">${sanitizeComposeHtml(state.compose.html)}</div>`}
+        <label class="compose-field" for="compose-subject"><span>${t("Subject")}</span><input id="compose-subject" name="compose-subject" data-input="compose-subject" value="${escape(state.compose.subject)}" placeholder="${t("What is this about?")}" autocomplete="off"></label>
+		<div class="editor-mode-switch" role="group" aria-label="${t("Message editor mode")}"><button type="button" class="${state.compose.htmlMode ? "" : "active"}" data-action="compose-editor-mode" data-mode="visual" aria-pressed="${!state.compose.htmlMode}">${t("Visual")}</button><button type="button" class="${state.compose.htmlMode ? "active" : ""}" data-action="compose-editor-mode" data-mode="html" aria-pressed="${state.compose.htmlMode}">HTML</button></div>
+		${state.compose.htmlMode ? `<textarea id="compose-body" class="compose-html-source" data-input="compose-html-source" aria-label="${t("Message HTML source")}" spellcheck="false" placeholder="${t("Paste HTML here")}">${escape(state.compose.html)}</textarea>` : isHtmlDocument(state.compose.html) ? `<div class="html-template-note">${t("Complete HTML template preview. Edit its source in the HTML tab.")}</div><iframe class="compose-html-preview" title="${t("Message HTML preview")}" sandbox="" referrerpolicy="no-referrer" srcdoc="${escape(sanitizeEmailDocument(state.compose.html))}"></iframe>` : `${editorToolbar("compose")}<div id="compose-body" class="compose-body rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${t("Message")}" data-editor="compose" data-placeholder="${t("Write your message")}">${sanitizeComposeHtml(state.compose.html)}</div>`}
         ${attachments}
         </div>
         ${state.compose.error ? `<p class="compose-error">${escape(state.compose.error)}</p>` : ""}
         ${state.compose.scheduling && !pending && canSchedule() ? schedulePanel() : ""}
         ${state.compose.protect && !pending && canProtect() ? protectPanel() : ""}
         ${state.compose.remind && !pending && canRemind() ? remindPanel() : ""}
-        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="Attach files" aria-label="Attach files">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="Encrypt and sign with OpenPGP or S/MIME" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? "Encrypted" : "Encrypt"}</button>${signToggle(fromAccount?.address ?? "", state.compose.busy || pending)}${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="Send a link that opens with a password" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? "Protected" : "Protect"}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="Bring the message back if nobody replies" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? "Reminder on" : "Remind me"}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
+        <div class="compose-footer"><div class="compose-tools"><label class="icon-button attach-button${attachDisabled ? " disabled" : ""}" for="compose-files" title="${t("Attach files")}" aria-label="${t("Attach files")}">${icon("paperclip", 19)}</label><input id="compose-files" name="compose-files" type="file" multiple hidden data-change="compose-files" ${attachDisabled}><button type="button" class="encryption-toggle${state.compose.encrypt ? " active" : ""}" data-action="toggle-encryption" aria-pressed="${state.compose.encrypt}" title="${t("Encrypt and sign with OpenPGP or S/MIME")}" ${state.compose.busy || pending ? "disabled" : ""}>${icon("lock", 16)}${state.compose.encrypt ? t("Encrypted") : t("Encrypt")}</button>${signToggle(fromAccount?.address ?? "", state.compose.busy || pending)}${canProtect() ? `<button type="button" class="encryption-toggle protect-toggle${state.compose.protect ? " active" : ""}" data-action="toggle-protect" aria-pressed="${state.compose.protect}" title="${t("Send a link that opens with a password")}" ${state.compose.busy || pending ? "disabled" : ""}>${icon("key", 16)}${state.compose.protect ? t("Protected") : t("Protect")}</button>` : ""}${canRemind() ? `<button type="button" class="encryption-toggle remind-toggle${state.compose.remind ? " active" : ""}" data-action="toggle-remind" aria-pressed="${state.compose.remind}" title="${t("Bring the message back if nobody replies")}" ${state.compose.busy || pending ? "disabled" : ""}>${icon("bell", 16)}${state.compose.remind ? t("Reminder on") : t("Remind me")}</button>` : ""}<small class="compose-key-status" data-key-status aria-live="polite" ${state.compose.encrypt && state.compose.keyStatus ? "" : "hidden"}>${escape(state.compose.keyStatus)}</small></div>${
 					pending
-						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">Undo</button><button type="button" class="primary-button send-button" data-action="send-now">Send now${icon("send", 17)}</button></div>`
-						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>Discard</button>${canSchedule() && !state.compose.protect ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="Send later" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>Schedule</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? "Sending" : "Send"}${icon("send", 17)}</button></div>`
+						? `<div class="compose-send"><small class="send-countdown" aria-live="polite" data-send-countdown>${escape(countdownText(state.compose.countdown))}</small><button type="button" class="secondary-button undo-send" data-action="undo-send">${t("Undo")}</button><button type="button" class="primary-button send-button" data-action="send-now">${t("Send now")}${icon("send", 17)}</button></div>`
+						: `<div class="compose-send"><small class="draft-status" aria-live="polite">${escape(state.compose.draftStatus)}</small><button type="button" class="text-button" data-action="discard-draft" ${state.compose.busy ? "disabled" : ""}>${t("Discard")}</button>${canSchedule() && !state.compose.protect ? `<button type="button" class="secondary-button schedule-button${state.compose.scheduling ? " active" : ""}" data-action="toggle-schedule" aria-expanded="${state.compose.scheduling}" title="${t("Send later")}" ${sendDisabled ? "disabled" : ""}>${icon("clock", 16)}<span>${t("Schedule")}</span></button>` : ""}<button type="button" class="primary-button send-button" data-action="send-message" ${sendDisabled ? "disabled" : ""}>${state.compose.busy ? t("Sending") : t("Send")}${icon("send", 17)}</button></div>`
 				}</div>
       </div>
     </div>`;
@@ -3647,7 +3687,7 @@ function securityField(label: string, name: string, value: MailTransportSecurity
       <span>${label}</span>
       <select id="${name}" name="${name}" data-input="${name}">
         <option value="tls" ${value === "tls" ? "selected" : ""}>TLS</option>
-        <option value="starttls" ${value === "starttls" ? "selected" : ""}>STARTTLS</option>
+        <option value="starttls" ${value === "starttls" ? "selected" : ""}>${t("STARTTLS")}</option>
       </select>
     </label>`;
 }
@@ -3660,41 +3700,41 @@ function mailAccountDialog(): string {
 	}
 
 	const editing = state.mailAccounts.items.find((item) => item.id === draft.editingId);
-	const keep = editing ? "Leave empty to keep" : "";
+	const keep = editing ? t("Leave empty to keep") : "";
 
 	return `
     <div class="compose-overlay">
       <section class="compose-card mail-account-card" role="dialog" aria-modal="true" aria-labelledby="mail-account-title">
-        <div class="compose-header"><div><span class="eyebrow">Mail provider</span><h2 id="mail-account-title">${editing ? `Edit ${escape(editing.label)}` : "Add a mail account"}</h2></div><button class="icon-button" data-action="close-mail-account" aria-label="Close account setup">${icon("x", 19)}</button></div>
+        <div class="compose-header"><div><span class="eyebrow">${t("Mail provider")}</span><h2 id="mail-account-title">${editing ? t("Edit {label}", { label: escape(editing.label) }) : t("Add a mail account")}</h2></div><button class="icon-button" data-action="close-mail-account" aria-label="${t("Close account setup")}">${icon("x", 19)}</button></div>
         <form class="mail-account-form" data-form="mail-account">
           <div class="mail-account-grid identity-grid">
-            ${mailAccountField("Account label", "mail-label", draft.label)}
-            ${mailAccountField("Display name", "mail-display-name", draft.displayName)}
-            ${mailAccountField("Email address", "mail-email", draft.email, "email", "email")}
+            ${mailAccountField(t("Account label"), "mail-label", draft.label)}
+            ${mailAccountField(t("Display name"), "mail-display-name", draft.displayName)}
+            ${mailAccountField(t("Email address"), "mail-email", draft.email, "email", "email")}
           </div>
           <fieldset>
-            <legend>Incoming mail</legend>
+            <legend>${t("Incoming mail")}</legend>
             <div class="mail-account-grid server-grid">
-              ${mailAccountField("IMAP host", "imap-host", draft.imapHost)}
-              ${mailAccountField("Port", "imap-port", draft.imapPort, "number")}
-              ${securityField("Security", "imap-security", draft.imapSecurity)}
-              ${mailAccountField("Username", "imap-username", draft.imapUsername, "text", "username")}
-              ${mailAccountField("Password", "imap-password", draft.imapPassword, "password", "current-password", keep)}
+              ${mailAccountField(t("IMAP host"), "imap-host", draft.imapHost)}
+              ${mailAccountField(t("Port"), "imap-port", draft.imapPort, "number")}
+              ${securityField(t("Security"), "imap-security", draft.imapSecurity)}
+              ${mailAccountField(t("Username"), "imap-username", draft.imapUsername, "text", "username")}
+              ${mailAccountField(t("Password"), "imap-password", draft.imapPassword, "password", "current-password", keep)}
             </div>
           </fieldset>
           <fieldset>
-            <legend>Outgoing mail</legend>
+            <legend>${t("Outgoing mail")}</legend>
             <div class="mail-account-grid server-grid">
-              ${mailAccountField("SMTP host", "smtp-host", draft.smtpHost)}
-              ${mailAccountField("Port", "smtp-port", draft.smtpPort, "number")}
-              ${securityField("Security", "smtp-security", draft.smtpSecurity)}
-              ${mailAccountField("Username", "smtp-username", draft.smtpUsername, "text", "username")}
-              ${mailAccountField("Password", "smtp-password", draft.smtpPassword, "password", "current-password", keep)}
+              ${mailAccountField(t("SMTP host"), "smtp-host", draft.smtpHost)}
+              ${mailAccountField(t("Port"), "smtp-port", draft.smtpPort, "number")}
+              ${securityField(t("Security"), "smtp-security", draft.smtpSecurity)}
+              ${mailAccountField(t("Username"), "smtp-username", draft.smtpUsername, "text", "username")}
+              ${mailAccountField(t("Password"), "smtp-password", draft.smtpPassword, "password", "current-password", keep)}
             </div>
           </fieldset>
-          <p class="credential-note">Gmail, Outlook and other accounts with two-step verification need an app password instead of your normal password. ${editing ? "Leave a password empty to keep the saved one. A new IMAP or SMTP server needs its password again. " : ""}Provider passwords are encrypted by RabbitMail Server and only decrypted when it connects to IMAP or SMTP.</p>
+          <p class="credential-note">${t("Gmail, Outlook and other accounts with two-step verification need an app password instead of your normal password.")} ${editing ? `${t("Leave a password empty to keep the saved one. A new IMAP or SMTP server needs its password again.")} ` : ""}${t("Provider passwords are encrypted by RabbitMail Server and only decrypted when it connects to IMAP or SMTP.")}</p>
           ${draft.error ? `<p class="auth-error">${escape(draft.error)}</p>` : ""}
-          <div class="mail-account-actions">${editing ? `<button type="button" class="danger-text-button mail-account-remove" data-action="remove-mail-account" data-mail-account="${escape(editing.id)}" ${draft.busy ? "disabled" : ""}>Remove account</button>` : ""}<button type="button" class="secondary-button" data-action="close-mail-account">Cancel</button><button type="submit" class="primary-button" ${draft.busy ? "disabled" : ""}>${draft.busy ? (editing ? "Testing and saving" : "Saving account") : editing ? "Save changes" : "Save account"}</button></div>
+          <div class="mail-account-actions">${editing ? `<button type="button" class="danger-text-button mail-account-remove" data-action="remove-mail-account" data-mail-account="${escape(editing.id)}" ${draft.busy ? "disabled" : ""}>${t("Remove account")}</button>` : ""}<button type="button" class="secondary-button" data-action="close-mail-account">${t("Cancel")}</button><button type="submit" class="primary-button" ${draft.busy ? "disabled" : ""}>${draft.busy ? (editing ? t("Testing and saving") : t("Saving account")) : editing ? t("Save changes") : t("Save account")}</button></div>
         </form>
       </section>
     </div>`;
@@ -3714,10 +3754,10 @@ function formatStorage(bytes: number): string {
 }
 
 function invitationStatus(invitation: DomainMailboxInvitation): string {
-	if (invitation.usedAt) return "Used";
-	if (invitation.revokedAt) return "Revoked";
-	if (new Date(invitation.expiresAt).valueOf() <= Date.now()) return "Expired";
-	return "Ready";
+	if (invitation.usedAt) return t("Used");
+	if (invitation.revokedAt) return t("Revoked");
+	if (new Date(invitation.expiresAt).valueOf() <= Date.now()) return t("Expired");
+	return t("Ready");
 }
 
 function bytesToMiB(bytes: number): string {
@@ -3726,14 +3766,14 @@ function bytesToMiB(bytes: number): string {
 
 function storageUsageContent(): string {
 	const storage = state.sync.storage;
-	if (!storage) return '<p class="storage-usage-unavailable">Storage usage is not available yet.</p>';
+	if (!storage) return `<p class="storage-usage-unavailable">${t("Storage usage is not available yet.")}</p>`;
 	const percent = Math.min(100, Math.max(0, Math.round((storage.usedBytes / Math.max(1, storage.limitBytes)) * 100)));
-	return `<div class="storage-usage-summary"><div><strong>${percent}% used</strong><span>${storage.scope === "shared" ? "Shared domain storage" : "Mailbox storage"}</span></div><div class="storage-usage-track" role="progressbar" aria-label="Storage used" aria-valuemin="0" aria-valuemax="${storage.limitBytes}" aria-valuenow="${Math.min(storage.usedBytes, storage.limitBytes)}" aria-valuetext="${formatStorage(storage.usedBytes)} used of ${formatStorage(storage.limitBytes)}"><span style="width:${percent}%"></span></div><dl class="storage-usage-facts"><div><dt>Used</dt><dd>${formatStorage(storage.usedBytes)}</dd></div><div><dt>Limit</dt><dd>${formatStorage(storage.limitBytes)}</dd></div><div><dt>Available</dt><dd>${formatStorage(storage.remainingBytes)}</dd></div>${storage.scope === "shared" ? `<div><dt>Your mailbox</dt><dd>${formatStorage(storage.mailboxUsedBytes)}</dd></div>` : ""}</dl></div>`;
+	return `<div class="storage-usage-summary"><div><strong>${t("{percent}% used", { percent })}</strong><span>${storage.scope === "shared" ? t("Shared domain storage") : t("Mailbox storage")}</span></div><div class="storage-usage-track" role="progressbar" aria-label="${t("Storage used")}" aria-valuemin="0" aria-valuemax="${storage.limitBytes}" aria-valuenow="${Math.min(storage.usedBytes, storage.limitBytes)}" aria-valuetext="${t("{storage} used of {storage2}", { storage: formatStorage(storage.usedBytes), storage2: formatStorage(storage.limitBytes) })}"><span style="width:${percent}%"></span></div><dl class="storage-usage-facts"><div><dt>${t("Used")}</dt><dd>${formatStorage(storage.usedBytes)}</dd></div><div><dt>${t("Limit")}</dt><dd>${formatStorage(storage.limitBytes)}</dd></div><div><dt>${t("Available")}</dt><dd>${formatStorage(storage.remainingBytes)}</dd></div>${storage.scope === "shared" ? `<div><dt>${t("Your mailbox")}</dt><dd>${formatStorage(storage.mailboxUsedBytes)}</dd></div>` : ""}</dl></div>`;
 }
 
 function storageSettingsSection(): string {
 	if (state.auth.stage !== "ready") return "";
-	return `<section class="domain-section storage-settings-section"><div class="domain-section-heading"><h3>Storage</h3></div>${storageUsageContent()}</section>`;
+	return `<section class="domain-section storage-settings-section"><div class="domain-section-heading"><h3>${t("Storage")}</h3></div>${storageUsageContent()}</section>`;
 }
 
 function offlineSettingsSection(): string {
@@ -3745,21 +3785,21 @@ function offlineSettingsSection(): string {
 
 	const kept = offlineKept(account.id);
 	const count = offlineMessages(account.id);
-	const label = (value: number) => (value === 0 ? "Only the messages I open" : `My newest ${value.toLocaleString("en-US")} messages and the ones I open`);
-	const where = nativeApp ? "this device" : "this browser";
+	const label = (value: number) =>
+		value === 0 ? t("Only the messages I open") : t("My newest {count} messages and the ones I open", { count: formatNumber(value) });
 	const opening =
 		account.mode !== "standard"
-			? "It still asks for your master password or passkey."
+			? t("It still asks for your master password or passkey.")
 			: nativeApp
-				? "The key that opens it is kept in the system keychain."
-				: "The key that opens it stays in this browser, so turn this on only in a browser that nobody else uses.";
+				? t("The key that opens it is kept in the system keychain.")
+				: t("The key that opens it stays in this browser, so turn this on only in a browser that nobody else uses.");
 	return `<section class="domain-section offline-settings-section">
-      <div class="domain-section-heading"><h3>Mail on ${where}</h3></div>
-      <p class="domain-help">Keep an encrypted copy of this mailbox on ${where}, so it opens and your mail can be read when RabbitMail Server cannot be reached. ${opening} What you change in that time is kept and delivered when the server is back. Signing out removes the copy.</p>
-      <label class="sign-default"><input type="checkbox" data-change="offline-keep" ${kept ? "checked" : ""}><span>Keep a copy of this mailbox on ${where}</span></label>
+      <div class="domain-section-heading"><h3>${nativeApp ? t("Mail on this device") : t("Mail on this browser")}</h3></div>
+      <p class="domain-help">${nativeApp ? t("Keep an encrypted copy of this mailbox on this device, so it opens and your mail can be read when RabbitMail Server cannot be reached. {opening} What you change in that time is kept and delivered when the server is back. Signing out removes the copy.", { opening }) : t("Keep an encrypted copy of this mailbox on this browser, so it opens and your mail can be read when RabbitMail Server cannot be reached. {opening} What you change in that time is kept and delivered when the server is back. Signing out removes the copy.", { opening })}</p>
+      <label class="sign-default"><input type="checkbox" data-change="offline-keep" ${kept ? "checked" : ""}><span>${nativeApp ? t("Keep a copy of this mailbox on this device") : t("Keep a copy of this mailbox on this browser")}</span></label>
       ${
 				kept
-					? `<label class="sign-default-method" for="offline-messages"><span>Keep</span><select id="offline-messages" data-change="offline-messages">${OFFLINE_MESSAGE_CHOICES.map((value) => option(String(value), label(value), value === count)).join("")}</select></label>
+					? `<label class="sign-default-method" for="offline-messages"><span>${t("Keep")}</span><select id="offline-messages" data-change="offline-messages">${OFFLINE_MESSAGE_CHOICES.map((value) => option(String(value), label(value), value === count)).join("")}</select></label>
       <p class="domain-help" data-offline-progress>${escape(offlineProgressText())}</p>`
 					: ""
 			}
@@ -3768,27 +3808,27 @@ function offlineSettingsSection(): string {
 
 function accountProfileSection(): string {
 	if (state.auth.stage !== "ready") return "";
-	return `<section class="domain-section account-profile-section"><div class="domain-section-heading"><div><span class="eyebrow">Account</span><h3>Display name</h3></div></div><p class="domain-help">Shown beside your address in RabbitMail and on messages sent with its composer. Leave it empty to show RabbitMail mailbox.</p><form class="license-redeem-form account-profile-form" data-form="account-profile"><label for="account-display-name"><span>Name</span><input id="account-display-name" name="account-display-name" data-input="account-display-name" type="text" autocomplete="name" maxlength="120" value="${escape(accountProfile.draft)}" placeholder="Your name"></label><button class="secondary-button" type="submit" ${accountProfile.busy ? "disabled" : ""}>${accountProfile.busy ? "Saving" : "Save name"}</button></form>${accountProfile.error ? `<p class="auth-error">${escape(accountProfile.error)}</p>` : ""}${accountProfile.message ? `<p class="domain-help">${escape(accountProfile.message)}</p>` : ""}</section>`;
+	return `<section class="domain-section account-profile-section"><div class="domain-section-heading"><div><span class="eyebrow">${t("Account")}</span><h3>${t("Display name")}</h3></div></div><p class="domain-help">${t("Shown beside your address in RabbitMail and on messages sent with its composer. Leave it empty to show RabbitMail mailbox.")}</p><form class="license-redeem-form account-profile-form" data-form="account-profile"><label for="account-display-name"><span>${t("Name")}</span><input id="account-display-name" name="account-display-name" data-input="account-display-name" type="text" autocomplete="name" maxlength="120" value="${escape(accountProfile.draft)}" placeholder="${t("Your name")}"></label><button class="secondary-button" type="submit" ${accountProfile.busy ? "disabled" : ""}>${accountProfile.busy ? t("Saving") : t("Save name")}</button></form>${accountProfile.error ? `<p class="auth-error">${escape(accountProfile.error)}</p>` : ""}${accountProfile.message ? `<p class="domain-help">${escape(accountProfile.message)}</p>` : ""}</section>`;
 }
 
 function accountDeletionSection(): string {
 	if (state.auth.stage !== "ready" || sharedAccess()) return "";
-	const address = state.auth.account?.email ?? "this mailbox";
+	const address = state.auth.account?.email ?? t("this mailbox");
 	const needsCode = twoFactor.status?.enabled === true;
 	const field = (label: string, name: "delete-account-password" | "delete-account-code", value: string) =>
 		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="${name === "delete-account-password" ? "password" : "text"}" value="${escape(value)}" autocomplete="${name === "delete-account-password" ? "current-password" : "one-time-code"}" spellcheck="false" autocapitalize="off" required></label>`;
-	return `<section class="domain-section"><div class="domain-section-heading"><div><span class="eyebrow">Account</span><h3>Delete account</h3></div></div><p class="domain-help">Deletes ${escape(address)} from this RabbitMail server for good, with all its mail, folders, aliases, calendars, contacts and app passwords, and signs out every device. It cannot be undone. Export your mail first under Import and apps if you want to keep it. Accounts at other providers that you connected are not touched.</p><form class="license-redeem-form security-form" data-form="delete-account">${field("Your password", "delete-account-password", accountDeletion.password)}${needsCode ? field("Code or recovery code", "delete-account-code", accountDeletion.code) : ""}<button class="danger-text-button" type="submit" ${accountDeletion.busy || !twoFactor.status ? "disabled" : ""}>${accountDeletion.busy ? "Deleting" : "Delete account"}</button></form>${accountDeletion.error ? `<p class="auth-error">${escape(accountDeletion.error)}</p>` : !twoFactor.status && twoFactor.error ? `<p class="auth-error">${escape(twoFactor.error)}</p>` : ""}</section>`;
+	return `<section class="domain-section"><div class="domain-section-heading"><div><span class="eyebrow">${t("Account")}</span><h3>${t("Delete account")}</h3></div></div><p class="domain-help">${t("Deletes {address} from this RabbitMail server for good, with all its mail, folders, aliases, calendars, contacts and app passwords, and signs out every device. It cannot be undone. Export your mail first under Import and apps if you want to keep it. Accounts at other providers that you connected are not touched.", { address: escape(address) })}</p><form class="license-redeem-form security-form" data-form="delete-account">${field(t("Your password"), "delete-account-password", accountDeletion.password)}${needsCode ? field(t("Code or recovery code"), "delete-account-code", accountDeletion.code) : ""}<button class="danger-text-button" type="submit" ${accountDeletion.busy || !twoFactor.status ? "disabled" : ""}>${accountDeletion.busy ? t("Deleting") : t("Delete account")}</button></form>${accountDeletion.error ? `<p class="auth-error">${escape(accountDeletion.error)}</p>` : !twoFactor.status && twoFactor.error ? `<p class="auth-error">${escape(twoFactor.error)}</p>` : ""}</section>`;
 }
 
 async function submitAccountDeletion(): Promise<void> {
 	if (!twoFactor.status || accountDeletion.busy) return;
-	const address = state.auth.account?.email ?? "this account";
+	const address = state.auth.account?.email ?? t("this account");
 
 	if (
 		!(await confirmDialog({
-			title: `Delete ${address}?`,
-			message: "The account and all its mail, folders, aliases, calendars and contacts are deleted for good. This cannot be undone.",
-			confirm: "Delete account",
+			title: t("Delete {address}?", { address }),
+			message: t("The account and all its mail, folders, aliases, calendars and contacts are deleted for good. This cannot be undone."),
+			confirm: t("Delete account"),
 			danger: true,
 		}))
 	) {
@@ -3802,7 +3842,7 @@ async function submitAccountDeletion(): Promise<void> {
 	try {
 		await deleteAccount(state.auth.serverUrl, accountDeletion.password, twoFactor.status.enabled ? accountDeletion.code : null);
 	} catch (error) {
-		accountDeletion.error = error instanceof Error ? error.message : "The account could not be deleted";
+		accountDeletion.error = error instanceof Error ? error.message : t("The account could not be deleted");
 		accountDeletion.busy = false;
 		render();
 		return;
@@ -3812,38 +3852,40 @@ async function submitAccountDeletion(): Promise<void> {
 	state.domainManagement.open = false;
 	await signOut(true);
 	if (deleted) void destroyDeviceKeys(deleted).catch(() => undefined);
-	state.auth.notice = `${address} was deleted.`;
+	state.auth.notice = t("{address} was deleted.", { address });
 	render();
 }
 
 function storageDetailsDialog(): string {
 	if (!state.storageDetailsOpen) return "";
 	const syncTitle = isOffline()
-		? "Offline"
+		? t("Offline")
 		: state.sync.status === "syncing"
 			? localMode()
-				? "Checking the mail server"
-				: "Checking encrypted mail"
+				? t("Checking the mail server")
+				: t("Checking encrypted mail")
 			: state.sync.status === "error"
-				? "Sync needs attention"
+				? t("Sync needs attention")
 				: localMode()
-					? "Up to date with the mail server"
+					? t("Up to date with the mail server")
 					: failedSends().length > 0
-						? "A message was not sent"
-						: "Encrypted vault is synced";
+						? t("A message was not sent")
+						: t("Encrypted vault is synced");
 	const syncDetail = isOffline()
-		? `RabbitMail Server cannot be reached. You see the copy kept on this ${nativeApp ? "device" : "browser"}, and what you change is kept here until the server is back.`
+		? nativeApp
+			? t("RabbitMail Server cannot be reached. You see the copy kept on this device, and what you change is kept here until the server is back.")
+			: t("RabbitMail Server cannot be reached. You see the copy kept on this browser, and what you change is kept here until the server is back.")
 		: state.sync.status === "error"
 			? state.sync.error
 			: localMode()
-				? `${state.messages.length} messages cached on this device, encrypted. ${local.mailbox?.capabilities?.idle ? "New mail shows up the moment it arrives." : "The server is checked every two minutes."}`
-				: `${state.sync.objectCount} encrypted objects loaded`;
-	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">Vault and storage</span><h2 id="storage-details-title">Status</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="Close vault and storage details">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(syncTrouble() ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${waitingChangesContent()}${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">Done</button></div></section></div>`;
+				? `${t("{messages} messages cached on this device, encrypted.", { messages: state.messages.length })} ${local.mailbox?.capabilities?.idle ? t("New mail shows up the moment it arrives.") : t("The server is checked every two minutes.")}`
+				: t("{objectCount} encrypted objects loaded", { objectCount: state.sync.objectCount });
+	return `<div class="compose-overlay"><section class="compose-card storage-details-card" role="dialog" aria-modal="true" aria-labelledby="storage-details-title"><div class="compose-header"><div><span class="eyebrow">${t("Vault and storage")}</span><h2 id="storage-details-title">${t("Status")}</h2></div><button type="button" class="icon-button" data-action="close-storage-details" aria-label="${t("Close vault and storage details")}">${icon("x", 19)}</button></div><div class="storage-details-content"><div class="storage-sync-summary"><span class="sync-status-icon">${icon(syncTrouble() ? "x" : "check", 13)}</span><div><strong>${escape(syncTitle)}</strong><span>${escape(syncDetail)}</span></div></div>${waitingChangesContent()}${state.auth.stage === "ready" ? storageUsageContent() : ""}</div><div class="security-modal-footer"><button type="button" class="primary-button" data-action="close-storage-details">${t("Done")}</button></div></section></div>`;
 }
 
 function mailboxLimitText(invitation: DomainMailboxInvitation): string {
-	const storage = invitation.storageLimitBytes === null ? "Shared storage" : formatStorage(invitation.storageLimitBytes);
-	const sends = invitation.monthlySendLimit === null ? "Shared sends" : `${invitation.monthlySendLimit.toLocaleString()} sends`;
+	const storage = invitation.storageLimitBytes === null ? t("Shared storage") : formatStorage(invitation.storageLimitBytes);
+	const sends = invitation.monthlySendLimit === null ? t("Shared sends") : plural(invitation.monthlySendLimit, "{count} send", "{count} sends");
 	return `${storage}, ${sends}`;
 }
 
@@ -3863,11 +3905,11 @@ function domainManagementDialog(): string {
 			const formId = `mailbox-limits-${mailbox.id}`;
 			return `
       <tr>
-        <td><strong>${escape(mailbox.email)}</strong>${mailbox.manager ? "<small>Domain manager</small>" : ""}</td>
-        <td><span class="status-pill status-${mailbox.enabled ? "enabled" : "disabled"}">${mailbox.enabled ? "Enabled" : "Suspended"}</span></td>
-        <td class="mailbox-limit-cell"><small>${formatStorage(mailbox.storageUsedBytes)} used</small><label><span>Storage MiB</span><input form="${escape(formId)}" name="storageLimitMiB" type="number" min="1" step="1" value="${mailbox.storageLimitBytes === null ? "" : bytesToMiB(mailbox.storageLimitBytes)}" placeholder="Shared"></label></td>
-        <td class="mailbox-limit-cell"><small>${mailbox.sentThisMonth.toLocaleString()} sent</small><label><span>Monthly sends</span><input form="${escape(formId)}" name="monthlySendLimit" type="number" min="0" step="1" value="${mailbox.monthlySendLimit ?? ""}" placeholder="Shared"></label></td>
-        <td class="mailbox-actions"><form id="${escape(formId)}" data-form="domain-mailbox-limits" data-mailbox="${escape(mailbox.id)}"><button class="table-action" type="submit" ${management.busy ? "disabled" : ""}>Save limits</button></form>${mailbox.manager ? "" : `<button type="button" class="table-action" data-action="toggle-domain-mailbox" data-mailbox="${escape(mailbox.id)}" data-enabled="${mailbox.enabled ? "false" : "true"}" ${management.busy ? "disabled" : ""}>${mailbox.enabled ? "Suspend" : "Enable"}</button>`}</td>
+        <td><strong>${escape(mailbox.email)}</strong>${mailbox.manager ? `<small>${t("Domain manager")}</small>` : ""}</td>
+        <td><span class="status-pill status-${mailbox.enabled ? "enabled" : "disabled"}">${mailbox.enabled ? t("Enabled") : t("Suspended")}</span></td>
+        <td class="mailbox-limit-cell"><small>${t("{storage} used", { storage: formatStorage(mailbox.storageUsedBytes) })}</small><label><span>${t("Storage MiB")}</span><input form="${escape(formId)}" name="storageLimitMiB" type="number" min="1" step="1" value="${mailbox.storageLimitBytes === null ? "" : bytesToMiB(mailbox.storageLimitBytes)}" placeholder="${t("Shared")}"></label></td>
+        <td class="mailbox-limit-cell"><small>${t("{sentThisMonth} sent", { sentThisMonth: mailbox.sentThisMonth.toLocaleString(locale()) })}</small><label><span>${t("Monthly sends")}</span><input form="${escape(formId)}" name="monthlySendLimit" type="number" min="0" step="1" value="${mailbox.monthlySendLimit ?? ""}" placeholder="${t("Shared")}"></label></td>
+        <td class="mailbox-actions"><form id="${escape(formId)}" data-form="domain-mailbox-limits" data-mailbox="${escape(mailbox.id)}"><button class="table-action" type="submit" ${management.busy ? "disabled" : ""}>${t("Save limits")}</button></form>${mailbox.manager ? "" : `<button type="button" class="table-action" data-action="toggle-domain-mailbox" data-mailbox="${escape(mailbox.id)}" data-enabled="${mailbox.enabled ? "false" : "true"}" ${management.busy ? "disabled" : ""}>${mailbox.enabled ? t("Suspend") : t("Enable")}</button>`}</td>
       </tr>`;
 		})
 		.join("");
@@ -3876,9 +3918,9 @@ function domainManagementDialog(): string {
 			const status = invitationStatus(invitation);
 			return `
       <tr>
-        <td><strong>${escape(invitation.email)}</strong><small>${escape(mailboxLimitText(invitation))}</small><small>Expires ${escape(displayDateTime(new Date(invitation.expiresAt)))}</small></td>
+        <td><strong>${escape(invitation.email)}</strong><small>${escape(mailboxLimitText(invitation))}</small><small>${t("Expires {dateTime}", { dateTime: escape(displayDateTime(new Date(invitation.expiresAt))) })}</small></td>
         <td><span class="status-pill status-${status.toLowerCase()}">${status}</span></td>
-        <td>${status === "Ready" ? `<button type="button" class="table-action" data-action="revoke-domain-invitation" data-invitation="${escape(invitation.id)}" ${management.busy ? "disabled" : ""}>Revoke</button>` : ""}</td>
+        <td>${status === t("Ready") ? `<button type="button" class="table-action" data-action="revoke-domain-invitation" data-invitation="${escape(invitation.id)}" ${management.busy ? "disabled" : ""}>${t("Revoke")}</button>` : ""}</td>
       </tr>`;
 		})
 		.join("");
@@ -3887,7 +3929,7 @@ function domainManagementDialog(): string {
 			.map(
 				(record) => `
     <tr>
-      <td><strong>${record.type}</strong>${record.priority === undefined ? "" : `<small>Priority ${record.priority}</small>`}</td>
+      <td><strong>${record.type}</strong>${record.priority === undefined ? "" : `<small>${t("Priority {priority}", { priority: record.priority })}</small>`}</td>
       <td><code>${escape(record.host)}</code></td>
       <td><code>${escape(record.value)}</code><small>${escape(record.purpose)}</small></td>
     </tr>`,
@@ -3896,60 +3938,60 @@ function domainManagementDialog(): string {
 	const managerContent = selected
 		? `
     <section class="domain-section domain-overview">
-      <div class="domain-section-heading"><div><span class="eyebrow">Domain policy</span><h3>${escape(selected.name)}</h3></div><span class="verification-badge">${selected.verifiedAt ? "Verified" : "Pending verification"}</span></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Domain policy")}</span><h3>${escape(selected.name)}</h3></div><span class="verification-badge">${selected.verifiedAt ? t("Verified") : t("Pending verification")}</span></div>
       <div class="domain-metrics">
-        <div><strong>${management.usage.accountCount} of ${selected.maxAccounts}</strong><span>Mailboxes</span></div>
-        <div><strong>${formatStorage(management.usage.storageUsedBytes)} of ${formatStorage(selected.storageLimitBytes)}</strong><span>Shared storage</span></div>
-        <div><strong>${management.usage.sentThisMonth.toLocaleString()} of ${selected.monthlySendLimit.toLocaleString()}</strong><span>Monthly sends</span></div>
-        <div><strong>${management.usage.activeInvitations}</strong><span>Reserved invitations</span></div>
+        <div><strong>${t("{accountCount} of {maxAccounts}", { accountCount: management.usage.accountCount, maxAccounts: selected.maxAccounts })}</strong><span>${t("Mailboxes")}</span></div>
+        <div><strong>${t("{storage} of {storage2}", { storage: formatStorage(management.usage.storageUsedBytes), storage2: formatStorage(selected.storageLimitBytes) })}</strong><span>${t("Shared storage")}</span></div>
+        <div><strong>${t("{sentThisMonth} of {monthlySendLimit}", { sentThisMonth: management.usage.sentThisMonth.toLocaleString(locale()), monthlySendLimit: selected.monthlySendLimit.toLocaleString(locale()) })}</strong><span>${t("Monthly sends")}</span></div>
+        <div><strong>${management.usage.activeInvitations}</strong><span>${t("Reserved invitations")}</span></div>
       </div>
     </section>
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">DNS ownership and delivery</span><h3>Required DNS records</h3></div><button type="button" class="secondary-button" data-action="verify-managed-domain" ${management.busy || management.dns?.ownershipVerified ? "disabled" : ""}>${management.dns?.ownershipVerified ? "Ownership verified" : "Verify ownership"}</button></div>
-      <p class="domain-help">Create the ownership TXT record first. Native mail records are shown for planning, but production MX publishing should wait until the SMTP security milestones are complete.</p>
-      <div class="domain-table-wrap"><table class="domain-table dns-table"><thead><tr><th>Type</th><th>Host</th><th>Value</th></tr></thead><tbody>${dnsRows || '<tr><td colspan="3">DNS guidance is unavailable</td></tr>'}</tbody></table></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("DNS ownership and delivery")}</span><h3>${t("Required DNS records")}</h3></div><button type="button" class="secondary-button" data-action="verify-managed-domain" ${management.busy || management.dns?.ownershipVerified ? "disabled" : ""}>${management.dns?.ownershipVerified ? t("Ownership verified") : t("Verify ownership")}</button></div>
+      <p class="domain-help">${t("Create the ownership TXT record first. Native mail records are shown for planning, but production MX publishing should wait until the SMTP security milestones are complete.")}</p>
+      <div class="domain-table-wrap"><table class="domain-table dns-table"><thead><tr><th>${t("Type")}</th><th>${t("Host")}</th><th>${t("Value")}</th></tr></thead><tbody>${dnsRows || `<tr><td colspan="3">${t("DNS guidance is unavailable")}</td></tr>`}</tbody></table></div>
     </section>
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Mailboxes</span><h3>Domain accounts</h3></div></div>
-      <p class="domain-help">Leave a mailbox limit empty to let it use the shared domain allowance.</p>
-      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Address</th><th>Status</th><th>Storage</th><th>Sends</th><th></th></tr></thead><tbody>${mailboxRows || '<tr><td colspan="5">No mailboxes yet</td></tr>'}</tbody></table></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Mailboxes")}</span><h3>${t("Domain accounts")}</h3></div></div>
+      <p class="domain-help">${t("Leave a mailbox limit empty to let it use the shared domain allowance.")}</p>
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Address")}</th><th>${t("Status")}</th><th>${t("Storage")}</th><th>${t("Sends")}</th><th></th></tr></thead><tbody>${mailboxRows || `<tr><td colspan="5">${t("No mailboxes yet")}</td></tr>`}</tbody></table></div>
     </section>
     ${domainSharedSection(selected.name)}
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">New mailbox</span><h3>Send a private setup invitation</h3></div></div>
-      <p class="domain-help">The mailbox owner creates their own passwords and encryption keys. The invitation secret is shown only once.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("New mailbox")}</span><h3>${t("Send a private setup invitation")}</h3></div></div>
+      <p class="domain-help">${t("The mailbox owner creates their own passwords and encryption keys. The invitation secret is shown only once.")}</p>
       <form class="domain-invite-form" data-form="domain-invitation">
-        <label for="domain-invitation-email"><span>Email address</span><input id="domain-invitation-email" name="domain-invitation-email" data-input="domain-invitation-email" type="email" value="${escape(management.invitationEmail)}" placeholder="name@${escape(selected.name)}" required></label>
-        <label for="domain-invitation-days"><span>Valid for</span><select id="domain-invitation-days" name="domain-invitation-days" data-input="domain-invitation-days"><option value="1" ${management.invitationDays === "1" ? "selected" : ""}>1 day</option><option value="7" ${management.invitationDays === "7" ? "selected" : ""}>7 days</option><option value="14" ${management.invitationDays === "14" ? "selected" : ""}>14 days</option><option value="30" ${management.invitationDays === "30" ? "selected" : ""}>30 days</option></select></label>
-        <label for="domain-invitation-storage"><span>Storage MiB</span><input id="domain-invitation-storage" name="domain-invitation-storage" data-input="domain-invitation-storage" type="number" min="1" step="1" value="${escape(management.invitationStorageMiB)}" placeholder="Shared"></label>
-        <label for="domain-invitation-sends"><span>Monthly sends</span><input id="domain-invitation-sends" name="domain-invitation-sends" data-input="domain-invitation-sends" type="number" min="0" step="1" value="${escape(management.invitationMonthlySends)}" placeholder="Shared"></label>
-        <button class="primary-button" type="submit" ${management.busy ? "disabled" : ""}>Create invitation</button>
+        <label for="domain-invitation-email"><span>${t("Email address")}</span><input id="domain-invitation-email" name="domain-invitation-email" data-input="domain-invitation-email" type="email" value="${escape(management.invitationEmail)}" placeholder="name@${escape(selected.name)}" required></label>
+        <label for="domain-invitation-days"><span>${t("Valid for")}</span><select id="domain-invitation-days" name="domain-invitation-days" data-input="domain-invitation-days"><option value="1" ${management.invitationDays === "1" ? "selected" : ""}>${t("1 day")}</option><option value="7" ${management.invitationDays === "7" ? "selected" : ""}>${t("7 days")}</option><option value="14" ${management.invitationDays === "14" ? "selected" : ""}>${t("14 days")}</option><option value="30" ${management.invitationDays === "30" ? "selected" : ""}>${t("30 days")}</option></select></label>
+        <label for="domain-invitation-storage"><span>${t("Storage MiB")}</span><input id="domain-invitation-storage" name="domain-invitation-storage" data-input="domain-invitation-storage" type="number" min="1" step="1" value="${escape(management.invitationStorageMiB)}" placeholder="${t("Shared")}"></label>
+        <label for="domain-invitation-sends"><span>${t("Monthly sends")}</span><input id="domain-invitation-sends" name="domain-invitation-sends" data-input="domain-invitation-sends" type="number" min="0" step="1" value="${escape(management.invitationMonthlySends)}" placeholder="${t("Shared")}"></label>
+        <button class="primary-button" type="submit" ${management.busy ? "disabled" : ""}>${t("Create invitation")}</button>
       </form>
-      ${management.createdInvitation ? `<div class="invitation-secret"><div><strong>Copy this invitation now</strong><span>${escape(management.createdInvitation.email)}</span></div><code>${escape(management.createdInvitation.secret)}</code><button type="button" data-action="copy-domain-invitation">Copy</button></div>` : ""}
-      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Invitation</th><th>Status</th><th></th></tr></thead><tbody>${invitationRows || '<tr><td colspan="3">No invitations yet</td></tr>'}</tbody></table></div>
+      ${management.createdInvitation ? `<div class="invitation-secret"><div><strong>${t("Copy this invitation now")}</strong><span>${escape(management.createdInvitation.email)}</span></div><code>${escape(management.createdInvitation.secret)}</code><button type="button" data-action="copy-domain-invitation">${t("Copy")}</button></div>` : ""}
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Invitation")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${invitationRows || `<tr><td colspan="3">${t("No invitations yet")}</td></tr>`}</tbody></table></div>
     </section>`
 		: `
-    <section class="domain-empty"><span>${icon("shield", 24)}</span><h3>No managed domain yet</h3><p>Accept an rmd_ manager invitation issued by the server administrator. Your signed-in address must belong to that domain.</p></section>`;
+    <section class="domain-empty"><span>${icon("shield", 24)}</span><h3>${t("No managed domain yet")}</h3><p>${t("Accept an rmd_ manager invitation issued by the server administrator. Your signed-in address must belong to that domain.")}</p></section>`;
 
 	const domainContent = `
             <form class="license-redeem-form" data-form="license">
-              <label for="domain-license-key"><span>Storage or send license key</span><input id="domain-license-key" name="domain-license-key" data-input="domain-license-key" type="password" value="${escape(management.licenseKey)}" placeholder="rml_..." required></label>
-              <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>Redeem</button>
+              <label for="domain-license-key"><span>${t("Storage or send license key")}</span><input id="domain-license-key" name="domain-license-key" data-input="domain-license-key" type="password" value="${escape(management.licenseKey)}" placeholder="rml_..." required></label>
+              <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>${t("Redeem")}</button>
             </form>
             <form class="license-redeem-form" data-form="domain-manager-invitation">
-              <label for="domain-manager-invitation"><span>Domain manager invitation</span><input id="domain-manager-invitation" name="domain-manager-invitation" data-input="domain-manager-invitation" type="password" value="${escape(management.managerInvitationCode)}" placeholder="rmd_..." required></label>
-              <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>Accept</button>
+              <label for="domain-manager-invitation"><span>${t("Domain manager invitation")}</span><input id="domain-manager-invitation" name="domain-manager-invitation" data-input="domain-manager-invitation" type="password" value="${escape(management.managerInvitationCode)}" placeholder="rmd_..." required></label>
+              <button class="secondary-button" type="submit" ${management.busy ? "disabled" : ""}>${t("Accept")}</button>
             </form>
             <section class="domain-section license-entitlements">
-              <div class="domain-section-heading"><div><span class="eyebrow">Paid capacity</span><h3>${management.entitlements.scope === "domain" ? "Shared domain licenses" : "Account licenses"}</h3></div></div>
+              <div class="domain-section-heading"><div><span class="eyebrow">${t("Paid capacity")}</span><h3>${management.entitlements.scope === "domain" ? t("Shared domain licenses") : t("Account licenses")}</h3></div></div>
               <div class="domain-metrics">
-                <div><strong>${formatStorage(management.entitlements.activeStorageBytes)}</strong><span>Active extra storage</span></div>
-                <div><strong>${management.entitlements.sendCreditsRemaining.toLocaleString()}</strong><span>Send credits remaining</span></div>
-                <div><strong>${management.entitlements.sendCreditsUsed.toLocaleString()}</strong><span>Send credits consumed</span></div>
+                <div><strong>${formatStorage(management.entitlements.activeStorageBytes)}</strong><span>${t("Active extra storage")}</span></div>
+                <div><strong>${management.entitlements.sendCreditsRemaining.toLocaleString(locale())}</strong><span>${t("Send credits remaining")}</span></div>
+                <div><strong>${management.entitlements.sendCreditsUsed.toLocaleString(locale())}</strong><span>${t("Send credits consumed")}</span></div>
               </div>
             </section>
-            ${management.domains.length > 1 ? `<label class="domain-picker" for="managed-domain"><span>Managed domain</span><select id="managed-domain" name="managed-domain" data-input="managed-domain">${domainOptions}</select></label>` : ""}
-            ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading domain settings</p></div>` : managerContent}`;
+            ${management.domains.length > 1 ? `<label class="domain-picker" for="managed-domain"><span>${t("Managed domain")}</span><select id="managed-domain" name="managed-domain" data-input="managed-domain">${domainOptions}</select></label>` : ""}
+            ${management.loading ? `<div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading domain settings")}</p></div>` : managerContent}`;
 	const tabs = settingsTabs();
 	const standalone = localMode();
 	const tab = tabs.some((item) => item.id === settingsView.tab) ? settingsView.tab : tabs[0]!.id;
@@ -3959,7 +4001,7 @@ function domainManagementDialog(): string {
 			standalone
 				? `${localAccountSection()}${localDavSection()}`
 				: `${accountProfileSection()}${storageSettingsSection()}${offlineSettingsSection()}${sharedMailboxesSection()}${accountDeletionSection()}`,
-		appearance: () => `${appearanceSection()}${dateTimeSection()}${messageDisplaySection()}`,
+		appearance: () => `${appearanceSection()}${languageSection()}${dateTimeSection()}${messageDisplaySection()}`,
 		notifications: () => `${notificationsSection()}${backgroundSection()}`,
 		privacy: () => `${privacySection()}${standalone ? "" : senderIconSection()}${unifiedSettingsSection()}`,
 		security: () => `${securitySection()}${encryptionKeySection()}${passkeySection()}${ssoSection()}${twoFactorSection()}${signInSection()}`,
@@ -3978,10 +4020,10 @@ function domainManagementDialog(): string {
 	return `
     <div class="compose-overlay">
       <section class="compose-card domain-management-card" role="dialog" aria-modal="true" aria-labelledby="domain-management-title">
-        <div class="compose-header"><div><span class="eyebrow">Settings</span><h2 id="domain-management-title">${escape(active.label)}</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="Close settings">${icon("x", 19)}</button></div>
+        <div class="compose-header"><div><span class="eyebrow">${t("Settings")}</span><h2 id="domain-management-title">${escape(active.label)}</h2></div><button class="icon-button" data-action="close-domain-management" aria-label="${t("Close settings")}">${icon("x", 19)}</button></div>
         <div class="settings-layout">
-          <nav class="settings-nav" aria-label="Settings sections">
-            <div class="settings-account"><strong>${escape(state.auth.account?.email ?? local.mailbox?.account.email ?? "Demo account")}</strong><span>${escape(standalone ? (local.mailbox?.account.imap.host ?? "") : state.auth.serverUrl)}</span></div>
+          <nav class="settings-nav" aria-label="${t("Settings sections")}">
+            <div class="settings-account"><strong>${escape(state.auth.account?.email ?? local.mailbox?.account.email ?? t("Demo account"))}</strong><span>${escape(standalone ? (local.mailbox?.account.imap.host ?? "") : state.auth.serverUrl)}</span></div>
             <div class="settings-tabs" role="tablist">
               ${tabs
 								.map(
@@ -3990,7 +4032,7 @@ function domainManagementDialog(): string {
 								)
 								.join("")}
             </div>
-            <button type="button" class="secondary-button settings-sign-out" data-action="logout">${sharedAccess() ? "Close shared mailbox" : standalone ? "Remove from this device" : "Sign out"}</button>
+            <button type="button" class="secondary-button settings-sign-out" data-action="logout">${sharedAccess() ? t("Close shared mailbox") : standalone ? t("Remove from this device") : t("Sign out")}</button>
           </nav>
           <div class="domain-management-body settings-panel" role="tabpanel" data-settings-panel>
             <p class="settings-intro">${escape(active.detail)}</p>
@@ -4008,18 +4050,23 @@ const settingsView: { tab: SettingsTab } = fresh({ tab: "account" });
 
 function settingsTabs(): Array<{ id: SettingsTab; label: string; icon: string; detail: string }> {
 	const all: Array<{ id: SettingsTab; label: string; icon: string; detail: string }> = [
-		{ id: "account", label: "Account", icon: "user", detail: "Your name on sent mail and how much storage you use." },
-		{ id: "appearance", label: "Appearance", icon: "palette", detail: "Theme, date and time format and how messages are shown." },
-		{ id: "notifications", label: "Notifications", icon: "bell", detail: "Notifications about new mail and running in the background." },
-		{ id: "privacy", label: "Privacy", icon: "eye", detail: "Remote content in messages and sender pictures." },
-		{ id: "security", label: "Security", icon: "shield", detail: "Passwords, encryption keys, passkeys, two-factor sign-in and recent sign-ins." },
-		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: "Your OpenPGP keys and the keys of people you write to." },
-		{ id: "smime", label: "S/MIME", icon: "badge", detail: "Your S/MIME certificates and the certificates of people you write to." },
-		{ id: "mail", label: "Mail", icon: "mail", detail: "Undo send, signature, forwarding, auto-replies and filters." },
-		{ id: "aliases", label: "Aliases", icon: "at", detail: "Private addresses for websites, so your own address stays hidden." },
-		{ id: "apps", label: "Import and apps", icon: "download", detail: "Move mail from another server, check connected accounts and connect other mail apps." },
-		{ id: "domains", label: "Domains and licenses", icon: "folder", detail: "Licenses, domain management and mailbox invitations." },
-		{ id: "about", label: "About", icon: "info", detail: "The versions of this app and your server." },
+		{ id: "account", label: t("Account"), icon: "user", detail: t("Your name on sent mail and how much storage you use.") },
+		{ id: "appearance", label: t("Appearance"), icon: "palette", detail: t("Theme, date and time format and how messages are shown.") },
+		{ id: "notifications", label: t("Notifications"), icon: "bell", detail: t("Notifications about new mail and running in the background.") },
+		{ id: "privacy", label: t("Privacy"), icon: "eye", detail: t("Remote content in messages and sender pictures.") },
+		{ id: "security", label: t("Security"), icon: "shield", detail: t("Passwords, encryption keys, passkeys, two-factor sign-in and recent sign-ins.") },
+		{ id: "openpgp", label: "OpenPGP", icon: "key", detail: t("Your OpenPGP keys and the keys of people you write to.") },
+		{ id: "smime", label: "S/MIME", icon: "badge", detail: t("Your S/MIME certificates and the certificates of people you write to.") },
+		{ id: "mail", label: t("Mail"), icon: "mail", detail: t("Undo send, signature, forwarding, auto-replies and filters.") },
+		{ id: "aliases", label: t("Aliases"), icon: "at", detail: t("Private addresses for websites, so your own address stays hidden.") },
+		{
+			id: "apps",
+			label: t("Import and apps"),
+			icon: "download",
+			detail: t("Move mail from another server, check connected accounts and connect other mail apps."),
+		},
+		{ id: "domains", label: t("Domains and licenses"), icon: "folder", detail: t("Licenses, domain management and mailbox invitations.") },
+		{ id: "about", label: t("About"), icon: "info", detail: t("The versions of this app and your server.") },
 	];
 	const localTabs: SettingsTab[] = ["account", "appearance", "notifications", "privacy", "openpgp", "smime", "mail", "about"];
 
@@ -4028,9 +4075,9 @@ function settingsTabs(): Array<{ id: SettingsTab; label: string; icon: string; d
 			.filter((item) => localTabs.includes(item.id))
 			.map((item) =>
 				item.id === "account"
-					? { ...item, detail: "How this device connects to your mail server." }
+					? { ...item, detail: t("How this device connects to your mail server.") }
 					: item.id === "mail"
-						? { ...item, detail: "Conversations, labels, undo send, your signature and filters." }
+						? { ...item, detail: t("Conversations, labels, undo send, your signature and filters.") }
 						: item,
 			);
 	}
@@ -4049,22 +4096,22 @@ function securitySection(): string {
 		state.auth.account?.mode === "zero-access"
 			? `
       <form class="license-redeem-form security-form" data-form="change-master-password">
-        ${passwordField("Current master password", "security-current-master", security.currentMaster, "current-password")}
-        ${passwordField("New master password", "security-new-master", security.newMaster, "new-password")}
-        ${passwordField("Confirm new master password", "security-confirm-master", security.confirmMaster, "new-password")}
-        <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>Change master password</button>
+        ${passwordField(t("Current master password"), "security-current-master", security.currentMaster, "current-password")}
+        ${passwordField(t("New master password"), "security-new-master", security.newMaster, "new-password")}
+        ${passwordField(t("Confirm new master password"), "security-confirm-master", security.confirmMaster, "new-password")}
+        <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>${t("Change master password")}</button>
       </form>`
 			: "";
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Passwords</h3></div></div>
-      <p class="domain-help">Changing the account password signs out every other device. App passwords keep working.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Security")}</span><h3>${t("Passwords")}</h3></div></div>
+      <p class="domain-help">${t("Changing the account password signs out every other device. App passwords keep working.")}</p>
       <form class="license-redeem-form security-form" data-form="change-password">
-        ${passwordField("Current password", "security-current-password", security.currentPassword, "current-password")}
-        ${passwordField("New password", "security-new-password", security.newPassword, "new-password")}
-        ${passwordField("Confirm new password", "security-confirm-password", security.confirmPassword, "new-password")}
-        <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>Change password</button>
+        ${passwordField(t("Current password"), "security-current-password", security.currentPassword, "current-password")}
+        ${passwordField(t("New password"), "security-new-password", security.newPassword, "new-password")}
+        ${passwordField(t("Confirm new password"), "security-confirm-password", security.confirmPassword, "new-password")}
+        <button class="secondary-button" type="submit" ${security.busy ? "disabled" : ""}>${t("Change password")}</button>
       </form>
       ${master}
     </section>`;
@@ -4076,11 +4123,16 @@ function keyProgressText(): string {
 	}
 
 	if (keyRotation.remaining === 0) {
-		return "All stored mail uses the current key.";
+		return t("All stored mail uses the current key.");
 	}
 
-	const items = `${keyRotation.remaining.toLocaleString()} ${keyRotation.remaining === 1 ? "item" : "items"}`;
-	return keyRotation.running ? `Re-encrypting stored mail, ${items} left. Keep RabbitMail open until it finishes.` : `${items} still use an earlier key.`;
+	return keyRotation.running
+		? plural(
+				keyRotation.remaining,
+				"Re-encrypting stored mail, {count} item left. Keep RabbitMail open until it finishes.",
+				"Re-encrypting stored mail, {count} items left. Keep RabbitMail open until it finishes.",
+			)
+		: plural(keyRotation.remaining, "{count} item still uses an earlier key.", "{count} items still use an earlier key.");
 }
 
 function encryptionKeySection(): string {
@@ -4092,24 +4144,24 @@ function encryptionKeySection(): string {
 		`<label for="${name}"><span>${label}</span><input id="${name}" name="${name}" data-input="${name}" type="password" value="${escape(value)}" autocomplete="${autocomplete}" required></label>`;
 	const pending = (state.auth.account.vaultRegistration.previousKeys?.length ?? 0) > 0 || (keyRotation.remaining ?? 0) > 0;
 	const recovery = keyRotation.recoveryCode
-		? `<div class="invitation-secret"><div><strong>Save your new recovery code</strong><span>The old recovery code no longer opens this mailbox. This one is shown only once.</span></div><code>${escape(keyRotation.recoveryCode)}</code><button type="button" data-action="copy-key-recovery">Copy</button></div><div class="two-factor-buttons key-actions"><button type="button" class="primary-button" data-action="key-recovery-saved">I saved it</button></div>`
+		? `<div class="invitation-secret"><div><strong>${t("Save your new recovery code")}</strong><span>${t("The old recovery code no longer opens this mailbox. This one is shown only once.")}</span></div><code>${escape(keyRotation.recoveryCode)}</code><button type="button" data-action="copy-key-recovery">${t("Copy")}</button></div><div class="two-factor-buttons key-actions"><button type="button" class="primary-button" data-action="key-recovery-saved">${t("I saved it")}</button></div>`
 		: "";
 	const form = keyRotation.open
 		? `
       <form class="license-redeem-form security-form" data-form="replace-vault-key">
-        ${field("Current master password", "key-current-master", keyRotation.currentMaster, "current-password")}
-        ${field("New master password", "key-new-master", keyRotation.newMaster, "new-password")}
-        ${field("Confirm new master password", "key-confirm-master", keyRotation.confirmMaster, "new-password")}
-        <div class="two-factor-buttons"><button type="button" class="text-button" data-action="key-rotation-cancel">Cancel</button><button class="primary-button" type="submit" ${keyRotation.busy ? "disabled" : ""}>${keyRotation.busy ? "Replacing the key" : "Replace key"}</button></div>
+        ${field(t("Current master password"), "key-current-master", keyRotation.currentMaster, "current-password")}
+        ${field(t("New master password"), "key-new-master", keyRotation.newMaster, "new-password")}
+        ${field(t("Confirm new master password"), "key-confirm-master", keyRotation.confirmMaster, "new-password")}
+        <div class="two-factor-buttons"><button type="button" class="text-button" data-action="key-rotation-cancel">${t("Cancel")}</button><button class="primary-button" type="submit" ${keyRotation.busy ? "disabled" : ""}>${keyRotation.busy ? t("Replacing the key") : t("Replace key")}</button></div>
       </form>`
 		: recovery
 			? ""
-			: `<div class="two-factor-buttons key-actions"><button type="button" class="secondary-button" data-action="key-rotation-open" ${pending ? "disabled" : ""}>Replace encryption key</button>${pending && !keyRotation.running ? `<button type="button" class="secondary-button" data-action="key-rotation-continue">Continue re-encrypting</button>` : ""}</div>`;
+			: `<div class="two-factor-buttons key-actions"><button type="button" class="secondary-button" data-action="key-rotation-open" ${pending ? "disabled" : ""}>${t("Replace encryption key")}</button>${pending && !keyRotation.running ? `<button type="button" class="secondary-button" data-action="key-rotation-continue">${t("Continue re-encrypting")}</button>` : ""}</div>`;
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Encryption</span><h3>Encryption key</h3></div></div>
-      <p class="domain-help">Replace the key if your master password, your recovery code or an unlocked device may have been exposed. New mail uses the new key at once and every other device is signed out. This device then re-encrypts your stored mail with the new key in the background, and the old key is deleted when nothing uses it any more. You also get a new recovery code, and passkeys have to be added again.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Encryption")}</span><h3>${t("Encryption key")}</h3></div></div>
+      <p class="domain-help">${t("Replace the key if your master password, your recovery code or an unlocked device may have been exposed. New mail uses the new key at once and every other device is signed out. This device then re-encrypts your stored mail with the new key in the background, and the old key is deleted when nothing uses it any more. You also get a new recovery code, and passkeys have to be added again.")}</p>
       ${recovery}
       ${form}
       <p class="domain-help key-progress" data-key-progress>${escape(keyProgressText())}</p>
@@ -4127,18 +4179,21 @@ function passkeySection(): string {
 	const unlocking = zeroAccess ? (account.vaultRegistration.passkeys ?? []) : [];
 	const signingIn = passkeyForm.signIn ?? [];
 	const disabled = passkeyForm.busy ? "disabled" : "";
-	const used = (passkey: SignInPasskey) => (passkey.lastUsedAt ? `, last used ${escape(displayDate(new Date(passkey.lastUsedAt)))}` : "");
+	const dates = (passkey: SignInPasskey) =>
+		passkey.lastUsedAt
+			? t("Added {date}, last used {used}", { date: escape(displayDate(new Date(passkey.createdAt))), used: escape(displayDate(new Date(passkey.lastUsedAt))) })
+			: t("Added {date}", { date: escape(displayDate(new Date(passkey.createdAt))) });
 	const items = [
 		...signingIn.map((passkey) => {
 			const unlocks = unlocking.some((entry) => entry.credentialId === passkey.credentialId);
-			const role = !zeroAccess ? "Signs in" : unlocks ? "Signs in and unlocks" : "Signs in, unlock with the master password";
-			return `<li><span><strong>${escape(passkey.label)}</strong><small>${role}</small><small>Added ${escape(displayDate(new Date(passkey.createdAt)))}${used(passkey)}</small></span><button type="button" class="text-button" data-action="sign-in-passkey-remove" data-passkey="${escape(passkey.id)}" ${disabled}>Remove</button></li>`;
+			const role = !zeroAccess ? t("Signs in") : unlocks ? t("Signs in and unlocks") : t("Signs in, unlock with the master password");
+			return `<li><span><strong>${escape(passkey.label)}</strong><small>${role}</small><small>${dates(passkey)}</small></span><button type="button" class="text-button" data-action="sign-in-passkey-remove" data-passkey="${escape(passkey.id)}" ${disabled}>${t("Remove")}</button></li>`;
 		}),
 		...unlocking
 			.filter((entry) => !signingIn.some((passkey) => passkey.credentialId === entry.credentialId))
 			.map(
 				(entry) =>
-					`<li><span><strong>${escape(entry.label)}</strong><small>Unlocks only. Add it again to also sign in with it</small><small>Added ${escape(displayDate(new Date(entry.createdAt)))}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(entry.id)}" ${disabled}>Remove</button></li>`,
+					`<li><span><strong>${escape(entry.label)}</strong><small>${t("Unlocks only. Add it again to also sign in with it")}</small><small>${t("Added {date}", { date: escape(displayDate(new Date(entry.createdAt))) })}</small></span><button type="button" class="text-button" data-action="passkey-remove" data-passkey="${escape(entry.id)}" ${disabled}>${t("Remove")}</button></li>`,
 			),
 	];
 	const field = (label: string, name: string, value: string, type: string, autocomplete: string, placeholder = "") =>
@@ -4146,22 +4201,24 @@ function passkeySection(): string {
 	const form = passkeySignInSupported()
 		? `
       <form class="license-redeem-form security-form" data-form="add-passkey">
-        ${field("Name of this passkey", "passkey-label", passkeyForm.label, "text", "off", "Work laptop")}
-        ${field("Your password", "passkey-password", passkeyForm.password, "password", "current-password")}
-        ${twoFactor.status?.enabled ? field("Code or recovery code", "passkey-code", passkeyForm.code, "text", "one-time-code") : ""}
-        ${zeroAccess ? field("Master password", "passkey-master", passkeyForm.master, "password", "current-password") : ""}
-        <button class="secondary-button" type="submit" ${disabled}>${passkeyForm.busy ? "Waiting for the passkey" : "Add passkey"}</button>
+        ${field(t("Name of this passkey"), "passkey-label", passkeyForm.label, "text", "off", t("Work laptop"))}
+        ${field(t("Your password"), "passkey-password", passkeyForm.password, "password", "current-password")}
+        ${twoFactor.status?.enabled ? field(t("Code or recovery code"), "passkey-code", passkeyForm.code, "text", "one-time-code") : ""}
+        ${zeroAccess ? field(t("Master password"), "passkey-master", passkeyForm.master, "password", "current-password") : ""}
+        <button class="secondary-button" type="submit" ${disabled}>${passkeyForm.busy ? t("Waiting for the passkey") : t("Add passkey")}</button>
       </form>`
-		: `<p class="domain-help">${passkeysSupported() ? "The RabbitMail app cannot sign in with passkeys. Add and use them in a browser at this address." : "This browser cannot use passkeys."}</p>`;
+		: `<p class="domain-help">${passkeysSupported() ? t("The RabbitMail app cannot sign in with passkeys. Add and use them in a browser at this address.") : t("This browser cannot use passkeys.")}</p>`;
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Sign in</span><h3>Passkeys</h3></div></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Sign in")}</span><h3>${t("Passkeys")}</h3></div></div>
       <p class="domain-help">${
 				zeroAccess
-					? "Sign in and unlock this mailbox with your fingerprint, face or PIN instead of typing your passwords. Unlocking needs a passkey provider with the PRF extension, such as a recent Chrome, Safari, Windows Hello or a security key. Replacing the encryption key keeps passkeys for sign-in, and they unlock again after you remove them and add them again."
-					: "Sign in with your fingerprint, face or PIN instead of typing your password."
-			} A passkey cannot be phished and counts as two factors, so it skips the code from your authenticator app. Each passkey works only at the address it was added on. Mail apps keep using app passwords. Adding one asks for your password${twoFactor.status?.enabled ? " and a code" : ""} and sends you an email.</p>
+					? t(
+							"Sign in and unlock this mailbox with your fingerprint, face or PIN instead of typing your passwords. Unlocking needs a passkey provider with the PRF extension, such as a recent Chrome, Safari, Windows Hello or a security key. Replacing the encryption key keeps passkeys for sign-in, and they unlock again after you remove them and add them again.",
+						)
+					: t("Sign in with your fingerprint, face or PIN instead of typing your password.")
+			} ${t("A passkey cannot be phished and counts as two factors, so it skips the code from your authenticator app. Each passkey works only at the address it was added on. Mail apps keep using app passwords.")} ${twoFactor.status?.enabled ? t("Adding one asks for your password and a code and sends you an email.") : t("Adding one asks for your password and sends you an email.")}</p>
       ${passkeyForm.loadError ? `<p class="domain-help">${escape(passkeyForm.loadError)}</p>` : ""}
       ${items.length > 0 ? `<ul class="passkey-list">${items.join("")}</ul>` : ""}
       ${form}
@@ -4179,7 +4236,7 @@ async function submitAddPasskey(): Promise<void> {
 	}
 
 	if (!label || label.length > 64) {
-		passkeyForm.error = "Name the passkey in up to 64 characters";
+		passkeyForm.error = t("Name the passkey in up to 64 characters");
 		render();
 		return;
 	}
@@ -4193,7 +4250,7 @@ async function submitAddPasskey(): Promise<void> {
 			try {
 				await unlockVault(account.vaultRegistration, passkeyForm.master);
 			} catch {
-				throw new Error("The master password is incorrect");
+				throw new Error(t("The master password is incorrect"));
 			}
 		}
 
@@ -4202,7 +4259,9 @@ async function submitAddPasskey(): Promise<void> {
 
 		if (zeroAccess && !created.prfEnabled) {
 			throw new Error(
-				"This passkey cannot unlock RabbitMail because it does not support the PRF extension. Try a different passkey provider, and delete the new passkey from this device.",
+				t(
+					"This passkey cannot unlock RabbitMail because it does not support the PRF extension. Try a different passkey provider, and delete the new passkey from this device.",
+				),
 			);
 		}
 
@@ -4229,9 +4288,11 @@ async function submitAddPasskey(): Promise<void> {
 		passkeyForm.master = "";
 		passkeyForm.password = "";
 		passkeyForm.code = "";
-		passkeyForm.message = zeroAccess ? `${label} can now sign in and unlock this mailbox` : `${label} can now sign in to this mailbox`;
+		passkeyForm.message = zeroAccess
+			? t("{label} can now sign in and unlock this mailbox", { label })
+			: t("{label} can now sign in to this mailbox", { label });
 	} catch (error) {
-		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be added";
+		passkeyForm.error = error instanceof Error ? error.message : t("The passkey could not be added");
 	} finally {
 		passkeyForm.busy = false;
 		render();
@@ -4252,9 +4313,9 @@ async function deletePasskey(id: string): Promise<void> {
 
 	try {
 		state.auth.account = await updateVaultRegistration(state.auth.serverUrl, removePasskey(account.vaultRegistration, id));
-		passkeyForm.message = "The passkey was removed. You can also delete it from the device's passkey list.";
+		passkeyForm.message = t("The passkey was removed. You can also delete it from the device's passkey list.");
 	} catch (error) {
-		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be removed";
+		passkeyForm.error = error instanceof Error ? error.message : t("The passkey could not be removed");
 	} finally {
 		passkeyForm.busy = false;
 		render();
@@ -4268,7 +4329,12 @@ async function deleteSignInPasskey(id: string): Promise<void> {
 	if (
 		!account ||
 		!passkey ||
-		!(await confirmDialog({ title: `Remove the passkey ${passkey.label}?`, message: "It stops signing in at once.", confirm: "Remove passkey", danger: true }))
+		!(await confirmDialog({
+			title: t("Remove the passkey {label}?", { label: passkey.label }),
+			message: t("It stops signing in at once."),
+			confirm: t("Remove passkey"),
+			danger: true,
+		}))
 	) {
 		return;
 	}
@@ -4286,9 +4352,9 @@ async function deleteSignInPasskey(id: string): Promise<void> {
 			state.auth.account = await updateVaultRegistration(state.auth.serverUrl, removePasskey(account.vaultRegistration, entry.id));
 		}
 
-		passkeyForm.message = "The passkey was removed. You can also delete it from the device's passkey list.";
+		passkeyForm.message = t("The passkey was removed. You can also delete it from the device's passkey list.");
 	} catch (error) {
-		passkeyForm.error = error instanceof Error ? error.message : "The passkey could not be removed";
+		passkeyForm.error = error instanceof Error ? error.message : t("The passkey could not be removed");
 	} finally {
 		passkeyForm.busy = false;
 		render();
@@ -4339,10 +4405,10 @@ async function submitPasskeySignIn(): Promise<void> {
 	} catch (error) {
 		state.auth.error =
 			state.auth.stage === "unlock"
-				? "Signed in, but the vault did not unlock. Enter the master password."
+				? t("Signed in, but the vault did not unlock. Enter the master password.")
 				: error instanceof Error
 					? error.message
-					: "Signing in with a passkey failed";
+					: t("Signing in with a passkey failed");
 	} finally {
 		prfOutput?.fill(0);
 		state.auth.busy = false;
@@ -4376,7 +4442,7 @@ async function unlockWithPasskey(): Promise<void> {
 		state.auth.stage = "ready";
 		void synchronizeVaultIndex();
 	} catch (error) {
-		state.auth.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : "This passkey does not unlock this mailbox";
+		state.auth.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : t("This passkey does not unlock this mailbox");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -4401,13 +4467,13 @@ async function submitKeyRotation(): Promise<void> {
 	}
 
 	if (keyRotation.newMaster !== keyRotation.confirmMaster) {
-		keyRotation.error = "The new master passwords do not match";
+		keyRotation.error = t("The new master passwords do not match");
 		render();
 		return;
 	}
 
 	if (keyRotation.newMaster.length < 10) {
-		keyRotation.error = "The master password must be at least 10 characters";
+		keyRotation.error = t("The master password must be at least 10 characters");
 		render();
 		return;
 	}
@@ -4421,7 +4487,7 @@ async function submitKeyRotation(): Promise<void> {
 		try {
 			current = await unlockVault(account.vaultRegistration, keyRotation.currentMaster);
 		} catch {
-			throw new Error("The current master password is incorrect");
+			throw new Error(t("The current master password is incorrect"));
 		}
 
 		const answer = await answerKeyChallenge(current, await vaultKeyChallenge(state.auth.serverUrl), account.id);
@@ -4435,10 +4501,10 @@ async function submitKeyRotation(): Promise<void> {
 		keyRotation.newMaster = "";
 		keyRotation.confirmMaster = "";
 		keyRotation.failed.clear();
-		keyRotation.message = "The encryption key was replaced. Other devices were signed out.";
+		keyRotation.message = t("The encryption key was replaced. Other devices were signed out.");
 		void reencryptStoredMail();
 	} catch (error) {
-		keyRotation.error = error instanceof Error ? error.message : "The key could not be replaced";
+		keyRotation.error = error instanceof Error ? error.message : t("The key could not be replaced");
 	} finally {
 		keyRotation.busy = false;
 		render();
@@ -4450,7 +4516,7 @@ async function reencryptRecord(record: VaultObjectRecord): Promise<void> {
 	const vault = unlockedVault;
 
 	if (!account || !vault) {
-		throw new Error("The mailbox is locked");
+		throw new Error(t("The mailbox is locked"));
 	}
 
 	const registration = account.vaultRegistration;
@@ -4508,13 +4574,21 @@ async function reencryptStoredMail(): Promise<void> {
 			if (records.length === 0 && keyRotation.failed.size === 0) {
 				keyRotation.error =
 					aliasNotesFailed > 0
-						? `${aliasNotesFailed} alias ${aliasNotesFailed === 1 ? "note" : "notes"} could not be re-encrypted, so the old key is kept for ${aliasNotesFailed === 1 ? "it" : "them"}`
-						: "Some stored items could not be re-encrypted, so the old key is kept for them";
+						? plural(
+								aliasNotesFailed,
+								"{count} alias note could not be re-encrypted, so the old key is kept for it",
+								"{count} alias notes could not be re-encrypted, so the old key is kept for them",
+							)
+						: t("Some stored items could not be re-encrypted, so the old key is kept for them");
 				break;
 			}
 
 			if (records.length === 0) {
-				keyRotation.error = `${keyRotation.failed.size} stored ${keyRotation.failed.size === 1 ? "item" : "items"} could not be re-encrypted, so the old key is kept for ${keyRotation.failed.size === 1 ? "it" : "them"}`;
+				keyRotation.error = plural(
+					keyRotation.failed.size,
+					"{count} stored item could not be re-encrypted, so the old key is kept for it",
+					"{count} stored items could not be re-encrypted, so the old key is kept for them",
+				);
 				break;
 			}
 
@@ -4530,7 +4604,7 @@ async function reencryptStoredMail(): Promise<void> {
 			}
 		}
 	} catch (error) {
-		keyRotation.error = error instanceof Error ? `Re-encrypting stopped: ${error.message}` : "Re-encrypting stopped";
+		keyRotation.error = error instanceof Error ? t("Re-encrypting stopped: {message}", { message: error.message }) : t("Re-encrypting stopped");
 	} finally {
 		keyRotation.running = false;
 	}
@@ -4546,58 +4620,58 @@ function twoFactorSection(): string {
 
 	if (twoFactor.recoveryCodes) {
 		body = `
-      <p class="domain-help">Each recovery code signs you in once if your phone is lost. Store them in a password manager or print them. They are not shown again.</p>
+      <p class="domain-help">${t("Each recovery code signs you in once if your phone is lost. Store them in a password manager or print them. They are not shown again.")}</p>
       <ol class="two-factor-codes">${twoFactor.recoveryCodes.map((code) => `<li><code>${escape(code)}</code></li>`).join("")}</ol>
-      <div class="two-factor-buttons"><button type="button" class="secondary-button" data-action="copy-two-factor-codes">Copy all</button><button type="button" class="primary-button" data-action="two-factor-saved">I saved them</button></div>`;
+      <div class="two-factor-buttons"><button type="button" class="secondary-button" data-action="copy-two-factor-codes">${t("Copy all")}</button><button type="button" class="primary-button" data-action="two-factor-saved">${t("I saved them")}</button></div>`;
 	} else if (twoFactor.enrollment) {
 		body = `
       <div class="two-factor-setup">
-        <div class="two-factor-qr" role="img" aria-label="QR code for your authenticator app">${toSVG(twoFactor.enrollment.uri, { margin: 2, dark: "#1d1e1b", light: "#ffffff" })}</div>
+        <div class="two-factor-qr" role="img" aria-label="${t("QR code for your authenticator app")}">${toSVG(twoFactor.enrollment.uri, { margin: 2, dark: "#1d1e1b", light: "#ffffff" })}</div>
         <div>
-          <p class="domain-help">Scan the code with an authenticator app such as Aegis, 2FAS, Google Authenticator or 1Password. If you cannot scan it, enter this key.</p>
+          <p class="domain-help">${t("Scan the code with an authenticator app such as Aegis, 2FAS, Google Authenticator or 1Password. If you cannot scan it, enter this key.")}</p>
           <code class="two-factor-secret">${escape(twoFactor.enrollment.secret.replace(/(.{4})/gu, "$1 ").trim())}</code>
           <form class="license-redeem-form security-form" data-form="two-factor-confirm">
-            ${field("Code the app shows now", "two-factor-code", twoFactor.code, "confirm")}
-            <button class="primary-button" type="submit" ${twoFactor.busy ? "disabled" : ""}>Turn on</button>
+            ${field(t("Code the app shows now"), "two-factor-code", twoFactor.code, "confirm")}
+            <button class="primary-button" type="submit" ${twoFactor.busy ? "disabled" : ""}>${t("Turn on")}</button>
           </form>
-          <button type="button" class="text-button" data-action="two-factor-cancel">Cancel</button>
+          <button type="button" class="text-button" data-action="two-factor-cancel">${t("Cancel")}</button>
         </div>
       </div>`;
 	} else if (!status?.enabled) {
 		body = `
-      <p class="domain-help">Ask for a code from your phone after the password, so a leaked password alone cannot open this account. Mail apps keep using their app passwords.</p>
+      <p class="domain-help">${t("Ask for a code from your phone after the password, so a leaked password alone cannot open this account. Mail apps keep using their app passwords.")}</p>
       <form class="license-redeem-form security-form" data-form="two-factor-setup">
-        ${field("Your password", "two-factor-password", twoFactor.password, "setup")}
-        <button class="secondary-button" type="submit" ${twoFactor.busy || !status ? "disabled" : ""}>Set up two-factor sign-in</button>
+        ${field(t("Your password"), "two-factor-password", twoFactor.password, "setup")}
+        <button class="secondary-button" type="submit" ${twoFactor.busy || !status ? "disabled" : ""}>${t("Set up two-factor sign-in")}</button>
       </form>`;
 	} else {
 		const left = status.recoveryCodesLeft;
 		body = `
-      <p class="domain-help">${left} unused recovery ${left === 1 ? "code" : "codes"} left.${left <= 3 ? " Make new ones before you run out." : ""} Enter your password and a code to change anything here.</p>
+      <p class="domain-help">${plural(left, "{count} unused recovery code left.", "{count} unused recovery codes left.")}${left <= 3 ? ` ${t("Make new ones before you run out.")}` : ""} ${t("Enter your password and a code to change anything here.")}</p>
       <form class="license-redeem-form security-form" data-form="two-factor-codes">
-        ${field("Your password", "two-factor-password", twoFactor.password, "manage")}
-        ${field("Code or recovery code", "two-factor-code", twoFactor.code, "manage")}
-        <div class="two-factor-buttons"><button class="secondary-button" type="submit" ${twoFactor.busy ? "disabled" : ""}>Make new recovery codes</button><button class="danger-text-button" type="submit" data-two-factor-disable ${twoFactor.busy ? "disabled" : ""}>Turn off</button></div>
+        ${field(t("Your password"), "two-factor-password", twoFactor.password, "manage")}
+        ${field(t("Code or recovery code"), "two-factor-code", twoFactor.code, "manage")}
+        <div class="two-factor-buttons"><button class="secondary-button" type="submit" ${twoFactor.busy ? "disabled" : ""}>${t("Make new recovery codes")}</button><button class="danger-text-button" type="submit" data-two-factor-disable ${twoFactor.busy ? "disabled" : ""}>${t("Turn off")}</button></div>
       </form>`;
 	}
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Two-factor sign-in <span class="two-factor-state ${status?.enabled ? "two-factor-on" : ""}">${status?.enabled ? "On" : "Off"}</span></h3></div></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Security")}</span><h3>${t("Two-factor sign-in")} <span class="two-factor-state ${status?.enabled ? "two-factor-on" : ""}">${status?.enabled ? t("On") : t("Off")}</span></h3></div></div>
       ${body}
     </section>`;
 }
 
 const FILTER_FIELDS: Array<[FilterField, string]> = [
-	["from", "From"],
-	["to", "To or Cc"],
-	["subject", "Subject"],
-	["list", "Mailing list"],
+	["from", t("From")],
+	["to", t("To or Cc")],
+	["subject", t("Subject")],
+	["list", t("Mailing list")],
 ];
 const FILTER_OPERATORS: Array<[FilterOperator, string]> = [
-	["contains", "contains"],
-	["not-contains", "does not contain"],
-	["is", "is exactly"],
+	["contains", t("contains")],
+	["not-contains", t("does not contain")],
+	["is", t("is exactly")],
 ];
 
 const filters: { loaded: boolean; rules: FilterRule[]; draft: FilterRule | null; index: number; busy: boolean; error: string; message: string } = fresh({
@@ -4641,7 +4715,7 @@ async function writeFilterRules(next: FilterRule[]): Promise<FilterRule[]> {
 	}
 
 	if (!local.filters) {
-		throw new Error("The account is not open");
+		throw new Error(t("The account is not open"));
 	}
 
 	return local.filters.save(next);
@@ -4665,7 +4739,7 @@ async function setSenderBlocked(address: string, blocked: boolean): Promise<void
 				? { ...existing, enabled: true }
 				: {
 						id: `blocked-sender-${crypto.randomUUID()}`,
-						name: `Blocked: ${address}`,
+						name: t("Blocked: {address}", { address }),
 						enabled: true,
 						match: "all",
 						conditions: [{ field: "from", operator: "is", value: address }],
@@ -4680,7 +4754,9 @@ async function setSenderBlocked(address: string, blocked: boolean): Promise<void
 		if (filterOwner() !== accountId) return;
 		filters.rules = saved;
 		filters.loaded = true;
-		toast(blocked ? `Future mail from ${address} will go to Junk.` : `${address} is unblocked. Future mail can reach your Inbox.`);
+		toast(
+			blocked ? t("Future mail from {address} will go to Junk.", { address }) : t("{address} is unblocked. Future mail can reach your Inbox.", { address }),
+		);
 	} catch (error) {
 		if (filterOwner() === accountId) reportActionError(error);
 	} finally {
@@ -4709,14 +4785,15 @@ function filterSummary(rule: FilterRule): string {
 			(condition) =>
 				`${FILTER_FIELDS.find(([field]) => field === condition.field)?.[1] ?? condition.field} ${FILTER_OPERATORS.find(([operator]) => operator === condition.operator)?.[1] ?? condition.operator} "${condition.value}"`,
 		)
-		.join(rule.match === "all" ? " and " : " or ");
+		.join(rule.match === "all" ? ` ${t("and")} ` : ` ${t("or")} `);
 	const actions = [
-		rule.actions.trash ? "move to Trash" : rule.actions.folder ? `move to ${rule.actions.folder}` : "",
-		rule.actions.markRead ? "mark as read" : "",
-		rule.actions.star ? "star" : "",
-		rule.actions.labels?.length ? `label ${rule.actions.labels.map((keyword) => labelFor(keyword).name).join(", ")}` : "",
+		rule.actions.trash ? t("move to Trash") : rule.actions.folder ? t("move to {folder}", { folder: rule.actions.folder }) : "",
+		rule.actions.markRead ? t("mark as read") : "",
+		rule.actions.star ? t("star") : "",
+		rule.actions.labels?.length ? t("label {names}", { names: rule.actions.labels.map((keyword) => labelFor(keyword).name).join(", ") }) : "",
 	].filter(Boolean);
-	return `If ${conditions}, ${actions.join(", ")}${rule.stop ? ", then stop" : ""}`;
+	const values = { conditions, actions: actions.join(", ") };
+	return rule.stop ? t("If {conditions}, {actions}, then stop", values) : t("If {conditions}, {actions}", values);
 }
 
 function option(value: string, label: string, selected: boolean): string {
@@ -4727,32 +4804,32 @@ function filterEditor(draft: FilterRule): string {
 	const folders = ["Archive", ...state.customFolders];
 	return `
       <form class="filter-editor" data-form="filter-rule">
-        <label class="filter-name" for="filter-name"><span>Rule name</span><input id="filter-name" data-input="filter-name" value="${escape(draft.name)}" maxlength="100" placeholder="Newsletters" required></label>
-        <label for="filter-match"><span>Use it when</span><select id="filter-match" data-input="filter-match">${option("all", "all conditions match", draft.match === "all")}${option("any", "any condition matches", draft.match === "any")}</select></label>
+        <label class="filter-name" for="filter-name"><span>${t("Rule name")}</span><input id="filter-name" data-input="filter-name" value="${escape(draft.name)}" maxlength="100" placeholder="${t("Newsletters")}" required></label>
+        <label for="filter-match"><span>${t("Use it when")}</span><select id="filter-match" data-input="filter-match">${option("all", t("all conditions match"), draft.match === "all")}${option("any", t("any condition matches"), draft.match === "any")}</select></label>
         <div class="filter-conditions filter-wide">
           ${draft.conditions
 						.map(
 							(condition, index) => `
           <div class="filter-condition">
-            <select aria-label="Field" data-input="filter-field" data-index="${index}">${FILTER_FIELDS.map(([value, label]) => option(value, label, condition.field === value)).join("")}</select>
-            <select aria-label="Comparison" data-input="filter-operator" data-index="${index}">${FILTER_OPERATORS.map(([value, label]) => option(value, label, condition.operator === value)).join("")}</select>
-            <input aria-label="Value" data-input="filter-value" data-index="${index}" value="${escape(condition.value)}" maxlength="200" required>
-            ${draft.conditions.length > 1 ? `<button type="button" class="icon-button" data-action="filter-remove-condition" data-index="${index}" aria-label="Remove condition">${icon("x", 15)}</button>` : ""}
+            <select aria-label="${t("Field")}" data-input="filter-field" data-index="${index}">${FILTER_FIELDS.map(([value, label]) => option(value, label, condition.field === value)).join("")}</select>
+            <select aria-label="${t("Comparison")}" data-input="filter-operator" data-index="${index}">${FILTER_OPERATORS.map(([value, label]) => option(value, label, condition.operator === value)).join("")}</select>
+            <input aria-label="${t("Value")}" data-input="filter-value" data-index="${index}" value="${escape(condition.value)}" maxlength="200" required>
+            ${draft.conditions.length > 1 ? `<button type="button" class="icon-button" data-action="filter-remove-condition" data-index="${index}" aria-label="${t("Remove condition")}">${icon("x", 15)}</button>` : ""}
           </div>`,
 						)
 						.join("")}
-          ${draft.conditions.length < 10 ? `<button type="button" class="text-button" data-action="filter-add-condition">Add condition</button>` : ""}
+          ${draft.conditions.length < 10 ? `<button type="button" class="text-button" data-action="filter-add-condition">${t("Add condition")}</button>` : ""}
         </div>
-        <label class="filter-wide" for="filter-folder"><span>Move to folder</span><input id="filter-folder" data-input="filter-folder" list="filter-folder-names" value="${escape(draft.actions.folder ?? "")}" maxlength="200" placeholder="Leave empty to keep it in the Inbox" ${draft.actions.trash ? "disabled" : ""}><datalist id="filter-folder-names">${folders.map((name) => `<option value="${escape(name)}"></option>`).join("")}</datalist></label>
+        <label class="filter-wide" for="filter-folder"><span>${t("Move to folder")}</span><input id="filter-folder" data-input="filter-folder" list="filter-folder-names" value="${escape(draft.actions.folder ?? "")}" maxlength="200" placeholder="${t("Leave empty to keep it in the Inbox")}" ${draft.actions.trash ? "disabled" : ""}><datalist id="filter-folder-names">${folders.map((name) => `<option value="${escape(name)}"></option>`).join("")}</datalist></label>
         <div class="filter-checks filter-wide">
-          <label class="mail-rules-check"><input type="checkbox" data-input="filter-read" ${draft.actions.markRead ? "checked" : ""}><span>Mark as read</span></label>
-          <label class="mail-rules-check"><input type="checkbox" data-input="filter-star" ${draft.actions.star ? "checked" : ""}><span>Star</span></label>
-          <label class="mail-rules-check"><input type="checkbox" data-input="filter-trash" ${draft.actions.trash ? "checked" : ""}><span>Move to Trash</span></label>
-          <label class="mail-rules-check"><input type="checkbox" data-input="filter-stop" ${draft.stop ? "checked" : ""}><span>Skip the rules below</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-read" ${draft.actions.markRead ? "checked" : ""}><span>${t("Mark as read")}</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-star" ${draft.actions.star ? "checked" : ""}><span>${t("Star")}</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-trash" ${draft.actions.trash ? "checked" : ""}><span>${t("Move to Trash")}</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="filter-stop" ${draft.stop ? "checked" : ""}><span>${t("Skip the rules below")}</span></label>
         </div>
         ${
 					labelState.items.length > 0
-						? `<div class="filter-checks filter-labels filter-wide"><span>Add labels</span>${labelState.items
+						? `<div class="filter-checks filter-labels filter-wide"><span>${t("Add labels")}</span>${labelState.items
 								.map(
 									(item) =>
 										`<label class="mail-rules-check"><input type="checkbox" data-input="filter-label" data-keyword="${escape(item.keyword)}" ${draft.actions.labels?.includes(item.keyword) ? "checked" : ""}><span class="label-dot" style="--label-color:${escape(item.color)}"></span><span>${escape(item.name)}</span></label>`,
@@ -4761,8 +4838,8 @@ function filterEditor(draft: FilterRule): string {
 						: ""
 				}
         <div class="filter-buttons filter-wide">
-          <button class="primary-button" type="submit" ${filters.busy ? "disabled" : ""}>Save rule</button>
-          <button type="button" class="text-button" data-action="filter-cancel">Cancel</button>
+          <button class="primary-button" type="submit" ${filters.busy ? "disabled" : ""}>${t("Save rule")}</button>
+          <button type="button" class="text-button" data-action="filter-cancel">${t("Cancel")}</button>
         </div>
       </form>`;
 }
@@ -4774,14 +4851,14 @@ function filterSection(): string {
 
 	const zeroAccess =
 		state.auth.account?.mode === "zero-access"
-			? `<p class="domain-help mail-rules-warning">Rules are stored on the server without vault encryption. They read the sender, recipients, subject and mailing list of new mail as it arrives, before it is encrypted for your vault.</p>`
+			? `<p class="domain-help mail-rules-warning">${t("Rules are stored on the server without vault encryption. They read the sender, recipients, subject and mailing list of new mail as it arrives, before it is encrypted for your vault.")}</p>`
 			: "";
 	const blocked = filters.rules
 		.map((rule) => ({ rule, address: blockedSenderRuleAddress(rule) }))
 		.filter((item): item is { rule: FilterRule; address: string } => item.address !== null)
 		.map(
 			({ rule, address }) =>
-				`<li class="${rule.enabled ? "" : "filter-off"}"><div><strong>${escape(address)}</strong><span>${rule.enabled ? "Future messages go to Junk" : "Blocking paused"}</span></div><div class="filter-row-actions"><button type="button" class="danger-text-button" data-action="unblock-sender" data-address="${escape(address)}" ${filters.busy ? "disabled" : ""}>Unblock</button></div></li>`,
+				`<li class="${rule.enabled ? "" : "filter-off"}"><div><strong>${escape(address)}</strong><span>${rule.enabled ? t("Future messages go to Junk") : t("Blocking paused")}</span></div><div class="filter-row-actions"><button type="button" class="danger-text-button" data-action="unblock-sender" data-address="${escape(address)}" ${filters.busy ? "disabled" : ""}>${t("Unblock")}</button></div></li>`,
 		)
 		.join("");
 	const list = filters.rules
@@ -4793,11 +4870,11 @@ function filterSection(): string {
         <li class="${rule.enabled ? "" : "filter-off"}">
           <div><strong>${escape(rule.name)}</strong><span>${escape(filterSummary(rule))}</span></div>
           <div class="filter-row-actions">
-            <label class="mail-rules-check" title="${rule.enabled ? "Turn off" : "Turn on"}"><input type="checkbox" aria-label="Rule is on" data-input="filter-enabled" data-index="${index}" ${rule.enabled ? "checked" : ""} ${filters.busy ? "disabled" : ""}></label>
-            <button type="button" class="icon-button" data-action="filter-up" data-index="${index}" aria-label="Move up" ${index === 0 || blockedSenderRuleAddress(filters.rules[index - 1]!) || filters.busy ? "disabled" : ""}>${icon("chevronUp", 15)}</button>
-            <button type="button" class="icon-button" data-action="filter-down" data-index="${index}" aria-label="Move down" ${index === filters.rules.length - 1 || filters.busy ? "disabled" : ""}>${icon("chevronDown", 15)}</button>
-            <button type="button" class="text-button" data-action="filter-edit" data-index="${index}" ${filters.busy ? "disabled" : ""}>Edit</button>
-            <button type="button" class="danger-text-button" data-action="filter-delete" data-index="${index}" ${filters.busy ? "disabled" : ""}>Delete</button>
+            <label class="mail-rules-check" title="${rule.enabled ? t("Turn off") : t("Turn on")}"><input type="checkbox" aria-label="${t("Rule is on")}" data-input="filter-enabled" data-index="${index}" ${rule.enabled ? "checked" : ""} ${filters.busy ? "disabled" : ""}></label>
+            <button type="button" class="icon-button" data-action="filter-up" data-index="${index}" aria-label="${t("Move up")}" ${index === 0 || blockedSenderRuleAddress(filters.rules[index - 1]!) || filters.busy ? "disabled" : ""}>${icon("chevronUp", 15)}</button>
+            <button type="button" class="icon-button" data-action="filter-down" data-index="${index}" aria-label="${t("Move down")}" ${index === filters.rules.length - 1 || filters.busy ? "disabled" : ""}>${icon("chevronDown", 15)}</button>
+            <button type="button" class="text-button" data-action="filter-edit" data-index="${index}" ${filters.busy ? "disabled" : ""}>${t("Edit")}</button>
+            <button type="button" class="danger-text-button" data-action="filter-delete" data-index="${index}" ${filters.busy ? "disabled" : ""}>${t("Delete")}</button>
           </div>
           ${filters.draft && filters.index === index ? filterEditor(filters.draft) : ""}
         </li>`,
@@ -4806,18 +4883,22 @@ function filterSection(): string {
 		.join("");
 	return `
     <section class="domain-section filter-section" id="filter-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Mail safety</span><h3>Blocked senders</h3></div></div>
-      <p class="domain-help">Future mail from blocked addresses goes to Junk. Existing messages stay where they are, and senders are not notified.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Mail safety")}</span><h3>${t("Blocked senders")}</h3></div></div>
+      <p class="domain-help">${t("Future mail from blocked addresses goes to Junk. Existing messages stay where they are, and senders are not notified.")}</p>
       ${zeroAccess}
-      <form class="filter-block-form" data-form="block-sender"><input type="email" name="address" aria-label="Email address to block" placeholder="name@example.com" maxlength="200" required><button type="submit" class="secondary-button" ${filters.busy ? "disabled" : ""}>Block address</button></form>
-      ${blocked ? `<ul class="filter-list">${blocked}</ul>` : `<p class="domain-help">No blocked senders.</p>`}
-      <div class="domain-section-heading filter-rules-heading"><div><h3>Filter rules</h3></div>${filters.draft ? "" : `<button type="button" class="secondary-button" data-action="filter-add" ${filters.rules.length >= 100 ? "disabled" : ""}>Add rule</button>`}</div>
+      <form class="filter-block-form" data-form="block-sender"><input type="email" name="address" aria-label="${t("Email address to block")}" placeholder="name@example.com" maxlength="200" required><button type="submit" class="secondary-button" ${filters.busy ? "disabled" : ""}>${t("Block address")}</button></form>
+      ${blocked ? `<ul class="filter-list">${blocked}</ul>` : `<p class="domain-help">${t("No blocked senders.")}</p>`}
+      <div class="domain-section-heading filter-rules-heading"><div><h3>${t("Filter rules")}</h3></div>${filters.draft ? "" : `<button type="button" class="secondary-button" data-action="filter-add" ${filters.rules.length >= 100 ? "disabled" : ""}>${t("Add rule")}</button>`}</div>
       <p class="domain-help">${
 				localMode()
-					? "Rules run on this device when new mail reaches the Inbox, from top to bottom. They work while the app is open and catch up on the newest mail when it opens again. Rules and blocked senders are kept on this device. A folder that does not exist yet is created."
-					: "Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created."
+					? t(
+							"Rules run on this device when new mail reaches the Inbox, from top to bottom. They work while the app is open and catch up on the newest mail when it opens again. Rules and blocked senders are kept on this device. A folder that does not exist yet is created.",
+						)
+					: t(
+							"Rules run on the server as mail arrives, from top to bottom, so they work even when no app is open. Mail marked as junk is never touched. A folder that does not exist yet is created.",
+						)
 			}</p>
-      ${list ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">No rules yet.</p>`}
+      ${list ? `<ol class="filter-list">${list}</ol>` : filters.draft ? "" : `<p class="domain-help">${t("No rules yet.")}</p>`}
       ${filters.draft && filters.index === -1 ? filterEditor(filters.draft) : ""}
 
     </section>`;
@@ -4866,7 +4947,7 @@ async function storeFilters(next: FilterRule[], message: string): Promise<boolea
 		filters.message = message;
 		return true;
 	} catch (error) {
-		filters.error = error instanceof Error ? error.message : "The rules could not be saved";
+		filters.error = error instanceof Error ? error.message : t("The rules could not be saved");
 		return false;
 	} finally {
 		filters.busy = false;
@@ -4889,7 +4970,7 @@ async function submitFilter(): Promise<void> {
 	};
 	const next = filters.index === -1 ? [...filters.rules, rule] : filters.rules.map((item, index) => (index === filters.index ? rule : item));
 
-	if (await storeFilters(next, "The rule was saved.")) {
+	if (await storeFilters(next, t("The rule was saved."))) {
 		filters.draft = null;
 		filters.index = -1;
 		patchFilterSection();
@@ -4931,10 +5012,6 @@ function importRunning(): boolean {
 	return mailImport.data?.import?.lastStatus === "running" || progress?.phase === "connecting" || progress?.phase === "importing";
 }
 
-function importTime(value: string | null): string {
-	return value ? displayDateTime(new Date(value)) : "never";
-}
-
 const mailExport = fresh({
 	format: "zip" as ExportFormat,
 	connected: true,
@@ -4949,19 +5026,19 @@ function exportSection(): string {
 	const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 	const live =
 		mailExport.running && progress
-			? `<div class="import-progress"><div class="import-bar"><span style="width:${percent}%"></span></div><p class="domain-help">${progress.total === 0 ? "Listing messages" : `${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} messages written`}</p></div>`
+			? `<div class="import-progress"><div class="import-bar"><span style="width:${percent}%"></span></div><p class="domain-help">${progress.total === 0 ? t("Listing messages") : t("{done} of {total} messages written", { done: progress.done.toLocaleString(locale()), total: progress.total.toLocaleString(locale()) })}</p></div>`
 			: mailExport.result
 				? `<p class="domain-help export-result">${escape(mailExport.result)}</p>`
 				: "";
 	const hasConnected = state.mailAccounts.items.length > 0;
 	return `
     <section class="domain-section export-section" id="export-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Moving out</span><h3>Export mailbox</h3></div></div>
-      <p class="domain-help">Saves every message in this mailbox as a file you can open in Thunderbird, Apple Mail and most other mail apps. Messages are decrypted on this device and never leave it unencrypted. Messages encrypted with OpenPGP stay encrypted in the file.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Moving out")}</span><h3>${t("Export mailbox")}</h3></div></div>
+      <p class="domain-help">${t("Saves every message in this mailbox as a file you can open in Thunderbird, Apple Mail and most other mail apps. Messages are decrypted on this device and never leave it unencrypted. Messages encrypted with OpenPGP stay encrypted in the file.")}</p>
       <form class="license-redeem-form security-form export-form" data-form="mailbox-export">
-        <label for="export-format"><span>Format</span><select id="export-format" name="export-format" data-input="export-format" ${mailExport.running ? "disabled" : ""}><option value="zip" ${mailExport.format === "zip" ? "selected" : ""}>ZIP with one mbox file for each folder</option><option value="mbox" ${mailExport.format === "mbox" ? "selected" : ""}>One mbox file with all folders</option></select></label>
-        ${hasConnected ? `<label class="mail-rules-check" for="export-connected"><input id="export-connected" name="export-connected" data-input="export-connected" type="checkbox" ${mailExport.connected ? "checked" : ""} ${mailExport.running ? "disabled" : ""}><span>Include mail from connected accounts</span></label>` : ""}
-        ${mailExport.running ? `<button class="secondary-button" type="button" data-action="export-stop">Stop</button>` : `<button class="primary-button" type="submit">Export</button>`}
+        <label for="export-format"><span>${t("Format")}</span><select id="export-format" name="export-format" data-input="export-format" ${mailExport.running ? "disabled" : ""}><option value="zip" ${mailExport.format === "zip" ? "selected" : ""}>${t("ZIP with one mbox file for each folder")}</option><option value="mbox" ${mailExport.format === "mbox" ? "selected" : ""}>${t("One mbox file with all folders")}</option></select></label>
+        ${hasConnected ? `<label class="mail-rules-check" for="export-connected"><input id="export-connected" name="export-connected" data-input="export-connected" type="checkbox" ${mailExport.connected ? "checked" : ""} ${mailExport.running ? "disabled" : ""}><span>${t("Include mail from connected accounts")}</span></label>` : ""}
+        ${mailExport.running ? `<button class="secondary-button" type="button" data-action="export-stop">${t("Stop")}</button>` : `<button class="primary-button" type="submit">${t("Export")}</button>`}
       </form>
       ${live}
     </section>`;
@@ -4980,7 +5057,7 @@ async function exportSink(name: string, type: string): Promise<ExportSink | null
 		try {
 			const handle = await picker({
 				suggestedName: name,
-				types: [{ description: name.endsWith(".zip") ? "ZIP archive" : "Mailbox file", accept: { [type]: [name.slice(name.lastIndexOf("."))] } }],
+				types: [{ description: name.endsWith(".zip") ? t("ZIP archive") : t("Mailbox file"), accept: { [type]: [name.slice(name.lastIndexOf("."))] } }],
 			});
 			const writable = await handle.createWritable();
 			return { write: (bytes) => writable.write(bytes), close: () => writable.close(), abort: async () => writable.abort?.() };
@@ -5040,7 +5117,7 @@ async function exportItems(): Promise<ExportItem[]> {
 		const folder = folders.get(record.id) ?? (record.descriptor.objectId.startsWith("smtp:") ? "Sent" : "INBOX");
 		items.push({
 			id: record.id,
-			path: `${safeName(account ? `${account.label} ${account.email}` : "Removed accounts")}/${safeName(folderLabel(folderIdFor(folder)))}`,
+			path: `${safeName(account ? `${account.label} ${account.email}` : t("Removed accounts"))}/${safeName(folderLabel(folderIdFor(folder)))}`,
 			date: record.createdAt,
 		});
 	}
@@ -5050,7 +5127,7 @@ async function exportItems(): Promise<ExportItem[]> {
 
 async function exportRaw(id: string): Promise<Uint8Array> {
 	if (!unlockedVault) {
-		throw new Error("Vault is locked");
+		throw new Error(t("Vault is locked"));
 	}
 
 	const stored = await getVaultObject(state.auth.serverUrl, id);
@@ -5102,11 +5179,11 @@ async function runExport(): Promise<void> {
 			controller.signal,
 		);
 		const written = result.done - result.failed;
-		mailExport.result = `${written.toLocaleString()} ${written === 1 ? "message was" : "messages were"} exported to ${name}.${result.failed > 0 ? ` ${result.failed.toLocaleString()} could not be opened and were left out.` : ""}`;
+		mailExport.result = `${plural(written, "{count} message was exported to {name}.", "{count} messages were exported to {name}.", { name })}${result.failed > 0 ? ` ${plural(result.failed, "{count} could not be opened and was left out.", "{count} could not be opened and were left out.")}` : ""}`;
 		toast(mailExport.result, result.failed > 0 ? "error" : "success");
 	} catch (error) {
 		await sink.abort().catch(() => undefined);
-		mailExport.result = error instanceof DOMException && error.name === "AbortError" ? "The export was stopped and no file was saved." : "";
+		mailExport.result = error instanceof DOMException && error.name === "AbortError" ? t("The export was stopped and no file was saved.") : "";
 
 		if (!mailExport.result) {
 			reportActionError(error);
@@ -5121,54 +5198,60 @@ async function runExport(): Promise<void> {
 function importSection(): string {
 	const data = mailImport.data;
 	const settings = data?.import;
-	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">Moving in</span><h3>Import mail from another server</h3></div></div>`;
+	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">${t("Moving in")}</span><h3>${t("Import mail from another server")}</h3></div></div>`;
 
 	if (!mailImport.loaded) {
-		return `<section class="domain-section import-section" id="import-section">${heading}<p class="domain-help">Loading</p></section>`;
+		return `<section class="domain-section import-section" id="import-section">${heading}<p class="domain-help">${t("Loading")}</p></section>`;
 	}
 
 	if (!settings) {
 		return `
     <section class="domain-section import-section" id="import-section">
       ${heading}
-      <p class="domain-help">Copies every folder and message from another mail server over IMAP, for example your old Mailu server, with read, flagged and answered marks and the original dates. Each message is encrypted for this mailbox as it arrives. The password is stored encrypted on the server so it can keep copying new mail until you switch over.</p>
+      <p class="domain-help">${t("Copies every folder and message from another mail server over IMAP, for example your old Mailu server, with read, flagged and answered marks and the original dates. Each message is encrypted for this mailbox as it arrives. The password is stored encrypted on the server so it can keep copying new mail until you switch over.")}</p>
       <form class="license-redeem-form security-form import-form" data-form="imap-import">
-        <label class="import-host" for="import-host"><span>IMAP server</span><input id="import-host" name="import-host" data-input="import-host" value="${escape(mailImport.host)}" placeholder="mail.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
-        <label for="import-port"><span>Port</span><input id="import-port" name="import-port" data-input="import-port" type="number" min="1" max="65535" value="${escape(mailImport.port)}" required></label>
-        <label for="import-security"><span>Security</span><select id="import-security" name="import-security" data-input="import-security"><option value="tls" ${mailImport.security === "tls" ? "selected" : ""}>TLS</option><option value="starttls" ${mailImport.security === "starttls" ? "selected" : ""}>STARTTLS</option></select></label>
-        <label for="import-username"><span>Username</span><input id="import-username" name="import-username" data-input="import-username" value="${escape(mailImport.username)}" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
-        <label for="import-password"><span>Password</span><input id="import-password" name="import-password" data-input="import-password" type="password" value="${escape(mailImport.password)}" autocomplete="new-password" required></label>
-        <label class="mail-rules-check import-wide" for="import-keep"><input id="import-keep" name="import-keep" data-input="import-keep" type="checkbox" ${mailImport.keepSyncing ? "checked" : ""}><span>Keep copying new mail and read marks every 10 minutes until I stop it</span></label>
-        <label class="mail-rules-check import-wide" for="import-junk"><input id="import-junk" name="import-junk" data-input="import-junk" type="checkbox" ${mailImport.includeJunk ? "checked" : ""}><span>Also copy Junk and Trash</span></label>
-        <button class="primary-button" type="submit" ${mailImport.busy ? "disabled" : ""}>${mailImport.busy ? "Connecting" : "Start import"}</button>
+        <label class="import-host" for="import-host"><span>${t("IMAP server")}</span><input id="import-host" name="import-host" data-input="import-host" value="${escape(mailImport.host)}" placeholder="mail.example.com" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
+        <label for="import-port"><span>${t("Port")}</span><input id="import-port" name="import-port" data-input="import-port" type="number" min="1" max="65535" value="${escape(mailImport.port)}" required></label>
+        <label for="import-security"><span>${t("Security")}</span><select id="import-security" name="import-security" data-input="import-security"><option value="tls" ${mailImport.security === "tls" ? "selected" : ""}>TLS</option><option value="starttls" ${mailImport.security === "starttls" ? "selected" : ""}>${t("STARTTLS")}</option></select></label>
+        <label for="import-username"><span>${t("Username")}</span><input id="import-username" name="import-username" data-input="import-username" value="${escape(mailImport.username)}" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
+        <label for="import-password"><span>${t("Password")}</span><input id="import-password" name="import-password" data-input="import-password" type="password" value="${escape(mailImport.password)}" autocomplete="new-password" required></label>
+        <label class="mail-rules-check import-wide" for="import-keep"><input id="import-keep" name="import-keep" data-input="import-keep" type="checkbox" ${mailImport.keepSyncing ? "checked" : ""}><span>${t("Keep copying new mail and read marks every 10 minutes until I stop it")}</span></label>
+        <label class="mail-rules-check import-wide" for="import-junk"><input id="import-junk" name="import-junk" data-input="import-junk" type="checkbox" ${mailImport.includeJunk ? "checked" : ""}><span>${t("Also copy Junk and Trash")}</span></label>
+        <button class="primary-button" type="submit" ${mailImport.busy ? "disabled" : ""}>${mailImport.busy ? t("Connecting") : t("Start import")}</button>
       </form>
     </section>`;
 	}
 
 	const running = importRunning();
 	const progress = data?.progress;
-	const status = running ? "Running" : settings.lastStatus === "done" ? "Done" : settings.lastStatus === "failed" ? "Failed" : "Not run yet";
+	const status = running ? t("Running") : settings.lastStatus === "done" ? t("Done") : settings.lastStatus === "failed" ? t("Failed") : t("Not run yet");
 	const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+	const importCounts = {
+		done: formatNumber(progress?.done ?? 0),
+		total: formatNumber(progress?.total ?? 0),
+		imported: formatNumber(progress?.imported ?? 0),
+		skipped: formatNumber(progress?.skipped ?? 0),
+	};
 	const live =
 		running && progress
 			? `<div class="import-progress">
           <div class="import-bar"><span style="width:${progress.phase === "connecting" ? 0 : percent}%"></span></div>
-          <p>${progress.phase === "connecting" ? "Connecting" : `Folder ${progress.folderIndex} of ${progress.folderCount}: <strong>${escape(progress.folder)}</strong>`}</p>
-          ${progress.phase === "connecting" ? "" : `<p class="domain-help">${progress.done.toLocaleString()} of ${progress.total.toLocaleString()} new messages checked, ${progress.imported.toLocaleString()} copied, ${progress.skipped.toLocaleString()} skipped${progress.flagsUpdated ? `, ${progress.flagsUpdated.toLocaleString()} marks updated` : ""}</p>`}
+          <p>${progress.phase === "connecting" ? t("Connecting") : t("Folder {index} of {total}: <strong>{folder}</strong>", { index: progress.folderIndex, total: progress.folderCount, folder: escape(progress.folder) })}</p>
+          ${progress.phase === "connecting" ? "" : `<p class="domain-help">${progress.flagsUpdated ? t("{done} of {total} new messages checked, {imported} copied, {skipped} skipped, {marks} marks updated", { ...importCounts, marks: formatNumber(progress.flagsUpdated) }) : t("{done} of {total} new messages checked, {imported} copied, {skipped} skipped", importCounts)}</p>`}
         </div>`
 			: "";
 	const last =
 		!running && progress && progress.phase === "finished" && !progress.error
-			? `<p class="domain-message">${progress.imported === 0 && progress.skipped === 0 && progress.flagsUpdated === 0 ? "No new mail since the last run." : `Last run copied ${progress.imported.toLocaleString()} messages${progress.skipped ? ` and skipped ${progress.skipped.toLocaleString()}` : ""}${progress.flagsUpdated ? `, and updated ${progress.flagsUpdated.toLocaleString()} marks` : ""}.`}</p>`
+			? `<p class="domain-message">${progress.imported === 0 && progress.skipped === 0 && progress.flagsUpdated === 0 ? t("No new mail since the last run.") : [plural(progress.imported, "Last run copied {count} message.", "Last run copied {count} messages."), progress.skipped ? plural(progress.skipped, "{count} was skipped.", "{count} were skipped.") : "", progress.flagsUpdated ? plural(progress.flagsUpdated, "{count} mark was updated.", "{count} marks were updated.") : ""].filter(Boolean).join(" ")}</p>`
 			: "";
 	const error = !running && settings.lastError ? `<p class="auth-error domain-error">${escape(settings.lastError)}</p>` : "";
 	const folders = (data?.folders ?? []).filter((folder) => folder.total > 0 || folder.imported > 0);
 	const table =
 		folders.length > 0
-			? `<div class="domain-table-wrap"><table class="domain-table import-table"><thead><tr><th>Folder there</th><th>Folder here</th><th>Copied</th><th>Skipped</th><th>In folder</th></tr></thead><tbody>${folders
+			? `<div class="domain-table-wrap"><table class="domain-table import-table"><thead><tr><th>${t("Folder there")}</th><th>${t("Folder here")}</th><th>${t("Copied")}</th><th>${t("Skipped")}</th><th>${t("In folder")}</th></tr></thead><tbody>${folders
 					.map(
 						(folder) =>
-							`<tr><td>${escape(folder.source)}</td><td>${escape(folder.target)}</td><td>${folder.imported.toLocaleString()}</td><td>${folder.skipped.toLocaleString()}</td><td>${folder.total.toLocaleString()}</td></tr>`,
+							`<tr><td>${escape(folder.source)}</td><td>${escape(folder.target)}</td><td>${folder.imported.toLocaleString(locale())}</td><td>${folder.skipped.toLocaleString(locale())}</td><td>${folder.total.toLocaleString(locale())}</td></tr>`,
 					)
 					.join("")}</tbody></table></div>`
 			: "";
@@ -5181,15 +5264,15 @@ function importSection(): string {
         <span class="two-factor-state ${running || settings.lastStatus === "done" ? "two-factor-on" : ""}">${status}</span>
       </div>
       ${live}
-      ${running ? "" : `<p class="domain-help">Last finished ${escape(importTime(settings.lastFinishedAt))}. Messages already copied are never copied twice, and mail you delete here does not come back.${settings.keepSyncing ? " New mail is copied every 10 minutes." : ""}</p>`}
+      ${running ? "" : `<p class="domain-help">${settings.lastFinishedAt ? t("Last finished {importTime}. Messages already copied are never copied twice, and mail you delete here does not come back.", { importTime: escape(displayDateTime(new Date(settings.lastFinishedAt))) }) : t("Messages already copied are never copied twice, and mail you delete here does not come back.")}${settings.keepSyncing ? ` ${t("New mail is copied every 10 minutes.")}` : ""}</p>`}
       ${last}${error}
       <div class="import-options">
-        <label class="mail-rules-check" for="import-keep-saved"><input id="import-keep-saved" name="import-keep-saved" data-input="import-keep-saved" type="checkbox" ${settings.keepSyncing ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>Keep copying new mail every 10 minutes</span></label>
-        <label class="mail-rules-check" for="import-junk-saved"><input id="import-junk-saved" name="import-junk-saved" data-input="import-junk-saved" type="checkbox" ${settings.includeJunk ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>Also copy Junk and Trash</span></label>
+        <label class="mail-rules-check" for="import-keep-saved"><input id="import-keep-saved" name="import-keep-saved" data-input="import-keep-saved" type="checkbox" ${settings.keepSyncing ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>${t("Keep copying new mail every 10 minutes")}</span></label>
+        <label class="mail-rules-check" for="import-junk-saved"><input id="import-junk-saved" name="import-junk-saved" data-input="import-junk-saved" type="checkbox" ${settings.includeJunk ? "checked" : ""} ${mailImport.busy ? "disabled" : ""}><span>${t("Also copy Junk and Trash")}</span></label>
       </div>
       <div class="import-actions">
-        ${running ? `<button type="button" class="secondary-button" data-action="import-stop" ${mailImport.busy ? "disabled" : ""}>Stop</button>` : `<button type="button" class="primary-button" data-action="import-run" ${mailImport.busy ? "disabled" : ""}>Copy new mail now</button>`}
-        <button type="button" class="danger-text-button" data-action="import-forget" ${mailImport.busy ? "disabled" : ""}>Forget this server</button>
+        ${running ? `<button type="button" class="secondary-button" data-action="import-stop" ${mailImport.busy ? "disabled" : ""}>${t("Stop")}</button>` : `<button type="button" class="primary-button" data-action="import-run" ${mailImport.busy ? "disabled" : ""}>${t("Copy new mail now")}</button>`}
+        <button type="button" class="danger-text-button" data-action="import-forget" ${mailImport.busy ? "disabled" : ""}>${t("Forget this server")}</button>
       </div>
       ${table}
     </section>`;
@@ -5259,7 +5342,7 @@ async function importAction(task: () => Promise<ImportState>, after?: () => void
 		mailImport.data = await task();
 		after?.();
 	} catch (error) {
-		mailImport.error = error instanceof Error ? error.message : "The import could not be changed";
+		mailImport.error = error instanceof Error ? error.message : t("The import could not be changed");
 	} finally {
 		mailImport.busy = false;
 	}
@@ -5295,46 +5378,46 @@ function mailRulesSection(): string {
 	const forwarding = current.forwarding;
 	const zeroAccess =
 		state.auth.account?.mode === "zero-access"
-			? `<p class="domain-help mail-rules-warning">These rules run on the server. Forwarded mail leaves the server before it is encrypted for your vault, and the auto-reply text is stored without vault encryption.</p>`
+			? `<p class="domain-help mail-rules-warning">${t("These rules run on the server. Forwarded mail leaves the server before it is encrypted for your vault, and the auto-reply text is stored without vault encryption.")}</p>`
 			: "";
 	let forwardingBody: string;
 
 	if (forwarding?.verified) {
 		forwardingBody = `
-      <div class="mail-rules-status"><p class="domain-help">New mail is also sent to <strong>${escape(forwarding.target)}</strong>. A copy stays here and junk is never forwarded.</p><button type="button" class="danger-text-button" data-action="forwarding-remove" ${rules.busy ? "disabled" : ""}>Stop forwarding</button></div>`;
+      <div class="mail-rules-status"><p class="domain-help">${t("New mail is also sent to <strong>{target}</strong>. A copy stays here and junk is never forwarded.", { target: escape(forwarding.target) })}</p><button type="button" class="danger-text-button" data-action="forwarding-remove" ${rules.busy ? "disabled" : ""}>${t("Stop forwarding")}</button></div>`;
 	} else if (forwarding) {
 		forwardingBody = `
-      <p class="domain-help">A code was sent to <strong>${escape(forwarding.target)}</strong>. Enter it here to start forwarding.</p>
+      <p class="domain-help">${t("A code was sent to <strong>{target}</strong>. Enter it here to start forwarding.", { target: escape(forwarding.target) })}</p>
       <form class="license-redeem-form security-form" data-form="forwarding-confirm">
-        <label for="forwarding-code"><span>Code from the email</span><input id="forwarding-code" name="forwarding-code" data-input="forwarding-code" type="text" inputmode="numeric" value="${escape(rules.code)}" autocomplete="one-time-code" spellcheck="false" required></label>
-        <button class="primary-button" type="submit" ${rules.busy ? "disabled" : ""}>Start forwarding</button>
-        <button type="button" class="text-button" data-action="forwarding-remove" ${rules.busy ? "disabled" : ""}>Cancel</button>
+        <label for="forwarding-code"><span>${t("Code from the email")}</span><input id="forwarding-code" name="forwarding-code" data-input="forwarding-code" type="text" inputmode="numeric" value="${escape(rules.code)}" autocomplete="one-time-code" spellcheck="false" required></label>
+        <button class="primary-button" type="submit" ${rules.busy ? "disabled" : ""}>${t("Start forwarding")}</button>
+        <button type="button" class="text-button" data-action="forwarding-remove" ${rules.busy ? "disabled" : ""}>${t("Cancel")}</button>
       </form>`;
 	} else {
 		forwardingBody = `
-      <p class="domain-help">Send a copy of every new message to another address. That address gets a code first, so mail never goes anywhere without its owner agreeing.</p>
+      <p class="domain-help">${t("Send a copy of every new message to another address. That address gets a code first, so mail never goes anywhere without its owner agreeing.")}</p>
       <form class="license-redeem-form security-form" data-form="forwarding-request">
-        <label for="forwarding-target"><span>Forward to</span><input id="forwarding-target" name="forwarding-target" data-input="forwarding-target" type="email" value="${escape(rules.target)}" placeholder="name@example.org" required></label>
-        <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>Send code</button>
+        <label for="forwarding-target"><span>${t("Forward to")}</span><input id="forwarding-target" name="forwarding-target" data-input="forwarding-target" type="email" value="${escape(rules.target)}" placeholder="name@example.org" required></label>
+        <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>${t("Send code")}</button>
       </form>`;
 	}
 
 	const reply = rules.autoReply;
 	return `
     <section class="domain-section mail-rules-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Mail rules</span><h3>Forwarding and auto-reply</h3></div></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Mail rules")}</span><h3>${t("Forwarding and auto-reply")}</h3></div></div>
       ${zeroAccess}
-      <h4 class="mail-rules-title">Forwarding</h4>
+      <h4 class="mail-rules-title">${t("Forwarding")}</h4>
       ${forwardingBody}
-      <h4 class="mail-rules-title">Auto-reply <span class="two-factor-state ${current.autoReply?.enabled ? "two-factor-on" : ""}">${current.autoReply?.enabled ? "On" : "Off"}</span></h4>
-      <p class="domain-help">Answers each sender once every four days. Mailing lists, newsletters and other automatic mail get no reply.</p>
+      <h4 class="mail-rules-title">${t("Auto-reply")} <span class="two-factor-state ${current.autoReply?.enabled ? "two-factor-on" : ""}">${current.autoReply?.enabled ? t("On") : t("Off")}</span></h4>
+      <p class="domain-help">${t("Answers each sender once every four days. Mailing lists, newsletters and other automatic mail get no reply.")}</p>
       <form class="license-redeem-form security-form mail-rules-form" data-form="auto-reply">
-        <label class="mail-rules-check" for="auto-reply-enabled"><input id="auto-reply-enabled" name="auto-reply-enabled" data-input="auto-reply-enabled" type="checkbox" ${reply.enabled ? "checked" : ""}><span>Send auto-replies</span></label>
-        <label for="auto-reply-subject"><span>Subject</span><input id="auto-reply-subject" name="auto-reply-subject" data-input="auto-reply-subject" type="text" maxlength="200" value="${escape(reply.subject)}" placeholder="Out of office"></label>
-        <label class="mail-rules-wide" for="auto-reply-body"><span>Message</span><textarea id="auto-reply-body" name="auto-reply-body" data-input="auto-reply-body" rows="4" maxlength="10000">${escape(reply.body)}</textarea></label>
-        <label for="auto-reply-starts"><span>First day</span><input id="auto-reply-starts" name="auto-reply-starts" data-input="auto-reply-starts" type="date" value="${escape(reply.startsOn)}"></label>
-        <label for="auto-reply-ends"><span>Last day</span><input id="auto-reply-ends" name="auto-reply-ends" data-input="auto-reply-ends" type="date" value="${escape(reply.endsOn)}"></label>
-        <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>Save auto-reply</button>
+        <label class="mail-rules-check" for="auto-reply-enabled"><input id="auto-reply-enabled" name="auto-reply-enabled" data-input="auto-reply-enabled" type="checkbox" ${reply.enabled ? "checked" : ""}><span>${t("Send auto-replies")}</span></label>
+        <label for="auto-reply-subject"><span>${t("Subject")}</span><input id="auto-reply-subject" name="auto-reply-subject" data-input="auto-reply-subject" type="text" maxlength="200" value="${escape(reply.subject)}" placeholder="${t("Out of office")}"></label>
+        <label class="mail-rules-wide" for="auto-reply-body"><span>${t("Message")}</span><textarea id="auto-reply-body" name="auto-reply-body" data-input="auto-reply-body" rows="4" maxlength="10000">${escape(reply.body)}</textarea></label>
+        <label for="auto-reply-starts"><span>${t("First day")}</span><input id="auto-reply-starts" name="auto-reply-starts" data-input="auto-reply-starts" type="date" value="${escape(reply.startsOn)}"></label>
+        <label for="auto-reply-ends"><span>${t("Last day")}</span><input id="auto-reply-ends" name="auto-reply-ends" data-input="auto-reply-ends" type="date" value="${escape(reply.endsOn)}"></label>
+        <button class="secondary-button" type="submit" ${rules.busy ? "disabled" : ""}>${t("Save auto-reply")}</button>
       </form>
     </section>`;
 }
@@ -5354,11 +5437,11 @@ function applyMailRules(next: MailRules): void {
 function themeSwitch(): string {
 	const current = themePreference();
 	const choices: Array<[ThemePreference, string]> = [
-		["system", "System"],
-		["light", "Light"],
-		["dark", "Dark"],
+		["system", t("System")],
+		["light", t("Light")],
+		["dark", t("Dark")],
 	];
-	return `<div class="theme-switch" role="radiogroup" aria-label="Theme">${choices
+	return `<div class="theme-switch" role="radiogroup" aria-label="${t("Theme")}">${choices
 		.map(
 			([value, label]) =>
 				`<button type="button" role="radio" aria-checked="${current === value}" data-action="set-theme" data-theme-choice="${value}">${label}</button>`,
@@ -5378,14 +5461,14 @@ function notificationsSection(): string {
 	if (localMode() && support !== "desktop") {
 		return localNotificationsSection();
 	}
-	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">Notifications</span><h3>New mail</h3></div></div>`;
+	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">${t("Notifications")}</span><h3>${t("New mail")}</h3></div></div>`;
 
 	if (support === "desktop") {
 		return `
     <section class="domain-section">
       ${heading}
-      <p class="domain-help">The desktop app shows a notification when new mail arrives in any of your mailboxes while the window is in the background or RabbitMail runs in the tray. Notifications stop when you quit the app.</p>
-      <div class="sender-icon-options">${notificationCheck("notifications-desktop", "Notify me about new mail", "The open mailbox updates the moment mail arrives. Other mailboxes are checked every minute.", desktopNotificationsEnabled())}</div>
+      <p class="domain-help">${t("The desktop app shows a notification when new mail arrives in any of your mailboxes while the window is in the background or RabbitMail runs in the tray. Notifications stop when you quit the app.")}</p>
+      <div class="sender-icon-options">${notificationCheck("notifications-desktop", t("Notify me about new mail"), t("The open mailbox updates the moment mail arrives. Other mailboxes are checked every minute."), desktopNotificationsEnabled())}</div>
     </section>`;
 	}
 
@@ -5393,10 +5476,12 @@ function notificationsSection(): string {
 		const apple = /iPhone|iPad|iPod/u.test(navigator.userAgent) || (/Macintosh/u.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 		const homeScreen = window.matchMedia("(display-mode: standalone)").matches;
 		const text = !apple
-			? "This browser cannot receive push notifications. Open RabbitMail over HTTPS in a current browser, or use the desktop or Android app."
+			? t("This browser cannot receive push notifications. Open RabbitMail over HTTPS in a current browser, or use the desktop or Android app.")
 			: homeScreen
-				? "Notifications on iPhone and iPad need iOS 16.4 or later. Update the device and open RabbitMail from its Home Screen icon again."
-				: "On iPhone and iPad, notifications and the unread count on the app icon need RabbitMail on the Home Screen. In Safari choose Share, then Add to Home Screen, and open RabbitMail from the new icon.";
+				? t("Notifications on iPhone and iPad need iOS 16.4 or later. Update the device and open RabbitMail from its Home Screen icon again.")
+				: t(
+						"On iPhone and iPad, notifications and the unread count on the app icon need RabbitMail on the Home Screen. In Safari choose Share, then Add to Home Screen, and open RabbitMail from the new icon.",
+					);
 		return `
     <section class="domain-section">
       ${heading}
@@ -5408,21 +5493,23 @@ function notificationsSection(): string {
 	const standard = state.auth.account?.mode === "standard";
 	const help =
 		support === "android"
-			? "Notifications arrive through a UnifiedPush app such as ntfy, so they work without Google services. Install and set one up first."
-			: "Your browser's push service delivers a short encrypted notice when new mail arrives, even when RabbitMail is closed. The push service cannot read it.";
+			? t("Notifications arrive through a UnifiedPush app such as ntfy, so they work without Google services. Install and set one up first.")
+			: t(
+					"Your browser's push service delivers a short encrypted notice when new mail arrives, even when RabbitMail is closed. The push service cannot read it.",
+				);
 	const previewHelp = standard
-		? "The notice is encrypted until it reaches this device, but the sender and subject then show on the screen."
-		: "Zero-access mailboxes only say that new mail arrived, because the server cannot read your mail.";
+		? t("The notice is encrypted until it reaches this device, but the sender and subject then show on the screen.")
+		: t("Zero-access mailboxes only say that new mail arrived, because the server cannot read your mail.");
 
 	return `
     <section class="domain-section">
       ${heading}
-      <p class="domain-help">${escape(help)} This setting is for ${escape(state.auth.account?.email ?? "this mailbox")} on this device.</p>
+      <p class="domain-help">${t("{help} This setting is for {email} on this device.", { help: escape(help), email: escape(state.auth.account?.email ?? t("this mailbox")) })}</p>
       <div class="sender-icon-options">
-        ${notificationCheck("notifications-push", "Notify me about new mail", "Junk and mail that your rules file in other folders do not notify.", setting !== null, pushState.busy)}
-        ${notificationCheck("notifications-preview", "Show sender and subject", previewHelp, Boolean(setting?.preview && standard), pushState.busy || !setting || !standard)}
+        ${notificationCheck("notifications-push", t("Notify me about new mail"), t("Junk and mail that your rules file in other folders do not notify."), setting !== null, pushState.busy)}
+        ${notificationCheck("notifications-preview", t("Show sender and subject"), previewHelp, Boolean(setting?.preview && standard), pushState.busy || !setting || !standard)}
       </div>
-      ${setting ? `<button type="button" class="secondary-button notification-test" data-action="push-test" ${pushState.busy ? "disabled" : ""}>Send a test notification</button>` : ""}
+      ${setting ? `<button type="button" class="secondary-button notification-test" data-action="push-test" ${pushState.busy ? "disabled" : ""}>${t("Send a test notification")}</button>` : ""}
     </section>`;
 }
 
@@ -5445,21 +5532,21 @@ function loadServerVersion(): void {
 }
 
 function aboutSection(): string {
-	const platform = nativeAndroid ? "Android app" : nativeApp ? "Desktop app" : "Web app";
+	const platform = nativeAndroid ? t("Android app") : nativeApp ? t("Desktop app") : t("Web app");
 	const server = connectedServerVersion?.serverUrl === state.auth.serverUrl ? connectedServerVersion.version : null;
 	const rows = [
 		`<tr><td><strong>${platform}</strong></td><td>${escape(clientPackage.version)}</td></tr>`,
 		serverless()
 			? ""
-			: `<tr><td><strong>Server</strong><small>${escape(state.auth.serverUrl)}</small></td><td>${server ? escape(server) : "Unknown"}</td></tr>`,
+			: `<tr><td><strong>${t("Server")}</strong><small>${escape(state.auth.serverUrl)}</small></td><td>${server ? escape(server) : t("Unknown")}</td></tr>`,
 	].join("");
 	const differs = server !== null && server !== clientPackage.version;
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">About</span><h3>RabbitMail ${escape(clientPackage.version)}</h3></div></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("About")}</span><h3>${t("RabbitMail {version}", { version: escape(clientPackage.version) })}</h3></div></div>
       <div class="domain-table-wrap"><table class="domain-table"><tbody>${rows}</tbody></table></div>
-      ${differs ? `<p class="domain-help">The app and the server run different versions. Update the older one to get every feature and fix.</p>` : ""}
+      ${differs ? `<p class="domain-help">${t("The app and the server run different versions. Update the older one to get every feature and fix.")}</p>` : ""}
     </section>`;
 }
 
@@ -5491,11 +5578,11 @@ function backgroundSection(): string {
 	const tray = desktopBackground.tray;
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Desktop app</span><h3>Running in the background</h3></div></div>
-      <p class="domain-help">${tray ? "RabbitMail can keep running in the system tray, so new mail still shows a notification after you close the window. Quit it from the tray menu." : "No system tray was found, so closing the window quits RabbitMail and notifications stop."}</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Desktop app")}</span><h3>${t("Running in the background")}</h3></div></div>
+      <p class="domain-help">${tray ? t("RabbitMail can keep running in the system tray, so new mail still shows a notification after you close the window. Quit it from the tray menu.") : t("No system tray was found, so closing the window quits RabbitMail and notifications stop.")}</p>
       <div class="sender-icon-options">
-        ${tray ? notificationCheck("background-tray", "Keep running when the window is closed", "Closing the window hides RabbitMail in the tray.", desktopBackground.closeToTray) : ""}
-        ${notificationCheck("background-login", "Start RabbitMail when you sign in to this computer", tray ? "It starts hidden in the tray." : "The window opens when you sign in.", desktopBackground.startAtLogin)}
+        ${tray ? notificationCheck("background-tray", t("Keep running when the window is closed"), t("Closing the window hides RabbitMail in the tray."), desktopBackground.closeToTray) : ""}
+        ${notificationCheck("background-login", t("Start RabbitMail when you sign in to this computer"), tray ? t("It starts hidden in the tray.") : t("The window opens when you sign in."), desktopBackground.startAtLogin)}
       </div>
     </section>`;
 }
@@ -5509,7 +5596,7 @@ async function changeBackground(name: "background-tray" | "background-login", en
 			await setStartAtLogin(enabled);
 		}
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The setting could not be changed.", "error");
+		toast(error instanceof Error ? error.message : t("The setting could not be changed."), "error");
 	}
 
 	desktopBackground = await backgroundSettings();
@@ -5528,7 +5615,7 @@ async function pushAction(work: () => Promise<void>, message: string): Promise<v
 		await work();
 		toast(message, "success");
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "Notifications could not be changed.", "error");
+		toast(error instanceof Error ? error.message : t("Notifications could not be changed."), "error");
 	} finally {
 		pushState.busy = false;
 		render();
@@ -5539,7 +5626,7 @@ function changePushEnabled(enabled: boolean): void {
 	const slot = sessionSlot();
 	void pushAction(
 		() => (enabled ? enablePush(state.auth.serverUrl, slot, false) : disablePush(state.auth.serverUrl, slot)),
-		enabled ? "Notifications are on for this device." : "Notifications are off for this device.",
+		enabled ? t("Notifications are on for this device.") : t("Notifications are off for this device."),
 	);
 }
 
@@ -5567,12 +5654,12 @@ function privacySection(): string {
 	const senders = trustedSenders(contentOwner());
 	const list =
 		senders.length === 0
-			? `<p class="domain-help">No trusted senders yet. Use Always load in a message to add one.</p>`
-			: `<ul class="trusted-senders">${senders.map((address) => `<li><span>${escape(address)}</span><button type="button" class="text-button" data-action="distrust-sender" data-address="${escape(address)}">Remove</button></li>`).join("")}</ul>`;
+			? `<p class="domain-help">${t("No trusted senders yet. Use Always load in a message to add one.")}</p>`
+			: `<ul class="trusted-senders">${senders.map((address) => `<li><span>${escape(address)}</span><button type="button" class="text-button" data-action="distrust-sender" data-address="${escape(address)}">${t("Remove")}</button></li>`).join("")}</ul>`;
 	return `
     <section class="domain-section privacy-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Privacy</span><h3>Remote content</h3></div></div>
-      <p class="domain-help">Images and other content from the internet are blocked, because loading them tells the sender when and where you opened a message. Messages from trusted senders load it when they pass DMARC. The list is kept on this device.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Privacy")}</span><h3>${t("Remote content")}</h3></div></div>
+      <p class="domain-help">${t("Images and other content from the internet are blocked, because loading them tells the sender when and where you opened a message. Messages from trusted senders load it when they pass DMARC. The list is kept on this device.")}</p>
       ${list}
     </section>`;
 }
@@ -5584,16 +5671,16 @@ function senderIconToggle(name: keyof SenderIconPreferences, label: string, help
 
 function senderIconSection(): string {
 	const choice = senderIconPreferences();
-	const notice = senderIconsUnavailable() ? `<p class="domain-help">This server has sender icons turned off.</p>` : "";
+	const notice = senderIconsUnavailable() ? `<p class="domain-help">${t("This server has sender icons turned off.")}</p>` : "";
 	return `
     <section class="domain-section sender-icon-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Privacy</span><h3>Sender icons</h3></div></div>
-      <p class="domain-help">Icons are looked up by your RabbitMail server, so logo hosts and Gravatar never see your address, your network or when you read mail. They do learn which sender domains and addresses your server asks about.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Privacy")}</span><h3>${t("Sender icons")}</h3></div></div>
+      <p class="domain-help">${t("Icons are looked up by your RabbitMail server, so logo hosts and Gravatar never see your address, your network or when you read mail. They do learn which sender domains and addresses your server asks about.")}</p>
       ${notice}
       <div class="sender-icon-options">
-        ${senderIconToggle("bimi", "Brand logos (BIMI)", "Logos that sender domains publish in DNS. A check mark means a trusted authority certified the logo and the message passed DMARC.")}
-        ${senderIconToggle("unverified", "Show logos without full verification", "Show uncertified logos and certified logos on messages whose sender could not be verified. Both carry a warning.", !choice.bimi)}
-        ${senderIconToggle("gravatar", "Gravatar pictures", "When there is no brand logo, show the picture the sender registered at Gravatar.")}
+        ${senderIconToggle("bimi", t("Brand logos (BIMI)"), t("Logos that sender domains publish in DNS. A check mark means a trusted authority certified the logo and the message passed DMARC."))}
+        ${senderIconToggle("unverified", t("Show logos without full verification"), t("Show uncertified logos and certified logos on messages whose sender could not be verified. Both carry a warning."), !choice.bimi)}
+        ${senderIconToggle("gravatar", t("Gravatar pictures"), t("When there is no brand logo, show the picture the sender registered at Gravatar."))}
       </div>
     </section>`;
 }
@@ -5601,10 +5688,42 @@ function senderIconSection(): string {
 function appearanceSection(): string {
 	return `
     <section class="domain-section appearance-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Appearance</span><h3>Theme</h3></div></div>
-      <p class="domain-help">System follows the light or dark setting of this device.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Appearance")}</span><h3>${t("Theme")}</h3></div></div>
+      <p class="domain-help">${t("System follows the light or dark setting of this device.")}</p>
       ${themeSwitch()}
     </section>`;
+}
+
+function languageSection(): string {
+	const choice = languageChoice();
+	const options = [
+		option("system", t("Device setting ({language})", { language: languages[systemLanguage()] }), choice === "system"),
+		...Object.entries(languages).map(([code, name]) => option(code, name, choice === code)),
+	].join("");
+	return `
+    <section class="domain-section language-section">
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Appearance")}</span><h3>${t("Language")}</h3></div></div>
+      <p class="domain-help">${t("Choose the language of RabbitMail on this device. RabbitMail reloads to apply it.")}</p>
+      <label class="domain-picker" for="app-language"><span>${t("Language")}</span><select id="app-language" data-input="app-language">${options}</select></label>
+    </section>`;
+}
+
+async function changeLanguage(choice: string): Promise<void> {
+	if (
+		state.compose.open &&
+		!state.compose.sent &&
+		!(await confirmDialog({
+			title: t("Change the language?"),
+			message: t("RabbitMail reloads and the message you are writing closes."),
+			confirm: t("Change language"),
+		}))
+	) {
+		render();
+		return;
+	}
+
+	chooseLanguage(choice);
+	location.reload();
 }
 
 function dateTimeSection(): string {
@@ -5613,20 +5732,20 @@ function dateTimeSection(): string {
 	const timeChoice = timeFormatPreference();
 	return `
     <section class="domain-section date-time-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Appearance</span><h3>Date and time</h3></div></div>
-      <p class="domain-help">Use your device’s language and region, or choose how dates and times are displayed. Date picker fields follow your device. The choices are kept on this device.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Appearance")}</span><h3>${t("Date and time")}</h3></div></div>
+      <p class="domain-help">${t("Dates and times follow the language of the app and your region, or choose how they are displayed. The choices are kept on this device.")}</p>
       <div class="date-time-choices">
-        <label class="domain-picker" for="date-format"><span>Date format</span><select id="date-format" data-input="date-format">
-          ${option("system", `Device setting (${today.toLocaleDateString()})`, dateChoice === "system")}
-          ${option("yyyy-mm-dd", "YYYY-MM-DD (2026-12-19)", dateChoice === "yyyy-mm-dd")}
-          ${option("dd/mm/yyyy", "DD/MM/YYYY (19/12/2026)", dateChoice === "dd/mm/yyyy")}
-          ${option("mm/dd/yyyy", "MM/DD/YYYY (12/19/2026)", dateChoice === "mm/dd/yyyy")}
-          ${option("dd.mm.yyyy", "DD.MM.YYYY (19.12.2026)", dateChoice === "dd.mm.yyyy")}
+        <label class="domain-picker" for="date-format"><span>${t("Date format")}</span><select id="date-format" data-input="date-format">
+          ${option("system", t("Device setting ({today})", { today: today.toLocaleDateString(locale()) }), dateChoice === "system")}
+          ${option("yyyy-mm-dd", t("YYYY-MM-DD (2026-12-19)"), dateChoice === "yyyy-mm-dd")}
+          ${option("dd/mm/yyyy", t("DD/MM/YYYY (19/12/2026)"), dateChoice === "dd/mm/yyyy")}
+          ${option("mm/dd/yyyy", t("MM/DD/YYYY (12/19/2026)"), dateChoice === "mm/dd/yyyy")}
+          ${option("dd.mm.yyyy", t("DD.MM.YYYY (19.12.2026)"), dateChoice === "dd.mm.yyyy")}
         </select></label>
-        <label class="domain-picker" for="time-format"><span>Time format</span><select id="time-format" data-input="time-format">
-          ${option("system", `Device setting (${today.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})`, timeChoice === "system")}
-          ${option("24-hour", "24-hour (23:15)", timeChoice === "24-hour")}
-          ${option("12-hour", "12-hour (11:15 PM)", timeChoice === "12-hour")}
+        <label class="domain-picker" for="time-format"><span>${t("Time format")}</span><select id="time-format" data-input="time-format">
+          ${option("system", t("Device setting ({today})", { today: today.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" }) }), timeChoice === "system")}
+          ${option("24-hour", t("24-hour (23:15)"), timeChoice === "24-hour")}
+          ${option("12-hour", t("12-hour (11:15 PM)"), timeChoice === "12-hour")}
         </select></label>
       </div>
     </section>`;
@@ -5635,18 +5754,18 @@ function dateTimeSection(): string {
 function messageDisplaySection(): string {
 	return `
     <section class="domain-section message-display-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Reading</span><h3>Message text</h3></div></div>
-      <p class="domain-help">Choose how messages open on this device. You can change each message with the button below it.</p>
-      <label class="mail-rules-check" for="message-wrap-default"><input id="message-wrap-default" name="message-wrap-default" data-input="message-wrap-default" type="checkbox" ${defaultMessageWrap() ? "checked" : ""}><span><strong>Wrap text by default</strong><small>Fit long lines to the message width instead of scrolling sideways.</small></span></label>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Reading")}</span><h3>${t("Message text")}</h3></div></div>
+      <p class="domain-help">${t("Choose how messages open on this device. You can change each message with the button below it.")}</p>
+      <label class="mail-rules-check" for="message-wrap-default"><input id="message-wrap-default" name="message-wrap-default" data-input="message-wrap-default" type="checkbox" ${defaultMessageWrap() ? "checked" : ""}><span><strong>${t("Wrap text by default")}</strong><small>${t("Fit long lines to the message width instead of scrolling sideways.")}</small></span></label>
     </section>`;
 }
 
 function conversationSection(): string {
 	return `
     <section class="domain-section conversation-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Reading</span><h3>Conversations</h3></div></div>
-      <p class="domain-help">Group a message with its replies, including the ones you sent, and show them together in one place. The choice is kept on this device.</p>
-      <label class="mail-rules-check" for="conversation-view"><input id="conversation-view" name="conversation-view" data-input="conversation-view" type="checkbox" ${conversationViewEnabled() ? "checked" : ""}><span><strong>Conversation view</strong><small>Turn this off to list every message on its own.</small></span></label>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Reading")}</span><h3>${t("Conversations")}</h3></div></div>
+      <p class="domain-help">${t("Group a message with its replies, including the ones you sent, and show them together in one place. The choice is kept on this device.")}</p>
+      <label class="mail-rules-check" for="conversation-view"><input id="conversation-view" name="conversation-view" data-input="conversation-view" type="checkbox" ${conversationViewEnabled() ? "checked" : ""}><span><strong>${t("Conversation view")}</strong><small>${t("Turn this off to list every message on its own.")}</small></span></label>
     </section>`;
 }
 
@@ -5654,26 +5773,26 @@ function sendDelaySection(): string {
 	const selected = sendDelaySeconds();
 	const options = SEND_DELAY_CHOICES.map(
 		(seconds) =>
-			`<option value="${seconds}" ${seconds === selected ? "selected" : ""}>${seconds === 0 ? "Off, send right away" : `${seconds} seconds`}</option>`,
+			`<option value="${seconds}" ${seconds === selected ? "selected" : ""}>${seconds === 0 ? t("Off, send right away") : plural(seconds, "{count} second", "{count} seconds")}</option>`,
 	).join("");
 	return `
     <section class="domain-section send-delay-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Undo send</h3></div></div>
-      <p class="domain-help">After you press Send, RabbitMail waits this long before the message leaves, so you can still take it back. The choice is kept on this device.</p>
-      <label class="domain-picker send-delay-field" for="send-delay"><span>Wait before sending</span><select id="send-delay" name="send-delay" data-input="send-delay">${options}</select></label>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Compose")}</span><h3>${t("Undo send")}</h3></div></div>
+      <p class="domain-help">${t("After you press Send, RabbitMail waits this long before the message leaves, so you can still take it back. The choice is kept on this device.")}</p>
+      <label class="domain-picker send-delay-field" for="send-delay"><span>${t("Wait before sending")}</span><select id="send-delay" name="send-delay" data-input="send-delay">${options}</select></label>
     </section>`;
 }
 
 function signatureSection(): string {
 	return `
     <section class="domain-section signature-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Compose</span><h3>Signature</h3></div></div>
-      <p class="domain-help">Added below new messages, replies and forwards. Paste a formatted signature or choose HTML to paste its source. Leave it empty for no signature.${localMode() ? " It is kept on this device." : ""}</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Compose")}</span><h3>${t("Signature")}</h3></div></div>
+      <p class="domain-help">${t("Added below new messages, replies and forwards. Paste a formatted signature or choose HTML to paste its source. Leave it empty for no signature.")}${localMode() ? ` ${t("It is kept on this device.")}` : ""}</p>
       <div class="signature-editor">
-		<div class="editor-mode-switch" role="group" aria-label="Signature editor mode"><button type="button" class="${signature.htmlMode ? "" : "active"}" data-action="signature-editor-mode" data-mode="visual" aria-pressed="${!signature.htmlMode}">Visual</button><button type="button" class="${signature.htmlMode ? "active" : ""}" data-action="signature-editor-mode" data-mode="html" aria-pressed="${signature.htmlMode}">HTML</button></div>
-		${signature.htmlMode ? `<textarea class="signature-html-source" data-input="signature-html-source" aria-label="Signature HTML source" spellcheck="false" placeholder="Paste signature HTML here">${escape(signature.draft)}</textarea>` : isHtmlDocument(signature.draft) ? `<div class="html-template-note">Complete HTML signature preview. Edit its source in the HTML tab.</div><iframe class="signature-html-preview" title="Signature HTML preview" sandbox="" referrerpolicy="no-referrer" srcdoc="${escape(sanitizeEmailDocument(signature.draft))}"></iframe>` : `${editorToolbar("signature")}<div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Signature" data-editor="signature" data-placeholder="Your name, role or phone number">${sanitizeComposeHtml(signature.draft)}</div>`}
+		<div class="editor-mode-switch" role="group" aria-label="${t("Signature editor mode")}"><button type="button" class="${signature.htmlMode ? "" : "active"}" data-action="signature-editor-mode" data-mode="visual" aria-pressed="${!signature.htmlMode}">${t("Visual")}</button><button type="button" class="${signature.htmlMode ? "active" : ""}" data-action="signature-editor-mode" data-mode="html" aria-pressed="${signature.htmlMode}">HTML</button></div>
+		${signature.htmlMode ? `<textarea class="signature-html-source" data-input="signature-html-source" aria-label="${t("Signature HTML source")}" spellcheck="false" placeholder="${t("Paste signature HTML here")}">${escape(signature.draft)}</textarea>` : isHtmlDocument(signature.draft) ? `<div class="html-template-note">${t("Complete HTML signature preview. Edit its source in the HTML tab.")}</div><iframe class="signature-html-preview" title="${t("Signature HTML preview")}" sandbox="" referrerpolicy="no-referrer" srcdoc="${escape(sanitizeEmailDocument(signature.draft))}"></iframe>` : `${editorToolbar("signature")}<div class="rich-editor signature-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${t("Signature")}" data-editor="signature" data-placeholder="${t("Your name, role or phone number")}">${sanitizeComposeHtml(signature.draft)}</div>`}
       </div>
-      <div class="signature-actions"><button type="button" class="secondary-button" data-action="save-signature" ${signature.busy ? "disabled" : ""}>Save signature</button></div>
+      <div class="signature-actions"><button type="button" class="secondary-button" data-action="save-signature" ${signature.busy ? "disabled" : ""}>${t("Save signature")}</button></div>
     </section>`;
 }
 
@@ -5723,11 +5842,11 @@ async function saveSignature(): Promise<void> {
 			const key = localSignatureKey();
 
 			if (!key) {
-				throw new Error("The account is not open");
+				throw new Error(t("The account is not open"));
 			}
 
 			if (value.length > MAX_LOCAL_SIGNATURE) {
-				throw new Error("The signature is too large");
+				throw new Error(t("The signature is too large"));
 			}
 
 			if (value) {
@@ -5742,9 +5861,9 @@ async function saveSignature(): Promise<void> {
 		}
 
 		signature.draft = signature.saved;
-		signature.message = "Signature saved";
+		signature.message = t("Signature saved");
 	} catch (error) {
-		signature.error = error instanceof Error ? error.message : "The signature could not be saved";
+		signature.error = error instanceof Error ? error.message : t("The signature could not be saved");
 	} finally {
 		signature.busy = false;
 		render();
@@ -5759,7 +5878,7 @@ async function loadMailRules(): Promise<void> {
 	try {
 		applyMailRules(await fetchMailRules(state.auth.serverUrl));
 	} catch (error) {
-		rules.error = error instanceof Error ? error.message : "Mail rules could not be loaded";
+		rules.error = error instanceof Error ? error.message : t("Mail rules could not be loaded");
 	}
 
 	render();
@@ -5781,7 +5900,7 @@ async function changeMailRules(change: () => Promise<MailRules>, message: string
 		rules.target = "";
 		rules.code = "";
 	} catch (error) {
-		rules.error = error instanceof Error ? error.message : "The change could not be saved";
+		rules.error = error instanceof Error ? error.message : t("The change could not be saved");
 	} finally {
 		rules.busy = false;
 		render();
@@ -5799,39 +5918,57 @@ async function loadSignIns(): Promise<void> {
 		signIns.history = await signInHistory(state.auth.serverUrl);
 		signIns.error = "";
 	} catch (error) {
-		signIns.error = error instanceof Error ? error.message : "Recent sign-ins could not be loaded";
+		signIns.error = error instanceof Error ? error.message : t("Recent sign-ins could not be loaded");
 	}
 
 	render();
 }
 
-const SIGN_IN_PROTOCOLS: Record<SignInProtocol, string> = { web: "Browser", imap: "IMAP", smtp: "SMTP", caldav: "Calendar", carddav: "Contacts", jmap: "JMAP" };
+const SIGN_IN_PROTOCOLS: Record<SignInProtocol, string> = {
+	web: t("Browser"),
+	imap: "IMAP",
+	smtp: "SMTP",
+	caldav: t("Calendar"),
+	carddav: t("Contacts"),
+	jmap: "JMAP",
+};
 
 function signInSection(): string {
 	const history = signIns.history;
 
 	if (!history) {
 		return signIns.error
-			? `<section class="domain-section"><div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Recent sign-ins</h3></div></div><p class="domain-help">${escape(signIns.error)}</p></section>`
+			? `<section class="domain-section"><div class="domain-section-heading"><div><span class="eyebrow">${t("Security")}</span><h3>${t("Recent sign-ins")}</h3></div></div><p class="domain-help">${escape(signIns.error)}</p></section>`
 			: "";
 	}
 
 	const devices = history.devices
 		.map((device) => {
-			const kind = device.kind === "web" ? "Browser or app" : `App password, ${device.protocols.map((protocol) => SIGN_IN_PROTOCOLS[protocol]).join(", ")}`;
-			const used = device.kind === "web" ? "Last signed in" : "Last used";
-			return `<li><span><strong>${escape(device.label)}${device.current ? ' <span class="two-factor-state two-factor-on">This device</span>' : ""}</strong><small>${escape(kind)}</small><small>${escape(used)} ${escape(displayDateTime(new Date(device.lastAt)))}${device.address ? ` from ${escape(device.address)}` : ""}</small></span></li>`;
+			const kind =
+				device.kind === "web"
+					? t("Browser or app")
+					: t("App password, {protocols}", { protocols: device.protocols.map((protocol) => SIGN_IN_PROTOCOLS[protocol]).join(", ") });
+			const date = displayDateTime(new Date(device.lastAt));
+			const used =
+				device.kind === "web"
+					? device.address
+						? t("Last signed in {date} from {address}", { date, address: device.address })
+						: t("Last signed in {date}", { date })
+					: device.address
+						? t("Last used {date} from {address}", { date, address: device.address })
+						: t("Last used {date}", { date });
+			return `<li><span><strong>${escape(device.label)}${device.current ? ` <span class="two-factor-state two-factor-on">${t("This device")}</span>` : ""}</strong><small>${escape(kind)}</small><small>${escape(used)}</small></span></li>`;
 		})
 		.join("");
 	const failures = history.failures;
 	const failed =
 		failures.attempts > 0
-			? `<p class="domain-help">${failures.attempts.toLocaleString()} failed sign-in ${failures.attempts === 1 ? "attempt" : "attempts"} in the last ${history.retentionDays} days${failures.lastAt ? `, the latest ${escape(displayDateTime(new Date(failures.lastAt)))}${failures.address ? ` from ${escape(failures.address)}` : ""}` : ""}. Bots try common passwords on every mail server all day, so this is normal and RabbitMail does not email you about it. ${twoFactor.status?.enabled ? "Two-factor sign-in keeps them out even if they guess the password." : "Two-factor sign-in keeps them out even if they guess the password, so turn it on above."}</p>`
-			: `<p class="domain-help">No failed sign-ins in the last ${history.retentionDays} days.</p>`;
+			? `<p class="domain-help">${plural(failures.attempts, "{count} failed sign-in attempt in the last {days} days", "{count} failed sign-in attempts in the last {days} days", { days: history.retentionDays })}.${failures.lastAt ? ` ${failures.address ? t("The latest was {date} from {address}.", { date: escape(displayDateTime(new Date(failures.lastAt))), address: escape(failures.address) }) : t("The latest was {date}.", { date: escape(displayDateTime(new Date(failures.lastAt))) })}` : ""} ${t("Bots try common passwords on every mail server all day, so this is normal and RabbitMail does not email you about it.")} ${twoFactor.status?.enabled ? t("Two-factor sign-in keeps them out even if they guess the password.") : t("Two-factor sign-in keeps them out even if they guess the password, so turn it on above.")}</p>`
+			: `<p class="domain-help">${t("No failed sign-ins in the last {retentionDays} days.", { retentionDays: history.retentionDays })}</p>`;
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Security</span><h3>Recent sign-ins</h3></div></div>
-      <p class="domain-help">Browsers and apps that signed in with your password, and app passwords that mail apps use. You get an email when a new browser signs in. The server forgets this after ${history.retentionDays} days. If you do not recognise something, change your password above. That signs out every other browser. Remove app passwords you do not use under Import and apps.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Security")}</span><h3>${t("Recent sign-ins")}</h3></div></div>
+      <p class="domain-help">${t("Browsers and apps that signed in with your password, and app passwords that mail apps use. You get an email when a new browser signs in. The server forgets this after {retentionDays} days. If you do not recognise something, change your password above. That signs out every other browser. Remove app passwords you do not use under Import and apps.", { retentionDays: history.retentionDays })}</p>
       ${devices ? `<ul class="passkey-list sign-in-list">${devices}</ul>` : ""}
       ${failed}
     </section>`;
@@ -5845,7 +5982,7 @@ async function loadTwoFactor(): Promise<void> {
 	try {
 		twoFactor.status = await twoFactorStatus(state.auth.serverUrl);
 	} catch (error) {
-		twoFactor.error = error instanceof Error ? error.message : "Two-factor status could not be loaded";
+		twoFactor.error = error instanceof Error ? error.message : t("Two-factor status could not be loaded");
 	}
 
 	render();
@@ -5867,9 +6004,9 @@ async function submitTwoFactor(form: string, disable = false): Promise<void> {
 		} else if (disable) {
 			if (
 				!(await confirmDialog({
-					title: "Turn off two-factor sign-in?",
-					message: "Only your password will protect this account.",
-					confirm: "Turn off",
+					title: t("Turn off two-factor sign-in?"),
+					message: t("Only your password will protect this account."),
+					confirm: t("Turn off"),
 					danger: true,
 				}))
 			) {
@@ -5877,7 +6014,7 @@ async function submitTwoFactor(form: string, disable = false): Promise<void> {
 			}
 
 			twoFactor.status = await disableTwoFactor(state.auth.serverUrl, twoFactor.password, twoFactor.code);
-			twoFactor.message = "Two-factor sign-in is off";
+			twoFactor.message = t("Two-factor sign-in is off");
 		} else {
 			twoFactor.recoveryCodes = await regenerateRecoveryCodes(state.auth.serverUrl, twoFactor.password, twoFactor.code);
 			twoFactor.status = { enabled: true, recoveryCodesLeft: twoFactor.recoveryCodes.length };
@@ -5886,7 +6023,7 @@ async function submitTwoFactor(form: string, disable = false): Promise<void> {
 		twoFactor.password = "";
 		twoFactor.code = "";
 	} catch (error) {
-		twoFactor.error = error instanceof Error ? error.message : "The change could not be saved";
+		twoFactor.error = error instanceof Error ? error.message : t("The change could not be saved");
 	} finally {
 		twoFactor.busy = false;
 		render();
@@ -5915,9 +6052,9 @@ async function submitAccountProfile(): Promise<void> {
 		const account = await updateAccountDisplayName(state.auth.serverUrl, accountProfile.draft);
 		state.auth.account = account;
 		accountProfile.draft = account.displayName ?? "";
-		accountProfile.message = "Display name saved";
+		accountProfile.message = t("Display name saved");
 	} catch (error) {
-		accountProfile.error = error instanceof Error ? error.message : "The display name could not be saved";
+		accountProfile.error = error instanceof Error ? error.message : t("The display name could not be saved");
 	} finally {
 		accountProfile.busy = false;
 		render();
@@ -5929,7 +6066,7 @@ async function submitPasswordChange(): Promise<void> {
 	security.error = "";
 
 	if (security.newPassword !== security.confirmPassword) {
-		security.error = "The new passwords do not match";
+		security.error = t("The new passwords do not match");
 		render();
 		return;
 	}
@@ -5940,9 +6077,9 @@ async function submitPasswordChange(): Promise<void> {
 	try {
 		await changePassword(state.auth.serverUrl, security.currentPassword, security.newPassword);
 		resetSecurity();
-		security.message = "The account password was changed";
+		security.message = t("The account password was changed");
 	} catch (error) {
-		security.error = error instanceof Error ? error.message : "The password could not be changed";
+		security.error = error instanceof Error ? error.message : t("The password could not be changed");
 	} finally {
 		security.busy = false;
 		render();
@@ -5959,13 +6096,13 @@ async function submitMasterPasswordChange(): Promise<void> {
 	}
 
 	if (security.newMaster !== security.confirmMaster) {
-		security.error = "The new master passwords do not match";
+		security.error = t("The new master passwords do not match");
 		render();
 		return;
 	}
 
 	if (security.newMaster.length < 10) {
-		security.error = "The master password must be at least 10 characters";
+		security.error = t("The master password must be at least 10 characters");
 		render();
 		return;
 	}
@@ -5977,9 +6114,9 @@ async function submitMasterPasswordChange(): Promise<void> {
 		const registration = await changeMasterPassword(account.vaultRegistration, security.currentMaster, security.newMaster);
 		state.auth.account = await updateVaultRegistration(state.auth.serverUrl, registration);
 		resetSecurity();
-		security.message = "The master password was changed";
+		security.message = t("The master password was changed");
 	} catch (error) {
-		security.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : "The current master password is incorrect";
+		security.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : t("The current master password is incorrect");
 	} finally {
 		security.busy = false;
 		render();
@@ -5996,13 +6133,13 @@ async function submitRecovery(): Promise<void> {
 	}
 
 	if (security.newMaster !== security.confirmMaster) {
-		state.auth.error = "The new master passwords do not match";
+		state.auth.error = t("The new master passwords do not match");
 		render();
 		return;
 	}
 
 	if (security.newMaster.length < 10) {
-		state.auth.error = "The master password must be at least 10 characters";
+		state.auth.error = t("The master password must be at least 10 characters");
 		render();
 		return;
 	}
@@ -6022,7 +6159,8 @@ async function submitRecovery(): Promise<void> {
 		state.auth.stage = "ready";
 		void synchronizeVaultIndex();
 	} catch (error) {
-		state.auth.error = error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : "The recovery code is not valid for this mailbox";
+		state.auth.error =
+			error instanceof Error && error.name !== "VaultAuthenticationError" ? error.message : t("The recovery code is not valid for this mailbox");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -6053,7 +6191,7 @@ function groupedFingerprint(value: string): string {
 }
 
 function keyDate(value: string | null): string {
-	return value ? displayDate(new Date(value), {}) : "Never";
+	return value ? displayDate(new Date(value), {}) : t("Never");
 }
 
 function openPgpSection(): string {
@@ -6069,98 +6207,100 @@ function openPgpSection(): string {
 	const keyRow = (summary: ListedKey["summary"], held: boolean) => {
 		const live = published.has(summary.fingerprint);
 		const status = summary.revoked
-			? "Revoked"
+			? t("Revoked")
 			: summary.expired
-				? "Expired"
+				? t("Expired")
 				: live
-					? "Published"
+					? t("Published")
 					: onDevice || keyring.deviceOnly
-						? "On this device"
-						: "Private";
+						? t("On this device")
+						: t("Private");
 		const attached = pgp.published.some((entry) => entry.fingerprint === summary.fingerprint && entry.autocrypt);
-		const delivery = live ? `<small>${attached ? "Sent with your mail" : "Too large to send with your mail"}</small>` : "";
+		const delivery = live ? `<small>${attached ? t("Sent with your mail") : t("Too large to send with your mail")}</small>` : "";
 		const state = held
-			? `<span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span>${delivery}${keyring.unbacked.includes(summary.fingerprint) ? "<small>Not backed up yet</small>" : ""}`
-			: `<span class="status-pill status-disabled">Not on this device</span>${live ? "<small>Published</small>" : ""}`;
+			? `<span class="status-pill status-${live ? "enabled" : "disabled"}">${status}</span>${delivery}${keyring.unbacked.includes(summary.fingerprint) ? `<small>${t("Not backed up yet")}</small>` : ""}`
+			: `<span class="status-pill status-disabled">${t("Not on this device")}</span>${live ? `<small>${t("Published")}</small>` : ""}`;
 		return `
     <tr>
       <td><strong>${escape(summary.emails.join(", ") || summary.userIds.join(", "))}</strong><small><code>${escape(groupedFingerprint(summary.fingerprint))}</code></small></td>
-      <td>${escape(summary.algorithm)}${summary.postQuantum ? "<small>Post quantum</small>" : ""}<small>Created ${escape(keyDate(summary.created))}, expires ${escape(keyDate(summary.expires))}</small></td>
+      <td>${escape(summary.algorithm)}${summary.postQuantum ? `<small>${t("Post quantum")}</small>` : ""}<small>${t("Created {created}, expires {expires}", { created: escape(keyDate(summary.created)), expires: escape(keyDate(summary.expires)) })}</small></td>
       <td>${state}</td>
       <td class="pgp-actions">
-        <button type="button" class="table-action" data-action="pgp-download-public" data-fingerprint="${escape(summary.fingerprint)}">Public key</button>
-        ${onDevice ? "" : `<button type="button" class="table-action" data-action="${live ? "pgp-unpublish" : "pgp-publish"}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${live ? "Unpublish" : "Publish"}</button>`}
-        ${held ? `<button type="button" class="table-action" data-action="pgp-export-private" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Back up</button>` : ""}
-        <button type="button" class="table-action danger" data-action="pgp-remove-own" data-fingerprint="${escape(summary.fingerprint)}" ${held ? changing : disabled}>Remove</button>
+        <button type="button" class="table-action" data-action="pgp-download-public" data-fingerprint="${escape(summary.fingerprint)}">${t("Public key")}</button>
+        ${onDevice ? "" : `<button type="button" class="table-action" data-action="${live ? "pgp-unpublish" : "pgp-publish"}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${live ? t("Unpublish") : t("Publish")}</button>`}
+        ${held ? `<button type="button" class="table-action" data-action="pgp-export-private" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${t("Back up")}</button>` : ""}
+        <button type="button" class="table-action danger" data-action="pgp-remove-own" data-fingerprint="${escape(summary.fingerprint)}" ${held ? changing : disabled}>${t("Remove")}</button>
       </td>
     </tr>`;
 	};
 	const ownRows = [...keyring.own.map(({ summary }) => keyRow(summary, true)), ...absent.map(({ summary }) => keyRow(summary, false))].join("");
 	const absentNotice =
 		absent.length > 0
-			? `<div class="pgp-unlock-notice"><p>The private key for ${escape([...new Set(absent.flatMap(({ summary }) => (summary.emails.length > 0 ? summary.emails : summary.userIds)))].join(", "))} is not on this device. Import it from your backup below to read and write encrypted mail here.</p></div>`
+			? `<div class="pgp-unlock-notice"><p>${t("The private key for {addresses} is not on this device. Import it from your backup below to read and write encrypted mail here.", { addresses: escape([...new Set(absent.flatMap(({ summary }) => (summary.emails.length > 0 ? summary.emails : summary.userIds)))].join(", ")) })}</p></div>`
 			: "";
 	const contactRows = keyring.contacts
 		.map(
 			({ email, summary, source }) => `
     <tr>
       <td><strong>${escape(email)}</strong><small><code>${escape(groupedFingerprint(summary.fingerprint))}</code></small></td>
-      <td>${escape(summary.algorithm)}<small>${source === "imported" ? "Added by you" : source === "server" ? "Found on this server" : "Found through Web Key Directory"}</small></td>
-      <td><span class="status-pill status-${summary.revoked || summary.expired || !summary.canEncrypt ? "disabled" : "enabled"}">${summary.revoked ? "Revoked" : summary.expired ? "Expired" : summary.canEncrypt ? "Usable" : "Cannot encrypt"}</span></td>
+      <td>${escape(summary.algorithm)}<small>${source === "imported" ? t("Added by you") : source === "server" ? t("Found on this server") : t("Found through Web Key Directory")}</small></td>
+      <td><span class="status-pill status-${summary.revoked || summary.expired || !summary.canEncrypt ? "disabled" : "enabled"}">${summary.revoked ? t("Revoked") : summary.expired ? t("Expired") : summary.canEncrypt ? t("Usable") : t("Cannot encrypt")}</span></td>
       <td class="pgp-actions">
-        <button type="button" class="table-action" data-action="pgp-download-contact" data-email="${escape(email)}" data-fingerprint="${escape(summary.fingerprint)}">Download</button>
-        <button type="button" class="table-action danger" data-action="pgp-remove-contact" data-email="${escape(email)}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>Remove</button>
+        <button type="button" class="table-action" data-action="pgp-download-contact" data-email="${escape(email)}" data-fingerprint="${escape(summary.fingerprint)}">${t("Download")}</button>
+        <button type="button" class="table-action danger" data-action="pgp-remove-contact" data-email="${escape(email)}" data-fingerprint="${escape(summary.fingerprint)}" ${disabled}>${t("Remove")}</button>
       </td>
     </tr>`,
 		)
 		.join("");
 	const exporting = pgp.exportFor
 		? `<form class="license-redeem-form security-form pgp-form" data-form="pgp-export">
-        <label for="pgp-export-passphrase"><span>Passphrase for the backup of ${escape(groupedFingerprint(pgp.exportFor).slice(-19))}</span><input id="pgp-export-passphrase" name="pgp-export-passphrase" data-input="pgp-export-passphrase" type="password" value="${escape(pgp.exportPassphrase)}" autocomplete="new-password" minlength="8" required></label>
-        <button class="primary-button" type="submit" ${disabled}>Download backup</button>
-        <button class="secondary-button" type="button" data-action="pgp-export-cancel">Cancel</button>
+        <label for="pgp-export-passphrase"><span>${t("Passphrase for the backup of {slice}", { slice: escape(groupedFingerprint(pgp.exportFor).slice(-19)) })}</span><input id="pgp-export-passphrase" name="pgp-export-passphrase" data-input="pgp-export-passphrase" type="password" value="${escape(pgp.exportPassphrase)}" autocomplete="new-password" minlength="8" required></label>
+        <button class="primary-button" type="submit" ${disabled}>${t("Download backup")}</button>
+        <button class="secondary-button" type="button" data-action="pgp-export-cancel">${t("Cancel")}</button>
       </form>`
 		: "";
 
 	return `
     ${locked || sealing ? pgpPassphraseSection() : ""}
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Your encryption keys</h3></div></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>${t("Your encryption keys")}</h3></div></div>
       <p class="domain-help">${
 				onDevice
-					? "Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys stay on this device, encrypted with a key from its secure storage, and are never sent to your mail server. Mail you send carries your public key in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header. Keep a backup of each private key, because removing this account from the device deletes them."
-					: `Use OpenPGP to write encrypted and signed mail to people on any provider. ${keyring.deviceOnly ? "Your private keys are kept only on your own devices, and the server holds the public keys alone." : "Your private keys are kept inside your encrypted vault."} Publishing a key lets other mail apps find it through Web Key Directory, and mail you send from RabbitMail carries it in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header.`
+					? t(
+							"Use OpenPGP to write encrypted and signed mail to people on any provider. Your private keys stay on this device, encrypted with a key from its secure storage, and are never sent to your mail server. Mail you send carries your public key in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header. Keep a backup of each private key, because removing this account from the device deletes them.",
+						)
+					: `${t("Use OpenPGP to write encrypted and signed mail to people on any provider.")} ${keyring.deviceOnly ? t("Your private keys are kept only on your own devices, and the server holds the public keys alone.") : t("Your private keys are kept inside your encrypted vault.")} ${t("Publishing a key lets other mail apps find it through Web Key Directory, and mail you send from RabbitMail carries it in an Autocrypt header, so people can reply encrypted without looking it up. Post quantum keys are too large for that header.")}`
 			}</p>
       ${keyring.error ? `<p class="auth-error domain-error">${escape(keyring.error)}</p>` : ""}
-      ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading your keys</p></div>` : ""}
+      ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading your keys")}</p></div>` : ""}
       ${absentNotice}
-      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Key</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded ? `<p class="domain-help">${locked ? "Your keys are locked. Unlock them above to see and use them." : "You have no OpenPGP key yet."}</p>` : ""}
+      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Key")}</th><th>${t("Type")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded ? `<p class="domain-help">${locked ? t("Your keys are locked. Unlock them above to see and use them.") : t("You have no OpenPGP key yet.")}</p>` : ""}
       ${exporting}
-      ${sealing ? `<p class="domain-help">Choose a passphrase above before you create or import a key${keyring.deviceCapable ? ", or keep your private keys only on this device below" : ""}.</p>` : ""}
+      ${sealing ? `<p class="domain-help">${keyring.deviceCapable ? t("Choose a passphrase above before you create or import a key, or keep your private keys only on this device below.") : t("Choose a passphrase above before you create or import a key.")}</p>` : ""}
       <form class="license-redeem-form security-form pgp-form" data-form="pgp-create">
-        <label for="pgp-address"><span>Address</span><select id="pgp-address" name="pgp-address" data-input="pgp-address" ${addresses.length === 0 ? "disabled" : ""}>${addresses.map((address) => option(address, address, address === chosen)).join("")}</select></label>
-        <label for="pgp-profile"><span>Key type</span><select id="pgp-profile" name="pgp-profile" data-input="pgp-profile">${option("curve25519", "Curve25519, works with every OpenPGP app", pgp.profile === "curve25519")}${option("post-quantum", "Post quantum, ML-KEM-1024 with X448", pgp.profile === "post-quantum")}</select></label>
-        <button class="primary-button" type="submit" ${changing || (addresses.length === 0 ? "disabled" : "")}>Create key</button>
+        <label for="pgp-address"><span>${t("Address")}</span><select id="pgp-address" name="pgp-address" data-input="pgp-address" ${addresses.length === 0 ? "disabled" : ""}>${addresses.map((address) => option(address, address, address === chosen)).join("")}</select></label>
+        <label for="pgp-profile"><span>${t("Key type")}</span><select id="pgp-profile" name="pgp-profile" data-input="pgp-profile">${option("curve25519", t("Curve25519, works with every OpenPGP app"), pgp.profile === "curve25519")}${option("post-quantum", t("Post quantum, ML-KEM-1024 with X448"), pgp.profile === "post-quantum")}</select></label>
+        <button class="primary-button" type="submit" ${changing || (addresses.length === 0 ? "disabled" : "")}>${t("Create key")}</button>
       </form>
-      <p class="domain-help">Post quantum keys protect against future quantum computers, but only recent apps such as GnuPG 2.5 and Sequoia can read them. A post quantum key also needs a Curve25519 key next to it if you write to people with older apps.</p>
+      <p class="domain-help">${t("Post quantum keys protect against future quantum computers, but only recent apps such as GnuPG 2.5 and Sequoia can read them. A post quantum key also needs a Curve25519 key next to it if you write to people with older apps.")}</p>
       <form class="license-redeem-form security-form import-form pgp-form" data-form="pgp-import">
-        <label for="pgp-import-text" class="pgp-key-text"><span>Import a private key</span><textarea id="pgp-import-text" name="pgp-import-text" data-input="pgp-import-text" rows="4" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----" spellcheck="false">${escape(pgp.importText)}</textarea></label>
-        <label for="pgp-import-file" class="secondary-button pgp-file">Choose file<input id="pgp-import-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-import-file"></label>
-        <label for="pgp-import-passphrase"><span>Its passphrase</span><input id="pgp-import-passphrase" name="pgp-import-passphrase" data-input="pgp-import-passphrase" type="password" value="${escape(pgp.importPassphrase)}" autocomplete="off"></label>
-        <button class="secondary-button" type="submit" ${changing}>Import</button>
+        <label for="pgp-import-text" class="pgp-key-text"><span>${t("Import a private key")}</span><textarea id="pgp-import-text" name="pgp-import-text" data-input="pgp-import-text" rows="4" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----" spellcheck="false">${escape(pgp.importText)}</textarea></label>
+        <label for="pgp-import-file" class="secondary-button pgp-file">${t("Choose file")}<input id="pgp-import-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-import-file"></label>
+        <label for="pgp-import-passphrase"><span>${t("Its passphrase")}</span><input id="pgp-import-passphrase" name="pgp-import-passphrase" data-input="pgp-import-passphrase" type="password" value="${escape(pgp.importPassphrase)}" autocomplete="off"></label>
+        <button class="secondary-button" type="submit" ${changing}>${t("Import")}</button>
       </form>
       ${keyring.own.length > 0 || signsByDefault() ? signDefaultSetting() : ""}
     </section>
     ${locked || sealing ? "" : pgpPassphraseSection()}
     ${pgpStorageSection()}
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Contact keys</h3></div></div>
-      <p class="domain-help">${onDevice ? "Keys of people you write to. RabbitMail looks them up through Web Key Directory when you turn on encryption and keeps what it finds here. Add the key yourself when the address has none published." : "Keys of people you write to. RabbitMail looks them up on this server and through Web Key Directory when you turn on encryption, and keeps what it finds here."}</p>
-      ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Address</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
+      <div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>${t("Contact keys")}</h3></div></div>
+      <p class="domain-help">${onDevice ? t("Keys of people you write to. RabbitMail looks them up through Web Key Directory when you turn on encryption and keeps what it finds here. Add the key yourself when the address has none published.") : t("Keys of people you write to. RabbitMail looks them up on this server and through Web Key Directory when you turn on encryption, and keeps what it finds here.")}</p>
+      ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Address")}</th><th>${t("Type")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
       <form class="license-redeem-form security-form import-form pgp-form" data-form="pgp-contact">
-        <label for="pgp-contact-text" class="pgp-key-text"><span>Add a public key</span><textarea id="pgp-contact-text" name="pgp-contact-text" data-input="pgp-contact-text" rows="4" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" spellcheck="false">${escape(pgp.contactText)}</textarea></label>
-        <label for="pgp-contact-file" class="secondary-button pgp-file">Choose file<input id="pgp-contact-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-contact-file"></label>
-        <button class="secondary-button" type="submit" ${disabled}>Add key</button>
+        <label for="pgp-contact-text" class="pgp-key-text"><span>${t("Add a public key")}</span><textarea id="pgp-contact-text" name="pgp-contact-text" data-input="pgp-contact-text" rows="4" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" spellcheck="false">${escape(pgp.contactText)}</textarea></label>
+        <label for="pgp-contact-file" class="secondary-button pgp-file">${t("Choose file")}<input id="pgp-contact-file" type="file" accept=".asc,.gpg,.pgp,.key,text/plain,application/pgp-keys" hidden data-change="pgp-contact-file"></label>
+        <button class="secondary-button" type="submit" ${disabled}>${t("Add key")}</button>
       </form>
     </section>`;
 }
@@ -6207,7 +6347,7 @@ function composeSignMethod(address: string): SignMethod | null {
 	return signsByDefault() ? (signMethods(address)[0] ?? null) : null;
 }
 
-const SIGN_NAMES: Record<SignMethod, string> = { openpgp: "OpenPGP key", smime: "S/MIME certificate" };
+const SIGN_NAMES: Record<SignMethod, string> = { openpgp: t("OpenPGP key"), smime: t("S/MIME certificate") };
 
 function signToggle(address: string, disabled: boolean): string {
 	const methods = signMethods(address);
@@ -6221,20 +6361,24 @@ function signToggle(address: string, disabled: boolean): string {
 
 	const both = methods.length > 1;
 	const title = active
-		? `Signed with your ${SIGN_NAMES[active]}${both ? ". Click to change" : ""}`
+		? both
+			? t("Signed with your {method}. Click to change", { method: SIGN_NAMES[active] })
+			: t("Signed with your {method}", { method: SIGN_NAMES[active] })
 		: sealed
-			? "Unlock your keys to sign this message"
-			: `Sign with your ${methods.map((method) => SIGN_NAMES[method]).join(" or ")}`;
-	const label = !active ? "Sign" : both ? `Signed with ${active === "openpgp" ? "OpenPGP" : "S/MIME"}` : "Signed";
+			? t("Unlock your keys to sign this message")
+			: methods.length > 1
+				? t("Sign with your OpenPGP key or S/MIME certificate")
+				: t("Sign with your {method}", { method: SIGN_NAMES[methods[0]!] });
+	const label = !active ? t("Sign") : both ? t("Signed with {scheme}", { scheme: active === "openpgp" ? "OpenPGP" : "S/MIME" }) : t("Signed");
 	return `<button type="button" class="encryption-toggle sign-toggle${active ? " active" : ""}" data-action="toggle-sign" aria-pressed="${active !== null}" title="${title}" ${disabled ? "disabled" : ""}>${icon("badge", 16)}${label}</button>`;
 }
 
 function signDefaultSetting(): string {
 	const both = keyring.own.length > 0 && ownCertificateViews().length > 0;
 	const choice = both
-		? `<label class="sign-default-method" for="sign-default-method"><span>When an address has both, sign with</span><select id="sign-default-method" data-change="sign-default-method">${option("openpgp", "OpenPGP", !prefersSmime())}${option("smime", "S/MIME", prefersSmime())}</select></label>`
+		? `<label class="sign-default-method" for="sign-default-method"><span>${t("When an address has both, sign with")}</span><select id="sign-default-method" data-change="sign-default-method">${option("openpgp", "OpenPGP", !prefersSmime())}${option("smime", "S/MIME", prefersSmime())}</select></label>`
 		: "";
-	return `<label class="sign-default"><input type="checkbox" data-change="sign-default" ${signsByDefault() ? "checked" : ""}><span>Sign every message I send without encryption from an address that has a key or certificate</span></label>${signsByDefault() ? choice : ""}`;
+	return `<label class="sign-default"><input type="checkbox" data-change="sign-default" ${signsByDefault() ? "checked" : ""}><span>${t("Sign every message I send without encryption from an address that has a key or certificate")}</span></label>${signsByDefault() ? choice : ""}`;
 }
 
 async function loadSmime(): Promise<void> {
@@ -6251,18 +6395,19 @@ function smimeSection(): string {
 	const own = ownCertificateViews();
 	const contacts = contactCertificateViews();
 	const fingerprint = (value: string) => `<small><code>${escape(groupedFingerprint(value))}</code></small>`;
-	const valid = (item: CertificateFacts) => `<small>Valid ${escape(keyDate(item.notBefore))} to ${escape(keyDate(item.notAfter))}</small>`;
+	const valid = (item: CertificateFacts) =>
+		`<small>${t("Valid {from} to {until}", { from: escape(keyDate(item.notBefore)), until: escape(keyDate(item.notAfter)) })}</small>`;
 	const ownRows = own
 		.map(
 			(item) => `
     <tr>
       <td><strong>${escape(item.emails.join(", "))}</strong><small>${escape(item.name)}</small>${fingerprint(item.fingerprint)}</td>
       <td>${escape(item.issuer)}<small>${escape(item.key)}</small>${valid(item)}</td>
-      <td><span class="status-pill status-${item.usable ? "enabled" : "disabled"}">${item.status}</span>${item.issuerTrusted ? "" : "<small>The issuer is not on the trusted list</small>"}${item.canSign ? "" : "<small>Cannot sign</small>"}${item.canEncrypt ? "" : "<small>Cannot encrypt</small>"}</td>
+      <td><span class="status-pill status-${item.usable ? "enabled" : "disabled"}">${item.status}</span>${item.issuerTrusted ? "" : `<small>${t("The issuer is not on the trusted list")}</small>`}${item.canSign ? "" : `<small>${t("Cannot sign")}</small>`}${item.canEncrypt ? "" : `<small>${t("Cannot encrypt")}</small>`}</td>
       <td class="pgp-actions">
-        <button type="button" class="table-action" data-action="smime-download-own" data-fingerprint="${escape(item.fingerprint)}">Certificate</button>
-        <button type="button" class="table-action" data-action="smime-export" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Back up</button>
-        <button type="button" class="table-action danger" data-action="smime-remove-own" data-fingerprint="${escape(item.fingerprint)}" ${changing}>Remove</button>
+        <button type="button" class="table-action" data-action="smime-download-own" data-fingerprint="${escape(item.fingerprint)}">${t("Certificate")}</button>
+        <button type="button" class="table-action" data-action="smime-export" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>${t("Back up")}</button>
+        <button type="button" class="table-action danger" data-action="smime-remove-own" data-fingerprint="${escape(item.fingerprint)}" ${changing}>${t("Remove")}</button>
       </td>
     </tr>`,
 		)
@@ -6272,61 +6417,61 @@ function smimeSection(): string {
 			(item) => `
     <tr>
       <td><strong>${escape(item.email)}</strong><small>${escape(item.name)}</small>${fingerprint(item.fingerprint)}</td>
-      <td>${escape(item.issuer)}<small>${item.source === "imported" ? "Added by you" : "From a signed message"}</small>${valid(item)}</td>
+      <td>${escape(item.issuer)}<small>${item.source === "imported" ? t("Added by you") : t("From a signed message")}</small>${valid(item)}</td>
       <td><span class="status-pill status-${item.usable ? "enabled" : "disabled"}">${item.status}</span>${item.note ? `<small>${escape(item.note)}</small>` : ""}</td>
       <td class="pgp-actions">
-        ${item.pinned ? `<button type="button" class="table-action" data-action="smime-distrust" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Stop trusting</button>` : item.status === "Issuer not trusted" ? `<button type="button" class="table-action" data-action="smime-trust" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Trust</button>` : ""}
-        <button type="button" class="table-action" data-action="smime-download-contact" data-email="${escape(item.email)}" data-fingerprint="${escape(item.fingerprint)}">Download</button>
-        <button type="button" class="table-action danger" data-action="smime-remove-contact" data-email="${escape(item.email)}" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>Remove</button>
+        ${item.pinned ? `<button type="button" class="table-action" data-action="smime-distrust" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>${t("Stop trusting")}</button>` : item.status === t("Issuer not trusted") ? `<button type="button" class="table-action" data-action="smime-trust" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>${t("Trust")}</button>` : ""}
+        <button type="button" class="table-action" data-action="smime-download-contact" data-email="${escape(item.email)}" data-fingerprint="${escape(item.fingerprint)}">${t("Download")}</button>
+        <button type="button" class="table-action danger" data-action="smime-remove-contact" data-email="${escape(item.email)}" data-fingerprint="${escape(item.fingerprint)}" ${disabled}>${t("Remove")}</button>
       </td>
     </tr>`,
 		)
 		.join("");
 	const exporting = smimeForm.exportFor
 		? `<form class="license-redeem-form security-form pgp-form" data-form="smime-export">
-        <label for="smime-export-password"><span>Password for the backup file</span><input id="smime-export-password" name="smime-export-password" data-input="smime-export-password" type="password" value="${escape(smimeForm.exportPassword)}" autocomplete="new-password" minlength="8" required></label>
-        <button class="primary-button" type="submit" ${disabled}>Download backup</button>
-        <button class="secondary-button" type="button" data-action="smime-export-cancel">Cancel</button>
+        <label for="smime-export-password"><span>${t("Password for the backup file")}</span><input id="smime-export-password" name="smime-export-password" data-input="smime-export-password" type="password" value="${escape(smimeForm.exportPassword)}" autocomplete="new-password" minlength="8" required></label>
+        <button class="primary-button" type="submit" ${disabled}>${t("Download backup")}</button>
+        <button class="secondary-button" type="button" data-action="smime-export-cancel">${t("Cancel")}</button>
       </form>`
 		: "";
 	const kept = localMode()
-		? "The private key stays on this device, encrypted with a key from its secure storage, and is never sent to your mail server."
+		? t("The private key stays on this device, encrypted with a key from its secure storage, and is never sent to your mail server.")
 		: keyring.deviceOnly
-			? "The private key is kept only on this device, the same as your OpenPGP keys, so import the file on every device you use."
+			? t("The private key is kept only on this device, the same as your OpenPGP keys, so import the file on every device you use.")
 			: state.auth.account?.mode === "standard"
-				? "The private key is stored with your OpenPGP keys, sealed with the passphrase you chose for them, so the server cannot read it."
-				: "The private key is kept inside your encrypted vault.";
+				? t("The private key is stored with your OpenPGP keys, sealed with the passphrase you chose for them, so the server cannot read it.")
+				: t("The private key is kept inside your encrypted vault.");
 
 	return `
-    ${locked ? `<div class="pgp-unlock-notice"><p>Your keys are locked. Unlock them to see and use your certificates</p><button type="button" data-action="pgp-unlock">Unlock</button></div>` : ""}
+    ${locked ? `<div class="pgp-unlock-notice"><p>${t("Your keys are locked. Unlock them to see and use your certificates")}</p><button type="button" data-action="pgp-unlock">${t("Unlock")}</button></div>` : ""}
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>Your certificates</h3></div></div>
-      <p class="domain-help">Use S/MIME to sign and encrypt mail with a certificate from a certificate authority, the way Outlook, Apple Mail and Thunderbird do. Import the file you received from the authority, usually a .p12 or .pfx file with a password. ${kept} Keep the file, because it is your backup.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>${t("Your certificates")}</h3></div></div>
+      <p class="domain-help">${t("Use S/MIME to sign and encrypt mail with a certificate from a certificate authority, the way Outlook, Apple Mail and Thunderbird do. Import the file you received from the authority, usually a .p12 or .pfx file with a password. {kept} Keep the file, because it is your backup.", { kept })}</p>
       ${keyring.error ? `<p class="auth-error domain-error">${escape(keyring.error)}</p>` : ""}
-      ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading your certificates</p></div>` : ""}
-      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table certificate-table"><thead><tr><th>Certificate</th><th>Issuer</th><th>Status</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded && !locked ? `<p class="domain-help">You have no S/MIME certificate yet.</p>` : ""}
+      ${!keyring.loaded && !keyring.error ? `<div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading your certificates")}</p></div>` : ""}
+      ${ownRows ? `<div class="domain-table-wrap"><table class="domain-table certificate-table"><thead><tr><th>${t("Certificate")}</th><th>${t("Issuer")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${ownRows}</tbody></table></div>` : keyring.loaded && !locked ? `<p class="domain-help">${t("You have no S/MIME certificate yet.")}</p>` : ""}
       ${exporting}
-      ${sealing ? `<p class="domain-help">This mailbox seals private keys with a passphrase. Choose it first.</p><div class="pgp-passphrase-actions"><button type="button" class="secondary-button" data-action="settings-tab" data-tab="openpgp">Choose a passphrase under OpenPGP</button></div>` : ""}
+      ${sealing ? `<p class="domain-help">${t("This mailbox seals private keys with a passphrase. Choose it first.")}</p><div class="pgp-passphrase-actions"><button type="button" class="secondary-button" data-action="settings-tab" data-tab="openpgp">${t("Choose a passphrase under OpenPGP")}</button></div>` : ""}
       <form class="license-redeem-form security-form import-form pgp-form" data-form="smime-import">
-        <label for="smime-import-file" class="secondary-button pgp-file">${smimeForm.fileName ? escape(smimeForm.fileName) : "Choose certificate file"}<input id="smime-import-file" type="file" accept=".p12,.pfx,application/x-pkcs12" hidden data-change="smime-import-file"></label>
-        <label for="smime-import-password"><span>Its password</span><input id="smime-import-password" name="smime-import-password" data-input="smime-import-password" type="password" value="${escape(smimeForm.password)}" autocomplete="off"></label>
-        <button class="secondary-button" type="submit" ${changing || (smimeForm.file ? "" : "disabled")}>Import</button>
+        <label for="smime-import-file" class="secondary-button pgp-file">${smimeForm.fileName ? escape(smimeForm.fileName) : t("Choose certificate file")}<input id="smime-import-file" type="file" accept=".p12,.pfx,application/x-pkcs12" hidden data-change="smime-import-file"></label>
+        <label for="smime-import-password"><span>${t("Its password")}</span><input id="smime-import-password" name="smime-import-password" data-input="smime-import-password" type="password" value="${escape(smimeForm.password)}" autocomplete="off"></label>
+        <button class="secondary-button" type="submit" ${changing || (smimeForm.file ? "" : "disabled")}>${t("Import")}</button>
       </form>
       ${signDefaultSetting()}
     </section>
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>Certificates of other people</h3></div></div>
-      <p class="domain-help">You need a person's certificate to write encrypted mail to them. RabbitMail keeps the certificate from every signed message it could verify, so you can reply encrypted. Add a certificate yourself when someone gave it to you another way.</p>
-      ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table certificate-table"><thead><tr><th>Address</th><th>Issuer</th><th>Status</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
+      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>${t("Certificates of other people")}</h3></div></div>
+      <p class="domain-help">${t("You need a person's certificate to write encrypted mail to them. RabbitMail keeps the certificate from every signed message it could verify, so you can reply encrypted. Add a certificate yourself when someone gave it to you another way.")}</p>
+      ${contactRows ? `<div class="domain-table-wrap"><table class="domain-table certificate-table"><thead><tr><th>${t("Address")}</th><th>${t("Issuer")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${contactRows}</tbody></table></div>` : ""}
       <form class="license-redeem-form security-form import-form pgp-form" data-form="smime-contact">
-        <label for="smime-contact-text" class="pgp-key-text"><span>Add a certificate</span><textarea id="smime-contact-text" name="smime-contact-text" data-input="smime-contact-text" rows="4" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false">${escape(smimeForm.contactText)}</textarea></label>
-        <label for="smime-contact-file" class="secondary-button pgp-file">Choose file<input id="smime-contact-file" type="file" accept=".pem,.cer,.crt,.der,.p7b,.p7c" hidden data-change="smime-contact-file"></label>
-        <button class="secondary-button" type="submit" ${disabled}>Add certificate</button>
+        <label for="smime-contact-text" class="pgp-key-text"><span>${t("Add a certificate")}</span><textarea id="smime-contact-text" name="smime-contact-text" data-input="smime-contact-text" rows="4" placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false">${escape(smimeForm.contactText)}</textarea></label>
+        <label for="smime-contact-file" class="secondary-button pgp-file">${t("Choose file")}<input id="smime-contact-file" type="file" accept=".pem,.cer,.crt,.der,.p7b,.p7c" hidden data-change="smime-contact-file"></label>
+        <button class="secondary-button" type="submit" ${disabled}>${t("Add certificate")}</button>
       </form>
     </section>
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>Which certificates are trusted</h3></div></div>
-      <p class="domain-help">A certificate is trusted when it was issued by a certificate authority on Mozilla's list for email, the list Thunderbird uses, or when you chose to trust it yourself. RabbitMail checks the dates, the purpose and every certificate up to the authority. It does not ask the authority whether a certificate was revoked, so remove a certificate or stop trusting it when its owner tells you it is no longer safe.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">S/MIME</span><h3>${t("Which certificates are trusted")}</h3></div></div>
+      <p class="domain-help">${t("A certificate is trusted when it was issued by a certificate authority on Mozilla's list for email, the list Thunderbird uses, or when you chose to trust it yourself. RabbitMail checks the dates, the purpose and every certificate up to the authority. It does not ask the authority whether a certificate was revoked, so remove a certificate or stop trusting it when its owner tells you it is no longer safe.")}</p>
     </section>`;
 }
 
@@ -6341,11 +6486,11 @@ function pgpPassphraseSection(): string {
 	if (keyring.protection === "locked") {
 		return `
     <section class="domain-section">
-      ${heading("Passphrase")}
-      <p class="domain-help">Your private keys are sealed with a passphrase. Enter it to read and write encrypted mail and to change your keys. If you forgot it, the sealed keys cannot be opened again. You can delete them and start over with new keys or a backup.</p>
+      ${heading(t("Passphrase"))}
+      <p class="domain-help">${t("Your private keys are sealed with a passphrase. Enter it to read and write encrypted mail and to change your keys. If you forgot it, the sealed keys cannot be opened again. You can delete them and start over with new keys or a backup.")}</p>
       <div class="pgp-passphrase-actions">
-        <button type="button" class="primary-button" data-action="pgp-unlock" ${busy}>Unlock</button>
-        <button type="button" class="secondary-button" data-action="pgp-forget" ${busy}>Delete the sealed keys</button>
+        <button type="button" class="primary-button" data-action="pgp-unlock" ${busy}>${t("Unlock")}</button>
+        <button type="button" class="secondary-button" data-action="pgp-forget" ${busy}>${t("Delete the sealed keys")}</button>
       </div>
     </section>`;
 	}
@@ -6353,28 +6498,36 @@ function pgpPassphraseSection(): string {
 	const sealed = keyring.protection === "unlocked";
 	const remember =
 		nativeApp && !localMode()
-			? `<label class="mail-rules-check pgp-remember"><input type="checkbox" data-input="pgp-remember" ${pgp.remember ? "checked" : ""}><span>Remember on this device</span></label>`
+			? `<label class="mail-rules-check pgp-remember"><input type="checkbox" data-input="pgp-remember" ${pgp.remember ? "checked" : ""}><span>${t("Remember on this device")}</span></label>`
 			: "";
 	const help = keyring.deviceOnly
 		? sealed
-			? "The private keys on this device are sealed with a passphrase. You are asked for it when you sign in here again. It cannot be recovered, so keep a backup of each key."
-			: "A passphrase is optional here. It seals the private keys on this device with a second secret, and you are asked for it when you sign in here again. It cannot be recovered, so keep a backup of each key."
+			? t(
+					"The private keys on this device are sealed with a passphrase. You are asked for it when you sign in here again. It cannot be recovered, so keep a backup of each key.",
+				)
+			: t(
+					"A passphrase is optional here. It seals the private keys on this device with a second secret, and you are asked for it when you sign in here again. It cannot be recovered, so keep a backup of each key.",
+				)
 		: sealed
-			? "Your private keys are sealed with a passphrase before they leave this device. You are asked for it once on each device. It cannot be recovered, so keep a backup of each key."
+			? t(
+					"Your private keys are sealed with a passphrase before they leave this device. You are asked for it once on each device. It cannot be recovered, so keep a backup of each key.",
+				)
 			: keyring.passphraseRequired
-				? `This is a standard mailbox, so the server is able to open your vault. A passphrase seals your private keys on this device before they are stored, which keeps them out of reach of the server and of whoever runs it. You are asked for it once on each device. It cannot be recovered, so keep a backup of each key.${keyring.own.length > 0 ? " The keys you already have are still stored without one. Choose a passphrase to seal them." : ""}`
-				: "A passphrase is optional here. It seals your private keys with a second secret, and you are asked for it once on each device. It cannot be recovered, so keep a backup of each key.";
+				? `${t("This is a standard mailbox, so the server is able to open your vault. A passphrase seals your private keys on this device before they are stored, which keeps them out of reach of the server and of whoever runs it. You are asked for it once on each device. It cannot be recovered, so keep a backup of each key.")}${keyring.own.length > 0 ? ` ${t("The keys you already have are still stored without one. Choose a passphrase to seal them.")}` : ""}`
+				: t(
+						"A passphrase is optional here. It seals your private keys with a second secret, and you are asked for it once on each device. It cannot be recovered, so keep a backup of each key.",
+					);
 
 	return `
     <section class="domain-section">
-      ${heading("Passphrase")}
+      ${heading(t("Passphrase"))}
       <p class="domain-help">${help}</p>
       <form class="license-redeem-form security-form pgp-form" data-form="pgp-passphrase">
-        <label for="pgp-passphrase"><span>${sealed ? "New passphrase" : "Passphrase"}</span><input id="pgp-passphrase" name="pgp-passphrase" data-input="pgp-passphrase" type="password" value="${escape(pgp.passphrase)}" autocomplete="new-password" minlength="${MIN_KEY_PASSPHRASE}"></label>
-        <label for="pgp-passphrase-repeat"><span>Repeat it</span><input id="pgp-passphrase-repeat" name="pgp-passphrase-repeat" data-input="pgp-passphrase-repeat" type="password" value="${escape(pgp.passphraseRepeat)}" autocomplete="new-password" minlength="${MIN_KEY_PASSPHRASE}"></label>
+        <label for="pgp-passphrase"><span>${sealed ? t("New passphrase") : t("Passphrase")}</span><input id="pgp-passphrase" name="pgp-passphrase" data-input="pgp-passphrase" type="password" value="${escape(pgp.passphrase)}" autocomplete="new-password" minlength="${MIN_KEY_PASSPHRASE}"></label>
+        <label for="pgp-passphrase-repeat"><span>${t("Repeat it")}</span><input id="pgp-passphrase-repeat" name="pgp-passphrase-repeat" data-input="pgp-passphrase-repeat" type="password" value="${escape(pgp.passphraseRepeat)}" autocomplete="new-password" minlength="${MIN_KEY_PASSPHRASE}"></label>
         ${remember}
-        <button class="${sealed ? "secondary-button" : "primary-button"}" type="submit" ${busy}>${sealed ? "Change passphrase" : "Set passphrase"}</button>
-        ${sealed && !keyring.passphraseRequired ? `<button class="secondary-button" type="button" data-action="pgp-passphrase-remove" ${busy}>Remove passphrase</button>` : ""}
+        <button class="${sealed ? "secondary-button" : "primary-button"}" type="submit" ${busy}>${sealed ? t("Change passphrase") : t("Set passphrase")}</button>
+        ${sealed && !keyring.passphraseRequired ? `<button class="secondary-button" type="button" data-action="pgp-passphrase-remove" ${busy}>${t("Remove passphrase")}</button>` : ""}
       </form>
     </section>`;
 }
@@ -6386,15 +6539,15 @@ function pgpStorageSection(): string {
 
 	const busy = pgp.busy ? "disabled" : "";
 	const locked = keyring.protection === "locked";
-	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>Where your private keys are kept</h3></div></div>`;
+	const heading = `<div class="domain-section-heading"><div><span class="eyebrow">OpenPGP</span><h3>${t("Where your private keys are kept")}</h3></div></div>`;
 
 	if (keyring.deviceOnly) {
 		return `
     <section class="domain-section">
       ${heading}
-      <p class="domain-help">Your private keys are kept only on the devices you import them on. The server holds your public keys, so another device can show which key it needs. Signing out leaves the keys on this device unless you choose to remove them. Clearing the data of this ${nativeApp ? "app" : "browser"} deletes them, so keep the backup of each key.</p>
+      <p class="domain-help">${nativeApp ? t("Your private keys are kept only on the devices you import them on. The server holds your public keys, so another device can show which key it needs. Signing out leaves the keys on this device unless you choose to remove them. Clearing the data of this app deletes them, so keep the backup of each key.") : t("Your private keys are kept only on the devices you import them on. The server holds your public keys, so another device can show which key it needs. Signing out leaves the keys on this device unless you choose to remove them. Clearing the data of this browser deletes them, so keep the backup of each key.")}</p>
       <div class="pgp-passphrase-actions">
-        <button type="button" class="secondary-button" data-action="pgp-store-on-server" ${busy || (locked ? "disabled" : "")}>Store them on the server</button>
+        <button type="button" class="secondary-button" data-action="pgp-store-on-server" ${busy || (locked ? "disabled" : "")}>${t("Store them on the server")}</button>
       </div>
     </section>`;
 	}
@@ -6402,36 +6555,36 @@ function pgpStorageSection(): string {
 	const where =
 		keyring.protection === "none"
 			? state.auth.account?.mode === "standard"
-				? "on the server"
-				: "on the server inside your encrypted vault"
+				? t("Your private keys are stored on the server.")
+				: t("Your private keys are stored on the server inside your encrypted vault.")
 			: state.auth.account?.mode === "standard"
-				? "on the server, sealed with your passphrase"
-				: "on the server inside your encrypted vault, sealed with your passphrase";
+				? t("Your private keys are stored on the server, sealed with your passphrase.")
+				: t("Your private keys are stored on the server inside your encrypted vault, sealed with your passphrase.");
 	const choice = !keyring.deviceCapable
-		? `<p class="domain-help">This device cannot keep private keys itself, because its storage is not available.</p>`
+		? `<p class="domain-help">${t("This device cannot keep private keys itself, because its storage is not available.")}</p>`
 		: pgp.moving
 			? `<form class="license-redeem-form security-form pgp-form" data-form="pgp-move">
-        <label for="pgp-move-passphrase"><span>Passphrase for the backup file</span><input id="pgp-move-passphrase" name="pgp-move-passphrase" data-input="pgp-move-passphrase" type="password" value="${escape(pgp.movePassphrase)}" autocomplete="new-password" minlength="8" required></label>
-        <button class="primary-button" type="submit" ${busy}>Download backup and move keys</button>
-        <button class="secondary-button" type="button" data-action="pgp-move-cancel">Cancel</button>
+        <label for="pgp-move-passphrase"><span>${t("Passphrase for the backup file")}</span><input id="pgp-move-passphrase" name="pgp-move-passphrase" data-input="pgp-move-passphrase" type="password" value="${escape(pgp.movePassphrase)}" autocomplete="new-password" minlength="8" required></label>
+        <button class="primary-button" type="submit" ${busy}>${t("Download backup and move keys")}</button>
+        <button class="secondary-button" type="button" data-action="pgp-move-cancel">${t("Cancel")}</button>
       </form>
-      <p class="domain-help">The backup file holds every private key, protected with this passphrase. You need it to use your keys on another device and to get them back if this one is lost. The server replaces its copy with your public keys, but older backups of the server may still hold the sealed copy. Create a new key after moving if that matters to you.</p>`
+      <p class="domain-help">${t("The backup file holds every private key, protected with this passphrase. You need it to use your keys on another device and to get them back if this one is lost. The server replaces its copy with your public keys, but older backups of the server may still hold the sealed copy. Create a new key after moving if that matters to you.")}</p>`
 			: `<div class="pgp-passphrase-actions">
-        <button type="button" class="secondary-button" data-action="pgp-keep-on-device" ${busy || (locked ? "disabled" : "")}>Keep them only on this device</button>
+        <button type="button" class="secondary-button" data-action="pgp-keep-on-device" ${busy || (locked ? "disabled" : "")}>${t("Keep them only on this device")}</button>
       </div>`;
 
 	return `
     <section class="domain-section">
       ${heading}
-      <p class="domain-help">Your private keys are stored ${where}, so every device you sign in on can use them. You can keep them only on your own devices instead. The server then holds your public keys alone, and each other device asks you to import the private key from your backup.</p>
-      ${keyring.smime.length > 0 ? `<p class="domain-help">Your S/MIME certificates are kept in the same place. Keep the certificate files you imported, because the backup file holds OpenPGP keys only.</p>` : ""}
+      <p class="domain-help">${where} ${t("Every device you sign in on can use them. You can keep them only on your own devices instead. The server then holds your public keys alone, and each other device asks you to import the private key from your backup.")}</p>
+      ${keyring.smime.length > 0 ? `<p class="domain-help">${t("Your S/MIME certificates are kept in the same place. Keep the certificate files you imported, because the backup file holds OpenPGP keys only.")}</p>` : ""}
       ${choice}
     </section>`;
 }
 
 async function readKeyFile(file: File, kind: "PRIVATE" | "PUBLIC"): Promise<string> {
 	if (file.size > 1024 * 1024) {
-		throw new Error("The key file is too large");
+		throw new Error(t("The key file is too large"));
 	}
 
 	const bytes = new Uint8Array(await file.arrayBuffer());
@@ -6468,7 +6621,7 @@ async function loadOpenPgp(): Promise<void> {
 		try {
 			pgp.published = await publishedKeys(state.auth.serverUrl);
 		} catch (error) {
-			pgp.error = error instanceof Error ? error.message : "Published keys could not be loaded";
+			pgp.error = error instanceof Error ? error.message : t("Published keys could not be loaded");
 		}
 
 		render();
@@ -6488,7 +6641,7 @@ async function pgpAction(task: () => Promise<string>): Promise<void> {
 	try {
 		pgp.message = await task();
 	} catch (error) {
-		pgp.error = error instanceof Error ? error.message : "The action failed";
+		pgp.error = error instanceof Error ? error.message : t("The action failed");
 	} finally {
 		pgp.busy = false;
 		render();
@@ -6509,15 +6662,16 @@ function keepPgpKeysOnDevice(): void {
 	}
 
 	void confirmDialog({
-		title: "Keep private keys only on this device?",
-		message:
+		title: t("Keep private keys only on this device?"),
+		message: t(
 			"Keys you create or import from now on stay on this device. The server stores your public keys alone, and every other device asks you to import the private key from a backup.",
-		confirm: "Keep on this device",
+		),
+		confirm: t("Keep on this device"),
 	}).then((move) => {
 		if (!move) return;
 		void pgpAction(async () => {
 			await keepKeysOnDevice();
-			return "Private keys are now kept only on this device";
+			return t("Private keys are now kept only on this device");
 		});
 	});
 }
@@ -6529,23 +6683,25 @@ function submitPgpMove(): void {
 		await keepKeysOnDevice();
 		pgp.moving = false;
 		pgp.movePassphrase = "";
-		return "The backup was downloaded and your private keys are now kept only on this device. Keep the backup and its passphrase somewhere safe";
+		return t("The backup was downloaded and your private keys are now kept only on this device. Keep the backup and its passphrase somewhere safe");
 	});
 }
 
 function storePgpKeysOnServer(): void {
 	void confirmDialog({
-		title: "Store your private keys on the server?",
+		title: t("Store your private keys on the server?"),
 		message:
 			state.auth.account?.mode === "standard"
-				? "Your private keys are sealed with your passphrase and stored on the server, so every device you sign in on can use them once you enter the passphrase."
-				: "Your private keys are stored inside your encrypted vault, so every device you sign in on can use them.",
-		confirm: "Store on the server",
+				? t(
+						"Your private keys are sealed with your passphrase and stored on the server, so every device you sign in on can use them once you enter the passphrase.",
+					)
+				: t("Your private keys are stored inside your encrypted vault, so every device you sign in on can use them."),
+		confirm: t("Store on the server"),
 	}).then((move) => {
 		if (!move) return;
 		void pgpAction(async () => {
 			await storeKeysOnServer();
-			return "Your private keys are stored on the server again";
+			return t("Your private keys are stored on the server again");
 		});
 	});
 }
@@ -6555,14 +6711,14 @@ function submitPgpCreate(): void {
 	const address = addresses.includes(pgp.address) ? pgp.address : addresses[0];
 
 	if (!address) {
-		pgp.error = "Add a sending address first";
+		pgp.error = t("Add a sending address first");
 		render();
 		return;
 	}
 
 	void pgpAction(async () => {
 		await createOwnKey("", address, pgp.profile);
-		return `Created a ${pgp.profile === "post-quantum" ? "post quantum" : "Curve25519"} key for ${address}. ${localMode() ? "Keep a backup of it" : keyring.deviceOnly ? "It exists only on this device, so back it up now" : "Publish it so others can find it"}`;
+		return `${pgp.profile === "post-quantum" ? t("Created a post quantum key for {address}.", { address }) : t("Created a Curve25519 key for {address}.", { address })} ${localMode() ? t("Keep a backup of it") : keyring.deviceOnly ? t("It exists only on this device, so back it up now") : t("Publish it so others can find it")}`;
 	});
 }
 
@@ -6573,7 +6729,7 @@ function submitPgpImport(): void {
 		pgp.importPassphrase = "";
 		reopenLockedMail();
 		const absent = missingKeys().length;
-		return `Imported ${added.length === 1 ? "1 private key" : `${added.length} private keys`}${absent > 0 ? `. ${absent === 1 ? "One key in your list is" : `${absent} keys in your list are`} still without a private key on this device` : ""}`;
+		return `${plural(added.length, "Imported {count} private key", "Imported {count} private keys")}${absent > 0 ? `. ${plural(absent, "{count} key in your list is still without a private key on this device", "{count} keys in your list are still without a private key on this device")}` : ""}`;
 	});
 }
 
@@ -6581,13 +6737,13 @@ function submitPgpContact(): void {
 	void pgpAction(async () => {
 		const added = await importContactKeys(pgp.contactText);
 		pgp.contactText = "";
-		return `Added keys for ${[...new Set(added.map((item) => item.email))].join(", ")}`;
+		return t("Added keys for {addresses}", { addresses: [...new Set(added.map((item) => item.email))].join(", ") });
 	});
 }
 
 function submitPgpPassphrase(): void {
 	if (pgp.passphrase !== pgp.passphraseRepeat) {
-		pgp.error = "The two passphrases are not the same";
+		pgp.error = t("The two passphrases are not the same");
 		pgp.message = "";
 		render();
 		return;
@@ -6600,7 +6756,7 @@ function submitPgpPassphrase(): void {
 		pgp.passphraseRepeat = "";
 		const remembered = await rememberUnlock(pgp.remember);
 		pgp.remember = false;
-		return `${changed ? "The passphrase was changed" : "Your private keys are now sealed with the passphrase"}${remembered ? ". This device remembers it" : ""}`;
+		return `${changed ? t("The passphrase was changed") : t("Your private keys are now sealed with the passphrase")}${remembered ? `. ${t("This device remembers it")}` : ""}`;
 	});
 }
 
@@ -6656,11 +6812,11 @@ async function askForPassphrase(): Promise<boolean> {
 
 	while (keyring.protection === "locked") {
 		const answer = await passphraseDialog({
-			title: "Unlock your keys",
-			message: problem || "Your private keys are sealed with a passphrase. It is used on this device only and is never sent to the server.",
-			label: "Passphrase",
-			confirm: "Unlock",
-			...(nativeApp && !localMode() && { check: "Remember on this device" }),
+			title: t("Unlock your keys"),
+			message: problem || t("Your private keys are sealed with a passphrase. It is used on this device only and is never sent to the server."),
+			label: t("Passphrase"),
+			confirm: t("Unlock"),
+			...(nativeApp && !localMode() && { check: t("Remember on this device") }),
 		});
 
 		if (answer === null) {
@@ -6671,7 +6827,7 @@ async function askForPassphrase(): Promise<boolean> {
 			await unlockKeyring(answer.value);
 			await rememberUnlock(answer.checked);
 		} catch (error) {
-			problem = error instanceof Error ? `${error.message}. Try again.` : "The keys could not be unlocked. Try again.";
+			problem = error instanceof Error ? t("{message}. Try again.", { message: error.message }) : t("The keys could not be unlocked. Try again.");
 		}
 	}
 
@@ -6681,11 +6837,15 @@ async function askForPassphrase(): Promise<boolean> {
 
 function forgetSealedKeys(): void {
 	void confirmDialog({
-		title: "Delete the sealed keys?",
+		title: t("Delete the sealed keys?"),
 		message: keyring.deviceOnly
-			? "Every private key sealed with the forgotten passphrase is deleted from this device. Mail encrypted to them can only be read here again if you import a backup of the keys."
-			: "Every private key sealed with the forgotten passphrase is deleted. Mail encrypted to them can only be read again if you import a backup of the keys. Keys you published stay published until you unpublish them.",
-		confirm: "Delete keys",
+			? t(
+					"Every private key sealed with the forgotten passphrase is deleted from this device. Mail encrypted to them can only be read here again if you import a backup of the keys.",
+				)
+			: t(
+					"Every private key sealed with the forgotten passphrase is deleted. Mail encrypted to them can only be read again if you import a backup of the keys. Keys you published stay published until you unpublish them.",
+				),
+		confirm: t("Delete keys"),
 		danger: true,
 	}).then((remove) => {
 		if (!remove) return;
@@ -6693,8 +6853,8 @@ function forgetSealedKeys(): void {
 			await forgetProtectedKeys();
 			await rememberUnlock(false);
 			return keyring.deviceOnly
-				? "The sealed keys were deleted from this device. Import a backup to use your keys here again"
-				: "The sealed keys were deleted. Choose a new passphrase, then create a key or import a backup";
+				? t("The sealed keys were deleted from this device. Import a backup to use your keys here again")
+				: t("The sealed keys were deleted. Choose a new passphrase, then create a key or import a backup");
 		});
 	});
 }
@@ -6711,7 +6871,7 @@ function submitSmimeImport(): void {
 		smimeForm.file = null;
 		smimeForm.fileName = "";
 		smimeForm.password = "";
-		return `The certificate for ${emails.join(", ")} was imported`;
+		return t("The certificate for {emails} was imported", { emails: emails.join(", ") });
 	});
 }
 
@@ -6719,7 +6879,7 @@ function submitSmimeContact(): void {
 	void pgpAction(async () => {
 		const emails = await importContactCertificates(smimeForm.contactText);
 		smimeForm.contactText = "";
-		return `The certificate for ${emails.join(", ")} was added`;
+		return t("The certificate for {emails} was added", { emails: emails.join(", ") });
 	});
 }
 
@@ -6731,7 +6891,7 @@ function submitSmimeExport(): void {
 		downloadText(`${name}.p12`, file, "application/x-pkcs12");
 		smimeForm.exportFor = "";
 		smimeForm.exportPassword = "";
-		return "The backup was downloaded. Keep it and its password somewhere safe";
+		return t("The backup was downloaded. Keep it and its password somewhere safe");
 	});
 }
 
@@ -6743,27 +6903,27 @@ function submitPgpExport(): void {
 		pgp.exportFor = "";
 		pgp.exportPassphrase = "";
 		await markKeyBackedUp(fingerprint);
-		return "The backup was downloaded. Keep it and its passphrase somewhere safe";
+		return t("The backup was downloaded. Keep it and its passphrase somewhere safe");
 	});
 }
 
 const SYNC_INTERVAL_CHOICES: Array<[number, string]> = [
-	[0, "Only when I ask"],
-	[5, "Every 5 minutes"],
-	[10, "Every 10 minutes"],
-	[30, "Every 30 minutes"],
-	[60, "Every hour"],
+	[0, t("Only when I ask")],
+	[5, t("Every 5 minutes")],
+	[10, t("Every 10 minutes")],
+	[30, t("Every 30 minutes")],
+	[60, t("Every hour")],
 ];
 
 function mailAccountSyncStatus(account: ServerMailAccount): string {
 	const { lastSyncedAt, lastError } = account.sync;
 
 	if (!lastSyncedAt) {
-		return "Not checked yet";
+		return t("Not checked yet");
 	}
 
 	const when = displayDate(new Date(lastSyncedAt), {});
-	return lastError ? `Last check failed ${when}: ${lastError}` : `Last checked ${when}`;
+	return lastError ? t("Last check failed {when}: {lastError}", { when, lastError }) : t("Last checked {when}", { when });
 }
 
 function connectedAccountsSection(): string {
@@ -6779,18 +6939,18 @@ function connectedAccountsSection(): string {
 			return `
     <tr>
       <td><strong>${escape(account.label)}</strong><small>${escape(account.email)}</small></td>
-      <td><select aria-label="How often to check ${escape(account.label)}" data-change="mail-account-sync-interval" data-id="${escape(account.id)}">${options}</select></td>
-      <td${account.sync.lastError ? ' class="sync-error"' : ""}>${escape(mailAccountSyncStatus(account))}</td>
-      <td><div class="mailbox-actions"><button type="button" class="table-action" data-action="edit-mail-account" data-mail-account="${escape(account.id)}">Edit</button><button type="button" class="table-action danger" data-action="remove-mail-account" data-mail-account="${escape(account.id)}">Remove</button></div></td>
+      <td><select aria-label="${t("How often to check {label}", { label: escape(account.label) })}" data-change="mail-account-sync-interval" data-id="${escape(account.id)}">${options}</select></td>
+      <td${account.sync.lastError ? ` class="sync-error"` : ""}>${escape(mailAccountSyncStatus(account))}</td>
+      <td><div class="mailbox-actions"><button type="button" class="table-action" data-action="edit-mail-account" data-mail-account="${escape(account.id)}">${t("Edit")}</button><button type="button" class="table-action danger" data-action="remove-mail-account" data-mail-account="${escape(account.id)}">${t("Remove")}</button></div></td>
     </tr>`;
 		})
 		.join("");
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Connected accounts</span><h3>Checking for new mail</h3></div></div>
-      <p class="domain-help">The server checks connected accounts for new mail and encrypts it into your vault, even while this app is closed.</p>
-      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Account</th><th>Check</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Connected accounts")}</span><h3>${t("Checking for new mail")}</h3></div></div>
+      <p class="domain-help">${t("The server checks connected accounts for new mail and encrypts it into your vault, even while this app is closed.")}</p>
+      <div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Account")}</th><th>${t("Check")}</th><th>${t("Status")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>`;
 }
 
@@ -6800,8 +6960,10 @@ async function changeMailAccountSyncInterval(id: string, minutes: number): Promi
 		state.mailAccounts.items = state.mailAccounts.items.map((item) => (item.id === id ? updated : item));
 		toast(
 			minutes === 0
-				? `${updated.label} is checked only when you ask`
-				: `${updated.label} is checked ${SYNC_INTERVAL_CHOICES.find(([value]) => value === minutes)?.[1].toLowerCase()}`,
+				? t("{label} is checked only when you ask", { label: updated.label })
+				: minutes === 60
+					? t("{label} is checked every hour", { label: updated.label })
+					: plural(minutes, "{label} is checked every minute", "{label} is checked every {count} minutes", { label: updated.label }),
 		);
 	} catch (error) {
 		reportActionError(error);
@@ -6814,8 +6976,8 @@ function mailAppsSection(): string {
 	if (state.auth.account?.mode !== "standard") {
 		return `
       <section class="domain-section">
-        <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>Not available for zero-access mailboxes</h3></div></div>
-        <p class="domain-help">Only you hold the key to this mailbox, so the server cannot serve it to other mail apps. CalDAV and CardDAV access from other apps also requires a standard mailbox.</p>
+        <div class="domain-section-heading"><div><span class="eyebrow">${t("Other mail apps")}</span><h3>${t("Not available for zero-access mailboxes")}</h3></div></div>
+        <p class="domain-help">${t("Only you hold the key to this mailbox, so the server cannot serve it to other mail apps. CalDAV and CardDAV access from other apps also requires a standard mailbox.")}</p>
       </section>`;
 	}
 
@@ -6823,9 +6985,9 @@ function mailAppsSection(): string {
 		.map(
 			(item) => `
     <tr>
-      <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
-      <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}` : "Never used"}</td>
-      <td><button type="button" class="table-action" data-action="delete-app-password" data-app-password="${escape(item.id)}" ${mailApps.busy ? "disabled" : ""}>Remove</button></td>
+      <td><strong>${escape(item.label)}</strong><small>${t("Created {date}", { date: escape(displayDate(new Date(item.createdAt), {})) })}</small></td>
+      <td>${item.lastUsedAt ? t("Last used {date}", { date: escape(displayDate(new Date(item.lastUsedAt), {})) }) : t("Never used")}</td>
+      <td><button type="button" class="table-action" data-action="delete-app-password" data-app-password="${escape(item.id)}" ${mailApps.busy ? "disabled" : ""}>${t("Remove")}</button></td>
     </tr>`,
 		)
 		.join("");
@@ -6838,71 +7000,73 @@ function mailAppsSection(): string {
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Other mail apps</span><h3>Connect other apps</h3></div></div>
-      <p class="domain-help">Use Thunderbird, Outlook, Apple Mail or your phone's mail app with this mailbox. Create an app password below, then choose manual setup in the app and enter these settings. Never use your account password in other apps.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Other mail apps")}</span><h3>${t("Connect other apps")}</h3></div></div>
+      <p class="domain-help">${t("Use Thunderbird, Outlook, Apple Mail or your phone's mail app with this mailbox. Create an app password below, then choose manual setup in the app and enter these settings. Never use your account password in other apps.")}</p>
       <div class="connection-grid">
         ${connectionCard(
-					"Incoming mail",
+					t("Incoming mail"),
 					"IMAP",
 					imap
 						? [
-								["Server", imap.host, true],
-								["Port", String(imap.port), true],
-								["Security", "SSL/TLS", false],
-								["User name", email, true],
-								["Password", "An app password", false],
+								[t("Server"), imap.host, true],
+								[t("Port"), String(imap.port), true],
+								[t("Security"), "SSL/TLS", false],
+								[t("User name"), email, true],
+								[t("Password"), t("An app password"), false],
 							]
 						: null,
-					"This server does not offer IMAP, so other apps cannot read mail.",
+					t("This server does not offer IMAP, so other apps cannot read mail."),
 				)}
         ${connectionCard(
-					"Outgoing mail",
+					t("Outgoing mail"),
 					"SMTP",
 					submission
 						? [
-								["Server", submission.host, true],
-								["Port", String(submission.tlsPort ?? submission.port), true],
-								["Security", submission.tlsPort ? "SSL/TLS" : "STARTTLS", false],
-								["User name", email, true],
-								["Password", "An app password", false],
+								[t("Server"), submission.host, true],
+								[t("Port"), String(submission.tlsPort ?? submission.port), true],
+								[t("Security"), submission.tlsPort ? "SSL/TLS" : "STARTTLS", false],
+								[t("User name"), email, true],
+								[t("Password"), t("An app password"), false],
 							]
 						: null,
-					"This server does not accept outgoing mail from other apps.",
-					submission?.tlsPort ? `If port ${submission.tlsPort} is blocked on your network, use port ${submission.port} with STARTTLS.` : "",
+					t("This server does not accept outgoing mail from other apps."),
+					submission?.tlsPort
+						? t("If port {tlsPort} is blocked on your network, use port {port} with STARTTLS.", { tlsPort: submission.tlsPort, port: submission.port })
+						: "",
 				)}
         ${
 					jmap
 						? connectionCard(
-								"Mail over JMAP",
+								t("Mail over JMAP"),
 								"JMAP",
 								[
-									["Address", jmap.url, true],
-									["User name", email, true],
-									["Password", "An app password", false],
+									[t("Address"), jmap.url, true],
+									[t("User name"), email, true],
+									[t("Password"), t("An app password"), false],
 								],
 								"",
-								"For apps that speak JMAP. It reads and sends mail over HTTPS, so it works where the mail ports are blocked.",
+								t("For apps that speak JMAP. It reads and sends mail over HTTPS, so it works where the mail ports are blocked."),
 								true,
 							)
 						: ""
 				}
         ${connectionCard(
-					"Calendars",
+					t("Calendars"),
 					"CalDAV",
 					[
-						["Address", caldavUrl, true],
-						["User name", email, true],
+						[t("Address"), caldavUrl, true],
+						[t("User name"), email, true],
 					],
 					"",
 					"",
 					true,
 				)}
         ${connectionCard(
-					"Contacts",
+					t("Contacts"),
 					"CardDAV",
 					[
-						["Address", carddavUrl, true],
-						["User name", email, true],
+						[t("Address"), carddavUrl, true],
+						[t("User name"), email, true],
 					],
 					"",
 					"",
@@ -6910,11 +7074,11 @@ function mailAppsSection(): string {
 				)}
       </div>
       <form class="license-redeem-form" data-form="app-password">
-        <label for="app-password-label"><span>Name of the app or device</span><input id="app-password-label" name="app-password-label" data-input="app-password-label" value="${escape(mailApps.label)}" placeholder="Phone" maxlength="100" required></label>
-        <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>Create</button>
+        <label for="app-password-label"><span>${t("Name of the app or device")}</span><input id="app-password-label" name="app-password-label" data-input="app-password-label" value="${escape(mailApps.label)}" placeholder="${t("Phone")}" maxlength="100" required></label>
+        <button class="secondary-button" type="submit" ${mailApps.busy ? "disabled" : ""}>${t("Create")}</button>
       </form>
-      ${mailApps.created ? `<div class="invitation-secret"><div><strong>Copy this app password now</strong><span>It is shown only once, for ${escape(mailApps.created.label)}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">Copy</button></div>${imap && submission && !nativeAndroid ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">Profile for iPhone, iPad and Mac</button><p class="domain-help">Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.</p></div>` : ""}` : ""}
-      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>App password</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+      ${mailApps.created ? `<div class="invitation-secret"><div><strong>${t("Copy this app password now")}</strong><span>${t("It is shown only once, for {label}", { label: escape(mailApps.created.label) })}</span></div><code>${escape(mailApps.created.secret)}</code><button type="button" data-action="copy-app-password">${t("Copy")}</button></div>${imap && submission && !nativeAndroid ? `<div class="apple-profile"><button type="button" class="secondary-button" data-action="download-apple-profile">${t("Profile for iPhone, iPad and Mac")}</button><p class="domain-help">${t("Sets up Apple Mail with this app password. Open the file on the device, install it in Settings, then delete it.")}</p></div>` : ""}` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("App password")}</th><th>${t("Activity")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
     </section>`;
 }
 
@@ -6923,7 +7087,7 @@ function sendApiExample(): string {
 		from: state.auth.account?.email ?? "you@example.com",
 		to: "friend@example.org",
 		subject: "Hello",
-		text: "Sent from a script",
+		text: t("Sent from a script"),
 	};
 	return [
 		`curl ${new URL("/api/v1/emails", state.auth.serverUrl).href} \\`,
@@ -6934,11 +7098,11 @@ function sendApiExample(): string {
 }
 
 const API_KEY_SCOPE_TEXT: Record<ApiKeyScope, string> = {
-	send: "Send mail",
-	aliases: "Manage private aliases",
-	"mail:read": "Read mail",
-	"mail:write": "File and delete mail",
-	webhooks: "Manage webhooks",
+	send: t("Send mail"),
+	aliases: t("Manage private aliases"),
+	"mail:read": t("Read mail"),
+	"mail:write": t("File and delete mail"),
+	webhooks: t("Manage webhooks"),
 };
 
 function apiKeyAccess(scopes: ApiKeyScope[]): string {
@@ -6948,8 +7112,8 @@ function apiKeyAccess(scopes: ApiKeyScope[]): string {
 }
 
 function apiKeyExpiryText(item: ApiKey): string {
-	if (item.expired) return "Expired";
-	return item.expiresAt ? `Expires ${displayDate(new Date(item.expiresAt), {})}` : "Never expires";
+	if (item.expired) return t("Expired");
+	return item.expiresAt ? t("Expires {date}", { date: displayDate(new Date(item.expiresAt), {}) }) : t("Never expires");
 }
 
 function apiKeyScopes(): ApiKeyScope[] {
@@ -6969,25 +7133,25 @@ function sendApiSection(): string {
 		.map(
 			(item) => `
     <tr>
-      <td><strong>${escape(item.label)}</strong><small>Created ${escape(displayDate(new Date(item.createdAt), {}))}</small><small class="${item.expired ? "api-key-expired" : ""}">${escape(apiKeyExpiryText(item))}</small></td>
-      <td>${escape(apiKeyAccess(item.scopes ?? ["send"]))}${item.allowedAddresses?.length ? `<small>Only from ${escape(item.allowedAddresses.join(", "))}</small>` : ""}</td>
-      <td>${item.lastUsedAt ? `Last used ${escape(displayDate(new Date(item.lastUsedAt), {}))}${item.lastUsedAddress ? `<small>from ${escape(item.lastUsedAddress)}</small>` : ""}` : "Never used"}</td>
-      <td><button type="button" class="table-action" data-action="delete-api-key" data-api-key="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></td>
+      <td><strong>${escape(item.label)}</strong><small>${t("Created {date}", { date: escape(displayDate(new Date(item.createdAt), {})) })}</small><small class="${item.expired ? "api-key-expired" : ""}">${escape(apiKeyExpiryText(item))}</small></td>
+      <td>${escape(apiKeyAccess(item.scopes ?? ["send"]))}${item.allowedAddresses?.length ? `<small>${t("Only from {allowedAddresses}", { allowedAddresses: escape(item.allowedAddresses.join(", ")) })}</small>` : ""}</td>
+      <td>${item.lastUsedAt ? `${t("Last used {date}", { date: escape(displayDate(new Date(item.lastUsedAt), {})) })}${item.lastUsedAddress ? `<small>${t("from {address}", { address: escape(item.lastUsedAddress) })}</small>` : ""}` : t("Never used")}</td>
+      <td><button type="button" class="table-action" data-action="delete-api-key" data-api-key="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>${t("Remove")}</button></td>
     </tr>`,
 		)
 		.join("");
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">API keys</span><h3>Use this mailbox from your own programs</h3></div></div>
-      <p class="domain-help">Scripts, websites and servers can use this mailbox over HTTPS. ${state.auth.account?.mode === "zero-access" ? "They can send mail, create private aliases and manage webhooks. This is a zero-access mailbox, so no API key can read its mail." : "They can send mail, read and file it, create private aliases and manage webhooks."} Give each API key only what its program needs, an expiry, and if you can, the IP addresses it may be used from. Messages sent this way count toward your sending limits and a copy is saved in Sent.</p>
-      <div class="api-reference-links"><button type="button" class="secondary-button" data-action="open-api-reference">${icon("notes", 15)}API reference</button><span>Every request a key can make, with its fields, answers and webhook events. Tools such as Postman can import <code>${escape(new URL("/api/v1/openapi.json", state.auth.serverUrl).href)}</code>.</span></div>
-      <div class="api-example"><pre>${escape(sendApiExample())}</pre><button type="button" class="connection-copy" data-action="copy-send-example" aria-label="Copy example" title="Copy">${icon("copy", 14)}</button></div>
-      <p class="domain-help">Apps made for Resend work too. Give them an API key from here and set the Resend API address to <code>${escape(new URL("/api/resend", state.auth.serverUrl).href)}</code>, for example with RESEND_BASE_URL.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("API keys")}</span><h3>${t("Use this mailbox from your own programs")}</h3></div></div>
+      <p class="domain-help">${t("Scripts, websites and servers can use this mailbox over HTTPS.")} ${state.auth.account?.mode === "zero-access" ? t("They can send mail, create private aliases and manage webhooks. This is a zero-access mailbox, so no API key can read its mail.") : t("They can send mail, read and file it, create private aliases and manage webhooks.")} ${t("Give each API key only what its program needs, an expiry, and if you can, the IP addresses it may be used from. Messages sent this way count toward your sending limits and a copy is saved in Sent.")}</p>
+      <div class="api-reference-links"><button type="button" class="secondary-button" data-action="open-api-reference">${icon("notes", 15)}${t("API reference")}</button><span>${t("Every request a key can make, with its fields, answers and webhook events. Tools such as Postman can import <code>{href}</code>.", { href: escape(new URL("/api/v1/openapi.json", state.auth.serverUrl).href) })}</span></div>
+      <div class="api-example"><pre>${escape(sendApiExample())}</pre><button type="button" class="connection-copy" data-action="copy-send-example" aria-label="${t("Copy example")}" title="${t("Copy")}">${icon("copy", 14)}</button></div>
+      <p class="domain-help">${t("Apps made for Resend work too. Give them an API key from here and set the Resend API address to <code>{href}</code>, for example with RESEND_BASE_URL.", { href: escape(new URL("/api/resend", state.auth.serverUrl).href) })}</p>
       <form class="license-redeem-form" data-form="api-key">
-        <label for="api-key-label"><span>Name of the program</span><input id="api-key-label" name="api-key-label" data-input="api-key-label" value="${escape(sendApi.label)}" placeholder="Website contact form" maxlength="100" required></label>
-        <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.scopes.length === 0 ? "disabled" : ""}>Create</button>
-        <div class="api-key-scopes" role="group" aria-label="What the API key may do">
+        <label for="api-key-label"><span>${t("Name of the program")}</span><input id="api-key-label" name="api-key-label" data-input="api-key-label" value="${escape(sendApi.label)}" placeholder="${t("Website contact form")}" maxlength="100" required></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.scopes.length === 0 ? "disabled" : ""}>${t("Create")}</button>
+        <div class="api-key-scopes" role="group" aria-label="${t("What the API key may do")}">
           ${apiKeyScopes()
 						.map(
 							(scope) =>
@@ -6996,7 +7160,7 @@ function sendApiSection(): string {
 						.join("")}
         </div>
         <div class="api-key-limits">
-          <label for="api-key-expiry"><span>Expires after</span><select id="api-key-expiry" name="api-key-expiry" data-input="api-key-expiry">${[
+          <label for="api-key-expiry"><span>${t("Expires after")}</span><select id="api-key-expiry" name="api-key-expiry" data-input="api-key-expiry">${[
 						"7",
 						"30",
 						"90",
@@ -7005,14 +7169,14 @@ function sendApiSection(): string {
 					]
 						.map(
 							(value) =>
-								`<option value="${value}" ${sendApi.expiry === value ? "selected" : ""}>${value === "never" ? "Never" : value === "365" ? "1 year" : `${value} days`}</option>`,
+								`<option value="${value}" ${sendApi.expiry === value ? "selected" : ""}>${value === "never" ? t("Never") : value === "365" ? t("1 year") : plural(Number(value), "{count} day", "{count} days")}</option>`,
 						)
 						.join("")}</select></label>
-          <label for="api-key-addresses"><span>Only from these IP addresses, optional</span><textarea id="api-key-addresses" name="api-key-addresses" data-input="api-key-addresses" rows="2" spellcheck="false" placeholder="203.0.113.7&#10;2001:db8::/32">${escape(sendApi.addresses)}</textarea></label>
+          <label for="api-key-addresses"><span>${t("Only from these IP addresses, optional")}</span><textarea id="api-key-addresses" name="api-key-addresses" data-input="api-key-addresses" rows="2" spellcheck="false" placeholder="203.0.113.7&#10;2001:db8::/32">${escape(sendApi.addresses)}</textarea></label>
         </div>
       </form>
-      ${sendApi.created ? `<div class="invitation-secret"><div><strong>Copy this API key now</strong><span>It is shown only once, for ${escape(sendApi.created.label)}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">Copy</button></div>` : ""}
-      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>API key</th><th>Can</th><th>Activity</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+      ${sendApi.created ? `<div class="invitation-secret"><div><strong>${t("Copy this API key now")}</strong><span>${t("It is shown only once, for {label}", { label: escape(sendApi.created.label) })}</span></div><code>${escape(sendApi.created.secret)}</code><button type="button" data-action="copy-api-key">${t("Copy")}</button></div>` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("API key")}</th><th>${t("Can")}</th><th>${t("Activity")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
       ${webhooksPart()}
       ${suppressionsPart()}
     </section>`;
@@ -7021,7 +7185,7 @@ function sendApiSection(): string {
 function webhookEventsText(events: WebhookEvent[]): string {
 	const delivery = events.includes("delivery");
 	const received = events.includes("received");
-	return delivery && received ? "Delivery and incoming mail" : received ? "Incoming mail" : "Delivery of sent mail";
+	return delivery && received ? t("Delivery and incoming mail") : received ? t("Incoming mail") : t("Delivery of sent mail");
 }
 
 function webhooksPart(): string {
@@ -7029,38 +7193,42 @@ function webhooksPart(): string {
 		.map(
 			(item) => `
     <tr>
-      <td><strong class="webhook-url">${escape(item.url)}</strong><small>${escape(webhookEventsText(item.events ?? ["delivery"]))}. Created ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
-      <td>${item.lastAttemptAt ? `${escape(item.lastResult ?? "")}<small>${escape(displayDate(new Date(item.lastAttemptAt), {}))}</small>` : "Nothing sent yet"}</td>
-      <td><div class="table-actions"><button type="button" class="table-action" data-action="test-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Test</button><button type="button" class="table-action" data-action="delete-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></div></td>
+      <td><strong class="webhook-url">${escape(item.url)}</strong><small>${t("{webhookEventsText}. Created {date}", { webhookEventsText: escape(webhookEventsText(item.events ?? ["delivery"])), date: escape(displayDate(new Date(item.createdAt), {})) })}</small></td>
+      <td>${item.lastAttemptAt ? `${escape(item.lastResult ?? "")}<small>${escape(displayDate(new Date(item.lastAttemptAt), {}))}</small>` : t("Nothing sent yet")}</td>
+      <td><div class="table-actions"><button type="button" class="table-action" data-action="test-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>${t("Test")}</button><button type="button" class="table-action" data-action="delete-webhook" data-webhook="${escape(item.id)}" ${sendApi.busy ? "disabled" : ""}>${t("Remove")}</button></div></td>
     </tr>`,
 		)
 		.join("");
 
 	return `
-      <h4 class="send-api-subheading">Webhooks</h4>
-      <p class="domain-help">RabbitMail calls these addresses when a message sent through the API is delivered, delayed, bounced, reported as unwanted or left out because of the suppression list, or when new mail arrives, as you choose for each webhook. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.</p>
+      <h4 class="send-api-subheading">${t("Webhooks")}</h4>
+      <p class="domain-help">${t("RabbitMail calls these addresses when a message sent through the API is delivered, delayed, bounced, reported as unwanted or left out because of the suppression list, or when new mail arrives, as you choose for each webhook. Each request is signed with the webhook's secret following the Standard Webhooks format, so you can check that it came from this server. Failed calls are retried for about 20 hours.")}</p>
       <p class="domain-help">${
 				state.auth.account?.mode === "zero-access"
-					? "For incoming mail this zero-access mailbox only sends who the message is from and to, the folder, the size and the time. The subject, the text and the attachments stay encrypted."
-					: "For incoming mail the event has the sender, the recipients, the subject, up to 16,000 characters of the text and the names and sizes of attachments. It is sent for mail filed in Junk too, marked as junk."
+					? t(
+							"For incoming mail this zero-access mailbox only sends who the message is from and to, the folder, the size and the time. The subject, the text and the attachments stay encrypted.",
+						)
+					: t(
+							"For incoming mail the event has the sender, the recipients, the subject, up to 16,000 characters of the text and the names and sizes of attachments. It is sent for mail filed in Junk too, marked as junk.",
+						)
 			}</p>
       <form class="license-redeem-form" data-form="webhook">
-        <label for="webhook-url"><span>Address that receives events</span><input id="webhook-url" name="webhook-url" data-input="webhook-url" type="url" value="${escape(sendApi.webhookUrl)}" placeholder="https://example.com/rabbitmail-events" maxlength="2048" required></label>
-        <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.webhookEvents.length === 0 ? "disabled" : ""}>Add</button>
-        <div class="api-key-scopes" role="group" aria-label="Events the webhook receives">
-          <label class="mail-rules-check"><input type="checkbox" data-input="webhook-event" value="delivery" ${sendApi.webhookEvents.includes("delivery") ? "checked" : ""}><span>Delivery of mail sent through the API</span></label>
-          <label class="mail-rules-check"><input type="checkbox" data-input="webhook-event" value="received" ${sendApi.webhookEvents.includes("received") ? "checked" : ""}><span>Incoming mail</span></label>
+        <label for="webhook-url"><span>${t("Address that receives events")}</span><input id="webhook-url" name="webhook-url" data-input="webhook-url" type="url" value="${escape(sendApi.webhookUrl)}" placeholder="https://example.com/rabbitmail-events" maxlength="2048" required></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy || sendApi.webhookEvents.length === 0 ? "disabled" : ""}>${t("Add")}</button>
+        <div class="api-key-scopes" role="group" aria-label="${t("Events the webhook receives")}">
+          <label class="mail-rules-check"><input type="checkbox" data-input="webhook-event" value="delivery" ${sendApi.webhookEvents.includes("delivery") ? "checked" : ""}><span>${t("Delivery of mail sent through the API")}</span></label>
+          <label class="mail-rules-check"><input type="checkbox" data-input="webhook-event" value="received" ${sendApi.webhookEvents.includes("received") ? "checked" : ""}><span>${t("Incoming mail")}</span></label>
         </div>
       </form>
-      ${sendApi.createdWebhook ? `<div class="invitation-secret"><div><strong>Copy this signing secret now</strong><span>It is shown only once</span></div><code>${escape(sendApi.createdWebhook.secret)}</code><button type="button" data-action="copy-webhook-secret">Copy</button></div>` : ""}
-      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>Webhook</th><th>Last call</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
+      ${sendApi.createdWebhook ? `<div class="invitation-secret"><div><strong>${t("Copy this signing secret now")}</strong><span>${t("It is shown only once")}</span></div><code>${escape(sendApi.createdWebhook.secret)}</code><button type="button" data-action="copy-webhook-secret">${t("Copy")}</button></div>` : ""}
+      ${rows ? `<div class="domain-table-wrap"><table class="domain-table"><thead><tr><th>${t("Webhook")}</th><th>${t("Last call")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
 }
 
 const SUPPRESSION_PAGE = 10;
 const SUPPRESSION_REASONS: Record<Suppression["reason"], string> = {
-	bounce: "Mailbox does not exist",
-	complaint: "Reported as unwanted",
-	manual: "Added by hand",
+	bounce: t("Mailbox does not exist"),
+	complaint: t("Reported as unwanted"),
+	manual: t("Added by hand"),
 };
 
 function percentText(value: number): string {
@@ -7073,13 +7241,13 @@ function reputationPart(reputation: SendingReputation): string {
 		`<div class="send-api-stat${high ? " send-api-stat-high" : ""}"><span>${escape(label)}</span><strong>${escape(value)}</strong><small>${escape(note)}</small></div>`;
 	const bounceLimit = reputation.hardBounceRateLimit ?? 0.01;
 	const complaintLimit = reputation.complaintRateLimit ?? 0.003;
-	const count = (value: number) => value.toLocaleString();
+	const count = (value: number) => value.toLocaleString(locale());
 	return `
-      <div class="send-api-stats" role="group" aria-label="Mail sent through the API in the last ${reputation.days} days">
-        ${tile("Sent", count(reputation.sent), `Last ${reputation.days} days`)}
-        ${tile("Mailbox does not exist", percentText(reputation.hardBounceRate), `${count(reputation.hardBounced)} of ${count(reputation.sent)}, keep under ${percentText(bounceLimit)}`, reputation.hardBounceRate > bounceLimit)}
-        ${tile("Reported as unwanted", percentText(reputation.complaintRate), `${count(reputation.complained)} of ${count(reputation.delivered)}, keep under ${percentText(complaintLimit)}`, reputation.complaintRate > complaintLimit)}
-        ${tile("Left out", count(reputation.suppressed), "Recipients on the list below")}
+      <div class="send-api-stats" role="group" aria-label="${t("Mail sent through the API in the last {days} days", { days: reputation.days })}">
+        ${tile(t("Sent"), count(reputation.sent), t("Last {days} days", { days: reputation.days }))}
+        ${tile(t("Mailbox does not exist"), percentText(reputation.hardBounceRate), t("{part} of {total}, keep under {limit}", { part: count(reputation.hardBounced), total: count(reputation.sent), limit: percentText(bounceLimit) }), reputation.hardBounceRate > bounceLimit)}
+        ${tile(t("Reported as unwanted"), percentText(reputation.complaintRate), t("{part} of {total}, keep under {limit}", { part: count(reputation.complained), total: count(reputation.delivered), limit: percentText(complaintLimit) }), reputation.complaintRate > complaintLimit)}
+        ${tile(t("Left out"), count(reputation.suppressed), t("Recipients on the list below"))}
       </div>`;
 }
 
@@ -7092,9 +7260,9 @@ function suppressionsPart(): string {
 		.map(
 			(item) => `
     <tr>
-      <td><strong class="webhook-url">${escape(item.email)}</strong><small>Added ${escape(displayDate(new Date(item.createdAt), {}))}</small></td>
+      <td><strong class="webhook-url">${escape(item.email)}</strong><small>${t("Added {date}", { date: escape(displayDate(new Date(item.createdAt), {})) })}</small></td>
       <td>${escape(SUPPRESSION_REASONS[item.reason] ?? item.reason)}${item.detail && item.reason === "bounce" ? `<small class="webhook-url">${escape(item.detail)}</small>` : ""}</td>
-      <td><button type="button" class="table-action" data-action="remove-suppression" data-suppression="${escape(item.email)}" ${sendApi.busy ? "disabled" : ""}>Remove</button></td>
+      <td><button type="button" class="table-action" data-action="remove-suppression" data-suppression="${escape(item.email)}" ${sendApi.busy ? "disabled" : ""}>${t("Remove")}</button></td>
     </tr>`,
 		)
 		.join("");
@@ -7105,33 +7273,33 @@ function suppressionsPart(): string {
 	const pages = Math.ceil(sendApi.suppressionTotal / SUPPRESSION_PAGE);
 
 	return `
-      <h4 class="send-api-subheading">Suppression list</h4>
-      <p class="domain-help">Mail sent through the API leaves these addresses out. RabbitMail adds an address when its mailbox does not exist or when the recipient reports a message as unwanted, because sending there again harms how other mail servers treat this mailbox. Remove an address to send to it again. Mail written in RabbitMail itself is not affected.</p>
+      <h4 class="send-api-subheading">${t("Suppression list")}</h4>
+      <p class="domain-help">${t("Mail sent through the API leaves these addresses out. RabbitMail adds an address when its mailbox does not exist or when the recipient reports a message as unwanted, because sending there again harms how other mail servers treat this mailbox. Remove an address to send to it again. Mail written in RabbitMail itself is not affected.")}</p>
       ${sendApi.reputation ? reputationPart(sendApi.reputation) : ""}
       <form class="license-redeem-form" data-form="suppression">
-        <label for="suppression-email"><span>Address to leave out</span><input id="suppression-email" name="suppression-email" data-input="suppression-email" type="email" value="${escape(sendApi.suppressionEmail)}" placeholder="name@example.com" maxlength="320" autocomplete="off" required></label>
-        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Add</button>
+        <label for="suppression-email"><span>${t("Address to leave out")}</span><input id="suppression-email" name="suppression-email" data-input="suppression-email" type="email" value="${escape(sendApi.suppressionEmail)}" placeholder="name@example.com" maxlength="320" autocomplete="off" required></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>${t("Add")}</button>
       </form>
       ${
 				searchable
 					? `<form class="license-redeem-form send-api-search" data-form="suppression-search">
-        <label for="suppression-search"><span>Find an address</span><input id="suppression-search" name="suppression-search" data-input="suppression-search" type="search" value="${escape(sendApi.suppressionSearch)}" placeholder="Part of an address" maxlength="320" autocomplete="off"></label>
-        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>Find</button>
+        <label for="suppression-search"><span>${t("Find an address")}</span><input id="suppression-search" name="suppression-search" data-input="suppression-search" type="search" value="${escape(sendApi.suppressionSearch)}" placeholder="${t("Part of an address")}" maxlength="320" autocomplete="off"></label>
+        <button class="secondary-button" type="submit" ${sendApi.busy ? "disabled" : ""}>${t("Find")}</button>
       </form>`
 					: ""
 			}
       ${
 				rows
-					? `<div class="domain-table-wrap"><table class="domain-table suppression-table"><thead><tr><th>Address</th><th>Why</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-					: `<p class="domain-help">${searched ? `No address on the list contains ${escape(searched)}.` : "No address is on the list."}</p>`
+					? `<div class="domain-table-wrap"><table class="domain-table suppression-table"><thead><tr><th>${t("Address")}</th><th>${t("Why")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+					: `<p class="domain-help">${searched ? t("No address on the list contains {searched}.", { searched: escape(searched) }) : t("No address is on the list.")}</p>`
 			}
       ${
 				pages > 1
-					? `<nav class="send-api-pages" aria-label="Pages of the suppression list">
-        <span>${(first + 1).toLocaleString()} to ${last.toLocaleString()} of ${sendApi.suppressionTotal.toLocaleString()}</span>
+					? `<nav class="send-api-pages" aria-label="${t("Pages of the suppression list")}">
+        <span>${t("{first} to {last} of {suppressionTotal}", { first: (first + 1).toLocaleString(locale()), last: last.toLocaleString(locale()), suppressionTotal: sendApi.suppressionTotal.toLocaleString(locale()) })}</span>
         <div>
-          <button type="button" class="secondary-button" data-action="suppression-page" data-page="${sendApi.suppressionPage - 1}" ${sendApi.busy || sendApi.suppressionPage === 0 ? "disabled" : ""}>Previous</button>
-          <button type="button" class="secondary-button" data-action="suppression-page" data-page="${sendApi.suppressionPage + 1}" ${sendApi.busy || sendApi.suppressionPage >= pages - 1 ? "disabled" : ""}>Next</button>
+          <button type="button" class="secondary-button" data-action="suppression-page" data-page="${sendApi.suppressionPage - 1}" ${sendApi.busy || sendApi.suppressionPage === 0 ? "disabled" : ""}>${t("Previous")}</button>
+          <button type="button" class="secondary-button" data-action="suppression-page" data-page="${sendApi.suppressionPage + 1}" ${sendApi.busy || sendApi.suppressionPage >= pages - 1 ? "disabled" : ""}>${t("Next")}</button>
         </div>
       </nav>`
 					: ""
@@ -7156,7 +7324,7 @@ async function loadSuppressions(): Promise<void> {
 		sendApi.suppressionsShown = true;
 	} catch (error) {
 		if (sendApi.suppressionsShown) {
-			sendApi.error = error instanceof Error ? error.message : "The suppression list could not be loaded";
+			sendApi.error = error instanceof Error ? error.message : t("The suppression list could not be loaded");
 		}
 	}
 }
@@ -7185,9 +7353,9 @@ function submitSuppression(): Promise<void> {
 		const added = await addSuppression(state.auth.serverUrl, sendApi.suppressionEmail.trim());
 		sendApi.suppressionEmail = "";
 		sendApi.suppressionPage = 0;
-		sendApi.message = `${added.email} is on the suppression list`;
+		sendApi.message = t("{email} is on the suppression list", { email: added.email });
 		await loadSuppressions();
-	}, "The address could not be added");
+	}, t("The address could not be added"));
 }
 
 function searchSuppressions(): Promise<void> {
@@ -7195,22 +7363,22 @@ function searchSuppressions(): Promise<void> {
 		sendApi.suppressionSearched = sendApi.suppressionSearch.trim();
 		sendApi.suppressionPage = 0;
 		await loadSuppressions();
-	}, "The suppression list could not be searched");
+	}, t("The suppression list could not be searched"));
 }
 
 function showSuppressionPage(page: number): Promise<void> {
 	return changeSuppressions(async () => {
 		sendApi.suppressionPage = Math.max(0, page);
 		await loadSuppressions();
-	}, "The page could not be loaded");
+	}, t("The page could not be loaded"));
 }
 
 function dropSuppression(email: string): Promise<void> {
 	return changeSuppressions(async () => {
 		await removeSuppression(state.auth.serverUrl, email);
-		sendApi.message = `${email} can receive API mail again`;
+		sendApi.message = t("{email} can receive API mail again", { email });
 		await loadSuppressions();
-	}, "The address could not be removed");
+	}, t("The address could not be removed"));
 }
 
 async function submitWebhook(): Promise<void> {
@@ -7228,7 +7396,7 @@ async function submitWebhook(): Promise<void> {
 		sendApi.webhookEvents = ["delivery"];
 		sendApi.webhooks = await listWebhooks(state.auth.serverUrl);
 	} catch (error) {
-		sendApi.error = error instanceof Error ? error.message : "The webhook could not be added";
+		sendApi.error = error instanceof Error ? error.message : t("The webhook could not be added");
 	} finally {
 		sendApi.busy = false;
 		render();
@@ -7247,14 +7415,14 @@ async function runWebhookTest(id: string): Promise<void> {
 		const result = await testWebhook(state.auth.serverUrl, id);
 
 		if (result.ok) {
-			sendApi.message = `Test event sent. ${result.result}`;
+			sendApi.message = t("Test event sent. {result}", { result: result.result });
 		} else {
-			sendApi.error = `Test event failed. ${result.result}`;
+			sendApi.error = t("Test event failed. {result}", { result: result.result });
 		}
 
 		sendApi.webhooks = await listWebhooks(state.auth.serverUrl);
 	} catch (error) {
-		sendApi.error = error instanceof Error ? error.message : "The test event could not be sent";
+		sendApi.error = error instanceof Error ? error.message : t("The test event could not be sent");
 	} finally {
 		sendApi.busy = false;
 		render();
@@ -7278,7 +7446,7 @@ async function removeWebhook(id: string): Promise<void> {
 			sendApi.createdWebhook = null;
 		}
 	} catch (error) {
-		sendApi.error = error instanceof Error ? error.message : "The webhook could not be removed";
+		sendApi.error = error instanceof Error ? error.message : t("The webhook could not be removed");
 	} finally {
 		sendApi.busy = false;
 		render();
@@ -7290,7 +7458,7 @@ async function loadSendApi(): Promise<void> {
 		[sendApi.items, sendApi.webhooks] = await Promise.all([listApiKeys(state.auth.serverUrl), listWebhooks(state.auth.serverUrl), loadSuppressions()]);
 		sendApi.error = "";
 	} catch (error) {
-		sendApi.error = error instanceof Error ? error.message : "API keys could not be loaded";
+		sendApi.error = error instanceof Error ? error.message : t("API keys could not be loaded");
 	}
 
 	render();
@@ -7316,7 +7484,7 @@ async function submitApiKey(): Promise<void> {
 		sendApi.addresses = "";
 		sendApi.items = await listApiKeys(state.auth.serverUrl);
 	} catch (error) {
-		sendApi.error = error instanceof Error ? error.message : "The API key could not be created";
+		sendApi.error = error instanceof Error ? error.message : t("The API key could not be created");
 	} finally {
 		sendApi.busy = false;
 		render();
@@ -7340,7 +7508,7 @@ async function removeApiKey(id: string): Promise<void> {
 			sendApi.created = null;
 		}
 	} catch (error) {
-		sendApi.error = error instanceof Error ? error.message : "The API key could not be removed";
+		sendApi.error = error instanceof Error ? error.message : t("The API key could not be removed");
 	} finally {
 		sendApi.busy = false;
 		render();
@@ -7352,7 +7520,7 @@ function connectionCard(title: string, protocol: string, rows: Array<[string, st
 		? `<dl>${rows
 				.map(
 					([label, value, copyable]) =>
-						`<div><dt>${escape(label)}</dt><dd>${copyable ? `<code>${escape(value)}</code><button type="button" class="connection-copy" data-action="copy-connection-value" data-value="${escape(value)}" aria-label="Copy ${escape(label.toLowerCase())}" title="Copy">${icon("copy", 14)}</button>` : `<span>${escape(value)}</span>`}</dd></div>`,
+						`<div><dt>${escape(label)}</dt><dd>${copyable ? `<code>${escape(value)}</code><button type="button" class="connection-copy" data-action="copy-connection-value" data-value="${escape(value)}" aria-label="${t("Copy {label}", { label: escape(label.toLowerCase()) })}" title="${t("Copy")}">${icon("copy", 14)}</button>` : `<span>${escape(value)}</span>`}</dd></div>`,
 				)
 				.join("")}</dl>${note ? `<p>${escape(note)}</p>` : ""}`
 		: `<p>${escape(unavailable)}</p>`;
@@ -7370,7 +7538,7 @@ async function loadMailApps(): Promise<void> {
 		mailApps.settings = settings;
 		mailApps.error = "";
 	} catch (error) {
-		mailApps.error = error instanceof Error ? error.message : "App passwords could not be loaded";
+		mailApps.error = error instanceof Error ? error.message : t("App passwords could not be loaded");
 	}
 
 	render();
@@ -7390,7 +7558,7 @@ async function submitAppPassword(): Promise<void> {
 		mailApps.label = "";
 		mailApps.items = await listAppPasswords(state.auth.serverUrl);
 	} catch (error) {
-		mailApps.error = error instanceof Error ? error.message : "The app password could not be created";
+		mailApps.error = error instanceof Error ? error.message : t("The app password could not be created");
 	} finally {
 		mailApps.busy = false;
 		render();
@@ -7414,7 +7582,7 @@ async function removeAppPassword(id: string): Promise<void> {
 			mailApps.created = null;
 		}
 	} catch (error) {
-		mailApps.error = error instanceof Error ? error.message : "The app password could not be removed";
+		mailApps.error = error instanceof Error ? error.message : t("The app password could not be removed");
 	} finally {
 		mailApps.busy = false;
 		render();
@@ -7444,7 +7612,7 @@ function mailboxSwitchLinks(): string {
 		return "";
 	}
 
-	return `<p class="auth-switch auth-mailboxes"><span>Open another mailbox</span>${others
+	return `<p class="auth-switch auth-mailboxes"><span>${t("Open another mailbox")}</span>${others
 		.map((mailbox) => `<button data-action="open-mailbox" data-slot="${escape(mailbox.slot)}">${escape(mailbox.email)}</button>`)
 		.join("")}</p>`;
 }
@@ -7461,100 +7629,100 @@ function authScreen(): string {
 		content = `
       <div class="auth-loading">
         <span class="auth-spinner"></span>
-        <h1>Opening your mailbox</h1>
-        <p>Checking the RabbitMail Server session.</p>
+        <h1>${t("Opening your mailbox")}</h1>
+        <p>${t("Checking the RabbitMail Server session.")}</p>
       </div>`;
 	} else if (auth.stage === "register") {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Create an account</span><h1>Your mail, under your keys</h1><p>Choose who holds the key to this mailbox. Stored mail is encrypted either way.</p></div>
+      <div class="auth-heading"><span class="eyebrow">${t("Create an account")}</span><h1>${t("Your mail, under your keys")}</h1><p>${t("Choose who holds the key to this mailbox. Stored mail is encrypted either way.")}</p></div>
       <form class="auth-form" data-form="register">
-        ${authField("Email address", "auth-email", "email", auth.email, "email")}
-        ${authField("Invitation, if you have one", "invitation-code", "password", auth.invitationCode, "off", false)}
-        ${authField(auth.mode === "standard" ? "Password" : "Server authentication password", "auth-password", "password", auth.authenticationPassword, "new-password")}
-        <div class="auth-divider"><span>Mailbox type</span></div>
+        ${authField(t("Email address"), "auth-email", "email", auth.email, "email")}
+        ${authField(t("Invitation, if you have one"), "invitation-code", "password", auth.invitationCode, "off", false)}
+        ${authField(auth.mode === "standard" ? t("Password") : t("Server authentication password"), "auth-password", "password", auth.authenticationPassword, "new-password")}
+        <div class="auth-divider"><span>${t("Mailbox type")}</span></div>
         <div class="mode-choices">
-          ${modeChoice("zero-access", "Zero-access", "Only you hold the key. The server cannot read your mail. Works in RabbitMail apps only and needs a master password.")}
-          ${modeChoice("standard", "Standard", "The server holds the key, so it can read your mail. One password, and required for other mail apps.")}
+          ${modeChoice("zero-access", t("Zero-access"), t("Only you hold the key. The server cannot read your mail. Works in RabbitMail apps only and needs a master password."))}
+          ${modeChoice("standard", t("Standard"), t("The server holds the key, so it can read your mail. One password, and required for other mail apps."))}
         </div>
         ${
 					auth.mode === "zero-access"
 						? `
-        ${authField("Master password", "master-password", "password", auth.masterPassword, "new-password")}
-        ${authField("Confirm master password", "confirm-master-password", "password", auth.confirmMasterPassword, "new-password")}`
+        ${authField(t("Master password"), "master-password", "password", auth.masterPassword, "new-password")}
+        ${authField(t("Confirm master password"), "confirm-master-password", "password", auth.confirmMasterPassword, "new-password")}`
 						: ""
 				}
-        ${authField("RabbitMail Server", "server-url", "url", auth.serverUrl, "url")}
+        ${authField(t("RabbitMail Server"), "server-url", "url", auth.serverUrl, "url")}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
-        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Creating encrypted vault" : "Create account"}</button>
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? t("Creating encrypted vault") : t("Create account")}</button>
       </form>
-      <p class="auth-switch">Already registered? <button data-action="show-login">Sign in</button>${adding ? `<button data-action="cancel-add-mailbox">Cancel</button>` : ""}</p>`;
+      <p class="auth-switch">${t("Already registered?")} <button data-action="show-login">${t("Sign in")}</button>${adding ? `<button data-action="cancel-add-mailbox">${t("Cancel")}</button>` : ""}</p>`;
 	} else if (auth.stage === "unlock") {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Vault locked</span><h1>Welcome back</h1><p>${isOffline() ? `RabbitMail Server cannot be reached. Unlock the copy of ${escape(auth.account?.email ?? "this account")} kept on this ${nativeApp ? "device" : "browser"}.` : `Your server session is active for ${escape(auth.account?.email ?? "this account")}. Unlock the private vault key locally.`}</p></div>
+      <div class="auth-heading"><span class="eyebrow">${t("Vault locked")}</span><h1>${t("Welcome back")}</h1><p>${isOffline() ? (nativeApp ? t("RabbitMail Server cannot be reached. Unlock the copy of {email} kept on this device.", { email: escape(auth.account?.email ?? t("this account")) }) : t("RabbitMail Server cannot be reached. Unlock the copy of {email} kept on this browser.", { email: escape(auth.account?.email ?? t("this account")) })) : t("Your server session is active for {email}. Unlock the private vault key locally.", { email: escape(auth.account?.email ?? t("this account")) })}</p></div>
       <form class="auth-form" data-form="unlock">
-        ${authField("Master password", "master-password", "password", auth.masterPassword, "current-password")}
+        ${authField(t("Master password"), "master-password", "password", auth.masterPassword, "current-password")}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
-        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Unlocking vault" : "Unlock vault"}</button>
-        ${auth.account?.vaultRegistration.passkeys?.length && passkeysSupported() ? `<button class="auth-secondary" type="button" data-action="unlock-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}Unlock with passkey</button>` : ""}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? t("Unlocking vault") : t("Unlock vault")}</button>
+        ${auth.account?.vaultRegistration.passkeys?.length && passkeysSupported() ? `<button class="auth-secondary" type="button" data-action="unlock-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${t("Unlock with passkey")}</button>` : ""}
       </form>
-      <p class="auth-switch"><button data-action="show-recover">Forgot the master password</button><button data-action="logout">Sign out of this mailbox</button></p>
+      <p class="auth-switch"><button data-action="show-recover">${t("Forgot the master password")}</button><button data-action="logout">${t("Sign out of this mailbox")}</button></p>
       ${mailboxSwitchLinks()}`;
 	} else if (auth.stage === "recover") {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Recovery</span><h1>Set a new master password</h1><p>Enter the recovery code you saved when this mailbox was created. Your mail stays as it is.</p></div>
+      <div class="auth-heading"><span class="eyebrow">${t("Recovery")}</span><h1>${t("Set a new master password")}</h1><p>${t("Enter the recovery code you saved when this mailbox was created. Your mail stays as it is.")}</p></div>
       <form class="auth-form" data-form="recover">
-        ${authField("Recovery code", "recovery-code", "password", security.recoveryCode, "off")}
-        ${authField("New master password", "new-master-password", "password", security.newMaster, "new-password")}
-        ${authField("Confirm new master password", "confirm-new-master-password", "password", security.confirmMaster, "new-password")}
+        ${authField(t("Recovery code"), "recovery-code", "password", security.recoveryCode, "off")}
+        ${authField(t("New master password"), "new-master-password", "password", security.newMaster, "new-password")}
+        ${authField(t("Confirm new master password"), "confirm-new-master-password", "password", security.confirmMaster, "new-password")}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
-        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Recovering vault" : "Recover vault"}</button>
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? t("Recovering vault") : t("Recover vault")}</button>
       </form>
-      <p class="auth-switch"><button data-action="show-unlock">Back</button></p>`;
+      <p class="auth-switch"><button data-action="show-unlock">${t("Back")}</button></p>`;
 	} else if (auth.stage === "recovery") {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Recovery code</span><h1>Save this somewhere safe</h1><p>This is the only way to reset the master password without an already trusted device.</p></div>
-      <div class="recovery-code"><code>${escape(auth.recoveryCode)}</code><button data-action="copy-recovery">Copy</button></div>
-      <label class="recovery-confirm" for="recovery-saved"><input id="recovery-saved" name="recovery-saved" data-input="recovery-saved" type="checkbox" ${auth.recoverySaved ? "checked" : ""}><span>I stored the recovery code in a safe place</span></label>
-      <button class="auth-primary" data-action="finish-recovery" ${auth.recoverySaved ? "" : "disabled"}>Open RabbitMail</button>`;
+      <div class="auth-heading"><span class="eyebrow">${t("Recovery code")}</span><h1>${t("Save this somewhere safe")}</h1><p>${t("This is the only way to reset the master password without an already trusted device.")}</p></div>
+      <div class="recovery-code"><code>${escape(auth.recoveryCode)}</code><button data-action="copy-recovery">${t("Copy")}</button></div>
+      <label class="recovery-confirm" for="recovery-saved"><input id="recovery-saved" name="recovery-saved" data-input="recovery-saved" type="checkbox" ${auth.recoverySaved ? "checked" : ""}><span>${t("I stored the recovery code in a safe place")}</span></label>
+      <button class="auth-primary" data-action="finish-recovery" ${auth.recoverySaved ? "" : "disabled"}>${t("Open RabbitMail")}</button>`;
 	} else if (singleSignOn.pending) {
 		content = `
-      <div class="auth-heading"><span class="eyebrow">Two-factor sign-in</span><h1>One more step</h1><p>Enter the code from your authenticator app or a recovery code to finish signing in.</p></div>
+      <div class="auth-heading"><span class="eyebrow">${t("Two-factor sign-in")}</span><h1>${t("One more step")}</h1><p>${t("Enter the code from your authenticator app or a recovery code to finish signing in.")}</p></div>
       <form class="auth-form" data-form="sso-code">
-        <label class="auth-field" for="auth-code"><span>Code from your authenticator app or a recovery code</span><input id="auth-code" name="auth-code" data-input="auth-code" type="text" value="${escape(auth.twoFactorCode)}" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus></label>
+        <label class="auth-field" for="auth-code"><span>${t("Code from your authenticator app or a recovery code")}</span><input id="auth-code" name="auth-code" data-input="auth-code" type="text" value="${escape(auth.twoFactorCode)}" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus></label>
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
-        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Continue"}</button>
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? t("Signing in") : t("Continue")}</button>
       </form>
-      <p class="auth-switch"><button data-action="sso-cancel">Cancel</button></p>`;
+      <p class="auth-switch"><button data-action="sso-cancel">${t("Cancel")}</button></p>`;
 	} else {
 		scheduleSsoProviders();
 		content = `
       ${
 				adding
-					? `<div class="auth-heading"><span class="eyebrow">Add a mailbox</span><h1>Sign in to another mailbox</h1><p>It stays signed in next to your other mailboxes. Switch between them from the bar on the left.</p></div>`
-					: `<div class="auth-heading"><span class="eyebrow">Welcome to RabbitMail</span><h1>One calm place for every inbox</h1><p>Sign in to your server and unlock your encrypted vault on this device.</p></div>`
+					? `<div class="auth-heading"><span class="eyebrow">${t("Add a mailbox")}</span><h1>${t("Sign in to another mailbox")}</h1><p>${t("It stays signed in next to your other mailboxes. Switch between them from the bar on the left.")}</p></div>`
+					: `<div class="auth-heading"><span class="eyebrow">${t("Welcome to RabbitMail")}</span><h1>${t("One calm place for every inbox")}</h1><p>${t("Sign in to your server and unlock your encrypted vault on this device.")}</p></div>`
 			}
       <form class="auth-form" data-form="login">
-        ${authField("Email address", "auth-email", "email", auth.email, "email")}
-        ${authField("Password", "auth-password", "password", auth.authenticationPassword, "current-password")}
+        ${authField(t("Email address"), "auth-email", "email", auth.email, "email")}
+        ${authField(t("Password"), "auth-password", "password", auth.authenticationPassword, "current-password")}
         ${
 					auth.twoFactorRequired
-						? `<label class="auth-field" for="auth-code"><span>Code from your authenticator app or a recovery code</span><input id="auth-code" name="auth-code" data-input="auth-code" type="text" value="${escape(auth.twoFactorCode)}" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus></label>`
+						? `<label class="auth-field" for="auth-code"><span>${t("Code from your authenticator app or a recovery code")}</span><input id="auth-code" name="auth-code" data-input="auth-code" type="text" value="${escape(auth.twoFactorCode)}" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" required autofocus></label>`
 						: ""
 				}
-        ${authField("Master password, for zero-access mailboxes", "master-password", "password", auth.masterPassword, "current-password", false)}
-        ${authField("RabbitMail Server", "server-url", "url", auth.serverUrl, "url")}
+        ${authField(t("Master password, for zero-access mailboxes"), "master-password", "password", auth.masterPassword, "current-password", false)}
+        ${authField(t("RabbitMail Server"), "server-url", "url", auth.serverUrl, "url")}
         ${auth.notice ? `<p class="auth-notice" role="status">${escape(auth.notice)}</p>` : ""}
         ${auth.error ? `<p class="auth-error">${escape(auth.error)}</p>` : ""}
-        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? "Signing in" : "Sign in"}</button>
-        ${passkeySignInSupported() ? `<button class="auth-secondary" type="button" data-action="sign-in-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${auth.twoFactorRequired ? "Use a passkey instead of the code" : "Sign in with a passkey"}</button>` : ""}
-        ${singleSignOn.providers.map((provider) => `<button class="auth-secondary" type="button" data-action="sign-in-sso" data-provider="${escape(provider.id)}" ${auth.busy ? "disabled" : ""}>${icon("shield", 17)}Sign in with ${escape(provider.name)}</button>`).join("")}
+        <button class="auth-primary" type="submit" ${auth.busy ? "disabled" : ""}>${auth.busy ? t("Signing in") : t("Sign in")}</button>
+        ${passkeySignInSupported() ? `<button class="auth-secondary" type="button" data-action="sign-in-passkey" ${auth.busy ? "disabled" : ""}>${icon("key", 17)}${auth.twoFactorRequired ? t("Use a passkey instead of the code") : t("Sign in with a passkey")}</button>` : ""}
+        ${singleSignOn.providers.map((provider) => `<button class="auth-secondary" type="button" data-action="sign-in-sso" data-provider="${escape(provider.id)}" ${auth.busy ? "disabled" : ""}>${icon("shield", 17)}${t("Sign in with {name}", { name: escape(provider.name) })}</button>`).join("")}
       </form>
-      <div class="auth-options"><button data-action="show-register">Create an account</button>${nativeApp ? `<button data-action="show-connect">Use another mail server</button>` : ""}${
+      <div class="auth-options"><button data-action="show-register">${t("Create an account")}</button>${nativeApp ? `<button data-action="show-connect">${t("Use another mail server")}</button>` : ""}${
 				adding
-					? `<button data-action="cancel-add-mailbox">Cancel</button>`
+					? `<button data-action="cancel-add-mailbox">${t("Cancel")}</button>`
 					: savedHere
-						? `<button data-action="logout">Remove from this device</button>`
-						: `<button data-action="demo">Explore demo</button>`
+						? `<button data-action="logout">${t("Remove from this device")}</button>`
+						: `<button data-action="demo">${t("Explore demo")}</button>`
 			}</div>
       ${mailboxSwitchLinks()}`;
 	}
@@ -7563,8 +7731,8 @@ function authScreen(): string {
     <main class="auth-shell">
       <section class="auth-brand">
         <div class="auth-logo"><div class="logo">${LOGO_SVG}</div><strong>RabbitMail</strong></div>
-        <div><span class="auth-kicker">Private by architecture</span><h2>Your server stores ciphertext. Your device holds the key.</h2></div>
-        <div class="auth-points"><span>${icon("shield", 16)}Client-controlled vault</span><span>${icon("lock", 16)}OpenPGP ready</span><span>${icon("check", 16)}Multiple mailboxes</span></div>
+        <div><span class="auth-kicker">${t("Private by architecture")}</span><h2>${t("Your server stores ciphertext. Your device holds the key.")}</h2></div>
+        <div class="auth-points"><span>${icon("shield", 16)}${t("Client-controlled vault")}</span><span>${icon("lock", 16)}${t("OpenPGP ready")}</span><span>${icon("check", 16)}${t("Multiple mailboxes")}</span></div>
       </section>
       <section class="auth-panel"><div class="auth-card">${content}</div></section>
     </main>`;
@@ -7973,7 +8141,7 @@ function render(): void {
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}${entering ? " mailbox-entering" : ""}"${savedListWidth() ? ` style="--list-width:${savedListWidth()}px"` : ""}>
       ${profileRail()}
       ${navigation()}
-      ${state.view === "calendar" ? calendarScreen() : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen() : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="Compose">${icon("pen", 21)}</button>` : ""}`}
+      ${state.view === "calendar" ? calendarScreen() : state.view === "scheduled" ? scheduledScreen() : state.view === "contacts" ? addressBookScreen() : `${messageColumn()}${reader()}${canWrite() ? `<button class="mobile-compose" data-action="compose" aria-label="${t("Compose")}">${icon("pen", 21)}</button>` : ""}`}
       ${composeDialog()}
       ${mailAccountDialog()}
       ${domainManagementDialog()}
@@ -8087,10 +8255,10 @@ function readableBody(email: Email): string[] {
 	const source = email.text?.trim() || (email.html ? textFromHtml(email.html).trim() : "");
 
 	if (!source) {
-		return ["This message has no readable text body."];
+		return [t("This message has no readable text body.")];
 	}
 
-	const limited = source.length > 500_000 ? `${source.slice(0, 500_000)}\n\nMessage display was shortened.` : source;
+	const limited = source.length > 500_000 ? `${source.slice(0, 500_000)}\n\n${t("Message display was shortened.")}` : source;
 	const paragraphs = limited
 		.replace(/\r\n?/gu, "\n")
 		.split(/\n{2,}/u)
@@ -8299,7 +8467,7 @@ async function decryptVaultMail(id: string): Promise<{
 	}
 
 	if (!unlockedVault) {
-		throw new Error("Vault is locked");
+		throw new Error(t("Vault is locked"));
 	}
 
 	const vault = unlockedVault;
@@ -8338,7 +8506,7 @@ async function decryptVaultMail(id: string): Promise<{
 
 function messageFromSummary(id: string, accountId: string, summary: MailSummary): MailMessage {
 	const date = messageDate(summary.date ?? summary.internalDate);
-	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || "Attachment", size: humanSize(attachment.size) }));
+	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || t("Attachment"), size: humanSize(attachment.size) }));
 	const entry = mailboxEntries.get(id);
 	const connected = connectedEntries.get(id);
 	const flags = entry?.flags ?? connected?.flags ?? summary.flags;
@@ -8346,15 +8514,15 @@ function messageFromSummary(id: string, accountId: string, summary: MailSummary)
 	return {
 		id,
 		accountId,
-		sender: summary.from?.name || summary.from?.address || "Unknown sender",
-		senderAddress: summary.from?.address || "Unknown address",
+		sender: summary.from?.name || summary.from?.address || t("Unknown sender"),
+		senderAddress: summary.from?.address || t("Unknown address"),
 		recipients: summary.to,
 		cc: summary.cc,
 		...(summary.replyTo && { replyTo: summary.replyTo }),
 		...(summary.messageId && { messageId: summary.messageId }),
 		...(summary.inReplyTo && { inReplyTo: summary.inReplyTo }),
 		...(summary.references.length > 0 && { references: summary.references }),
-		subject: summary.subject || "No subject",
+		subject: summary.subject || t("No subject"),
 		preview: summary.preview,
 		body: [],
 		time: date.short,
@@ -8470,7 +8638,7 @@ function serverReadsVault(): boolean {
 async function refreshPgpSummary(id: string, summary: MailSummary): Promise<void> {
 	const record = pagedRecords.get(id) ?? searchRecords.get(id);
 	const cached = messageCache.get(id);
-	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || "Attachment", size: humanSize(attachment.size) }));
+	const attachments = summary.attachments.map((attachment) => ({ name: attachment.name || t("Attachment"), size: humanSize(attachment.size) }));
 	const update = (item: MailMessage): MailMessage => {
 		const { attachment: _attachment, attachments: _attachments, ...rest } = item;
 		return { ...rest, subject: summary.subject || item.subject, preview: summary.preview, ...(attachments[0] && { attachment: attachments[0], attachments }) };
@@ -8535,7 +8703,7 @@ async function loadFullMessage(id: string): Promise<void> {
 			release();
 		}
 	} catch (error) {
-		messageErrors.set(id, error instanceof Error ? error.message : "The message could not be opened");
+		messageErrors.set(id, error instanceof Error ? error.message : t("The message could not be opened"));
 	} finally {
 		loadingMessages.delete(id);
 	}
@@ -9003,7 +9171,7 @@ async function openFolder(folder: string): Promise<void> {
 		if (isOffline()) {
 			notKeptOffline.add(folder);
 		} else {
-			state.sync.error = "This folder could not be loaded";
+			state.sync.error = t("This folder could not be loaded");
 		}
 	} finally {
 		pageLoading = "";
@@ -9033,7 +9201,7 @@ async function loadOlderMessages(): Promise<void> {
 			state.listLimit += 200;
 		}
 	} catch {
-		state.sync.error = "Older messages could not be loaded";
+		state.sync.error = t("Older messages could not be loaded");
 	} finally {
 		pageLoading = "";
 	}
@@ -9118,7 +9286,7 @@ async function restoreSession(): Promise<void> {
 
 		state.auth.stage = "login";
 		state.auth.email = saved?.email ?? "";
-		state.auth.error = "RabbitMail Server could not be reached. Check its address or open the demo.";
+		state.auth.error = t("RabbitMail Server could not be reached. Check its address or open the demo.");
 	}
 
 	render();
@@ -9205,7 +9373,7 @@ async function openOfflineCopy(): Promise<void> {
 }
 
 async function changeOfflineKept(accountId: string, kept: boolean): Promise<void> {
-	if (!kept && !(await keepQueuedOrConfirm("Remove the copy and lose what waits for the server?", "Remove the copy"))) {
+	if (!kept && !(await keepQueuedOrConfirm(t("Remove the copy and lose what waits for the server?"), t("Remove the copy")))) {
 		render();
 		return;
 	}
@@ -9261,7 +9429,7 @@ async function enqueue(change: QueuedChange): Promise<void> {
 
 	if (queued.length >= MAX_QUEUED_CHANGES) {
 		applyEntries();
-		throw new Error("Too many changes are waiting for RabbitMail Server. Connect before making more");
+		throw new Error(t("Too many changes are waiting for RabbitMail Server. Connect before making more"));
 	}
 
 	await copy.queue(change.id, JSON.stringify(change));
@@ -9356,7 +9524,7 @@ async function deliverQueued(change: QueuedChange): Promise<void> {
 	}
 
 	if (!result && change.remindDays) {
-		toast("A message written offline was sent, but its reply reminder could not be set", "error");
+		toast(t("A message written offline was sent, but its reply reminder could not be set"), "error");
 	}
 
 	if (result && change.remindDays && remindersAvailable()) {
@@ -9400,7 +9568,7 @@ function flushQueue(): Promise<void> {
 				}
 
 				if (change.kind === "send") {
-					const failed: QueuedSend = { ...change, failed: error instanceof Error ? error.message : "The message could not be sent" };
+					const failed: QueuedSend = { ...change, failed: error instanceof Error ? error.message : t("The message could not be sent") };
 					queued = queued.map((item) => (item.id === change.id ? failed : item));
 					await copy.queue(failed.id, JSON.stringify(failed)).catch(() => undefined);
 					failures += 1;
@@ -9427,8 +9595,8 @@ function flushQueue(): Promise<void> {
 		if (failures > 0) {
 			toast(
 				failures === 1
-					? "A message written offline could not be sent. Open the status below the folders to change or remove it"
-					: `${failures} messages written offline could not be sent. Open the status below the folders to change or remove them`,
+					? t("A message written offline could not be sent. Open the status below the folders to change or remove it")
+					: t("{failures} messages written offline could not be sent. Open the status below the folders to change or remove them", { failures }),
 				"error",
 			);
 		}
@@ -9566,8 +9734,12 @@ function offlineProgressText(): string {
 		return "";
 	}
 
-	const kept = `${humanSize(offlineCopy.bytes)} kept on this ${nativeApp ? "device" : "browser"}`;
-	return offlineDownload.wanted > offlineDownload.done ? `${kept}. Downloading message ${offlineDownload.done + 1} of ${offlineDownload.wanted}` : kept;
+	const kept = nativeApp
+		? t("{bytes} kept on this device", { bytes: humanSize(offlineCopy.bytes) })
+		: t("{bytes} kept on this browser", { bytes: humanSize(offlineCopy.bytes) });
+	return offlineDownload.wanted > offlineDownload.done
+		? t("{kept}. Downloading message {done} of {wanted}", { kept, done: offlineDownload.done + 1, wanted: offlineDownload.wanted })
+		: kept;
 }
 
 function showOfflineProgress(): void {
@@ -9941,7 +10113,7 @@ async function starForeign(slot: string, id: string): Promise<void> {
 	try {
 		await work;
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The change could not be saved", "error");
+		toast(error instanceof Error ? error.message : t("The change could not be saved"), "error");
 	}
 
 	render();
@@ -9984,16 +10156,16 @@ function unifiedNotice(source: UnifiedSource): string {
 
 	if (source.status === "locked") {
 		return keepUnlocked()
-			? `<div class="unified-notice"><span>${email} is locked. Unlock it once to see its mail here.</span>${open("Unlock")}</div>`
-			: `<div class="unified-notice"><span>${email} is a zero-access mailbox and locks when you open another one. To see its mail here, turn on Keep zero-access mailboxes unlocked under Settings, Privacy.</span>${open("Open")}</div>`;
+			? `<div class="unified-notice"><span>${t("{email} is locked. Unlock it once to see its mail here.", { email })}</span>${open(t("Unlock"))}</div>`
+			: `<div class="unified-notice"><span>${t("{email} is a zero-access mailbox and locks when you open another one. To see its mail here, turn on Keep zero-access mailboxes unlocked under Settings, Privacy.", { email })}</span>${open(t("Open"))}</div>`;
 	}
 
 	if (source.status === "signed-out") {
-		return `<div class="unified-notice"><span>${email} is signed out.</span>${open("Sign in")}</div>`;
+		return `<div class="unified-notice"><span>${t("{email} is signed out.", { email })}</span>${open(t("Sign in"))}</div>`;
 	}
 
 	if (source.status === "error") {
-		return `<div class="unified-notice"><span>${email} could not be loaded.</span><button type="button" class="text-button" data-action="unified-retry" data-slot="${escape(source.slot)}">Try again</button></div>`;
+		return `<div class="unified-notice"><span>${t("{email} could not be loaded.", { email })}</span><button type="button" class="text-button" data-action="unified-retry" data-slot="${escape(source.slot)}">${t("Try again")}</button></div>`;
 	}
 
 	return "";
@@ -10011,7 +10183,7 @@ function foreignCard(row: UnifiedRow, email: string): string {
 	const target = `data-slot="${escape(row.slot)}" data-message="${escape(row.id)}"`;
 	return `
     <article class="${unread ? "message-unread" : ""}" data-action="unified-message" ${target}>
-      <span class="unread-marker"></span>${unread ? `<span class="visually-hidden">Unread. </span>` : ""}
+      <span class="unread-marker"></span>${unread ? `<span class="visually-hidden">${t("Unread.")} </span>` : ""}
       <div class="message-topline"><div class="sender-wrap"><span class="avatar avatar-small" style="background-color:${accountColor(row.address || row.sender)}">${escape(initials)}</span><strong>${escape(row.sender)}</strong></div><time>${escape(messageDate(row.time ? new Date(row.time).toISOString() : null).short)}</time></div>
       <h3>${escape(row.subject)}</h3>
       <p>${escape(previewWithoutQuote(row.preview))}</p>
@@ -10019,7 +10191,7 @@ function foreignCard(row: UnifiedRow, email: string): string {
         <span class="account-pill"><i style="background-color:${accountColor(email)}"></i>${escape(email)}</span>
         ${row.encrypted ? icon("lock", 14) : ""}
         ${row.attachment ? icon("paperclip", 14) : ""}
-        <button class="${starred ? "star-active" : ""}" data-action="unified-star" ${target} aria-label="Toggle star">${icon("star", 15, starred)}</button>
+        <button class="${starred ? "star-active" : ""}" data-action="unified-star" ${target} aria-label="${t("Toggle star")}">${icon("star", 15, starred)}</button>
       </div>
     </article>`;
 }
@@ -10050,11 +10222,11 @@ function unifiedList(conversations: Array<Conversation<MailMessage>>): {
 		(state.sync.status === "syncing" && state.messages.length < state.sync.objectCount);
 	const more =
 		cards.length > state.listLimit
-			? `<button class="list-more" data-action="show-more-messages">Show more messages</button>`
+			? `<button class="list-more" data-action="show-more-messages">${t("Show more messages")}</button>`
 			: older
-				? `<p class="list-progress">Loading messages</p>`
+				? `<p class="list-progress">${t("Loading messages")}</p>`
 				: horizon > 0
-					? `<button class="list-more" data-action="load-older-messages">Load older messages</button>`
+					? `<button class="list-more" data-action="load-older-messages">${t("Load older messages")}</button>`
 					: "";
 	return { cards, notices: sources.map(unifiedNotice).join(""), more, loading };
 }
@@ -10101,9 +10273,9 @@ function unifiedSettingsSection(): string {
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Privacy</span><h3>All inboxes</h3></div></div>
-      <p class="domain-help">All inboxes shows the mail of every mailbox in this app in one list. A zero-access mailbox locks again when you open another mailbox, so its mail is missing from that list. Turn this on to keep a zero-access mailbox unlocked in memory after you unlock it, until you ${nativeApp ? "close the app" : "close or reload this page"} or sign out of it. Nothing is written to the device.</p>
-      <label class="sign-default"><input type="checkbox" data-change="keep-unlocked" ${keepUnlocked() ? "checked" : ""}><span>Keep zero-access mailboxes unlocked for All inboxes</span></label>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Privacy")}</span><h3>${t("All inboxes")}</h3></div></div>
+      <p class="domain-help">${nativeApp ? t("All inboxes shows the mail of every mailbox in this app in one list. A zero-access mailbox locks again when you open another mailbox, so its mail is missing from that list. Turn this on to keep a zero-access mailbox unlocked in memory after you unlock it, until you close the app or sign out of it. Nothing is written to the device.") : t("All inboxes shows the mail of every mailbox in this app in one list. A zero-access mailbox locks again when you open another mailbox, so its mail is missing from that list. Turn this on to keep a zero-access mailbox unlocked in memory after you unlock it, until you close or reload this page or sign out of it. Nothing is written to the device.")}</p>
+      <label class="sign-default"><input type="checkbox" data-change="keep-unlocked" ${keepUnlocked() ? "checked" : ""}><span>${t("Keep zero-access mailboxes unlocked for All inboxes")}</span></label>
     </section>`;
 }
 
@@ -10175,12 +10347,12 @@ function openMailbox(slot: string): void {
 
 function addMailbox(): void {
 	if (state.compose.open) {
-		toast("Send or close the message you are writing before adding a mailbox.", "error");
+		toast(t("Send or close the message you are writing before adding a mailbox."), "error");
 		return;
 	}
 
 	if (demoMode || !canAddMailbox()) {
-		toast("This device already holds the most mailboxes it can keep signed in.", "error");
+		toast(t("This device already holds the most mailboxes it can keep signed in."), "error");
 		return;
 	}
 
@@ -10250,18 +10422,19 @@ async function synchronizeVaultIndex(): Promise<void> {
 	if (accountsResult.status === "fulfilled") {
 		state.mailAccounts.items = accountsResult.value;
 	} else {
-		state.mailAccounts.error = accountsResult.reason instanceof Error ? accountsResult.reason.message : "Mail accounts could not be loaded";
+		state.mailAccounts.error = accountsResult.reason instanceof Error ? accountsResult.reason.message : t("Mail accounts could not be loaded");
 	}
 
 	try {
 		const failedMessages = await refreshMailbox(true, render);
 		state.sync.status = failedMessages > 0 ? "error" : "ready";
-		state.sync.error = failedMessages > 0 ? `${failedMessages} encrypted ${failedMessages === 1 ? "message" : "messages"} could not be opened` : "";
+		state.sync.error =
+			failedMessages > 0 ? plural(failedMessages, "{count} encrypted message could not be opened", "{count} encrypted messages could not be opened") : "";
 	} catch (error) {
 		state.messages = [];
 		state.selectedId = "";
 		state.sync.status = "error";
-		state.sync.error = error instanceof Error ? error.message : "Encrypted mail sync failed";
+		state.sync.error = error instanceof Error ? error.message : t("Encrypted mail sync failed");
 	}
 
 	state.mailAccounts.loading = false;
@@ -10402,17 +10575,17 @@ async function submitMailAccount(): Promise<void> {
 		if (draft.editingId) {
 			const account = await updateMailAccount(state.auth.serverUrl, draft.editingId, input);
 			state.mailAccounts.items = state.mailAccounts.items.map((item) => (item.id === account.id ? account : item));
-			toast(`${account.label} connected and was saved.`, "success");
+			toast(t("{label} connected and was saved.", { label: account.label }), "success");
 		} else {
 			const account = await createMailAccount(state.auth.serverUrl, input);
 			state.mailAccounts.items = [...state.mailAccounts.items, account];
-			state.mailAccounts.message = `${account.label} was added`;
+			state.mailAccounts.message = t("{label} was added", { label: account.label });
 		}
 
 		state.mailAccounts.error = "";
 		resetMailAccountDraft();
 	} catch (error) {
-		draft.error = error instanceof Error ? error.message : "Mail account could not be saved";
+		draft.error = error instanceof Error ? error.message : t("Mail account could not be saved");
 		draft.busy = false;
 	} finally {
 		input.credentials.imapPassword = "";
@@ -10452,9 +10625,9 @@ async function removeMailAccount(id: string): Promise<void> {
 	if (
 		!account ||
 		!(await confirmDialog({
-			title: `Remove ${account.label}?`,
-			message: "RabbitMail stops checking it and sending through it, and forgets its passwords. Mail already copied into your vault stays.",
-			confirm: "Remove account",
+			title: t("Remove {label}?", { label: account.label }),
+			message: t("RabbitMail stops checking it and sending through it, and forgets its passwords. Mail already copied into your vault stays."),
+			confirm: t("Remove account"),
 			danger: true,
 		}))
 	) {
@@ -10468,7 +10641,7 @@ async function removeMailAccount(id: string): Promise<void> {
 		await deleteMailAccount(state.auth.serverUrl, id);
 		state.mailAccounts.items = state.mailAccounts.items.filter((item) => item.id !== id);
 		resetMailAccountDraft();
-		toast(`${account.label} was removed.`, "success");
+		toast(t("{label} was removed.", { label: account.label }), "success");
 	} catch (error) {
 		state.mailAccountDraft.busy = false;
 		reportActionError(error);
@@ -10491,9 +10664,9 @@ async function testStoredMailAccount(id: string): Promise<void> {
 
 	try {
 		await testMailAccount(state.auth.serverUrl, id);
-		state.mailAccounts.message = `${account.label} connected to IMAP and SMTP`;
+		state.mailAccounts.message = t("{label} connected to IMAP and SMTP", { label: account.label });
 	} catch (error) {
-		state.mailAccounts.error = error instanceof Error ? error.message : `${account.label} connection test failed`;
+		state.mailAccounts.error = error instanceof Error ? error.message : t("{label} connection test failed", { label: account.label });
 	} finally {
 		state.mailAccounts.testingId = "";
 		render();
@@ -10516,11 +10689,11 @@ async function syncStoredMailAccount(id: string): Promise<void> {
 		const result = await syncMailAccount(state.auth.serverUrl, id);
 		state.mailAccounts.message =
 			result.imported === 0
-				? `${account.label} is up to date`
-				: `${result.imported} ${result.imported === 1 ? "message" : "messages"} encrypted from ${account.label}`;
+				? t("{label} is up to date", { label: account.label })
+				: plural(result.imported, "{count} message encrypted from {account}", "{count} messages encrypted from {account}", { account: account.label });
 		await synchronizeVaultIndex();
 	} catch (error) {
-		state.mailAccounts.error = error instanceof Error ? error.message : `${account.label} synchronization failed`;
+		state.mailAccounts.error = error instanceof Error ? error.message : t("{label} synchronization failed", { label: account.label });
 	} finally {
 		state.mailAccounts.syncingId = "";
 		render();
@@ -10581,14 +10754,14 @@ async function refreshMailAccounts(): Promise<void> {
 
 	state.mailAccounts.syncingId = "";
 	await synchronizeVaultIndex();
-	state.mailAccounts.message = imported === 0 ? "All accounts are up to date" : `${imported} ${imported === 1 ? "message" : "messages"} encrypted`;
-	state.mailAccounts.error = failed > 0 ? `${failed} ${failed === 1 ? "account" : "accounts"} could not be synchronized` : "";
+	state.mailAccounts.message = imported === 0 ? t("All accounts are up to date") : plural(imported, "{count} message encrypted", "{count} messages encrypted");
+	state.mailAccounts.error = failed > 0 ? plural(failed, "{count} account could not be synchronized", "{count} accounts could not be synchronized") : "";
 	render();
 }
 
 function reportActionError(error: unknown): void {
 	state.sync.status = "error";
-	state.sync.error = error instanceof Error ? error.message : "The change could not be saved";
+	state.sync.error = error instanceof Error ? error.message : t("The change could not be saved");
 	toast(state.sync.error, "error");
 	render();
 }
@@ -10686,7 +10859,7 @@ async function submitLabelForm(form: HTMLFormElement): Promise<void> {
 	try {
 		if (form.dataset.keyword) {
 			await editLabel(state.auth.serverUrl, form.dataset.keyword, String(data.get("label-name") ?? ""), String(data.get("label-color") ?? ""));
-			toast("The label was saved");
+			toast(t("The label was saved"));
 		} else {
 			const label = await addLabel(state.auth.serverUrl, String(data.get("label-name") ?? ""), String(data.get("label-color") ?? ""));
 
@@ -10694,7 +10867,7 @@ async function submitLabelForm(form: HTMLFormElement): Promise<void> {
 				labelState.menuFor = messageId;
 				await setMessageLabel(targets, label.keyword, true);
 			} else {
-				toast(`${label.name} was added`);
+				toast(t("{name} was added", { name: label.name }));
 			}
 		}
 
@@ -10712,9 +10885,9 @@ async function deleteLabelEverywhere(keyword: string): Promise<void> {
 
 	if (
 		!(await confirmDialog({
-			title: `Delete the label ${label.name}?`,
-			message: "It is taken off every message, and the messages stay where they are.",
-			confirm: "Delete label",
+			title: t("Delete the label {name}?", { name: label.name }),
+			message: t("It is taken off every message, and the messages stay where they are."),
+			confirm: t("Delete label"),
 			danger: true,
 		}))
 	) {
@@ -10738,7 +10911,7 @@ async function deleteLabelEverywhere(keyword: string): Promise<void> {
 			chooseFolder("inbox");
 		}
 
-		toast(`${label.name} was deleted`);
+		toast(t("{name} was deleted", { name: label.name }));
 	} catch (error) {
 		reportActionError(error);
 	} finally {
@@ -10877,9 +11050,12 @@ async function confirmPermanentDelete(ids: string[]): Promise<boolean> {
 	const permanent = state.messages.filter((item) => wanted.has(item.id) && !(canMoveTo(item, "trash") && item.folder !== "trash")).length;
 	if (permanent === 0) return true;
 	return confirmDialog({
-		title: permanent === 1 ? "Delete this message permanently?" : `Delete ${permanent} messages permanently?`,
-		message: permanent === 1 ? "It is deleted for good. This cannot be undone." : "They are deleted for good. This cannot be undone.",
-		confirm: "Delete permanently",
+		title:
+			permanent === 1
+				? t("Delete this message permanently?")
+				: plural(permanent, "Delete {count} message permanently?", "Delete {count} messages permanently?"),
+		message: permanent === 1 ? t("It is deleted for good. This cannot be undone.") : t("They are deleted for good. This cannot be undone."),
+		confirm: t("Delete permanently"),
 		danger: true,
 	});
 }
@@ -10962,9 +11138,9 @@ async function emptyTrash(): Promise<void> {
 	if (emptyTrashBusy || state.auth.stage !== "ready" || !state.auth.account) return;
 	if (
 		!(await confirmDialog({
-			title: "Empty Trash?",
-			message: "Every message in this mailbox's Trash is deleted for good. This cannot be undone.",
-			confirm: "Empty Trash",
+			title: t("Empty Trash?"),
+			message: t("Every message in this mailbox's Trash is deleted for good. This cannot be undone."),
+			confirm: t("Empty Trash"),
 			danger: true,
 		}))
 	)
@@ -10980,7 +11156,7 @@ async function emptyTrash(): Promise<void> {
 		refreshKeptSoon();
 		if (state.auth.account?.id !== accountId) return;
 		await refreshMailbox(true);
-		toast(result.deleted === 1 ? "1 message permanently deleted from Trash." : `${result.deleted} messages permanently deleted from Trash.`);
+		toast(plural(result.deleted, "{count} message permanently deleted from Trash.", "{count} messages permanently deleted from Trash."));
 	} catch (error) {
 		reportActionError(error);
 	} finally {
@@ -11081,7 +11257,7 @@ async function downloadAttachment(id: string, index: number): Promise<void> {
 			const attachment = email.attachments.filter((item) => item.disposition !== "inline" || !item.contentId)[index];
 
 			if (!attachment) {
-				throw new Error("Attachment was not found");
+				throw new Error(t("Attachment was not found"));
 			}
 
 			const content = typeof attachment.content === "string" ? new TextEncoder().encode(attachment.content) : new Uint8Array(attachment.content).slice();
@@ -11129,11 +11305,11 @@ function unsubscribeButton(message: MailMessage, full: MailMessage | undefined):
 	}
 
 	if (options.oneClick && unsubscribedLists().includes(options.oneClick)) {
-		return `<span class="unsubscribe-button unsubscribe-done">${icon("check", 13)}Unsubscribed</span>`;
+		return `<span class="unsubscribe-button unsubscribe-done">${icon("check", 13)}${t("Unsubscribed")}</span>`;
 	}
 
 	const busy = unsubscribing.has(message.id);
-	return `<button type="button" class="unsubscribe-button" data-action="unsubscribe" data-message="${escape(message.id)}" ${busy ? "disabled" : ""} title="Stop getting mail like this from ${escape(message.senderAddress)}">${busy ? "Unsubscribing" : "Unsubscribe"}</button>`;
+	return `<button type="button" class="unsubscribe-button" data-action="unsubscribe" data-message="${escape(message.id)}" ${busy ? "disabled" : ""} title="${t("Stop getting mail like this from {senderAddress}", { senderAddress: escape(message.senderAddress) })}">${busy ? t("Unsubscribing") : t("Unsubscribe")}</button>`;
 }
 
 async function unsubscribe(id: string): Promise<void> {
@@ -11150,11 +11326,11 @@ async function unsubscribe(id: string): Promise<void> {
 	if (options.oneClick) {
 		if (
 			!(await confirmDialog({
-				title: `Unsubscribe from mail sent by ${sender}?`,
+				title: t("Unsubscribe from mail sent by {sender}?", { sender }),
 				message: localMode()
-					? "This device asks the sender to remove you, so the sender sees your IP address."
-					: "RabbitMail's server asks the sender to remove you, so your device's address is not shared.",
-				confirm: "Unsubscribe",
+					? t("This device asks the sender to remove you, so the sender sees your IP address.")
+					: t("RabbitMail's server asks the sender to remove you, so your device's address is not shared."),
+				confirm: t("Unsubscribe"),
 			}))
 		)
 			return;
@@ -11164,10 +11340,10 @@ async function unsubscribe(id: string): Promise<void> {
 		try {
 			await (localMode() ? localUnsubscribe(options.oneClick) : unsubscribeOneClick(state.auth.serverUrl, options.oneClick));
 			localStorage.setItem(UNSUBSCRIBED_KEY, JSON.stringify([...unsubscribedLists(), options.oneClick].slice(-500)));
-			toast(`You are unsubscribed from ${sender}. Mail already on its way can still arrive.`, "success");
+			toast(t("You are unsubscribed from {sender}. Mail already on its way can still arrive.", { sender }), "success");
 		} catch (error) {
 			toast(
-				`${error instanceof Error ? error.message : "The sender could not be reached."}${options.web ? " Try the sender's unsubscribe page instead." : ""}`,
+				`${error instanceof Error ? error.message : t("The sender could not be reached.")}${options.web ? ` ${t("Try the sender's unsubscribe page instead.")}` : ""}`,
 				"error",
 			);
 		} finally {
@@ -11190,16 +11366,16 @@ async function unsubscribe(id: string): Promise<void> {
 		}
 
 		render();
-		toast(`Send this message to ${address} to unsubscribe.`);
+		toast(t("Send this message to {address} to unsubscribe.", { address }));
 		return;
 	}
 
 	if (
 		options.web &&
 		(await confirmDialog({
-			title: `Open ${new URL(options.web).hostname} to unsubscribe?`,
-			message: `The sender's page for mail from ${sender} opens in your browser and can see your IP address.`,
-			confirm: "Open page",
+			title: t("Open {hostname} to unsubscribe?", { hostname: new URL(options.web).hostname }),
+			message: t("The sender's page for mail from {sender} opens in your browser and can see your IP address.", { sender }),
+			confirm: t("Open page"),
 		}))
 	) {
 		window.open(options.web, "_blank", "noopener,noreferrer");
@@ -11213,7 +11389,7 @@ function senderAddressButton(message: MailMessage): string {
 		return `<span class="sender-address">&lt;${escape(address)}&gt;</span>`;
 	}
 
-	return `<button type="button" class="sender-address" data-action="write-to" data-message="${escape(message.id)}" data-address="${escape(address)}" title="Write to ${escape(address)}">&lt;${escape(address)}&gt;</button>`;
+	return `<button type="button" class="sender-address" data-action="write-to" data-message="${escape(message.id)}" data-address="${escape(address)}" title="${t("Write to {address}", { address: escape(address) })}">&lt;${escape(address)}&gt;</button>`;
 }
 
 type AddressField = "compose-to" | "compose-cc" | "compose-bcc";
@@ -11371,7 +11547,7 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 
 	if (kind === "forward") {
 		state.compose.subject = prefixedSubject("Fwd", message.subject);
-		state.compose.html = `${composeStart()}<p>---------- Forwarded message ----------<br>From: ${escapeHtml(`${message.sender} <${message.senderAddress}>`)}<br>Date: ${escapeHtml(message.date)}<br>Subject: ${escapeHtml(message.subject)}<br>To: ${escapeHtml(message.recipients.join(", "))}</p>${originalHtml(message)}`;
+		state.compose.html = `${composeStart()}<p>${t("---------- Forwarded message ----------")}<br>${t("From: {sender}", { sender: escapeHtml(`${message.sender} <${message.senderAddress}>`) })}<br>${t("Date: {date}", { date: escapeHtml(message.date) })}<br>${t("Subject: {subject}", { subject: escapeHtml(message.subject) })}<br>${t("To: {recipients}", { recipients: escapeHtml(message.recipients.join(", ")) })}</p>${originalHtml(message)}`;
 		return;
 	}
 
@@ -11381,7 +11557,7 @@ function openReply(id: string, kind: "reply" | "reply-all" | "forward"): void {
 	state.compose.cc = cc.join(", ");
 	state.compose.showCopies = cc.length > 0;
 	state.compose.subject = prefixedSubject("Re", message.subject);
-	state.compose.html = `${composeStart()}<p>On ${escapeHtml(message.date)}, ${escapeHtml(message.sender)} wrote:</p><blockquote>${originalHtml(message)}</blockquote>`;
+	state.compose.html = `${composeStart()}<p>${t("On {date}, {name} wrote:", { date: escapeHtml(message.date), name: escapeHtml(message.sender) })}</p><blockquote>${originalHtml(message)}</blockquote>`;
 	state.compose.inReplyTo = message.messageId ?? "";
 	state.compose.references = message.messageId ? [...(message.references ?? []), message.messageId].slice(-20) : [];
 	void checkComposeKeys();
@@ -11414,11 +11590,11 @@ interface EncryptionPlan {
 
 async function encryptionPlan(address: string, recipients: string[]): Promise<EncryptionPlan> {
 	if (!(await ensureKeyring())) {
-		return { protocol: null, status: "Your keys could not be loaded" };
+		return { protocol: null, status: t("Your keys could not be loaded") };
 	}
 
 	if (keyring.protection === "locked") {
-		return { protocol: null, status: "Unlock your keys to encrypt this message" };
+		return { protocol: null, status: t("Unlock your keys to encrypt this message") };
 	}
 
 	const emails = recipients.map((value) => parseAddress(value)?.address ?? value);
@@ -11430,35 +11606,43 @@ async function encryptionPlan(address: string, recipients: string[]): Promise<En
 			protocol: null,
 			status:
 				missingKeys().length > 0
-					? "Import your private key on this device under Settings first"
+					? t("Import your private key on this device under Settings first")
 					: certificates.hasCertificate
-						? `None of your S/MIME certificates can encrypt mail from ${address}`
-						: "Create an OpenPGP key or import an S/MIME certificate under Settings first",
+						? t("None of your S/MIME certificates can encrypt mail from {address}", { address })
+						: t("Create an OpenPGP key or import an S/MIME certificate under Settings first"),
 		};
 	}
 
 	if (emails.length === 0) {
-		return { protocol: null, status: "Add recipients to check their keys" };
+		return { protocol: null, status: t("Add recipients to check their keys") };
 	}
 
 	const withoutKey = hasKey ? [...(await findRecipientKeys(emails))].filter(([, key]) => !key).map(([email]) => email) : [];
 
 	if (hasKey && withoutKey.length === 0) {
-		return { protocol: "openpgp", status: "Encrypted and signed with OpenPGP for every recipient" };
+		return { protocol: "openpgp", status: t("Encrypted and signed with OpenPGP for every recipient") };
 	}
 
 	if (certificates.canEncrypt && certificates.missing.length === 0) {
 		return {
 			protocol: "smime",
-			status: `Encrypted${certificates.canSign ? " and signed" : ""} with S/MIME for every recipient. The subject stays readable`,
+			status: certificates.canSign
+				? t("Encrypted and signed with S/MIME for every recipient. The subject stays readable")
+				: t("Encrypted with S/MIME for every recipient. The subject stays readable"),
 		};
 	}
 
-	const problems = [
-		...(hasKey ? [`no OpenPGP key for ${withoutKey.join(", ")}`] : []),
-		...(certificates.canEncrypt ? [`no S/MIME certificate for ${certificates.missing.join(", ")}`] : []),
-	].join(" and ");
-	return { protocol: null, status: `${problems.charAt(0).toUpperCase()}${problems.slice(1)}` };
+	const keys = withoutKey.join(", ");
+	const missing = certificates.missing.join(", ");
+	const status =
+		hasKey && certificates.canEncrypt
+			? t("No OpenPGP key for {keys} and no S/MIME certificate for {missing}", { keys, missing })
+			: hasKey
+				? t("No OpenPGP key for {keys}", { keys })
+				: certificates.canEncrypt
+					? t("No S/MIME certificate for {missing}", { missing })
+					: "";
+	return { protocol: null, status };
 }
 
 function composeAddress(): string {
@@ -11473,7 +11657,7 @@ async function checkComposeKeys(): Promise<void> {
 
 	const run = ++keyCheckRun;
 	const recipients = [state.compose.to, state.compose.cc, state.compose.bcc].flatMap(composeRecipients);
-	state.compose.keyStatus = "Checking recipient keys";
+	state.compose.keyStatus = t("Checking recipient keys");
 	showKeyStatus();
 	const plan = await encryptionPlan(composeAddress(), recipients);
 
@@ -11545,7 +11729,7 @@ function detachCompose(): void {
 			state.compose = previous;
 		}
 
-		toast(`The draft could not be saved. ${previous.draftStatus.replace(/^Draft not saved\.? ?/u, "")}`.trim(), "error");
+		toast(`${t("The draft could not be saved.")} ${previous.draftStatus.replace(/^Draft not saved\.? ?/u, "")}`.trim(), "error");
 	});
 }
 
@@ -11621,7 +11805,9 @@ function composeTooLarge(extra: number[] = []): boolean {
 }
 
 function composeSizeError(): string {
-	return `Attachments are too large. This server accepts messages up to ${humanSize(state.mailAccounts.maxMessageBytes)}, and files grow by about a third when sent.`;
+	return t("Attachments are too large. This server accepts messages up to {maxMessageBytes}, and files grow by about a third when sent.", {
+		maxMessageBytes: humanSize(state.mailAccounts.maxMessageBytes),
+	});
 }
 
 function attachmentType(value: string): string {
@@ -11639,7 +11825,7 @@ function attachmentName(value: string): string {
 
 function addComposeAttachments(added: ComposeAttachment[]): boolean {
 	if (state.compose.attachments.length + added.length > MAX_COMPOSE_ATTACHMENTS) {
-		state.compose.error = `A message can carry at most ${MAX_COMPOSE_ATTACHMENTS} files`;
+		state.compose.error = t("A message can carry at most {limit} files", { limit: MAX_COMPOSE_ATTACHMENTS });
 		return false;
 	}
 
@@ -11681,7 +11867,7 @@ async function attachComposeFiles(files: File[]): Promise<void> {
 			}
 		}
 	} catch {
-		compose.error = "The files could not be read";
+		compose.error = t("The files could not be read");
 	} finally {
 		compose.attaching = false;
 		render();
@@ -11711,14 +11897,14 @@ async function attachForwardedFiles(id: string): Promise<void> {
 				}
 
 				if (state.compose === compose) {
-					compose.error = `The original attachments were left out. ${compose.error}`;
+					compose.error = t("The original attachments were left out. {error}", { error: compose.error });
 				}
 			}
 		} finally {
 			release();
 		}
 	} catch {
-		compose.error = "The original attachments could not be added";
+		compose.error = t("The original attachments could not be added");
 	} finally {
 		compose.attaching = false;
 		render();
@@ -11865,7 +12051,7 @@ function applyFormat(format: string, editorName: string, value?: string): void {
 	} else if (format === "formatBlock" || format === "fontSize" || format === "foreColor" || format === "hiliteColor") {
 		if (value) document.execCommand(format, false, value);
 	} else if (format === "createLink") {
-		void promptDialog({ title: "Add a link", label: "Link address", placeholder: "https://example.com", confirm: "Add link" }).then((value) => {
+		void promptDialog({ title: t("Add a link"), label: t("Link address"), placeholder: "https://example.com", confirm: t("Add link") }).then((value) => {
 			const href = linkAddress(value);
 
 			if (!href || !editor.isConnected) {
@@ -11976,7 +12162,7 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 			: readable;
 	compose.dirty = false;
 	compose.draftSaving = true;
-	compose.draftStatus = "Saving draft";
+	compose.draftStatus = t("Saving draft");
 	renderDraftStatus();
 	draftPromise = (async () => {
 		try {
@@ -11989,11 +12175,13 @@ function saveComposeDraft(compose: ComposeState = state.compose): Promise<void> 
 			}
 
 			compose.draftStatus = kept
-				? `Draft kept on this ${nativeApp ? "device" : "browser"} until the server is back`
-				: `Draft saved at ${displayTime(new Date(), { hour: "2-digit", minute: "2-digit" })}`;
+				? nativeApp
+					? t("Draft kept on this device until the server is back")
+					: t("Draft kept on this browser until the server is back")
+				: t("Draft saved at {time}", { time: displayTime(new Date(), { hour: "2-digit", minute: "2-digit" }) });
 		} catch (error) {
 			compose.dirty = true;
-			compose.draftStatus = error instanceof Error ? `Draft not saved. ${error.message}` : "Draft not saved";
+			compose.draftStatus = error instanceof Error ? t("Draft not saved. {message}", { message: error.message }) : t("Draft not saved");
 		} finally {
 			compose.draftSaving = false;
 			draftPromise = undefined;
@@ -12095,7 +12283,7 @@ async function openDraft(id: string): Promise<void> {
 
 		try {
 			if (pgpStates.get(id)?.kind === "locked") {
-				throw new Error("This draft is encrypted with an OpenPGP key that is not on this device");
+				throw new Error(t("This draft is encrypted with an OpenPGP key that is not on this device"));
 			}
 
 			clearCompose();
@@ -12201,7 +12389,7 @@ async function encryptCompose(
 	selfOnly = false,
 ): Promise<{ openpgp: string } | { smime: SmimeBody }> {
 	if (!(await ensureKeyring())) {
-		throw new Error("Your keys could not be loaded");
+		throw new Error(t("Your keys could not be loaded"));
 	}
 
 	if (keyring.protection === "locked" && !selfOnly) {
@@ -12225,7 +12413,7 @@ async function encryptCompose(
 		return { openpgp: await encryptDraft(draft) };
 	}
 
-	throw new Error(`${plan.status}. Add what is missing under Settings or turn off encryption`);
+	throw new Error(t("{status}. Add what is missing under Settings or turn off encryption", { status: plan.status }));
 }
 
 async function signCompose(
@@ -12243,7 +12431,7 @@ async function signCompose(
 	}
 
 	if (!(await ensureKeyring())) {
-		throw new Error("Your keys could not be loaded");
+		throw new Error(t("Your keys could not be loaded"));
 	}
 
 	if (keyring.protection === "locked") {
@@ -12251,7 +12439,7 @@ async function signCompose(
 	}
 
 	if (keyring.protection === "locked") {
-		throw new Error("Unlock your keys to sign this message or turn off signing");
+		throw new Error(t("Unlock your keys to sign this message or turn off signing"));
 	}
 
 	await syncSmime();
@@ -12432,21 +12620,21 @@ function snoozePresets(now = new Date()): Array<{ label: string; at: Date }> {
 	const untilSaturday = (6 - now.getDay() + 7) % 7;
 	const untilMonday = (8 - now.getDay()) % 7 || 7;
 	return [
-		...(later.toDateString() === now.toDateString() && later.getHours() >= 8 && later.getHours() <= 20 ? [{ label: "In a few hours", at: later }] : []),
-		{ label: "Tomorrow morning", at: at(1, 8) },
-		...(untilSaturday > 1 && untilSaturday < 6 ? [{ label: "This weekend", at: at(untilSaturday, 9) }] : []),
-		...(untilMonday > 1 ? [{ label: "Monday morning", at: at(untilMonday, 8) }] : []),
-		{ label: "In a week", at: at(7, 8) },
+		...(later.toDateString() === now.toDateString() && later.getHours() >= 8 && later.getHours() <= 20 ? [{ label: t("In a few hours"), at: later }] : []),
+		{ label: t("Tomorrow morning"), at: at(1, 8) },
+		...(untilSaturday > 1 && untilSaturday < 6 ? [{ label: t("This weekend"), at: at(untilSaturday, 9) }] : []),
+		...(untilMonday > 1 ? [{ label: t("Monday morning"), at: at(untilMonday, 8) }] : []),
+		{ label: t("In a week"), at: at(7, 8) },
 	].slice(0, 4);
 }
 
 function followUpPresets(now = new Date()): Array<{ label: string; at: Date }> {
 	const at = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9, 0, 0, 0);
 	return [
-		{ label: "Tomorrow", at: at(1) },
-		{ label: "In 3 days", at: at(3) },
-		{ label: "In a week", at: at(7) },
-		{ label: "In 2 weeks", at: at(14) },
+		{ label: t("Tomorrow"), at: at(1) },
+		{ label: t("In 3 days"), at: at(3) },
+		{ label: t("In a week"), at: at(7) },
+		{ label: t("In 2 weeks"), at: at(14) },
 	];
 }
 
@@ -12458,7 +12646,7 @@ function reminderTag(conversation: Conversation<MailMessage>): string {
 	const tag = (name: string, text: string) => `<span class="tag reminder-tag">${icon(name, 12)}${escape(text)}</span>`;
 
 	if (conversation.inFolder.some((member) => dueFollowUp(member))) {
-		return tag("bell", "No reply yet");
+		return tag("bell", t("No reply yet"));
 	}
 
 	if (state.folder === "snoozed") {
@@ -12472,20 +12660,20 @@ function reminderTag(conversation: Conversation<MailMessage>): string {
 		return tag("bell", reminderWhen(new Date(pending.remindAt)));
 	}
 
-	return conversation.inFolder.some((member) => member.unread && reminderState.snoozed.get(member.id)?.wokeAt) ? tag("clock", "Snoozed") : "";
+	return conversation.inFolder.some((member) => member.unread && reminderState.snoozed.get(member.id)?.wokeAt) ? tag("clock", t("Snoozed")) : "";
 }
 
 function reminderActions(message: MailMessage, conversation?: Conversation<MailMessage>): string {
 	const thread = conversation ? ` data-thread="1"` : "";
 
 	if (canSnooze(message)) {
-		return `<button class="reply-extra" data-action="snooze-message" data-message="${message.id}"${thread} aria-label="${conversation ? "Snooze conversation" : "Snooze"}" title="${conversation ? "Snooze conversation" : "Snooze"}">${icon("clock", 17)}<span>Snooze</span></button>`;
+		return `<button class="reply-extra" data-action="snooze-message" data-message="${message.id}"${thread} aria-label="${conversation ? t("Snooze conversation") : t("Snooze")}" title="${conversation ? t("Snooze conversation") : t("Snooze")}">${icon("clock", 17)}<span>${t("Snooze")}</span></button>`;
 	}
 
 	const target = followUpTarget(message, conversation);
 
 	return target && !followUpFor(target)
-		? `<button class="reply-extra" data-action="follow-up-message" data-message="${target.id}" aria-label="Remind me if nobody replies" title="Remind me if nobody replies">${icon("bell", 17)}<span>Remind me</span></button>`
+		? `<button class="reply-extra" data-action="follow-up-message" data-message="${target.id}" aria-label="${t("Remind me if nobody replies")}" title="${t("Remind me if nobody replies")}">${icon("bell", 17)}<span>${t("Remind me")}</span></button>`
 		: "";
 }
 
@@ -12506,7 +12694,7 @@ function reminderDialog(): string {
 				`<button type="button" class="reminder-option" data-action="reminder-preset" data-at="${escape(preset.at.toISOString())}" ${busy}><strong>${escape(preset.label)}</strong><span>${escape(reminderWhen(preset.at))}</span></button>`,
 		)
 		.join("");
-	return `<div class="compose-overlay reminder-overlay"><section class="compose-card reminder-card" role="dialog" aria-modal="true" aria-labelledby="reminder-title"><div class="compose-header"><div><span class="eyebrow">${snooze ? "Snooze" : "Reply reminder"}</span><h2 id="reminder-title">${snooze ? "Snooze until" : "Remind me if nobody replies"}</h2></div><button type="button" class="icon-button" data-action="reminder-close" aria-label="Close" title="Close">${icon("x", 19)}</button></div><div class="reminder-content"><p class="reminder-intro">${escape(snooze ? "The message waits in Snoozed and comes back unread at the time you pick." : "If nobody in the conversation replies by then, the message comes back to the top of your Inbox.")}</p><div class="reminder-options">${options}</div><label class="reminder-custom" for="reminder-at"><span>Another time</span><input id="reminder-at" name="reminder-at" type="datetime-local" data-input="reminder-at" value="${escape(panel.at)}" min="${localInputValue(now)}" max="${localInputValue(latest)}"></label></div><div class="security-modal-footer reminder-footer"><button type="button" class="secondary-button" data-action="reminder-close">Cancel</button><button type="button" class="primary-button" data-action="reminder-custom" ${busy}>${snooze ? "Snooze" : "Set reminder"}</button></div></section></div>`;
+	return `<div class="compose-overlay reminder-overlay"><section class="compose-card reminder-card" role="dialog" aria-modal="true" aria-labelledby="reminder-title"><div class="compose-header"><div><span class="eyebrow">${snooze ? t("Snooze") : t("Reply reminder")}</span><h2 id="reminder-title">${snooze ? t("Snooze until") : t("Remind me if nobody replies")}</h2></div><button type="button" class="icon-button" data-action="reminder-close" aria-label="${t("Close")}" title="${t("Close")}">${icon("x", 19)}</button></div><div class="reminder-content"><p class="reminder-intro">${escape(snooze ? t("The message waits in Snoozed and comes back unread at the time you pick.") : t("If nobody in the conversation replies by then, the message comes back to the top of your Inbox."))}</p><div class="reminder-options">${options}</div><label class="reminder-custom" for="reminder-at"><span>${t("Another time")}</span><input id="reminder-at" name="reminder-at" type="datetime-local" data-input="reminder-at" value="${escape(panel.at)}" min="${localInputValue(now)}" max="${localInputValue(latest)}"></label></div><div class="security-modal-footer reminder-footer"><button type="button" class="secondary-button" data-action="reminder-close">${t("Cancel")}</button><button type="button" class="primary-button" data-action="reminder-custom" ${busy}>${snooze ? t("Snooze") : t("Set reminder")}</button></div></section></div>`;
 }
 
 function reminderNotice(message: MailMessage, conversation?: Conversation<MailMessage>): string {
@@ -12525,16 +12713,26 @@ function reminderNotice(message: MailMessage, conversation?: Conversation<MailMe
 	if (snoozed) {
 		return notice(
 			"clock",
-			`Snoozed until ${scheduleTimeText(new Date(snoozed.wakeAt))}. It comes back to ${folderItems().find((item) => item.id === snoozeReturnFolder(snoozed.returnMailbox))?.label ?? (localMode() ? "Inbox" : snoozed.returnMailbox)} unread${localMode() ? " the next time this app is open after that" : ""}.`,
-			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>Unsnooze</button>`,
+			localMode()
+				? t("Snoozed until {time}. It comes back to {folder} unread the next time this app is open after that.", {
+						time: scheduleTimeText(new Date(snoozed.wakeAt)),
+						folder:
+							folderItems().find((item) => item.id === snoozeReturnFolder(snoozed.returnMailbox))?.label ?? (localMode() ? t("Inbox") : snoozed.returnMailbox),
+					})
+				: t("Snoozed until {time}. It comes back to {folder} unread.", {
+						time: scheduleTimeText(new Date(snoozed.wakeAt)),
+						folder:
+							folderItems().find((item) => item.id === snoozeReturnFolder(snoozed.returnMailbox))?.label ?? (localMode() ? t("Inbox") : snoozed.returnMailbox),
+					}),
+			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>${t("Unsnooze")}</button>`,
 		);
 	}
 
 	if (localMode() && message.folder === "snoozed") {
 		return notice(
 			"clock",
-			"This message was snoozed on another device or in another app, so this device does not know when it is due.",
-			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>Unsnooze</button>`,
+			t("This message was snoozed on another device or in another app, so this device does not know when it is due."),
+			`<button data-action="unsnooze-message" data-message="${message.id}"${thread}>${t("Unsnooze")}</button>`,
 		);
 	}
 
@@ -12546,14 +12744,16 @@ function reminderNotice(message: MailMessage, conversation?: Conversation<MailMe
 		return "";
 	}
 
-	const done = `<button data-action="follow-up-cancel" data-hash="${escape(hash)}">${followUp.dueAt ? "Done" : "Cancel reminder"}</button>`;
+	const done = `<button data-action="follow-up-cancel" data-hash="${escape(hash)}">${followUp.dueAt ? t("Done") : t("Cancel reminder")}</button>`;
 	return followUp.dueAt
 		? notice(
 				"bell",
-				target.id === message.id ? "Nobody has replied to this message yet." : `Nobody has replied to your message from ${target.date} yet.`,
-				`<button data-action="follow-up-message" data-message="${target.id}">Remind me again</button>${done}`,
+				target.id === message.id
+					? t("Nobody has replied to this message yet.")
+					: t("Nobody has replied to your message from {date} yet.", { date: target.date }),
+				`<button data-action="follow-up-message" data-message="${target.id}">${t("Remind me again")}</button>${done}`,
 			)
-		: notice("bell", `RabbitMail reminds you ${scheduleTimeText(new Date(followUp.remindAt))} if nobody replies.`, done);
+		: notice("bell", t("RabbitMail reminds you {time} if nobody replies.", { time: scheduleTimeText(new Date(followUp.remindAt)) }), done);
 }
 
 function remindPanel(): string {
@@ -12561,10 +12761,10 @@ function remindPanel(): string {
 		(days) => `<option value="${days}" ${days === state.compose.remindDays ? "selected" : ""}>${protectExpiryLabel(days)}</option>`,
 	).join("");
 	return `
-        <div class="protect-panel remind-panel" role="group" aria-label="Reply reminder">
-          <p class="protect-intro">${icon("bell", 16)}<span>If nobody replies in time, the message comes back to the top of your Inbox and you get a notification. A reply from anyone in the conversation cancels it.</span></p>
+        <div class="protect-panel remind-panel" role="group" aria-label="${t("Reply reminder")}">
+          <p class="protect-intro">${icon("bell", 16)}<span>${t("If nobody replies in time, the message comes back to the top of your Inbox and you get a notification. A reply from anyone in the conversation cancels it.")}</span></p>
           <div class="protect-fields">
-            <label for="remind-days"><span>Remind me after</span><select id="remind-days" data-input="remind-days">${options}</select></label>
+            <label for="remind-days"><span>${t("Remind me after")}</span><select id="remind-days" data-input="remind-days">${options}</select></label>
           </div>
         </div>`;
 }
@@ -12588,7 +12788,7 @@ async function applyReminderPanel(at: Date): Promise<void> {
 
 		reminderState.panel = null;
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The reminder could not be saved", "error");
+		toast(error instanceof Error ? error.message : t("The reminder could not be saved"), "error");
 	} finally {
 		reminderState.busy = false;
 		render();
@@ -12611,7 +12811,7 @@ async function snoozeLocal(ids: string[], at: Date): Promise<void> {
 	publishLocal();
 	scheduleLocalWake();
 	syncLocalFolder("snoozed");
-	toast(`Snoozed until ${scheduleTimeText(at)}`, "success");
+	toast(t("Snoozed until {time}", { time: scheduleTimeText(at) }), "success");
 }
 
 async function unsnoozeLocal(ids: string[]): Promise<void> {
@@ -12667,7 +12867,7 @@ async function runLocalAutomation(): Promise<void> {
 		const message = localErrorText(error);
 
 		if (message !== local.automationError && state.sync.status !== "error") {
-			toast(`Filters and snoozed mail could not be handled. ${message}`, "error");
+			toast(t("Filters and snoozed mail could not be handled. {message}", { message }), "error");
 		}
 
 		local.automationError = message;
@@ -12698,7 +12898,7 @@ async function snoozeIds(ids: string[], at: Date): Promise<void> {
 
 	changeMessages(snoozing, (item) => ({ ...item, folder: "snoozed" }));
 	await applyReminders(result);
-	toast(`Snoozed until ${scheduleTimeText(at)}`, "success");
+	toast(t("Snoozed until {time}", { time: scheduleTimeText(at) }), "success");
 }
 
 async function unsnooze(ids: string[]): Promise<void> {
@@ -12730,12 +12930,12 @@ async function remindAbout(id: string, at: Date): Promise<void> {
 	const bare = bareMessageId(message?.messageId);
 
 	if (!message || !bare) {
-		throw new Error("This message has no Message-ID, so replies to it cannot be recognized");
+		throw new Error(t("This message has no Message-ID, so replies to it cannot be recognized"));
 	}
 
 	await hashMessageIds([message.messageId]);
 	await applyReminders(await setFollowUp(state.auth.serverUrl, `<${bare}>`, at));
-	toast(`RabbitMail reminds you ${scheduleTimeText(at)} if nobody replies`, "success");
+	toast(t("RabbitMail reminds you {time} if nobody replies", { time: scheduleTimeText(at) }), "success");
 }
 
 async function cancelReminder(hash: string): Promise<void> {
@@ -12753,9 +12953,9 @@ async function rememberReply(messageId: string): Promise<string> {
 	try {
 		await hashMessageIds([messageId]);
 		await applyReminders(await setFollowUp(state.auth.serverUrl, messageId, at));
-		return `RabbitMail reminds you ${scheduleTimeText(at)} if nobody replies`;
+		return t("RabbitMail reminds you {time} if nobody replies", { time: scheduleTimeText(at) });
 	} catch {
-		return "The reply reminder could not be set";
+		return t("The reply reminder could not be set");
 	}
 }
 
@@ -12806,24 +13006,27 @@ function scheduleTimeText(date: Date): string {
 	const time = displayTime(date, { hour: "2-digit", minute: "2-digit" });
 
 	if (date.toDateString() === today.toDateString()) {
-		return `today at ${time}`;
+		return t("today at {time}", { time });
 	}
 
 	if (date.toDateString() === tomorrow.toDateString()) {
-		return `tomorrow at ${time}`;
+		return t("tomorrow at {time}", { time });
 	}
 
-	return `on ${displayDate(date, { weekday: "long", day: "numeric", month: "long", ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }) })} at ${time}`;
+	return t("on {date} at {time}", {
+		date: displayDate(date, { weekday: "long", day: "numeric", month: "long", ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }) }),
+		time,
+	});
 }
 
 function schedulePresets(now = new Date()): Array<{ label: string; at: Date }> {
 	const at = (days: number, hour: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour, 0, 0, 0);
 	const untilMonday = (8 - now.getDay()) % 7 || 7;
 	const presets = [
-		...(now.getHours() < 17 ? [{ label: "This evening", at: at(0, 18) }] : []),
-		{ label: "Tomorrow morning", at: at(1, 8) },
-		{ label: "Tomorrow afternoon", at: at(1, 13) },
-		...(untilMonday > 1 ? [{ label: "Monday morning", at: at(untilMonday, 8) }] : []),
+		...(now.getHours() < 17 ? [{ label: t("This evening"), at: at(0, 18) }] : []),
+		{ label: t("Tomorrow morning"), at: at(1, 8) },
+		{ label: t("Tomorrow afternoon"), at: at(1, 13) },
+		...(untilMonday > 1 ? [{ label: t("Monday morning"), at: at(untilMonday, 8) }] : []),
 	];
 	return presets;
 }
@@ -12840,9 +13043,8 @@ function canProtect(): boolean {
 }
 
 function protectExpiryLabel(days: number): string {
-	if (days === 1) return "1 day";
-	if (days % 7 === 0 && days <= 28) return days === 7 ? "1 week" : `${days / 7} weeks`;
-	return `${days} days`;
+	if (days % 7 === 0 && days <= 28) return plural(days / 7, "{count} week", "{count} weeks");
+	return plural(days, "{count} day", "{count} days");
 }
 
 function protectPanel(): string {
@@ -12850,13 +13052,13 @@ function protectPanel(): string {
 		(choice) => `<option value="${choice}" ${choice === state.compose.protectDays ? "selected" : ""}>${protectExpiryLabel(choice)}</option>`,
 	).join("");
 	return `
-        <div class="protect-panel" role="group" aria-label="Password protect">
-          <p class="protect-intro">${icon("shield", 16)}<span>Recipients get a link to a secure page instead of the message, and open it with this password. Tell them the password another way, for example in person or by phone. Replies written on the page arrive in your Inbox.</span></p>
+        <div class="protect-panel" role="group" aria-label="${t("Password protect")}">
+          <p class="protect-intro">${icon("shield", 16)}<span>${t("Recipients get a link to a secure page instead of the message, and open it with this password. Tell them the password another way, for example in person or by phone. Replies written on the page arrive in your Inbox.")}</span></p>
           <div class="protect-fields">
-            <label for="protect-password"><span>Password</span><input id="protect-password" type="password" data-input="protect-password" value="${escape(state.compose.protectPassword)}" autocomplete="new-password" spellcheck="false"></label>
-            <label for="protect-confirm"><span>Repeat password</span><input id="protect-confirm" type="password" data-input="protect-confirm" value="${escape(state.compose.protectConfirm)}" autocomplete="new-password" spellcheck="false"></label>
-            <label for="protect-hint"><span>Hint, shown before the password (optional)</span><input id="protect-hint" data-input="protect-hint" value="${escape(state.compose.protectHint)}" maxlength="200" autocomplete="off" placeholder="The street where we met"></label>
-            <label for="protect-days"><span>Can be opened for</span><select id="protect-days" data-input="protect-days">${days}</select></label>
+            <label for="protect-password"><span>${t("Password")}</span><input id="protect-password" type="password" data-input="protect-password" value="${escape(state.compose.protectPassword)}" autocomplete="new-password" spellcheck="false"></label>
+            <label for="protect-confirm"><span>${t("Repeat password")}</span><input id="protect-confirm" type="password" data-input="protect-confirm" value="${escape(state.compose.protectConfirm)}" autocomplete="new-password" spellcheck="false"></label>
+            <label for="protect-hint"><span>${t("Hint, shown before the password (optional)")}</span><input id="protect-hint" data-input="protect-hint" value="${escape(state.compose.protectHint)}" maxlength="200" autocomplete="off" placeholder="${t("The street where we met")}"></label>
+            <label for="protect-days"><span>${t("Can be opened for")}</span><select id="protect-days" data-input="protect-days">${days}</select></label>
           </div>
         </div>`;
 }
@@ -12880,19 +13082,19 @@ function protectRecipients(): string[] {
 
 function protectProblem(native: boolean): string {
 	if (!native || !canProtect()) {
-		return "Only your RabbitMail mailbox can send password-protected messages";
+		return t("Only your RabbitMail mailbox can send password-protected messages");
 	}
 
 	if (protectRecipients().length > PROTECTED_MAX_RECIPIENTS) {
-		return `A password-protected message can go to at most ${PROTECTED_MAX_RECIPIENTS} people`;
+		return t("A password-protected message can go to at most {limit} people", { limit: PROTECTED_MAX_RECIPIENTS });
 	}
 
 	if ([...state.compose.protectPassword].length < PROTECTED_MIN_PASSWORD) {
-		return `Choose a password with at least ${PROTECTED_MIN_PASSWORD} characters`;
+		return t("Choose a password with at least {length} characters", { length: PROTECTED_MIN_PASSWORD });
 	}
 
 	if (state.compose.protectPassword !== state.compose.protectConfirm) {
-		return "The two passwords do not match";
+		return t("The two passwords do not match");
 	}
 
 	const content = composeContent();
@@ -12905,7 +13107,7 @@ function protectProblem(native: boolean): string {
 			attachments: state.compose.attachments,
 		}) > PROTECTED_MAX_PAYLOAD_BYTES
 	) {
-		return `A password-protected message can be up to ${humanSize(PROTECTED_MAX_PAYLOAD_BYTES)} with its attachments`;
+		return t("A password-protected message can be up to {size} with its attachments", { size: humanSize(PROTECTED_MAX_PAYLOAD_BYTES) });
 	}
 
 	return "";
@@ -12935,10 +13137,9 @@ async function sendProtectedCompose(from: string | undefined, subject: string, c
 	state.compose.sent = true;
 	state.compose.dirty = false;
 	await dropSentDraft();
-	const people = `${result.sent.length} ${result.sent.length === 1 ? "person" : "people"}`;
 	const until = displayDate(new Date(result.expiresAt), { day: "numeric", month: "long", year: "numeric" });
-	const failed = result.failed.length > 0 ? ` The link could not be sent to ${result.failed.join(", ")}.` : "";
-	state.compose.result = `${people} got a link to a secure page that opens with your password until ${until}. Remember to tell them the password another way.${failed}`;
+	const failed = result.failed.length > 0 ? ` ${t("The link could not be sent to {failed}.", { failed: result.failed.join(", ") })}` : "";
+	state.compose.result = `${plural(result.sent.length, "{count} person got a link to a secure page that opens with your password until {until}. Remember to tell them the password another way.", "{count} people got a link to a secure page that opens with your password until {until}. Remember to tell them the password another way.", { until })}${failed}`;
 	await synchronizeVaultIndex();
 }
 
@@ -12952,11 +13153,11 @@ function schedulePanel(): string {
 		.join("");
 	const latest = new Date(now.valueOf() + 365 * 24 * 60 * 60_000);
 	return `
-        <div class="schedule-panel" role="group" aria-label="Send later">
+        <div class="schedule-panel" role="group" aria-label="${t("Send later")}">
           <div class="schedule-presets">${presets}</div>
           <div class="schedule-custom">
-            <label for="schedule-at"><span>Or pick a date and time</span><input id="schedule-at" name="schedule-at" type="datetime-local" data-input="schedule-at" value="${escape(state.compose.scheduleAt)}" min="${localInputValue(now)}" max="${localInputValue(latest)}"></label>
-            <button type="button" class="secondary-button" data-action="schedule-custom">Schedule</button>
+            <label for="schedule-at"><span>${t("Or pick a date and time")}</span><input id="schedule-at" name="schedule-at" type="datetime-local" data-input="schedule-at" value="${escape(state.compose.scheduleAt)}" min="${localInputValue(now)}" max="${localInputValue(latest)}"></label>
+            <button type="button" class="secondary-button" data-action="schedule-custom">${t("Schedule")}</button>
           </div>
         </div>`;
 }
@@ -12988,7 +13189,7 @@ async function loadScheduled(): Promise<void> {
 
 function scheduledRecipients(item: ScheduledMessage): string {
 	const all = [...item.to, ...item.cc, ...item.bcc];
-	return all.length > 3 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : all.join(", ");
+	return all.length > 3 ? t("{slice} and {count} more", { slice: all.slice(0, 3).join(", "), count: all.length - 3 }) : all.join(", ");
 }
 
 function scheduledRow(item: ScheduledMessage): string {
@@ -12996,15 +13197,15 @@ function scheduledRow(item: ScheduledMessage): string {
 	const sending = item.status === "sending";
 	const failed = item.status === "failed";
 	const disabled = busy || sending ? "disabled" : "";
-	const subject = item.encrypted ? "Encrypted message" : item.subject || "No subject";
+	const subject = item.encrypted ? t("Encrypted message") : item.subject || t("No subject");
 	const details = [
-		`To ${scheduledRecipients(item)}`,
-		...(item.attachments > 0 ? [`${item.attachments} ${item.attachments === 1 ? "attachment" : "attachments"}`] : []),
-		...(item.from ? [`From ${item.from}`] : []),
+		`${t("To")} ${scheduledRecipients(item)}`,
+		...(item.attachments > 0 ? [plural(item.attachments, "{count} attachment", "{count} attachments")] : []),
+		...(item.from ? [t("From {from}", { from: item.from })] : []),
 	];
 	const when = sending
-		? `<span class="scheduled-sending">Sending now</span>`
-		: `<label class="scheduled-time" for="scheduled-time-${escape(item.id)}"><span>${failed ? "Not sent" : "Sends"}</span><input id="scheduled-time-${escape(item.id)}" type="datetime-local" data-change="scheduled-time" data-id="${escape(item.id)}" value="${escape(localInputValue(new Date(item.sendAt)))}" required ${disabled}></label>`;
+		? `<span class="scheduled-sending">${t("Sending now")}</span>`
+		: `<label class="scheduled-time" for="scheduled-time-${escape(item.id)}"><span>${failed ? t("Not sent") : t("Sends")}</span><input id="scheduled-time-${escape(item.id)}" type="datetime-local" data-change="scheduled-time" data-id="${escape(item.id)}" value="${escape(localInputValue(new Date(item.sendAt)))}" required ${disabled}></label>`;
 	return `
       <article class="scheduled-item${failed ? " failed" : ""}">
         <span class="scheduled-icon">${icon(failed ? "alert" : "clock", 18)}</span>
@@ -13015,9 +13216,9 @@ function scheduledRow(item: ScheduledMessage): string {
         </div>
         ${when}
         <div class="scheduled-actions">
-          ${sending ? "" : `<button type="button" class="table-action" data-action="scheduled-send-now" data-id="${escape(item.id)}" ${disabled}>${failed ? "Try again now" : "Send now"}</button>`}
-          ${sending || item.encrypted ? "" : `<button type="button" class="table-action" data-action="scheduled-edit" data-id="${escape(item.id)}" ${disabled}>Edit</button>`}
-          ${sending ? "" : `<button type="button" class="table-action danger" data-action="scheduled-cancel" data-id="${escape(item.id)}" ${disabled}>${failed ? "Delete" : "Cancel"}</button>`}
+          ${sending ? "" : `<button type="button" class="table-action" data-action="scheduled-send-now" data-id="${escape(item.id)}" ${disabled}>${failed ? t("Try again now") : t("Send now")}</button>`}
+          ${sending || item.encrypted ? "" : `<button type="button" class="table-action" data-action="scheduled-edit" data-id="${escape(item.id)}" ${disabled}>${t("Edit")}</button>`}
+          ${sending ? "" : `<button type="button" class="table-action danger" data-action="scheduled-cancel" data-id="${escape(item.id)}" ${disabled}>${failed ? t("Delete") : t("Cancel")}</button>`}
         </div>
       </article>`;
 }
@@ -13027,16 +13228,16 @@ function scheduledScreen(): string {
 	const limit = state.mailAccounts.scheduledLimit;
 	const body =
 		!scheduledState.loaded && scheduledState.loading
-			? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading scheduled messages</p></div>`
+			? `<div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading scheduled messages")}</p></div>`
 			: items.length === 0
-				? `<div class="scheduled-empty">${icon("clock", 28)}<h3>Nothing scheduled</h3><p>Write a message and choose Schedule next to Send to deliver it later.</p></div>`
+				? `<div class="scheduled-empty">${icon("clock", 28)}<h3>${t("Nothing scheduled")}</h3><p>${t("Write a message and choose Schedule next to Send to deliver it later.")}</p></div>`
 				: items.map(scheduledRow).join("");
 	return `
     <section class="scheduled-pane">
       <div class="calendar-toolbar">
-        <button type="button" class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
-        <div class="calendar-heading"><span class="eyebrow">${limit > 0 ? `${items.length} of ${limit} used` : "Scheduled sending is off"}</span><h2>Scheduled</h2></div>
-        <button type="button" class="primary-button" data-action="compose">${icon("pen", 16)}<span>New message</span></button>
+        <button type="button" class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="${t("Open navigation")}">${icon("menu", 20)}</button>
+        <div class="calendar-heading"><span class="eyebrow">${limit > 0 ? t("{count} of {limit} used", { count: items.length, limit }) : t("Scheduled sending is off")}</span><h2>${t("Scheduled")}</h2></div>
+        <button type="button" class="primary-button" data-action="compose">${icon("pen", 16)}<span>${t("New message")}</span></button>
       </div>
       <div class="scheduled-list">${body}</div>
     </section>`;
@@ -13115,9 +13316,9 @@ async function removeQueuedSend(id: string): Promise<void> {
 	if (
 		!change ||
 		!(await confirmDialog({
-			title: "Remove this message?",
-			message: change.draftId ? "It is not sent. The draft saved before stays in Drafts." : "It is not sent and cannot be brought back.",
-			confirm: "Remove message",
+			title: t("Remove this message?"),
+			message: change.draftId ? t("It is not sent. The draft saved before stays in Drafts.") : t("It is not sent and cannot be brought back."),
+			confirm: t("Remove message"),
 			danger: true,
 		}))
 	) {
@@ -13130,7 +13331,9 @@ async function removeQueuedSend(id: string): Promise<void> {
 
 function queuedSummary(): string {
 	const failed = failedSends().length;
-	return [waitingText(queued), failed > 0 ? `${failed} ${failed === 1 ? "message" : "messages"} could not be sent` : ""].filter(Boolean).join(". ");
+	return [waitingText(queued), failed > 0 ? plural(failed, "{count} message could not be sent", "{count} messages could not be sent") : ""]
+		.filter(Boolean)
+		.join(". ");
 }
 
 async function keepQueuedOrConfirm(title: string, confirm: string): Promise<boolean> {
@@ -13139,7 +13342,7 @@ async function keepQueuedOrConfirm(title: string, confirm: string): Promise<bool
 		queued.length === 0 ||
 		confirmDialog({
 			title,
-			message: `${queuedSummary()}. It is removed from this ${nativeApp ? "device" : "browser"} and never reaches the server.`,
+			message: `${queuedSummary()}. ${nativeApp ? t("It is removed from this device and never reaches the server.") : t("It is removed from this browser and never reaches the server.")}`,
 			confirm,
 			danger: true,
 		})
@@ -13156,7 +13359,7 @@ function waitingChangesContent(): string {
 	const rows = sends
 		.map(
 			(change) =>
-				`<li><div><strong>${escape(change.subject || "No subject")}</strong><span>To ${escape(change.to.join(", "))}</span>${change.failed ? `<span class="waiting-failed">Not sent. ${escape(change.failed)}</span>` : ""}</div><div class="waiting-actions">${change.editable ? `<button type="button" class="text-button" data-action="queued-edit" data-id="${escape(change.id)}">Edit</button>` : ""}<button type="button" class="text-button" data-action="queued-remove" data-id="${escape(change.id)}">Remove</button></div></li>`,
+				`<li><div><strong>${escape(change.subject || t("No subject"))}</strong><span>${t("To {recipients}", { recipients: escape(change.to.join(", ")) })}</span>${change.failed ? `<span class="waiting-failed">${t("Not sent. {failed}", { failed: escape(change.failed) })}</span>` : ""}</div><div class="waiting-actions">${change.editable ? `<button type="button" class="text-button" data-action="queued-edit" data-id="${escape(change.id)}">${t("Edit")}</button>` : ""}<button type="button" class="text-button" data-action="queued-remove" data-id="${escape(change.id)}">${t("Remove")}</button></div></li>`,
 		)
 		.join("");
 	return `<div class="waiting-changes">${text ? `<p>${escape(text)}.</p>` : ""}${rows ? `<ul>${rows}</ul>` : ""}</div>`;
@@ -13171,18 +13374,18 @@ async function editScheduled(id: string): Promise<void> {
 		const content = await scheduledMessage(state.auth.serverUrl, id);
 
 		if (content.openpgp) {
-			throw new Error("Encrypted scheduled messages cannot be edited. Cancel it and write it again");
+			throw new Error(t("Encrypted scheduled messages cannot be edited. Cancel it and write it again"));
 		}
 
 		await cancelScheduledMessage(state.auth.serverUrl, id);
 		scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
 		composeAgain(content);
-		return "The message is no longer scheduled. It is saved in Drafts while you edit it";
+		return t("The message is no longer scheduled. It is saved in Drafts while you edit it");
 	});
 }
 
 function countdownText(seconds: number): string {
-	return `Sending in ${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+	return plural(seconds, "Sending in {count} second", "Sending in {count} seconds");
 }
 
 function stopSendCountdown(): void {
@@ -13227,19 +13430,19 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 	const subject = state.compose.subject.trim();
 
 	if (!account) {
-		state.compose.error = "Add a mail account before sending";
+		state.compose.error = t("Add a mail account before sending");
 		render();
 		return;
 	}
 
 	if (recipients.length === 0) {
-		state.compose.error = "Add at least one recipient";
+		state.compose.error = t("Add at least one recipient");
 		render();
 		return;
 	}
 
 	if (!subject) {
-		state.compose.error = "Add a subject";
+		state.compose.error = t("Add a subject");
 		render();
 		return;
 	}
@@ -13247,7 +13450,7 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 	const content = composeContent();
 
 	if (!content.text.trim() && state.compose.attachments.length === 0) {
-		state.compose.error = "Write a message before sending";
+		state.compose.error = t("Write a message before sending");
 		render();
 		return;
 	}
@@ -13259,19 +13462,19 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 	}
 
 	if (sendAt && !native) {
-		state.compose.error = "Only your RabbitMail mailbox can schedule messages";
+		state.compose.error = t("Only your RabbitMail mailbox can schedule messages");
 		render();
 		return;
 	}
 
 	if (sendAt && !(sendAt.valueOf() > Date.now() + 30_000)) {
-		state.compose.error = "Pick a time in the future";
+		state.compose.error = t("Pick a time in the future");
 		render();
 		return;
 	}
 
 	if (state.compose.protect) {
-		const problem = sendAt ? "A password-protected message cannot be scheduled" : protectProblem(native);
+		const problem = sendAt ? t("A password-protected message cannot be scheduled") : protectProblem(native);
 
 		if (problem) {
 			state.compose.error = problem;
@@ -13340,7 +13543,9 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			state.compose.scheduling = false;
 			state.compose.scheduledFor = item.sendAt;
 			await dropSentDraft();
-			state.compose.result = `It will be sent ${scheduleTimeText(new Date(item.sendAt))}. You can change or cancel it under Scheduled`;
+			state.compose.result = t("It will be sent {time}. You can change or cancel it under Scheduled", {
+				time: scheduleTimeText(new Date(item.sendAt)),
+			});
 			return;
 		}
 
@@ -13374,12 +13579,14 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			state.compose.waiting = true;
 			state.compose.dirty = false;
 			state.compose.draftId = "";
-			state.compose.result = `RabbitMail Server cannot be reached. The message is kept on this ${nativeApp ? "device" : "browser"} and is sent when the server is back`;
+			state.compose.result = nativeApp
+				? t("RabbitMail Server cannot be reached. The message is kept on this device and is sent when the server is back")
+				: t("RabbitMail Server cannot be reached. The message is kept on this browser and is sent when the server is back");
 			return;
 		}
 
 		if (result.accepted.length === 0) {
-			throw new Error("The SMTP server rejected every recipient");
+			throw new Error(t("The SMTP server rejected every recipient"));
 		}
 
 		state.compose.sent = true;
@@ -13387,15 +13594,18 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 		await dropSentDraft();
 		refreshKeptSoon();
 
-		const recipientCount = `${result.accepted.length} ${result.accepted.length === 1 ? "recipient" : "recipients"}`;
 		const deliveryResult = result.queued
-			? `RabbitMail queued delivery to ${recipientCount}. A bounce message arrives in your inbox if delivery fails`
+			? plural(
+					result.accepted.length,
+					"RabbitMail queued delivery to {count} recipient. A bounce message arrives in your inbox if delivery fails",
+					"RabbitMail queued delivery to {count} recipients. A bounce message arrives in your inbox if delivery fails",
+				)
 			: result.rejected.length === 0
-				? `The SMTP server accepted delivery for ${recipientCount}`
-				: `The SMTP server accepted ${result.accepted.length} and rejected ${result.rejected.length} recipients`;
+				? plural(result.accepted.length, "The SMTP server accepted delivery for {count} recipient", "The SMTP server accepted delivery for {count} recipients")
+				: t("The SMTP server accepted {accepted} and rejected {rejected} recipients", { accepted: result.accepted.length, rejected: result.rejected.length });
 		state.compose.result = result.archived
-			? `${deliveryResult}. An encrypted copy was saved in Sent`
-			: `${deliveryResult}. The encrypted Sent copy could not be saved, so do not resend automatically`;
+			? t("{deliveryResult}. An encrypted copy was saved in Sent", { deliveryResult })
+			: t("{deliveryResult}. The encrypted Sent copy could not be saved, so do not resend automatically", { deliveryResult });
 
 		if (native && state.compose.remind && canRemind()) {
 			state.compose.result += `. ${await rememberReply(result.messageId)}`;
@@ -13409,7 +13619,7 @@ async function submitCompose(immediately = false, sendAt?: Date): Promise<void> 
 			await synchronizeVaultIndex();
 		}
 	} catch (error) {
-		state.compose.error = error instanceof Error ? error.message : "The message could not be sent";
+		state.compose.error = error instanceof Error ? error.message : t("The message could not be sent");
 	} finally {
 		state.compose.busy = false;
 		render();
@@ -13459,7 +13669,7 @@ async function submitLogin(): Promise<void> {
 		const firstPrompt = error instanceof ApiError && error.twoFactorRequired && !state.auth.twoFactorRequired;
 		state.auth.twoFactorRequired = state.auth.twoFactorRequired || (error instanceof ApiError && error.twoFactorRequired);
 		state.auth.twoFactorCode = "";
-		state.auth.error = firstPrompt ? "" : error instanceof Error ? error.message : "Sign in failed";
+		state.auth.error = firstPrompt ? "" : error instanceof Error ? error.message : t("Sign in failed");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -13507,7 +13717,7 @@ async function submitStandardRegistration(): Promise<void> {
 		state.auth.stage = "ready";
 		void synchronizeVaultIndex();
 	} catch (error) {
-		state.auth.error = error instanceof Error ? error.message : "Account creation failed";
+		state.auth.error = error instanceof Error ? error.message : t("Account creation failed");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -13521,7 +13731,7 @@ async function submitRegistration(): Promise<void> {
 	}
 
 	if (state.auth.masterPassword !== state.auth.confirmMasterPassword) {
-		state.auth.error = "The master passwords do not match";
+		state.auth.error = t("The master passwords do not match");
 		render();
 		return;
 	}
@@ -13547,7 +13757,7 @@ async function submitRegistration(): Promise<void> {
 		state.sync.status = "ready";
 		state.sync.objectCount = 0;
 	} catch (error) {
-		state.auth.error = error instanceof Error ? error.message : "Account creation failed";
+		state.auth.error = error instanceof Error ? error.message : t("Account creation failed");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -13573,7 +13783,7 @@ async function submitUnlock(): Promise<void> {
 		state.auth.stage = "ready";
 		void synchronizeVaultIndex();
 	} catch {
-		state.auth.error = "The master password could not unlock this vault";
+		state.auth.error = t("The master password could not unlock this vault");
 	} finally {
 		state.auth.busy = false;
 		render();
@@ -13692,7 +13902,7 @@ async function loadDomainManagement(): Promise<void> {
 
 		await loadSelectedDomain();
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "Domain settings could not be loaded";
+		management.error = error instanceof Error ? error.message : t("Domain settings could not be loaded");
 	} finally {
 		management.loading = false;
 		render();
@@ -13726,7 +13936,7 @@ async function selectManagedDomain(domainId: string): Promise<void> {
 	try {
 		await loadSelectedDomain();
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "Domain details could not be loaded";
+		management.error = error instanceof Error ? error.message : t("Domain details could not be loaded");
 	} finally {
 		management.loading = false;
 		render();
@@ -13743,9 +13953,9 @@ async function submitDomainLicense(): Promise<void> {
 	try {
 		management.entitlements = await redeemLicense(state.auth.serverUrl, management.licenseKey);
 		management.licenseKey = "";
-		management.message = "License redeemed";
+		management.message = t("License redeemed");
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "The license could not be redeemed";
+		management.error = error instanceof Error ? error.message : t("The license could not be redeemed");
 	} finally {
 		management.busy = false;
 		render();
@@ -13763,10 +13973,10 @@ async function submitDomainManagerInvitation(): Promise<void> {
 		const domain = await redeemDomainManagerInvitation(state.auth.serverUrl, management.managerInvitationCode);
 		management.managerInvitationCode = "";
 		management.selectedDomainId = domain.id;
-		management.message = `${domain.name} is now available in your portal`;
+		management.message = t("{name} is now available in your portal", { name: domain.name });
 		await loadDomainManagement();
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "The domain manager invitation could not be accepted";
+		management.error = error instanceof Error ? error.message : t("The domain manager invitation could not be accepted");
 	} finally {
 		management.busy = false;
 		render();
@@ -13789,9 +13999,9 @@ async function verifySelectedDomain(): Promise<void> {
 		const result = await verifyManagedDomain(state.auth.serverUrl, management.selectedDomainId);
 		management.domains = management.domains.map((domain) => (domain.id === result.domain.id ? result.domain : domain));
 		management.dns = result.dns;
-		management.message = `${result.domain.name} ownership was verified`;
+		management.message = t("{name} ownership was verified", { name: result.domain.name });
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "Domain ownership could not be verified";
+		management.error = error instanceof Error ? error.message : t("Domain ownership could not be verified");
 	} finally {
 		management.busy = false;
 		render();
@@ -13830,9 +14040,9 @@ async function submitDomainInvitation(): Promise<void> {
 		]);
 		management.invitations = invitations;
 		management.usage = usage;
-		management.message = `Invitation created for ${invitation.email}`;
+		management.message = t("Invitation created for {email}", { email: invitation.email });
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "The mailbox invitation could not be created";
+		management.error = error instanceof Error ? error.message : t("The mailbox invitation could not be created");
 	} finally {
 		management.busy = false;
 		render();
@@ -13857,7 +14067,7 @@ async function submitMailboxLimits(form: HTMLFormElement): Promise<void> {
 		(storageLimitBytes !== null && (!Number.isSafeInteger(storageLimitBytes) || storageLimitBytes < 1)) ||
 		(monthlySendLimit !== null && (!Number.isSafeInteger(monthlySendLimit) || monthlySendLimit < 0))
 	) {
-		management.error = "Mailbox limits must be whole non-negative numbers";
+		management.error = t("Mailbox limits must be whole non-negative numbers");
 		render();
 		return;
 	}
@@ -13870,9 +14080,9 @@ async function submitMailboxLimits(form: HTMLFormElement): Promise<void> {
 	try {
 		const mailbox = await setDomainMailboxLimits(state.auth.serverUrl, management.selectedDomainId, accountId, storageLimitBytes, monthlySendLimit);
 		management.mailboxes = management.mailboxes.map((item) => (item.id === mailbox.id ? mailbox : item));
-		management.message = `Limits saved for ${mailbox.email}`;
+		management.message = t("Limits saved for {email}", { email: mailbox.email });
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "Mailbox limits could not be saved";
+		management.error = error instanceof Error ? error.message : t("Mailbox limits could not be saved");
 	} finally {
 		management.busy = false;
 		render();
@@ -13889,9 +14099,9 @@ async function toggleDomainMailbox(accountId: string, enabled: boolean): Promise
 	try {
 		const mailbox = await setDomainMailboxEnabled(state.auth.serverUrl, management.selectedDomainId, accountId, enabled);
 		management.mailboxes = management.mailboxes.map((item) => (item.id === mailbox.id ? mailbox : item));
-		management.message = `${mailbox.email} was ${enabled ? "enabled" : "suspended"}`;
+		management.message = enabled ? t("{email} was enabled", { email: mailbox.email }) : t("{email} was suspended", { email: mailbox.email });
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "The mailbox status could not be changed";
+		management.error = error instanceof Error ? error.message : t("The mailbox status could not be changed");
 	} finally {
 		management.busy = false;
 		render();
@@ -13913,9 +14123,9 @@ async function revokeMailboxInvitation(invitationId: string): Promise<void> {
 		]);
 		management.invitations = invitations;
 		management.usage = usage;
-		management.message = "Invitation revoked";
+		management.message = t("Invitation revoked");
 	} catch (error) {
-		management.error = error instanceof Error ? error.message : "The invitation could not be revoked";
+		management.error = error instanceof Error ? error.message : t("The invitation could not be revoked");
 	} finally {
 		management.busy = false;
 		render();
@@ -14021,15 +14231,15 @@ let switchHold: ReturnType<typeof setTimeout> | undefined;
 
 function switchBlocked(): string {
 	if (state.compose.open || state.compose.countdown > 0) {
-		return "Send or close the message you are writing before opening another mailbox.";
+		return t("Send or close the message you are writing before opening another mailbox.");
 	}
 
 	if (keyRotation.running) {
-		return "Wait until the new encryption key is applied to every message.";
+		return t("Wait until the new encryption key is applied to every message.");
 	}
 
 	if (mailExport.running) {
-		return "Wait for the export to finish or stop it before opening another mailbox.";
+		return t("Wait for the export to finish or stop it before opening another mailbox.");
 	}
 
 	return "";
@@ -14092,7 +14302,7 @@ async function switchMailbox(slot: string | null): Promise<void> {
 }
 
 async function confirmSignOut(): Promise<void> {
-	if (!(await keepQueuedOrConfirm("Sign out and lose what waits for the server?", "Sign out"))) {
+	if (!(await keepQueuedOrConfirm(t("Sign out and lose what waits for the server?"), t("Sign out")))) {
 		return;
 	}
 
@@ -14101,11 +14311,12 @@ async function confirmSignOut(): Promise<void> {
 		account !== undefined &&
 		(await deviceKeysExist(account)) &&
 		(await confirmDialog({
-			title: "Remove your private keys from this device?",
-			message:
+			title: t("Remove your private keys from this device?"),
+			message: t(
 				"Your OpenPGP private keys are kept only on this device. They stay here for the next time you sign in unless you remove them now. Remove them if this is not your own device, and make sure you have a backup first.",
-			confirm: "Remove keys",
-			cancel: "Keep keys",
+			),
+			confirm: t("Remove keys"),
+			cancel: t("Keep keys"),
 			danger: true,
 		}));
 
@@ -14138,7 +14349,7 @@ async function signOut(accountDeleted = false): Promise<void> {
 		try {
 			await logout(state.auth.serverUrl);
 		} catch {
-			state.auth.error = "The server could not be reached. The local vault was still locked.";
+			state.auth.error = t("The server could not be reached. The local vault was still locked.");
 		}
 	}
 
@@ -14372,7 +14583,7 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 			slot: saved.slot,
 			editing: true,
 			email: saved.email,
-			error: `This account could not be opened on this device. ${localErrorText(error)}`,
+			error: `${t("This account could not be opened on this device.")} ${localErrorText(error)}`,
 		});
 		state.auth.stage = "connect";
 		render();
@@ -14387,7 +14598,7 @@ async function openLocal(saved: SavedMailbox): Promise<void> {
 	if (mailbox.calendars) {
 		const calendars = mailbox.calendars;
 		calendars.connector = async (input) => {
-			if (!local.dav) throw new Error("Calendars could not be connected on this device");
+			if (!local.dav) throw new Error(t("Calendars could not be connected on this device"));
 			const source = await local.dav.connectCalendar(input);
 			useLocalBackends();
 			return source;
@@ -14456,7 +14667,7 @@ async function connectLocalDav(): Promise<void> {
 			await dav.connect({ address, username, password, ...(pinnedCertificate && { pinnedCertificate }) });
 			Object.assign(localDav, { form: false, address: "", username: "", password: "" });
 			useLocalBackends();
-			toast("Calendars and contacts are connected.", "success");
+			toast(t("Calendars and contacts are connected."), "success");
 			void loadAddressBook(state.auth.serverUrl, () => state.view === "contacts" && render(), true);
 			break;
 		} catch (error) {
@@ -14482,9 +14693,9 @@ async function disconnectLocalDav(): Promise<void> {
 	if (
 		!local.dav ||
 		!(await confirmDialog({
-			title: "Stop showing calendars and contacts on this device?",
-			message: "They stay on your server.",
-			confirm: "Disconnect",
+			title: t("Stop showing calendars and contacts on this device?"),
+			message: t("They stay on your server."),
+			confirm: t("Disconnect"),
 		}))
 	)
 		return;
@@ -14503,34 +14714,34 @@ function localDavSection(): string {
 	const account = dav.account;
 	const form = localDav.form || !config;
 	const row = (label: string, value: string) => `<tr><td><strong>${escape(label)}</strong></td><td>${escape(value)}</td></tr>`;
-	const passwordHint = account.auth === "password" ? "Same as your mail" : "Required for this account";
+	const passwordHint = account.auth === "password" ? t("Same as your mail") : t("Required for this account");
 	const overJmap = [
 		local.mailbox?.contacts?.offered === true && !config?.contactHome ? "contacts" : "",
 		local.mailbox?.calendars?.offered === true && !config?.calendarHome ? "calendars" : "",
 	].filter(Boolean);
-	const jmapNote = overJmap.join(" and ");
+	const jmapNote = overJmap.length > 0;
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">CalDAV and CardDAV</span><h3>Calendars and contacts</h3></div>${config ? `<button type="button" class="secondary-button" data-action="local-dav-disconnect">Disconnect</button>` : ""}</div>
-      <p class="domain-help">${config ? "Calendars and contacts sync straight between this device and your server. The copy kept here is encrypted." : account.auth === "oauth" ? "Google and Microsoft accounts do not offer CalDAV with this sign-in. Enter another server below if you use one." : "RabbitMail looks for the calendar and contacts addresses of your mail provider. Leave the address empty to try, or copy it from your provider's settings."}${jmapNote ? ` Your ${jmapNote} already come from the mail server over JMAP.` : ""}</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("CalDAV and CardDAV")}</span><h3>${t("Calendars and contacts")}</h3></div>${config ? `<button type="button" class="secondary-button" data-action="local-dav-disconnect">${t("Disconnect")}</button>` : ""}</div>
+      <p class="domain-help">${config ? t("Calendars and contacts sync straight between this device and your server. The copy kept here is encrypted.") : account.auth === "oauth" ? t("Google and Microsoft accounts do not offer CalDAV with this sign-in. Enter another server below if you use one.") : t("RabbitMail looks for the calendar and contacts addresses of your mail provider. Leave the address empty to try, or copy it from your provider's settings.")}${jmapNote ? ` ${overJmap.length > 1 ? t("Your contacts and calendars already come from the mail server over JMAP.") : overJmap[0] === "contacts" ? t("Your contacts already come from the mail server over JMAP.") : t("Your calendars already come from the mail server over JMAP.")}` : ""}</p>
       ${
 				config
 					? `<div class="domain-table-wrap"><table class="domain-table"><tbody>
-        ${row("Server", config.hosts.join(", "))}
-        ${row("Signed in as", config.username)}
-        ${row("Calendars", config.calendarHome ? "Connected" : overJmap.includes("calendars") ? "From the mail server over JMAP" : "Not offered by this server")}
-        ${row("Contacts", config.contactHome ? "Connected" : overJmap.includes("contacts") ? "From the mail server over JMAP" : "Not offered by this server")}
+        ${row(t("Server"), config.hosts.join(", "))}
+        ${row(t("Signed in as"), config.username)}
+        ${row(t("Calendars"), config.calendarHome ? t("Connected") : overJmap.includes("calendars") ? t("From the mail server over JMAP") : t("Not offered by this server"))}
+        ${row(t("Contacts"), config.contactHome ? t("Connected") : overJmap.includes("contacts") ? t("From the mail server over JMAP") : t("Not offered by this server"))}
       </tbody></table></div>`
 					: ""
 			}
       ${
 				form
 					? `<form class="local-dav-form" data-form="local-dav">
-        <label class="mail-account-field" for="local-dav-address"><span>Server address, optional</span><input id="local-dav-address" data-input="local-dav-address" type="url" inputmode="url" autocomplete="off" value="${escape(localDav.address)}" placeholder="https://dav.example.com/"></label>
-        <label class="mail-account-field" for="local-dav-username"><span>User name</span><input id="local-dav-username" data-input="local-dav-username" autocomplete="off" value="${escape(localDav.username || account.imap.username || account.email)}"></label>
-        <label class="mail-account-field" for="local-dav-password"><span>Password, optional</span><input id="local-dav-password" data-input="local-dav-password" type="password" autocomplete="new-password" value="${escape(localDav.password)}" placeholder="${escape(passwordHint)}"></label>
+        <label class="mail-account-field" for="local-dav-address"><span>${t("Server address, optional")}</span><input id="local-dav-address" data-input="local-dav-address" type="url" inputmode="url" autocomplete="off" value="${escape(localDav.address)}" placeholder="https://dav.example.com/"></label>
+        <label class="mail-account-field" for="local-dav-username"><span>${t("User name")}</span><input id="local-dav-username" data-input="local-dav-username" autocomplete="off" value="${escape(localDav.username || account.imap.username || account.email)}"></label>
+        <label class="mail-account-field" for="local-dav-password"><span>${t("Password, optional")}</span><input id="local-dav-password" data-input="local-dav-password" type="password" autocomplete="new-password" value="${escape(localDav.password)}" placeholder="${escape(passwordHint)}"></label>
         ${localDav.error ? `<p class="auth-error" role="alert">${escape(localDav.error)}</p>` : ""}
-        <button type="submit" class="primary-button" ${localDav.busy ? "disabled" : ""}>${localDav.busy ? "Connecting" : "Connect"}</button>
+        <button type="submit" class="primary-button" ${localDav.busy ? "disabled" : ""}>${localDav.busy ? t("Connecting") : t("Connect")}</button>
       </form>`
 					: ""
 			}
@@ -14542,7 +14753,7 @@ async function openLocalMail(id: string): Promise<{ email: Email; metadata: Stor
 	const entry = mailbox?.entry(id);
 
 	if (!mailbox || !entry) {
-		throw new Error("The message is no longer in this folder");
+		throw new Error(t("The message is no longer in this folder"));
 	}
 
 	const raw = await mailbox.raw(id);
@@ -14585,9 +14796,9 @@ async function emptyLocalTrash(): Promise<void> {
 	if (emptyTrashBusy || !mailbox) return;
 	if (
 		!(await confirmDialog({
-			title: "Empty Trash?",
-			message: `Every message in the Trash of ${mailbox.account.email} is deleted for good. This cannot be undone.`,
-			confirm: "Empty Trash",
+			title: t("Empty Trash?"),
+			message: t("Every message in the Trash of {email} is deleted for good. This cannot be undone.", { email: mailbox.account.email }),
+			confirm: t("Empty Trash"),
 			danger: true,
 		}))
 	)
@@ -14598,7 +14809,7 @@ async function emptyLocalTrash(): Promise<void> {
 	try {
 		await mailbox.empty("trash");
 		publishLocal();
-		toast("Trash is empty.");
+		toast(t("Trash is empty."));
 	} catch (error) {
 		reportActionError(error);
 	} finally {
@@ -14611,7 +14822,7 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 	const mailbox = local.mailbox;
 
 	if (!mailbox) {
-		throw new Error("The mailbox is not open");
+		throw new Error(t("The mailbox is not open"));
 	}
 
 	const account = mailbox.account;
@@ -14632,7 +14843,7 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 	const invalid = [...recipients, ...draft.cc, ...draft.bcc].some((value) => !parseAddress(value));
 
 	if (recipients.length === 0 || invalid) {
-		throw new Error("Check the recipients. One of the addresses is not valid");
+		throw new Error(t("Check the recipients. One of the addresses is not valid"));
 	}
 
 	const plain = (values: string[]) => values.map((value) => parseAddress(value)!.address);
@@ -14645,7 +14856,7 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 	const outgoing = composeMime(sealed);
 
 	if (outgoing.envelope.length === 0 || invalid) {
-		throw new Error("Check the recipients. One of the addresses is not valid");
+		throw new Error(t("Check the recipients. One of the addresses is not valid"));
 	}
 
 	const result = await mailbox.send(account.email, outgoing.envelope, outgoing.raw);
@@ -14668,16 +14879,22 @@ async function sendLocalCompose(recipients: string[], subject: string, content: 
 	}
 
 	await dropSentDraft();
-	const count = `${result.accepted.length} ${result.accepted.length === 1 ? "recipient" : "recipients"}`;
 	const delivery =
 		result.rejected.length === 0
-			? `${account.smtp.host} accepted the message for ${count}`
-			: `${account.smtp.host} accepted ${result.accepted.length} and refused ${result.rejected.length} recipients: ${result.rejected.join(", ")}`;
+			? plural(result.accepted.length, "{host} accepted the message for {count} recipient", "{host} accepted the message for {count} recipients", {
+					host: account.smtp.host,
+				})
+			: t("{host} accepted {accepted} and refused {rejected} recipients: {rejected2}", {
+					host: account.smtp.host,
+					accepted: result.accepted.length,
+					rejected: result.rejected.length,
+					rejected2: result.rejected.join(", "),
+				});
 	state.compose.result = saved
-		? `${delivery}. A copy is in Sent`
+		? t("{delivery}. A copy is in Sent", { delivery })
 		: hasSent
-			? `${delivery}. The copy for Sent could not be saved`
-			: `${delivery}. This mail server has no Sent folder, so no copy was kept`;
+			? t("{delivery}. The copy for Sent could not be saved", { delivery })
+			: t("{delivery}. This mail server has no Sent folder, so no copy was kept", { delivery });
 	syncLocalFolder("sent");
 }
 
@@ -14688,11 +14905,11 @@ async function saveLocalDraft(
 	const mailbox = local.mailbox;
 
 	if (!mailbox) {
-		throw new Error("The mailbox is not open");
+		throw new Error(t("The mailbox is not open"));
 	}
 
 	if (!mailbox.pathOf("drafts")) {
-		throw new Error("This mail server has no Drafts folder");
+		throw new Error(t("This mail server has no Drafts folder"));
 	}
 
 	const account = mailbox.account;
@@ -14747,11 +14964,13 @@ async function leaveLocal(): Promise<void> {
 
 	if (
 		!(await confirmDialog({
-			title: `Remove ${email} from this device?`,
+			title: t("Remove {email} from this device?", { email }),
 			message: keys
-				? "Its saved password, the mail cached here and your OpenPGP private keys are deleted. The keys exist only on this device, so back them up under Settings first if you still need them. Mail on the server stays."
-				: "Its saved password and the mail cached here are deleted. Mail on the server stays.",
-			confirm: "Remove",
+				? t(
+						"Its saved password, the mail cached here and your OpenPGP private keys are deleted. The keys exist only on this device, so back them up under Settings first if you still need them. Mail on the server stays.",
+					)
+				: t("Its saved password and the mail cached here are deleted. Mail on the server stays."),
+			confirm: t("Remove"),
 			danger: true,
 		}))
 	) {
@@ -14792,28 +15011,28 @@ function localAccountSection(): string {
 	}
 
 	const security = (value: LocalSecurity) => (value === "tls" ? "TLS" : "STARTTLS");
-	const signIn = account.auth === "oauth" ? (account.oauthProvider === "google" ? "Google sign-in" : "Microsoft sign-in") : "Password or app password";
+	const signIn = account.auth === "oauth" ? (account.oauthProvider === "google" ? t("Google sign-in") : t("Microsoft sign-in")) : t("Password or app password");
 	const row = (label: string, value: string, detail = "") =>
 		`<tr><td><strong>${escape(label)}</strong></td><td>${escape(value)}${detail ? `<small>${escape(detail)}</small>` : ""}</td></tr>`;
 	const capabilities = local.mailbox?.capabilities;
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Mail server</span><h3>${escape(account.email)}</h3></div><button type="button" class="secondary-button" data-action="local-edit">Change server settings</button></div>
-      <p class="domain-help">This device connects straight to your mail provider. RabbitMail Server is not involved. The password stays in this device's secure storage and mail cached here is encrypted.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Mail server")}</span><h3>${escape(account.email)}</h3></div><button type="button" class="secondary-button" data-action="local-edit">${t("Change server settings")}</button></div>
+      <p class="domain-help">${t("This device connects straight to your mail provider. RabbitMail Server is not involved. The password stays in this device's secure storage and mail cached here is encrypted.")}</p>
       <div class="domain-table-wrap"><table class="domain-table"><tbody>
-        ${row("Name on sent mail", account.displayName || "Not set")}
+        ${row(t("Name on sent mail"), account.displayName || t("Not set"))}
         ${
 					account.jmap
 						? row(
-								"Mail over JMAP",
+								t("Mail over JMAP"),
 								account.jmap.url,
-								`HTTPS, signed in ${account.jmap.token ? "with an API token" : `as ${account.jmap.username}`}${account.jmap.pinnedCertificate ? ", trusted certificate" : ""}`,
+								`${account.jmap.token ? t("HTTPS, signed in with an API token") : t("HTTPS, signed in as {username}", { username: account.jmap.username })}${account.jmap.pinnedCertificate ? `, ${t("trusted certificate")}` : ""}`,
 							)
-						: `${row("Incoming mail", `${account.imap.host}:${account.imap.port}`, `${security(account.imap.security)}, signed in as ${account.imap.username}${account.imap.pinnedCertificate ? ", trusted certificate" : ""}`)}
-        ${row("Outgoing mail", `${account.smtp.host}:${account.smtp.port}`, `${security(account.smtp.security)}, signed in as ${account.smtp.username}${account.smtp.pinnedCertificate ? ", trusted certificate" : ""}`)}`
+						: `${row(t("Incoming mail"), `${account.imap.host}:${account.imap.port}`, `${t("{security}, signed in as {username}", { security: security(account.imap.security), username: account.imap.username })}${account.imap.pinnedCertificate ? `, ${t("trusted certificate")}` : ""}`)}
+        ${row(t("Outgoing mail"), `${account.smtp.host}:${account.smtp.port}`, `${t("{security}, signed in as {username}", { security: security(account.smtp.security), username: account.smtp.username })}${account.smtp.pinnedCertificate ? `, ${t("trusted certificate")}` : ""}`)}`
 				}
-        ${account.jmap ? "" : row("Sign-in", signIn)}
-        ${capabilities ? row("New mail", capabilities.idle ? "Arrives instantly" : "Checked every two minutes") : ""}
+        ${account.jmap ? "" : row(t("Sign-in"), signIn)}
+        ${capabilities ? row(t("New mail"), capabilities.idle ? t("Arrives instantly") : t("Checked every two minutes")) : ""}
       </tbody></table></div>
     </section>`;
 }
@@ -14822,16 +15041,18 @@ const localDav = fresh({ form: false, busy: false, error: "", address: "", usern
 
 function localNotificationsSection(): string {
 	const help = nativeAndroid
-		? "While RabbitMail is open, new mail shows up the moment it arrives. When it is closed, Android lets RabbitMail check your mail servers about every 15 minutes, so a notification can arrive a little late. The check goes straight from this phone to your mail servers."
-		: "While RabbitMail is open, new mail shows up the moment it arrives.";
+		? t(
+				"While RabbitMail is open, new mail shows up the moment it arrives. When it is closed, Android lets RabbitMail check your mail servers about every 15 minutes, so a notification can arrive a little late. The check goes straight from this phone to your mail servers.",
+			)
+		: t("While RabbitMail is open, new mail shows up the moment it arrives.");
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Notifications</span><h3>New mail</h3></div></div>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Notifications")}</span><h3>${t("New mail")}</h3></div></div>
       <p class="domain-help">${escape(help)}</p>
       ${
 				nativeAndroid
-					? `<div class="sender-icon-options">${notificationCheck("notifications-local", "Check for new mail in the background", "Covers every mail server account on this phone. Mail you have already read does not notify.", localBackgroundEnabled())}</div>`
+					? `<div class="sender-icon-options">${notificationCheck("notifications-local", t("Check for new mail in the background"), t("Covers every mail server account on this phone. Mail you have already read does not notify."), localBackgroundEnabled())}</div>`
 					: ""
 			}
     </section>`;
@@ -14969,7 +15190,8 @@ function applySuggestion(found: LocalSuggestion): void {
 	connect.smtpSecurity = found.smtp.security;
 	connect.smtpUsername = found.smtp.username;
 	connect.oauth = found.oauth ?? "";
-	connect.note = found.note ?? (found.source === "guess" ? "These servers were guessed from your address. Check them under Servers if signing in fails." : "");
+	connect.note =
+		found.note ?? (found.source === "guess" ? t("These servers were guessed from your address. Check them under Servers if signing in fails.") : "");
 	connect.pinned = {};
 }
 
@@ -15020,7 +15242,7 @@ async function detectServers(): Promise<void> {
 
 	if (connect.protocol === "jmap") {
 		if (!jmapAddress()) {
-			throw new Error("Enter the address of the JMAP server");
+			throw new Error(t("Enter the address of the JMAP server"));
 		}
 
 		return;
@@ -15030,14 +15252,14 @@ async function detectServers(): Promise<void> {
 		return;
 	}
 
-	connect.status = "Finding your mail servers";
+	connect.status = t("Finding your mail servers");
 	render();
 	const found = await discoverLocal(email);
 	connect.detectedFor = email;
 
 	if (!found) {
 		connect.advanced = true;
-		throw new Error("The mail servers for this address could not be found. Enter them under Servers");
+		throw new Error(t("The mail servers for this address could not be found. Enter them under Servers"));
 	}
 
 	applySuggestion(found);
@@ -15067,16 +15289,16 @@ async function submitConnect(): Promise<void> {
 			connect.advanced = true;
 			throw new Error(
 				connect.providers.includes("microsoft")
-					? "Outlook.com accepts only Microsoft sign-in. Use Sign in with Microsoft"
-					: "Outlook.com accepts only Microsoft sign-in, which this build of RabbitMail does not include",
+					? t("Outlook.com accepts only Microsoft sign-in. Use Sign in with Microsoft")
+					: t("Outlook.com accepts only Microsoft sign-in, which this build of RabbitMail does not include"),
 			);
 		}
 
 		if (connect.auth === "password" && !connect.password && !connect.editing) {
-			throw new Error("Enter the password");
+			throw new Error(t("Enter the password"));
 		}
 
-		connect.status = "Checking the connection";
+		connect.status = t("Checking the connection");
 		render();
 		const saved = await saveLocalAccount(connectAccount(), connect.auth === "password" ? connect.password : undefined, connect.smtpPassword || undefined);
 		finishConnect(saved.account);
@@ -15110,15 +15332,15 @@ async function connectOAuth(): Promise<void> {
 		const provider = connect.oauth || guessedProvider(connect.email);
 
 		if (!provider || !connect.providers.includes(provider)) {
-			throw new Error("This provider has no sign-in button in this build. Use a password or app password");
+			throw new Error(t("This provider has no sign-in button in this build. Use a password or app password"));
 		}
 
-		connect.status = "Finish signing in in your browser";
+		connect.status = t("Finish signing in in your browser");
 		render();
 		await localOAuthSignIn(connect.slot, provider, connect.email.trim());
 		connect.auth = "oauth";
 		connect.oauth = provider;
-		connect.status = "Checking the connection";
+		connect.status = t("Checking the connection");
 		render();
 		const saved = await saveLocalAccount(connectAccount());
 		finishConnect(saved.account);
@@ -15151,7 +15373,7 @@ function connectSecurity(label: string, name: string, value: LocalSecurity): str
       <span>${label}</span>
       <select id="${name}" name="${name}" data-input="${name}">
         <option value="tls" ${value === "tls" ? "selected" : ""}>TLS</option>
-        <option value="starttls" ${value === "starttls" ? "selected" : ""}>STARTTLS</option>
+        <option value="starttls" ${value === "starttls" ? "selected" : ""}>${t("STARTTLS")}</option>
       </select>
     </label>`;
 }
@@ -15161,13 +15383,13 @@ function connectScreen(): string {
 	const oauthReady = provider !== "" && connect.providers.includes(provider);
 	const providerName = provider === "google" ? "Google" : "Microsoft";
 	const usingOAuth = connect.auth === "oauth";
-	const keep = connect.editing ? "Leave empty to keep the saved one" : "";
+	const keep = connect.editing ? t("Leave empty to keep the saved one") : "";
 	const jmap = connect.protocol === "jmap";
 	const protocol = `
         <label class="auth-field" for="connect-protocol">
-          <span>Connect with</span>
+          <span>${t("Connect with")}</span>
           <select id="connect-protocol" name="connect-protocol" data-input="connect-protocol">
-            <option value="imap" ${jmap ? "" : "selected"}>IMAP and SMTP</option>
+            <option value="imap" ${jmap ? "" : "selected"}>${t("IMAP and SMTP")}</option>
             <option value="jmap" ${jmap ? "selected" : ""}>JMAP</option>
           </select>
         </label>`;
@@ -15176,51 +15398,51 @@ function connectScreen(): string {
 		: jmap
 			? `
         ${protocol}
-        ${connectField("JMAP server", "connect-jmap-url", connect.jmapUrl, "text", "url", false)}
-        <small class="connect-hint">Leave empty to use the domain of your email address. RabbitMail looks for the JMAP service at this address over HTTPS.</small>
-        ${connectField("User name", "connect-jmap-username", connect.jmapUsername, "text", "username", false)}`
+        ${connectField(t("JMAP server"), "connect-jmap-url", connect.jmapUrl, "text", "url", false)}
+        <small class="connect-hint">${t("Leave empty to use the domain of your email address. RabbitMail looks for the JMAP service at this address over HTTPS.")}</small>
+        ${connectField(t("User name"), "connect-jmap-username", connect.jmapUsername, "text", "username", false)}`
 			: `
         ${protocol}
-        <div class="auth-divider"><span>Incoming mail (IMAP)</span></div>
+        <div class="auth-divider"><span>${t("Incoming mail (IMAP)")}</span></div>
         <div class="connect-grid">
-          ${connectField("Server", "connect-imap-host", connect.imapHost)}
-          ${connectField("Port", "connect-imap-port", connect.imapPort, "number")}
-          ${connectSecurity("Security", "connect-imap-security", connect.imapSecurity)}
-          ${connectField("User name", "connect-imap-username", connect.imapUsername, "text", "username", false)}
+          ${connectField(t("Server"), "connect-imap-host", connect.imapHost)}
+          ${connectField(t("Port"), "connect-imap-port", connect.imapPort, "number")}
+          ${connectSecurity(t("Security"), "connect-imap-security", connect.imapSecurity)}
+          ${connectField(t("User name"), "connect-imap-username", connect.imapUsername, "text", "username", false)}
         </div>
-        <div class="auth-divider"><span>Outgoing mail (SMTP)</span></div>
+        <div class="auth-divider"><span>${t("Outgoing mail (SMTP)")}</span></div>
         <div class="connect-grid">
-          ${connectField("Server", "connect-smtp-host", connect.smtpHost)}
-          ${connectField("Port", "connect-smtp-port", connect.smtpPort, "number")}
-          ${connectSecurity("Security", "connect-smtp-security", connect.smtpSecurity)}
-          ${connectField("User name", "connect-smtp-username", connect.smtpUsername, "text", "username", false)}
+          ${connectField(t("Server"), "connect-smtp-host", connect.smtpHost)}
+          ${connectField(t("Port"), "connect-smtp-port", connect.smtpPort, "number")}
+          ${connectSecurity(t("Security"), "connect-smtp-security", connect.smtpSecurity)}
+          ${connectField(t("User name"), "connect-smtp-username", connect.smtpUsername, "text", "username", false)}
         </div>
-        ${usingOAuth ? "" : connectField("SMTP password, only if it differs", "connect-smtp-password", connect.smtpPassword, "password", "current-password", false)}`;
+        ${usingOAuth ? "" : connectField(t("SMTP password, only if it differs"), "connect-smtp-password", connect.smtpPassword, "password", "current-password", false)}`;
 	const trust = connect.trust
 		? `
         <div class="connect-trust" role="alert">
-          <strong>${connect.trust.part === "jmap" ? "The JMAP server" : connect.trust.part === "imap" ? "The incoming mail server" : "The outgoing mail server"} uses a certificate this device does not trust</strong>
-          <p>That is normal for Proton Mail Bridge and servers with a self-signed certificate. Trust it only if this is your own server or app. Its SHA-256 fingerprint is</p>
+          <strong>${connect.trust.part === "jmap" ? t("The JMAP server uses a certificate this device does not trust") : connect.trust.part === "imap" ? t("The incoming mail server uses a certificate this device does not trust") : t("The outgoing mail server uses a certificate this device does not trust")}</strong>
+          <p>${t("That is normal for Proton Mail Bridge and servers with a self-signed certificate. Trust it only if this is your own server or app. Its SHA-256 fingerprint is")}</p>
           <code>${escape(groupedFingerprint(connect.trust.fingerprint).toUpperCase())}</code>
-          <div><button type="button" class="auth-secondary" data-action="connect-distrust">Cancel</button><button type="button" class="auth-primary" data-action="connect-trust">Trust this certificate</button></div>
+          <div><button type="button" class="auth-secondary" data-action="connect-distrust">${t("Cancel")}</button><button type="button" class="auth-primary" data-action="connect-trust">${t("Trust this certificate")}</button></div>
         </div>`
 		: "";
 
 	return `
-      <div class="auth-heading"><span class="eyebrow">${connect.editing ? "Server settings" : "Any mail server"}</span><h1>${connect.editing ? "Change how RabbitMail connects" : jmap ? "Sign in with JMAP" : "Sign in with IMAP and SMTP"}</h1><p>RabbitMail connects from this device straight to Gmail, Outlook, Fastmail, Mailu, Stalwart or any other mail server. Your password stays in this device's secure storage.</p></div>
+      <div class="auth-heading"><span class="eyebrow">${connect.editing ? t("Server settings") : t("Any mail server")}</span><h1>${connect.editing ? t("Change how RabbitMail connects") : jmap ? t("Sign in with JMAP") : t("Sign in with IMAP and SMTP")}</h1><p>${t("RabbitMail connects from this device straight to Gmail, Outlook, Fastmail, Mailu, Stalwart or any other mail server. Your password stays in this device's secure storage.")}</p></div>
       <form class="auth-form" data-form="connect">
-        ${connectField("Email address", "connect-email", connect.email, "email", "email")}
-        ${usingOAuth ? `<p class="auth-notice">Signed in with ${escape(providerName)}.</p>` : connectField(jmap ? "Password, app password or API token" : "Password or app password", "connect-password", connect.password, "password", "current-password", !connect.editing && !connect.advanced)}
+        ${connectField(t("Email address"), "connect-email", connect.email, "email", "email")}
+        ${usingOAuth ? `<p class="auth-notice">${t("Signed in with {providerName}.", { providerName: escape(providerName) })}</p>` : connectField(jmap ? t("Password, app password or API token") : t("Password or app password"), "connect-password", connect.password, "password", "current-password", !connect.editing && !connect.advanced)}
         ${keep && !usingOAuth ? `<small class="connect-hint">${escape(keep)}</small>` : ""}
-        ${connectField("Your name on sent mail", "connect-name", connect.displayName, "text", "name", false)}
+        ${connectField(t("Your name on sent mail"), "connect-name", connect.displayName, "text", "name", false)}
         ${connect.note ? `<p class="auth-notice" role="status">${escape(connect.note)}</p>` : ""}
         ${servers}
         ${trust}
         ${connect.error ? `<p class="auth-error">${escape(connect.error)}</p>` : ""}
-        <button class="auth-primary" type="submit" ${connect.busy ? "disabled" : ""}>${connect.busy ? escape(connect.status || "Checking the connection") : connect.editing ? "Check and save" : "Sign in"}</button>
-        ${oauthReady && !usingOAuth && !jmap ? `<button class="auth-secondary" type="button" data-action="connect-oauth" ${connect.busy ? "disabled" : ""}>${icon("key", 17)}Sign in with ${providerName}</button>` : ""}
+        <button class="auth-primary" type="submit" ${connect.busy ? "disabled" : ""}>${connect.busy ? escape(connect.status || t("Checking the connection")) : connect.editing ? t("Check and save") : t("Sign in")}</button>
+        ${oauthReady && !usingOAuth && !jmap ? `<button class="auth-secondary" type="button" data-action="connect-oauth" ${connect.busy ? "disabled" : ""}>${icon("key", 17)}${t("Sign in with {providerName}", { providerName })}</button>` : ""}
       </form>
-      <div class="auth-options"><button data-action="connect-advanced">${connect.advanced ? "Hide servers" : "Servers"}</button><button data-action="connect-cancel">${connect.editing && local.mailbox ? "Cancel" : "Back"}</button></div>`;
+      <div class="auth-options"><button data-action="connect-advanced">${connect.advanced ? t("Hide servers") : t("Servers")}</button><button data-action="connect-cancel">${connect.editing && local.mailbox ? t("Cancel") : t("Back")}</button></div>`;
 }
 
 function chooseFolder(folder: Folder): void {
@@ -15327,7 +15549,7 @@ root.addEventListener("click", (event) => {
 		const listed = state.messages.find((item) => item.id === messageId);
 		const invite = listed && fullMessage(listed)?.calendarInvite;
 		if (invite && (!serverless() || localMode())) {
-			calendarInviteStatus.set(messageId, { text: "Adding event", state: "busy" });
+			calendarInviteStatus.set(messageId, { text: t("Adding event"), state: "busy" });
 			render();
 			void addInvitation(state.auth.serverUrl, invite.ical, render)
 				.then((message) => {
@@ -15335,7 +15557,7 @@ root.addEventListener("click", (event) => {
 					render();
 				})
 				.catch((error: unknown) => {
-					calendarInviteStatus.set(messageId, { text: error instanceof Error ? error.message : "Event could not be added", state: "failed" });
+					calendarInviteStatus.set(messageId, { text: error instanceof Error ? error.message : t("Event could not be added"), state: "failed" });
 					render();
 				});
 		}
@@ -15383,7 +15605,7 @@ root.addEventListener("click", (event) => {
 			})
 			.catch((error: unknown) => {
 				calendarInviteStatus.set(messageId, {
-					text: error instanceof Error ? error.message : "The calendar could not be changed",
+					text: error instanceof Error ? error.message : t("The calendar could not be changed"),
 					state: "failed",
 					...(before?.answer && { answer: before.answer }),
 				});
@@ -15626,7 +15848,7 @@ root.addEventListener("click", (event) => {
 		const at = new Date(value);
 
 		if (!value || !Number.isFinite(at.valueOf())) {
-			toast("Pick a date and time", "error");
+			toast(t("Pick a date and time"), "error");
 			return;
 		}
 
@@ -15642,7 +15864,7 @@ root.addEventListener("click", (event) => {
 		}
 
 		if (state.compose.scheduling && !state.compose.scheduleAt) {
-			state.compose.scheduleAt = localInputValue(schedulePresets().find((preset) => preset.label === "Tomorrow morning")?.at ?? new Date());
+			state.compose.scheduleAt = localInputValue(schedulePresets().find((preset) => preset.label === t("Tomorrow morning"))?.at ?? new Date());
 		}
 	} else if (action === "schedule-preset" && actionable.dataset.at) {
 		void submitCompose(true, new Date(actionable.dataset.at));
@@ -15652,7 +15874,7 @@ root.addEventListener("click", (event) => {
 		const at = new Date(value);
 
 		if (!value || !Number.isFinite(at.valueOf())) {
-			state.compose.error = "Pick a date and time";
+			state.compose.error = t("Pick a date and time");
 			render();
 			return;
 		}
@@ -15670,7 +15892,7 @@ root.addEventListener("click", (event) => {
 		const id = actionable.dataset.id;
 		void scheduledAction(id, async () => {
 			replaceScheduled(await rescheduleMessage(state.auth.serverUrl, id, new Date()));
-			return "It will be sent within a minute";
+			return t("It will be sent within a minute");
 		});
 		return;
 	} else if (action === "scheduled-cancel" && actionable.dataset.id) {
@@ -15681,10 +15903,10 @@ root.addEventListener("click", (event) => {
 			item?.status === "failed"
 				? Promise.resolve(true)
 				: confirmDialog({
-						title: "Cancel this scheduled message?",
-						message: "It will not be sent and cannot be recovered.",
-						confirm: "Cancel message",
-						cancel: "Keep it",
+						title: t("Cancel this scheduled message?"),
+						message: t("It will not be sent and cannot be recovered."),
+						confirm: t("Cancel message"),
+						cancel: t("Keep it"),
 						danger: true,
 					});
 
@@ -15693,7 +15915,7 @@ root.addEventListener("click", (event) => {
 			void scheduledAction(id, async () => {
 				await cancelScheduledMessage(state.auth.serverUrl, id);
 				scheduledState.items = scheduledState.items.filter((entry) => entry.id !== id);
-				return item?.status === "failed" ? "The message was deleted" : "The message will not be sent";
+				return item?.status === "failed" ? t("The message was deleted") : t("The message will not be sent");
 			});
 		});
 		return;
@@ -15727,15 +15949,15 @@ root.addEventListener("click", (event) => {
 		void pgpAction(async () => {
 			pgp.published = await publishKey(state.auth.serverUrl, publicKeyText(fingerprint));
 			return pgp.published.some((entry) => entry.fingerprint === fingerprint && entry.autocrypt)
-				? "The key is published. Other mail apps can find it through Web Key Directory, and mail you send carries it"
-				: "The key is published. Other mail apps can now find it through Web Key Directory";
+				? t("The key is published. Other mail apps can find it through Web Key Directory, and mail you send carries it")
+				: t("The key is published. Other mail apps can now find it through Web Key Directory");
 		});
 		return;
 	} else if (action === "pgp-unpublish" && actionable.dataset.fingerprint) {
 		const fingerprint = actionable.dataset.fingerprint;
 		void pgpAction(async () => {
 			pgp.published = await unpublishKey(state.auth.serverUrl, fingerprint);
-			return "The key is no longer published";
+			return t("The key is no longer published");
 		});
 		return;
 	} else if (action === "pgp-export-private" && actionable.dataset.fingerprint) {
@@ -15749,13 +15971,13 @@ root.addEventListener("click", (event) => {
 		const absent = missingKeys().some((item) => item.summary.fingerprint === fingerprint);
 
 		void confirmDialog({
-			title: absent ? "Remove this key from your list?" : "Remove this private key?",
+			title: absent ? t("Remove this key from your list?") : t("Remove this private key?"),
 			message: absent
-				? "Its private key is not on this device. Devices that hold it keep their copy, and other devices stop asking for it."
+				? t("Its private key is not on this device. Devices that hold it keep their copy, and other devices stop asking for it.")
 				: keyring.deviceOnly
-					? "The private key is deleted from this device and taken off your list. Mail encrypted to it can no longer be read here unless you have a backup."
-					: "Mail encrypted to it can no longer be read unless you have a backup.",
-			confirm: "Remove key",
+					? t("The private key is deleted from this device and taken off your list. Mail encrypted to it can no longer be read here unless you have a backup.")
+					: t("Mail encrypted to it can no longer be read unless you have a backup."),
+			confirm: t("Remove key"),
 			danger: true,
 		}).then((remove) => {
 			if (!remove) return;
@@ -15765,7 +15987,7 @@ root.addEventListener("click", (event) => {
 				}
 
 				await removeOwnKey(fingerprint);
-				return "The key was removed";
+				return t("The key was removed");
 			});
 		});
 		return;
@@ -15773,7 +15995,7 @@ root.addEventListener("click", (event) => {
 		const { email, fingerprint } = actionable.dataset;
 		void pgpAction(async () => {
 			await removeContactKey(email, fingerprint);
-			return `The key for ${email} was removed`;
+			return t("The key for {email} was removed", { email });
 		});
 		return;
 	} else if (action === "settings-tab" && actionable.dataset.tab) {
@@ -15816,7 +16038,7 @@ root.addEventListener("click", (event) => {
 				if (first) {
 					state.compose.sign = first;
 				} else {
-					pgp.error = `You have no OpenPGP key or S/MIME certificate for ${composeAddress()} that can sign`;
+					pgp.error = t("You have no OpenPGP key or S/MIME certificate for {composeAddress} that can sign", { composeAddress: composeAddress() });
 				}
 
 				render();
@@ -15847,15 +16069,15 @@ root.addEventListener("click", (event) => {
 	} else if (action === "smime-remove-own" && actionable.dataset.fingerprint) {
 		const fingerprint = actionable.dataset.fingerprint;
 		void confirmDialog({
-			title: "Remove this certificate?",
-			message: "Its private key is deleted here. Mail encrypted to it can no longer be read unless you still have the certificate file.",
-			confirm: "Remove certificate",
+			title: t("Remove this certificate?"),
+			message: t("Its private key is deleted here. Mail encrypted to it can no longer be read unless you still have the certificate file."),
+			confirm: t("Remove certificate"),
 			danger: true,
 		}).then((remove) => {
 			if (!remove) return;
 			void pgpAction(async () => {
 				await removeOwnCertificate(fingerprint);
-				return "The certificate was removed";
+				return t("The certificate was removed");
 			});
 		});
 		return;
@@ -15864,21 +16086,21 @@ root.addEventListener("click", (event) => {
 		void pgpAction(async () => {
 			await removeContactCertificate(email, fingerprint);
 			reopenCertificateMail(fingerprint);
-			return `The certificate for ${email} was removed`;
+			return t("The certificate for {email} was removed", { email });
 		});
 		return;
 	} else if (action === "smime-trust" && actionable.dataset.fingerprint) {
 		const fingerprint = actionable.dataset.fingerprint;
 		void confirmDialog({
-			title: "Trust this certificate?",
-			message: `No certificate authority on the trusted list vouches for it, so anyone could have made it. Trust it only after you compared this fingerprint with its owner in another way: ${groupedFingerprint(fingerprint)}`,
-			confirm: "Trust certificate",
+			title: t("Trust this certificate?"),
+			message: `${t("No certificate authority on the trusted list vouches for it, so anyone could have made it. Trust it only after you compared this fingerprint with its owner in another way:")} ${groupedFingerprint(fingerprint)}`,
+			confirm: t("Trust certificate"),
 		}).then((trust) => {
 			if (!trust) return;
 			void pgpAction(async () => {
 				await setCertificateTrusted(fingerprint, true);
 				reopenCertificateMail(fingerprint);
-				return "You now trust this certificate";
+				return t("You now trust this certificate");
 			});
 		});
 		return;
@@ -15887,7 +16109,7 @@ root.addEventListener("click", (event) => {
 		void pgpAction(async () => {
 			await setCertificateTrusted(fingerprint, false);
 			reopenCertificateMail(fingerprint);
-			return "You no longer trust this certificate";
+			return t("You no longer trust this certificate");
 		});
 		return;
 	} else if (action === "pgp-unlock") {
@@ -15914,7 +16136,7 @@ root.addEventListener("click", (event) => {
 		void pgpAction(async () => {
 			await clearKeyringPassphrase();
 			await rememberUnlock(false);
-			return "The passphrase was removed";
+			return t("The passphrase was removed");
 		});
 		return;
 	} else if (action === "mobile-navigation") {
@@ -15971,14 +16193,18 @@ root.addEventListener("click", (event) => {
 	} else if (action === "forwarding-remove") {
 		void changeMailRules(
 			() => removeForwarding(state.auth.serverUrl),
-			"Forwarding is off",
+			t("Forwarding is off"),
 			rules.state?.forwarding?.verified
-				? { title: `Stop forwarding to ${rules.state.forwarding.target}?`, message: "New mail stays in this mailbox only.", confirm: "Stop forwarding" }
+				? {
+						title: t("Stop forwarding to {target}?", { target: rules.state.forwarding.target }),
+						message: t("New mail stays in this mailbox only."),
+						confirm: t("Stop forwarding"),
+					}
 				: undefined,
 		);
 	} else if (action === "two-factor-saved") {
 		twoFactor.recoveryCodes = null;
-		twoFactor.message = "Two-factor sign-in is on. Other devices were signed out.";
+		twoFactor.message = t("Two-factor sign-in is on. Other devices were signed out.");
 		void loadTwoFactor();
 	} else if (action === "two-factor-cancel") {
 		twoFactor.enrollment = null;
@@ -16012,14 +16238,14 @@ root.addEventListener("click", (event) => {
 		return;
 	} else if (action === "copy-send-example") {
 		void navigator.clipboard.writeText(sendApiExample()).then(
-			() => toast("Copied", "success"),
-			() => toast("Could not copy", "error"),
+			() => toast(t("Copied"), "success"),
+			() => toast(t("Could not copy"), "error"),
 		);
 		return;
 	} else if (action === "copy-connection-value" && actionable.dataset.value) {
 		void navigator.clipboard.writeText(actionable.dataset.value).then(
-			() => toast("Copied", "success"),
-			() => toast("Could not copy", "error"),
+			() => toast(t("Copied"), "success"),
+			() => toast(t("Could not copy"), "error"),
 		);
 		return;
 	} else if (action === "copy-app-password" && mailApps.created) {
@@ -16063,7 +16289,7 @@ root.addEventListener("click", (event) => {
 		root.querySelector<HTMLElement>('[data-action="open-storage-details"]')?.focus();
 		return;
 	} else if (action === "copy-pgp-fingerprint" && actionable.dataset.fingerprint) {
-		void navigator.clipboard.writeText(actionable.dataset.fingerprint).then(() => toast("Key fingerprint copied."), reportActionError);
+		void navigator.clipboard.writeText(actionable.dataset.fingerprint).then(() => toast(t("Key fingerprint copied.")), reportActionError);
 		return;
 	} else if (action === "show-details" && actionable.dataset.message) {
 		void showDetails(actionable.dataset.message);
@@ -16076,9 +16302,9 @@ root.addEventListener("click", (event) => {
 	} else if (action === "copy-details" && details.data) {
 		const text = details.tab === "source" ? details.data.source : details.data.headers.map((header) => `${header.name}: ${header.value}`).join("\n");
 		void navigator.clipboard.writeText(text).then(() => {
-			actionable.textContent = "Copied";
+			actionable.textContent = t("Copied");
 			setTimeout(() => {
-				actionable.textContent = details.tab === "source" ? "Copy source" : "Copy headers";
+				actionable.textContent = details.tab === "source" ? t("Copy source") : t("Copy headers");
 			}, 1500);
 		});
 		return;
@@ -16093,7 +16319,7 @@ root.addEventListener("click", (event) => {
 		return;
 	} else if (action === "copy-domain-invitation" && state.domainManagement.createdInvitation) {
 		void navigator.clipboard.writeText(state.domainManagement.createdInvitation.secret);
-		state.domainManagement.message = "Invitation copied";
+		state.domainManagement.message = t("Invitation copied");
 	} else if (action === "test-mail-account" && actionable.dataset.mailAccount) {
 		void testStoredMailAccount(actionable.dataset.mailAccount);
 		return;
@@ -16144,7 +16370,7 @@ root.addEventListener("click", (event) => {
 			[next[index], next[target]] = [next[target]!, next[index]!];
 			filters.draft = null;
 			filters.index = -1;
-			void storeFilters(next, "The order was saved.");
+			void storeFilters(next, t("The order was saved."));
 		}
 
 		return;
@@ -16154,9 +16380,9 @@ root.addEventListener("click", (event) => {
 
 		if (rule) {
 			void confirmDialog({
-				title: `Delete the rule ${rule.name}?`,
-				message: "Mail that it already filed stays where it is.",
-				confirm: "Delete rule",
+				title: t("Delete the rule {name}?", { name: rule.name }),
+				message: t("Mail that it already filed stays where it is."),
+				confirm: t("Delete rule"),
 				danger: true,
 			}).then((remove) => {
 				if (!remove) return;
@@ -16164,7 +16390,7 @@ root.addEventListener("click", (event) => {
 				filters.index = -1;
 				void storeFilters(
 					filters.rules.filter((candidate) => candidate !== rule),
-					"The rule was deleted.",
+					t("The rule was deleted."),
 				);
 			});
 		}
@@ -16183,9 +16409,11 @@ root.addEventListener("click", (event) => {
 		void importAction(() => stopImport(state.auth.serverUrl));
 		return;
 	} else if (action === "import-forget") {
-		void confirmDialog({ title: "Forget this server?", message: "Mail that was already copied stays here.", confirm: "Forget server" }).then((forget) => {
-			if (forget) void importAction(() => forgetImport(state.auth.serverUrl));
-		});
+		void confirmDialog({ title: t("Forget this server?"), message: t("Mail that was already copied stays here."), confirm: t("Forget server") }).then(
+			(forget) => {
+				if (forget) void importAction(() => forgetImport(state.auth.serverUrl));
+			},
+		);
 
 		return;
 	} else if (action === "refresh-mail") {
@@ -16249,12 +16477,13 @@ root.addEventListener("click", (event) => {
 		const memberId = actionable.dataset.member;
 
 		void confirmDialog({
-			title: `Remove ${actionable.dataset.memberEmail ?? "this member"}?`,
-			message: "The shared mailbox closes on their devices.",
-			confirm: "Remove member",
+			title: t("Remove {memberEmail}?", { memberEmail: actionable.dataset.memberEmail ?? t("this member") }),
+			message: t("The shared mailbox closes on their devices."),
+			confirm: t("Remove member"),
 			danger: true,
 		}).then((remove) => {
-			if (remove) void changeDomainShared((domainId) => removeDomainSharedMember(state.auth.serverUrl, domainId, sharedId, memberId), "The member was removed");
+			if (remove)
+				void changeDomainShared((domainId) => removeDomainSharedMember(state.auth.serverUrl, domainId, sharedId, memberId), t("The member was removed"));
 		});
 
 		return;
@@ -16263,7 +16492,7 @@ root.addEventListener("click", (event) => {
 		const show = actionable.checked;
 		void changeDomainShared(
 			(domainId) => setDomainSharedMemberName(state.auth.serverUrl, domainId, sharedId, show),
-			show ? "Replies show the member's name" : "Replies show only the shared name",
+			show ? t("Replies show the member's name") : t("Replies show only the shared name"),
 		);
 		return;
 	} else if (action === "open-shared" && actionable.dataset.shared) {
@@ -16279,7 +16508,7 @@ root.addEventListener("click", (event) => {
 		addMailbox();
 		return;
 	} else if (action === "push-test") {
-		void pushAction(() => testPush(state.auth.serverUrl, sessionSlot()), "A test notification is on its way.");
+		void pushAction(() => testPush(state.auth.serverUrl, sessionSlot()), t("A test notification is on its way."));
 		return;
 	} else if (action === "cancel-add-mailbox") {
 		cancelAddingMailbox();
@@ -16469,6 +16698,8 @@ root.addEventListener("input", (event) => {
 		accountProfile.draft = input.value;
 		accountProfile.message = "";
 		accountProfile.error = "";
+	} else if (name === "app-language") {
+		void changeLanguage(input.value);
 	} else if (name === "date-format") {
 		setDateFormatPreference(input.value);
 		render();
@@ -16496,14 +16727,14 @@ root.addEventListener("input", (event) => {
 		const preview = (input as HTMLInputElement).checked;
 		void pushAction(
 			() => setPushPreview(state.auth.serverUrl, sessionSlot(), preview),
-			preview ? "Notifications show the sender and subject." : "Notifications only say that new mail arrived.",
+			preview ? t("Notifications show the sender and subject.") : t("Notifications only say that new mail arrived."),
 		);
 	} else if (name === "background-tray" || name === "background-login") {
 		void changeBackground(name, (input as HTMLInputElement).checked);
 	} else if (name === "notifications-local") {
 		const enabled = (input as HTMLInputElement).checked;
 		void setLocalBackground(enabled)
-			.then(() => toast(enabled ? "RabbitMail checks for new mail in the background." : "Background checks are off.", "success"))
+			.then(() => toast(enabled ? t("RabbitMail checks for new mail in the background.") : t("Background checks are off."), "success"))
 			.catch((error) => {
 				setLocalBackground(false).catch(() => undefined);
 				toast(error instanceof Error ? error.message : String(error), "error");
@@ -16559,7 +16790,7 @@ root.addEventListener("input", (event) => {
 		const checked = (input as HTMLInputElement).checked;
 		void storeFilters(
 			filters.rules.map((rule, position) => (position === index ? { ...rule, enabled: checked } : rule)),
-			checked ? "The rule is on." : "The rule is off.",
+			checked ? t("The rule is on.") : t("The rule is off."),
 		);
 	} else if (name === "import-host") {
 		mailImport.host = input.value;
@@ -16732,9 +16963,9 @@ root.addEventListener("submit", (event) => {
 	} else if (form.dataset.form?.startsWith("two-factor-")) {
 		void submitTwoFactor(form.dataset.form, (event as SubmitEvent).submitter?.hasAttribute("data-two-factor-disable") ?? false);
 	} else if (form.dataset.form === "forwarding-request") {
-		void changeMailRules(() => requestForwarding(state.auth.serverUrl, rules.target.trim()), "Check that inbox for the code");
+		void changeMailRules(() => requestForwarding(state.auth.serverUrl, rules.target.trim()), t("Check that inbox for the code"));
 	} else if (form.dataset.form === "forwarding-confirm") {
-		void changeMailRules(() => confirmForwarding(state.auth.serverUrl, rules.code), "Forwarding is on");
+		void changeMailRules(() => confirmForwarding(state.auth.serverUrl, rules.code), t("Forwarding is on"));
 	} else if (form.dataset.form === "filter-rule") {
 		void submitFilter();
 	} else if (form.dataset.form === "label-create" || form.dataset.form === "label-edit") {
@@ -16756,7 +16987,7 @@ root.addEventListener("submit", (event) => {
 					startsOn: reply.startsOn || null,
 					endsOn: reply.endsOn || null,
 				}),
-			reply.enabled ? "Auto-reply is on" : "Auto-reply is off",
+			reply.enabled ? t("Auto-reply is on") : t("Auto-reply is off"),
 		);
 	} else if (form.dataset.form === "mail-account") {
 		void submitMailAccount();
@@ -16799,7 +17030,7 @@ root.addEventListener("submit", (event) => {
 		const email = String(data.get("email") ?? "").trim();
 		void changeDomainShared(
 			(domainId) => createDomainSharedMailbox(state.auth.serverUrl, domainId, email, String(data.get("displayName") ?? "").trim()),
-			`${email} was added`,
+			t("{email} was added", { email }),
 			form,
 		);
 	} else if (form.dataset.form === "domain-shared-member" && form.dataset.shared) {
@@ -16808,7 +17039,7 @@ root.addEventListener("submit", (event) => {
 		const sharedId = form.dataset.shared;
 		void changeDomainShared(
 			(domainId) => setDomainSharedMember(state.auth.serverUrl, domainId, sharedId, email, String(data.get("role")) as SharedRole),
-			`${email} can open it now`,
+			t("{email} can open it now", { email }),
 			form,
 		);
 	} else if (form.dataset.form === "domain-mailbox-limits") {
@@ -16978,7 +17209,7 @@ root.addEventListener("change", (event) => {
 		const sharedId = input.dataset.domainSharedRole;
 		const email = input.dataset.memberEmail ?? "";
 		const role = input.value as SharedRole;
-		void changeDomainShared((domainId) => setDomainSharedMember(state.auth.serverUrl, domainId, sharedId, email, role), "Access changed");
+		void changeDomainShared((domainId) => setDomainSharedMember(state.auth.serverUrl, domainId, sharedId, email, role), t("Access changed"));
 		return;
 	}
 	if (rememberCalendarFields(root, event.target, true)) render();
@@ -16997,7 +17228,7 @@ root.addEventListener("change", (event) => {
 			void scheduledAction(id, async () => {
 				const item = await rescheduleMessage(state.auth.serverUrl, id, at);
 				replaceScheduled(item);
-				return `It will be sent ${scheduleTimeText(new Date(item.sendAt))}`;
+				return t("It will be sent {time}", { time: scheduleTimeText(new Date(item.sendAt)) });
 			});
 		}
 
@@ -17055,7 +17286,7 @@ root.addEventListener("change", (event) => {
 		const file = input.files?.[0];
 
 		if (file && file.size > 1024 * 1024) {
-			reportActionError(new Error("The file is too large to be a certificate"));
+			reportActionError(new Error(t("The file is too large to be a certificate")));
 		} else if (file) {
 			void file.arrayBuffer().then((buffer) => {
 				const bytes = new Uint8Array(buffer);
@@ -17068,7 +17299,7 @@ root.addEventListener("change", (event) => {
 					return;
 				}
 
-				void pgpAction(async () => `The certificate for ${(await importContactCertificates(bytes)).join(", ")} was added`);
+				void pgpAction(async () => t("The certificate for {addresses} was added", { addresses: (await importContactCertificates(bytes)).join(", ") }));
 			}, reportActionError);
 		}
 
@@ -17383,7 +17614,7 @@ async function start(): Promise<void> {
 			toast(returned.error, "error");
 		}
 	} else if (returned?.linked) {
-		toast(`Your ${returned.linked} sign-in is linked. You can now sign in with it.`);
+		toast(t("Your {linked} sign-in is linked. You can now sign in with it.", { linked: returned.linked }));
 	}
 }
 

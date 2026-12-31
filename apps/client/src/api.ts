@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { AuthenticationResponseJSON, CreationOptionsJSON, RegistrationResponseJSON, RequestOptionsJSON } from "@rabbit-company/webauthn";
 import type { CalendarOccurrence, EncryptedVaultObject, MailLabel, VaultObjectDescriptor, VaultRegistration, WrappedKeyEnvelope } from "@rabbitmail/protocol";
 import { markTurnstileRequired, solveTurnstile, turnstileFields, type TurnstileAction } from "./turnstile.ts";
@@ -589,7 +590,7 @@ export interface OfflineSource {
 	remove(path: string): Promise<void>;
 }
 
-export const UNREACHABLE = "RabbitMail Server could not be reached. Check your connection and try again";
+export const UNREACHABLE = t("RabbitMail Server could not be reached. Check your connection and try again");
 const OFFLINE_TIMEOUT_MS = 10_000;
 const PROBE_TIMEOUT_MS = 5000;
 const PROBE_FRESH_MS = 3000;
@@ -805,7 +806,7 @@ async function requestIn<T>(slot: string, serverUrl: string, path: string, optio
 	if (!response.ok) {
 		throw new ApiError(
 			response.status,
-			typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`,
+			typeof body.error === "string" ? body.error : t("Request failed with status {status}", { status: response.status }),
 			body.twoFactorRequired === true,
 			body.turnstileRequired === true,
 			body.alreadySent === true,
@@ -1667,7 +1668,10 @@ export async function deleteVaultObject(serverUrl: string, id: string): Promise<
 		}).then(async (response) => {
 			if (!response.ok) {
 				const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-				throw new ApiError(response.status, typeof body.error === "string" ? body.error : `Request failed with status ${response.status}`);
+				throw new ApiError(
+					response.status,
+					typeof body.error === "string" ? body.error : t("Request failed with status {status}", { status: response.status }),
+				);
 			}
 		}),
 	);

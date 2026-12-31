@@ -1,3 +1,4 @@
+import { plural, t } from "./i18n.ts";
 import type { VaultRegistration } from "@rabbitmail/protocol";
 import { decryptVaultObject, encryptVaultObject, type UnlockedVault } from "@rabbitmail/vault";
 import { createPrivateAlias, deletePrivateAlias, listPrivateAliases, updatePrivateAlias, type PrivateAlias, type PrivateAliasState } from "./api.ts";
@@ -113,7 +114,7 @@ export async function loadPrivateAliases(context: AliasContext, repaint: () => v
 		await apply(await listPrivateAliases(context.serverUrl), context);
 		book.error = "";
 	} catch (error) {
-		book.error = error instanceof Error ? error.message : "Aliases could not be loaded";
+		book.error = error instanceof Error ? error.message : t("Aliases could not be loaded");
 	} finally {
 		book.loading = false;
 		book.loaded = true;
@@ -176,12 +177,14 @@ function noteText(alias: PrivateAlias): string | null {
 function activity(alias: PrivateAlias): string {
 	const parts = [
 		alias.received === 0
-			? "Nothing received yet"
-			: `${alias.received} received${alias.lastReceivedAt ? `, last on ${displayDate(new Date(alias.lastReceivedAt))}` : ""}`,
+			? t("Nothing received yet")
+			: alias.lastReceivedAt
+				? t("{count} received, last on {date}", { count: alias.received, date: displayDate(new Date(alias.lastReceivedAt)) })
+				: t("{count} received", { count: alias.received }),
 	];
 
 	if (alias.refused > 0) {
-		parts.push(`${alias.refused} refused while off`);
+		parts.push(t("{count} refused while off", { count: alias.refused }));
 	}
 
 	return parts.join(". ");
@@ -199,22 +202,22 @@ function row(alias: PrivateAlias): string {
 	const editing = book.editing === alias.address;
 	const noteHtml = editing
 		? `<form class="alias-note-form" data-form="alias-note" data-address="${escape(alias.address)}">
-          <input data-alias-field="draft" value="${escape(book.draft)}" maxlength="${NOTE_LIMIT}" placeholder="What is this address for?" aria-label="Note for ${escape(alias.address)}" autocomplete="off">
-          <button type="submit" class="secondary-button" ${busy ? "disabled" : ""}>Save</button>
-          <button type="button" class="text-button" data-action="alias-note-cancel">Cancel</button>
+          <input data-alias-field="draft" value="${escape(book.draft)}" maxlength="${NOTE_LIMIT}" placeholder="${t("What is this address for?")}" aria-label="${t("Note for {address}", { address: escape(alias.address) })}" autocomplete="off">
+          <button type="submit" class="secondary-button" ${busy ? "disabled" : ""}>${t("Save")}</button>
+          <button type="button" class="text-button" data-action="alias-note-cancel">${t("Cancel")}</button>
         </form>`
 		: note === null
-			? `<span class="alias-note alias-note-locked">${icon("lock", 13)}Unlock your mailbox to read this note</span>`
-			: `<span class="alias-note${note ? "" : " alias-note-empty"}">${escape(note || "No note")}</span>${own ? `<button type="button" class="text-button" data-action="alias-note-edit" data-address="${escape(alias.address)}">${note ? "Edit" : "Add note"}</button>` : ""}`;
+			? `<span class="alias-note alias-note-locked">${icon("lock", 13)}${t("Unlock your mailbox to read this note")}</span>`
+			: `<span class="alias-note${note ? "" : " alias-note-empty"}">${escape(note || t("No note"))}</span>${own ? `<button type="button" class="text-button" data-action="alias-note-edit" data-address="${escape(alias.address)}">${note ? t("Edit") : t("Add note")}</button>` : ""}`;
 	const controls = own
-		? `<button type="button" class="alias-switch${alias.enabled ? " on" : ""}" role="switch" aria-checked="${alias.enabled}" aria-label="${alias.enabled ? "Switch off" : "Switch on"} ${escape(alias.address)}" data-action="alias-toggle" data-address="${escape(alias.address)}" ${busy ? "disabled" : ""}><span></span></button>
-        <button type="button" class="icon-button alias-delete" data-action="alias-delete" data-address="${escape(alias.address)}" aria-label="Delete ${escape(alias.address)}" title="Delete" ${busy ? "disabled" : ""}>${icon("trash", 16)}</button>`
-		: `<span class="alias-managed">Added by your administrator</span>`;
+		? `<button type="button" class="alias-switch${alias.enabled ? " on" : ""}" role="switch" aria-checked="${alias.enabled}" aria-label="${alias.enabled ? t("Switch off") : t("Switch on")} ${escape(alias.address)}" data-action="alias-toggle" data-address="${escape(alias.address)}" ${busy ? "disabled" : ""}><span></span></button>
+        <button type="button" class="icon-button alias-delete" data-action="alias-delete" data-address="${escape(alias.address)}" aria-label="${t("Delete {address}", { address: escape(alias.address) })}" title="${t("Delete")}" ${busy ? "disabled" : ""}>${icon("trash", 16)}</button>`
+		: `<span class="alias-managed">${t("Added by your administrator")}</span>`;
 
 	return `
     <li class="alias-row${alias.enabled ? "" : " alias-off"}${book.fresh === alias.address ? " alias-fresh" : ""}">
       <div class="alias-main">
-        <div class="alias-address"><code>${escape(alias.address)}</code><button type="button" class="connection-copy" data-action="alias-copy" data-address="${escape(alias.address)}" aria-label="Copy ${escape(alias.address)}" title="Copy">${icon("copy", 14)}</button>${alias.enabled ? "" : `<span class="alias-badge">Off</span>`}</div>
+        <div class="alias-address"><code>${escape(alias.address)}</code><button type="button" class="connection-copy" data-action="alias-copy" data-address="${escape(alias.address)}" aria-label="${t("Copy {address}", { address: escape(alias.address) })}" title="${t("Copy")}">${icon("copy", 14)}</button>${alias.enabled ? "" : `<span class="alias-badge">${t("Off")}</span>`}</div>
         ${own || alias.note ? `<div class="alias-note-line">${noteHtml}</div>` : ""}
         <small>${escape(activity(alias))}</small>
       </div>
@@ -226,22 +229,24 @@ function listBody(): string {
 	const shown = book.items.filter(matches);
 
 	if (book.items.length === 0) {
-		return `<p class="domain-help alias-empty">You have no aliases yet.</p>`;
+		return `<p class="domain-help alias-empty">${t("You have no aliases yet.")}</p>`;
 	}
 
-	return shown.length > 0 ? `<ul class="alias-items">${shown.map(row).join("")}</ul>` : `<p class="domain-help alias-empty">No alias matches your search.</p>`;
+	return shown.length > 0
+		? `<ul class="alias-items">${shown.map(row).join("")}</ul>`
+		: `<p class="domain-help alias-empty">${t("No alias matches your search.")}</p>`;
 }
 
 export function privateAliasesSection(): string {
 	if (!book.loaded) {
-		return `<section class="domain-section"><div class="domain-loading"><span class="auth-spinner"></span><p>Loading aliases</p></div></section>`;
+		return `<section class="domain-section"><div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading aliases")}</p></div></section>`;
 	}
 
 	if (book.domains.length === 0) {
 		return `
       <section class="domain-section">
-        <div class="domain-section-heading"><div><span class="eyebrow">Private aliases</span><h3>Not available for this mailbox</h3></div></div>
-        <p class="domain-help">Aliases need a mailbox on a verified domain. Ask your administrator to set one up.</p>
+        <div class="domain-section-heading"><div><span class="eyebrow">${t("Private aliases")}</span><h3>${t("Not available for this mailbox")}</h3></div></div>
+        <p class="domain-help">${t("Aliases need a mailbox on a verified domain. Ask your administrator to set one up.")}</p>
       </section>`;
 	}
 
@@ -250,23 +255,23 @@ export function privateAliasesSection(): string {
 	const creating = book.busy === "create";
 	const domainChoice =
 		book.domains.length > 1
-			? `<label for="alias-domain"><span>Domain</span><select id="alias-domain" data-alias-field="domain">${book.domains
+			? `<label for="alias-domain"><span>${t("Domain")}</span><select id="alias-domain" data-alias-field="domain">${book.domains
 					.map((domain) => `<option value="${escape(domain)}" ${domain === book.domain ? "selected" : ""}>@${escape(domain)}</option>`)
 					.join("")}</select></label>`
 			: "";
 
 	return `
     <section class="domain-section">
-      <div class="domain-section-heading"><div><span class="eyebrow">Private aliases</span><h3>Hide your address</h3></div></div>
-      <p class="domain-help">Give every website its own random address. Mail to it arrives in your Inbox and you can reply from it. When an address starts getting spam, switch it off, and you also know which site gave it away. Your own programs can create aliases too, with an API key from Import and apps.</p>
+      <div class="domain-section-heading"><div><span class="eyebrow">${t("Private aliases")}</span><h3>${t("Hide your address")}</h3></div></div>
+      <p class="domain-help">${t("Give every website its own random address. Mail to it arrives in your Inbox and you can reply from it. When an address starts getting spam, switch it off, and you also know which site gave it away. Your own programs can create aliases too, with an API key from Import and apps.")}</p>
       <form class="alias-create" data-form="alias-create">
-        <label for="alias-note"><span>Note, only you can read it</span><input id="alias-note" data-alias-field="note" value="${escape(book.note)}" maxlength="${NOTE_LIMIT}" placeholder="Online shop" autocomplete="off"></label>
-        <label for="alias-prefix"><span>Start of the address (optional)</span><input id="alias-prefix" data-alias-field="prefix" value="${escape(book.prefix)}" maxlength="24" placeholder="shop" autocomplete="off" spellcheck="false"></label>
+        <label for="alias-note"><span>${t("Note, only you can read it")}</span><input id="alias-note" data-alias-field="note" value="${escape(book.note)}" maxlength="${NOTE_LIMIT}" placeholder="${t("Online shop")}" autocomplete="off"></label>
+        <label for="alias-prefix"><span>${t("Start of the address (optional)")}</span><input id="alias-prefix" data-alias-field="prefix" value="${escape(book.prefix)}" maxlength="24" placeholder="shop" autocomplete="off" spellcheck="false"></label>
         ${domainChoice}
-        <button class="primary-button" type="submit" ${creating || full ? "disabled" : ""}>${creating ? "Creating" : "Create alias"}</button>
+        <button class="primary-button" type="submit" ${creating || full ? "disabled" : ""}>${creating ? t("Creating") : t("Create alias")}</button>
       </form>
-      <p class="domain-help">${full ? `You have reached the limit of ${book.limit} aliases. Delete one to make room.` : `Leave the start empty for a fully random address. The start is part of the address, so whoever you give it to sees it. Notes are encrypted on this device before they are saved. You have ${own} ${own === 1 ? "alias" : "aliases"}, and a mailbox can have ${book.limit} in total.`}</p>
-      ${book.items.length > 6 ? `<label class="alias-search" for="alias-search">${icon("search", 15)}<input id="alias-search" type="search" data-alias-search value="${escape(book.query)}" placeholder="Search aliases and notes" autocomplete="off"></label>` : ""}
+      <p class="domain-help">${full ? t("You have reached the limit of {limit} aliases. Delete one to make room.", { limit: book.limit }) : `${t("Leave the start empty for a fully random address. The start is part of the address, so whoever you give it to sees it. Notes are encrypted on this device before they are saved.")} ${plural(own, "You have {count} alias, and a mailbox can have {limit} in total.", "You have {count} aliases, and a mailbox can have {limit} in total.", { limit: book.limit })}`}</p>
+      ${book.items.length > 6 ? `<label class="alias-search" for="alias-search">${icon("search", 15)}<input id="alias-search" type="search" data-alias-search value="${escape(book.query)}" placeholder="${t("Search aliases and notes")}" autocomplete="off"></label>` : ""}
       <div class="alias-list">${listBody()}</div>
     </section>`;
 }
@@ -315,7 +320,7 @@ async function change(address: string, task: () => Promise<PrivateAliasState>, c
 
 		return true;
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The alias could not be changed", "error");
+		toast(error instanceof Error ? error.message : t("The alias could not be changed"), "error");
 		return false;
 	} finally {
 		book.busy = "";
@@ -329,8 +334,8 @@ export function handleAliasAction(action: string, target: HTMLElement, context: 
 
 	if (action === "alias-copy" && address) {
 		void navigator.clipboard.writeText(address).then(
-			() => toast("Address copied", "success"),
-			() => toast("Could not copy", "error"),
+			() => toast(t("Address copied"), "success"),
+			() => toast(t("Could not copy"), "error"),
 		);
 		return true;
 	}
@@ -341,19 +346,19 @@ export function handleAliasAction(action: string, target: HTMLElement, context: 
 			() => updatePrivateAlias(context.serverUrl, address, { enabled: !alias.enabled }),
 			context,
 			repaint,
-			alias.enabled ? "Alias switched off. Mail to it is refused." : "Alias switched on",
+			alias.enabled ? t("Alias switched off. Mail to it is refused.") : t("Alias switched on"),
 		);
 		return true;
 	}
 
 	if (action === "alias-delete" && alias) {
 		void confirmDialog({
-			title: `Delete ${address}?`,
-			message: "Mail to it will be refused, and the address can never be used again.",
-			confirm: "Delete alias",
+			title: t("Delete {address}?", { address }),
+			message: t("Mail to it will be refused, and the address can never be used again."),
+			confirm: t("Delete alias"),
 			danger: true,
 		}).then((remove) => {
-			if (remove) void change(address, () => deletePrivateAlias(context.serverUrl, address), context, repaint, "Alias deleted");
+			if (remove) void change(address, () => deletePrivateAlias(context.serverUrl, address), context, repaint, t("Alias deleted"));
 		});
 		return true;
 	}
@@ -413,15 +418,15 @@ export function submitAliasForm(form: HTMLFormElement, context: AliasContext, re
 
 					if (noteSaved) {
 						void navigator.clipboard.writeText(created.address).then(
-							() => toast(`${created.address} is ready and copied`, "success"),
-							() => toast(`${created.address} is ready`, "success"),
+							() => toast(t("{address} is ready and copied", { address: created.address }), "success"),
+							() => toast(t("{address} is ready", { address: created.address }), "success"),
 						);
 					} else {
-						toast(`${created.address} was created, but its note could not be saved. Add the note again with Edit.`, "error");
+						toast(t("{address} was created, but its note could not be saved. Add the note again with Edit.", { address: created.address }), "error");
 					}
 				}
 			} catch (error) {
-				toast(error instanceof Error ? error.message : "The alias could not be created", "error");
+				toast(error instanceof Error ? error.message : t("The alias could not be created"), "error");
 			} finally {
 				book.busy = "";
 				repaint();
@@ -439,7 +444,7 @@ export function submitAliasForm(form: HTMLFormElement, context: AliasContext, re
 				async () => updatePrivateAlias(context.serverUrl, address, { note: await sealNote(context, address, book.draft) }),
 				context,
 				repaint,
-				"Note saved",
+				t("Note saved"),
 			);
 
 			if (saved) {

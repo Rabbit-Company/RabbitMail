@@ -8,7 +8,7 @@ import { auditPage, bindAuditPage } from "./pages/audit.ts";
 import { bindTracePage, tracePage } from "./pages/trace.ts";
 import { bindOutgoingPage, outgoingPage } from "./pages/outgoing.ts";
 import { bindSharedPage, sharedPage } from "./pages/shared.ts";
-import { bindDashboardPage, dashboardPage } from "./pages/dashboard.ts";
+import { bindDashboardPage, dashboardPage, dashboardTab } from "./pages/dashboard.ts";
 import { bindDomainPage, bindDomainsPage, domainPage, domainsPage } from "./pages/domains.ts";
 import { bindEdgePage, bindEdgesPage, edgePage, edgesPage } from "./pages/edges.ts";
 import { bindClusterPage, clusterPage } from "./pages/cluster.ts";
@@ -39,18 +39,38 @@ interface Route {
 }
 
 const NAVIGATION = [
-	{ section: "dashboard", href: "#/", label: "Dashboard", icon: "dashboard" },
-	{ section: "domains", href: "#/domains", label: "Domains", icon: "globe" },
-	{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes", icon: "inbox" },
-	{ section: "shared", href: "#/shared", label: "Shared mailboxes", icon: "users" },
-	{ section: "edges", href: "#/edges", label: "Edge servers", icon: "server" },
-	{ section: "cluster", href: "#/cluster", label: "Cluster", icon: "network" },
-	{ section: "outgoing", href: "#/outgoing", label: "Outgoing mail", icon: "send" },
-	{ section: "trace", href: "#/trace", label: "Mail trace", icon: "route" },
-	{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps", icon: "phone" },
-	{ section: "spam", href: "#/spam", label: "Spam and security", icon: "shield" },
-	{ section: "hosting", href: "#/hosting", label: "Hosting", icon: "key" },
-	{ section: "audit", href: "#/audit", label: "Audit log", icon: "history" },
+	{ label: "", items: [{ section: "dashboard", href: "#/", label: "Dashboard", icon: "dashboard" }] },
+	{
+		label: "Mail",
+		items: [
+			{ section: "domains", href: "#/domains", label: "Domains", icon: "globe" },
+			{ section: "mailboxes", href: "#/mailboxes", label: "Mailboxes", icon: "inbox" },
+			{ section: "shared", href: "#/shared", label: "Shared mailboxes", icon: "users" },
+			{ section: "mail-apps", href: "#/mail-apps", label: "Mail apps", icon: "phone" },
+		],
+	},
+	{
+		label: "Delivery",
+		items: [
+			{ section: "outgoing", href: "#/outgoing", label: "Outgoing mail", icon: "send" },
+			{ section: "trace", href: "#/trace", label: "Mail trace", icon: "route" },
+			{ section: "spam", href: "#/spam", label: "Spam and security", icon: "shield" },
+		],
+	},
+	{
+		label: "Servers",
+		items: [
+			{ section: "edges", href: "#/edges", label: "Edge servers", icon: "server" },
+			{ section: "cluster", href: "#/cluster", label: "Cluster", icon: "network" },
+		],
+	},
+	{
+		label: "Administration",
+		items: [
+			{ section: "hosting", href: "#/hosting", label: "Hosting", icon: "key" },
+			{ section: "audit", href: "#/audit", label: "Audit log", icon: "history" },
+		],
+	},
 ];
 
 function route(): Route {
@@ -85,8 +105,10 @@ function route(): Route {
 			return { section, view: auditPage, bind: bindAuditPage };
 		case "settings":
 			return { section, view: settingsPage, bind: bindSettingsPage };
-		default:
-			return { section: "dashboard", view: dashboardPage, bind: bindDashboardPage };
+		default: {
+			const tab = dashboardTab(section === "dashboard" ? id : "");
+			return { section: "dashboard", view: () => dashboardPage(tab), bind: (element) => bindDashboardPage(element, tab) };
+		}
 	}
 }
 
@@ -329,6 +351,20 @@ function renderLogin(): void {
 }
 
 let loadError = "";
+let navigationOpen = false;
+const wideScreen = window.matchMedia("(min-width: 861px)");
+
+function setNavigation(open: boolean, focus = true): void {
+	navigationOpen = open;
+	const toggle = root.querySelector<HTMLButtonElement>("#nav-toggle");
+	root.querySelector(".shell")?.classList.toggle("nav-open", open);
+	root.querySelector(".content")?.toggleAttribute("inert", open);
+	toggle?.setAttribute("aria-expanded", String(open));
+
+	if (focus) {
+		(open ? root.querySelector<HTMLButtonElement>("#nav-close") : toggle)?.focus();
+	}
+}
 
 function renderLoadError(): void {
 	root.innerHTML = `
@@ -371,13 +407,29 @@ function render(): void {
 
 	const current = route();
 	root.innerHTML = `
-    <div class="shell">
-      <aside class="sidebar">
+    <div class="shell ${navigationOpen ? "nav-open" : ""}">
+      <header class="topbar">
+        <button id="nav-toggle" class="topbar-button" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="${navigationOpen}">${icon("menu", 22)}</button>
         <div class="brand-lockup inverse">${rabbitMark()}<span>RabbitMail</span></div>
-        <nav aria-label="Sections">
+      </header>
+      <div class="nav-backdrop" data-nav-close></div>
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-head">
+          <div class="brand-lockup inverse">${rabbitMark()}<span>RabbitMail</span></div>
+          <button id="nav-close" class="topbar-button" type="button" aria-label="Close menu">${icon("close", 22)}</button>
+        </div>
+        <nav class="sidebar-sections" aria-label="Sections">
           ${NAVIGATION.map(
-						(item) => `
-            <a href="${item.href}" ${item.section === current.section ? `aria-current="page"` : ""}>${icon(item.icon)}<span>${item.label}</span></a>`,
+						(group, index) => `
+            <div class="nav-group" ${group.label ? `role="group" aria-labelledby="nav-group-${index}"` : ""}>
+              ${group.label ? `<h2 class="nav-heading" id="nav-group-${index}">${group.label}</h2>` : ""}
+              ${group.items
+								.map(
+									(item) =>
+										`<a href="${item.href}" ${item.section === current.section ? `aria-current="page"` : ""}>${icon(item.icon)}<span>${item.label}</span></a>`,
+								)
+								.join("")}
+            </div>`,
 					).join("")}
         </nav>
         <div class="sidebar-footer">
@@ -389,7 +441,7 @@ function render(): void {
           ${state.serverVersion ? `<span class="sidebar-account sidebar-version">RabbitMail ${escapeHtml(state.serverVersion)}</span>` : ""}
         </div>
       </aside>
-      <main class="content">
+      <main class="content" ${navigationOpen ? "inert" : ""}>
         <div id="secret-slot">${secretBanner()}</div>
         <div class="page">${current.view()}</div>
       </main>
@@ -402,8 +454,17 @@ function render(): void {
 		bindCommon(secretSlot);
 	}
 
+	root.querySelector("#nav-toggle")?.addEventListener("click", () => setNavigation(true));
+	root.querySelector("#nav-close")?.addEventListener("click", () => setNavigation(false));
+	root.querySelector("[data-nav-close]")?.addEventListener("click", () => setNavigation(false));
+
+	for (const link of root.querySelectorAll<HTMLAnchorElement>(".sidebar a")) {
+		link.addEventListener("click", () => setNavigation(false, false));
+	}
+
 	root.querySelector("#logout-button")?.addEventListener("click", async () => {
 		await logout(state.serverUrl).catch(() => undefined);
+		navigationOpen = false;
 		state.session = null;
 		state.overview = null;
 		state.secret = null;
@@ -419,7 +480,20 @@ function render(): void {
 
 setRenderer(render);
 
+window.addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && navigationOpen) {
+		setNavigation(false);
+	}
+});
+
+wideScreen.addEventListener("change", () => {
+	if (wideScreen.matches && navigationOpen) {
+		setNavigation(false, false);
+	}
+});
+
 window.addEventListener("hashchange", () => {
+	navigationOpen = false;
 	render();
 	window.scrollTo(0, 0);
 });

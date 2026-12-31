@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 const PENDING_KEY = "rabbitmail.sso";
 const TOKEN = /^[A-Za-z0-9_-]{43}$/u;
 
@@ -54,7 +55,7 @@ export function readSsoReturn(): SsoReturn | null {
 	history.replaceState(history.state, "", `${location.pathname}${location.search}`);
 	return {
 		handoff: handoff !== null && TOKEN.test(handoff) ? handoff : null,
-		error: error?.slice(0, 300) ?? (handoff !== null && !TOKEN.test(handoff) ? "The sign-in could not be completed" : null),
+		error: error?.slice(0, 300) ?? (handoff !== null && !TOKEN.test(handoff) ? t("The sign-in could not be completed") : null),
 		linked: linked?.slice(0, 64) ?? null,
 	};
 }

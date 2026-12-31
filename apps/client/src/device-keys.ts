@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { DeviceKeys } from "./openpgp.ts";
 
 const STORE = "keys";
@@ -19,8 +20,8 @@ function open(accountId: string): Promise<IDBDatabase> {
 		const request = indexedDB.open(databaseName(accountId), 1);
 		request.onupgradeneeded = () => request.result.createObjectStore(STORE);
 		request.onsuccess = () => resolve(request.result);
-		request.onerror = () => reject(request.error ?? new Error("The key storage of this device could not be opened"));
-		request.onblocked = () => reject(new Error("The key storage of this device is in use"));
+		request.onerror = () => reject(request.error ?? new Error(t("The key storage of this device could not be opened")));
+		request.onblocked = () => reject(new Error(t("The key storage of this device is in use")));
 	});
 }
 
@@ -31,7 +32,7 @@ async function stored(accountId: string): Promise<StoredEntry | undefined> {
 		return await new Promise<StoredEntry | undefined>((resolve, reject) => {
 			const request = database.transaction(STORE, "readonly").objectStore(STORE).get(ENTRY);
 			request.onsuccess = () => resolve(request.result as StoredEntry | undefined);
-			request.onerror = () => reject(request.error ?? new Error("The keys on this device could not be read"));
+			request.onerror = () => reject(request.error ?? new Error(t("The keys on this device could not be read")));
 		});
 	} finally {
 		database.close();
@@ -46,8 +47,8 @@ async function store(accountId: string, entry: StoredEntry): Promise<void> {
 			const transaction = database.transaction(STORE, "readwrite");
 			transaction.objectStore(STORE).put(entry, ENTRY);
 			transaction.oncomplete = () => resolve();
-			transaction.onerror = () => reject(transaction.error ?? new Error("The keys could not be saved on this device"));
-			transaction.onabort = () => reject(transaction.error ?? new Error("The keys could not be saved on this device"));
+			transaction.onerror = () => reject(transaction.error ?? new Error(t("The keys could not be saved on this device")));
+			transaction.onabort = () => reject(transaction.error ?? new Error(t("The keys could not be saved on this device")));
 		});
 	} finally {
 		database.close();
@@ -66,7 +67,7 @@ export async function destroyDeviceKeys(accountId: string): Promise<void> {
 	await new Promise<void>((resolve, reject) => {
 		const request = indexedDB.deleteDatabase(databaseName(accountId));
 		request.onsuccess = () => resolve();
-		request.onerror = () => reject(request.error ?? new Error("The keys on this device could not be removed"));
+		request.onerror = () => reject(request.error ?? new Error(t("The keys on this device could not be removed")));
 	});
 }
 

@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export interface MailHeader {
 	name: string;
 	value: string;
@@ -222,15 +223,15 @@ export function routeFrom(headers: MailHeader[]): RouteHop[] {
 		const warnings: string[] = [];
 
 		if (delay !== null && delay < -60_000) {
-			warnings.push("The time is earlier than the previous hop, so a clock is wrong or the header was edited");
+			warnings.push(t("The time is earlier than the previous hop, so a clock is wrong or the header was edited"));
 		}
 
 		if (hop.address && privateAddress(hop.address) && index > 0) {
-			warnings.push("Private network address");
+			warnings.push(t("Private network address"));
 		}
 
 		if (/^e?smtp$/iu.test(hop.protocol) && !hop.tls) {
-			warnings.push("No encryption reported for this hop");
+			warnings.push(t("No encryption reported for this hop"));
 		}
 
 		return { ...hop, delay, warnings };
@@ -390,8 +391,8 @@ export function formatDelay(milliseconds: number): string {
 	}
 
 	if (seconds < 3600) {
-		return `${sign}${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+		return t("{sign}{floor} min {seconds} s", { sign, floor: Math.floor(seconds / 60), seconds: seconds % 60 });
 	}
 
-	return `${sign}${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
+	return t("{sign}{floor} h {floor2} min", { sign, floor: Math.floor(seconds / 3600), floor2: Math.floor((seconds % 3600) / 60) });
 }

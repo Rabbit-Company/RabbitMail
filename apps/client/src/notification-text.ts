@@ -37,28 +37,56 @@ export function parsePushPayload(value: unknown): PushPayload | null {
 	};
 }
 
-export function notificationText(payload: PushPayload): { title: string; body: string } {
+type Values = Record<string, string | number>;
+
+export interface NotificationWords {
+	t(source: string, values?: Values): string;
+	plural(count: number, one: string, other: string, values?: Values): string;
+}
+
+function fill(text: string, values: Values): string {
+	return text.replace(/\{(\w+)\}/g, (match, name: string) => (Object.hasOwn(values, name) ? String(values[name]) : match));
+}
+
+const english: NotificationWords = {
+	t: (source, values = {}) => fill(source, values),
+	plural: (count, one, other, values = {}) => fill(count === 1 ? one : other, { count, ...values }),
+};
+
+export function notificationText(payload: PushPayload, { t, plural }: NotificationWords = english): { title: string; body: string } {
 	const count = payload.count ?? 1;
 
 	if (payload.type === "test") {
-		return { title: "RabbitMail", body: `Notifications work for ${payload.mailbox}` };
+		return { title: "RabbitMail", body: t("Notifications work for {mailbox}", { mailbox: payload.mailbox }) };
 	}
 
 	if (payload.reason === "snooze") {
-		return { title: count === 1 ? "A snoozed message is back" : `${count} snoozed messages are back`, body: payload.mailbox };
+		return {
+			title: count === 1 ? t("A snoozed message is back") : plural(count, "{count} snoozed message is back", "{count} snoozed messages are back"),
+			body: payload.mailbox,
+		};
 	}
 
 	if (payload.reason === "follow-up") {
-		return { title: count === 1 ? "No reply yet" : `${count} messages have no reply yet`, body: payload.mailbox };
+		return {
+			title: count === 1 ? t("No reply yet") : plural(count, "{count} message has no reply yet", "{count} messages have no reply yet"),
+			body: payload.mailbox,
+		};
 	}
 
 	if (payload.from) {
-		return { title: payload.from, body: payload.subject || "No subject" };
+		return { title: payload.from, body: payload.subject || t("No subject") };
 	}
 
 	if (payload.source) {
-		return { title: count === 1 ? `New mail in ${payload.source}` : `${count} new messages in ${payload.source}`, body: payload.mailbox };
+		return {
+			title:
+				count === 1
+					? t("New mail in {source}", { source: payload.source })
+					: plural(count, "{count} new message in {source}", "{count} new messages in {source}", { source: payload.source }),
+			body: payload.mailbox,
+		};
 	}
 
-	return { title: count === 1 ? "New mail" : `${count} new messages`, body: payload.mailbox };
+	return { title: count === 1 ? t("New mail") : plural(count, "{count} new message", "{count} new messages"), body: payload.mailbox };
 }

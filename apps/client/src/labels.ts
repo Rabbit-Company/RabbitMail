@@ -1,3 +1,4 @@
+import { plural, t } from "./i18n.ts";
 import {
 	cleanLabelName,
 	DEFAULT_LABEL_COLOR,
@@ -47,15 +48,15 @@ function draft(key: string, name: string, color: string): { name: string; color:
 }
 
 const COLOR_NAMES: Record<string, string> = {
-	"#d93f3f": "Red",
-	"#e8833a": "Orange",
-	"#d4a514": "Yellow",
-	"#3c9a5f": "Green",
-	"#2f9db5": "Teal",
-	"#2f6fec": "Blue",
-	"#7d55d6": "Purple",
-	"#c2459a": "Pink",
-	"#6b7280": "Gray",
+	"#d93f3f": t("Red"),
+	"#e8833a": t("Orange"),
+	"#d4a514": t("Yellow"),
+	"#3c9a5f": t("Green"),
+	"#2f9db5": t("Teal"),
+	"#2f6fec": t("Blue"),
+	"#7d55d6": t("Purple"),
+	"#c2459a": t("Pink"),
+	"#6b7280": t("Gray"),
 };
 
 function escape(value: string): string {
@@ -152,7 +153,7 @@ function input(nameValue: string, colorValue: string): { name: string; color: st
 	const name = cleanLabelName(nameValue);
 
 	if (!name) {
-		throw new Error("Give the label a name of up to 40 characters");
+		throw new Error(t("Give the label a name of up to 40 characters"));
 	}
 
 	return { name, color: validLabelColor(colorValue) ? colorValue : DEFAULT_LABEL_COLOR };
@@ -163,18 +164,18 @@ export async function addLabel(serverUrl: string, nameValue: string, colorValue:
 	const keyword = keywordForLabel(fields.name);
 
 	if (!keyword) {
-		throw new Error("Choose a shorter name, or one that does not start with $");
+		throw new Error(t("Choose a shorter name, or one that does not start with $"));
 	}
 
 	if (labelState.items.some((item) => item.saved && (item.keyword === keyword || item.name.toLowerCase() === fields.name.toLowerCase()))) {
-		throw new Error("There is already a label with this name");
+		throw new Error(t("There is already a label with this name"));
 	}
 
 	if (labelState.localKey) {
 		const saved = savedLocal();
 
 		if (saved.length >= MAX_LABELS) {
-			throw new Error(`A mailbox can have up to ${MAX_LABELS} labels`);
+			throw new Error(t("A mailbox can have up to {limit} labels", { limit: MAX_LABELS }));
 		}
 
 		const label = { keyword, ...fields };
@@ -192,7 +193,7 @@ export async function editLabel(serverUrl: string, keyword: string, nameValue: s
 	const fields = input(nameValue, colorValue);
 
 	if (labelState.items.some((item) => item.saved && item.keyword !== keyword && item.name.toLowerCase() === fields.name.toLowerCase())) {
-		throw new Error("There is already a label with this name");
+		throw new Error(t("There is already a label with this name"));
 	}
 
 	if (labelState.localKey) {
@@ -225,7 +226,7 @@ export function labelChips(keywords: readonly string[] | undefined, limit = keyw
 	const chips = shown.map((keyword) => {
 		const label = labelFor(keyword);
 		const button = remove
-			? `<button type="button" data-action="label-remove" data-message="${escape(remove.message)}"${remove.thread ? ` data-thread="1"` : ""} data-keyword="${escape(keyword)}" aria-label="Remove the label ${escape(label.name)}" title="Remove label">${icon("x", 11)}</button>`
+			? `<button type="button" data-action="label-remove" data-message="${escape(remove.message)}"${remove.thread ? ` data-thread="1"` : ""} data-keyword="${escape(keyword)}" aria-label="${t("Remove the label {name}", { name: escape(label.name) })}" title="${t("Remove label")}">${icon("x", 11)}</button>`
 			: "";
 		return `<span class="label-chip" style="--label-color:${labelColor(keyword)}" title="${escape(label.name)}"><i></i><span class="label-name">${escape(label.name)}</span>${button}</span>`;
 	});
@@ -245,20 +246,20 @@ export function labelNavigation(active: string, unread: (keyword: string) => num
 		})
 		.join("");
 	const add = editable
-		? `<button type="button" class="icon-button" data-action="labels-settings" aria-label="Manage labels" title="Manage labels">${icon(labelState.items.length ? "settings" : "plus", 14)}</button>`
+		? `<button type="button" class="icon-button" data-action="labels-settings" aria-label="${t("Manage labels")}" title="${t("Manage labels")}">${icon(labelState.items.length ? "settings" : "plus", 14)}</button>`
 		: "";
-	return `<div class="label-heading"><span>Labels</span>${add}</div><nav class="folder-list label-list" aria-label="Labels">${items || `<p class="label-empty">Labels let one message sit in several groups at once.</p>`}</nav>`;
+	return `<div class="label-heading"><span>${t("Labels")}</span>${add}</div><nav class="folder-list label-list" aria-label="${t("Labels")}">${items || `<p class="label-empty">${t("Labels let one message sit in several groups at once.")}</p>`}</nav>`;
 }
 
 function colorChoices(name: string, selected: string): string {
-	return `<div class="label-colors" role="radiogroup" aria-label="Color">${LABEL_COLORS.map(
+	return `<div class="label-colors" role="radiogroup" aria-label="${t("Color")}">${LABEL_COLORS.map(
 		(color) =>
 			`<label title="${COLOR_NAMES[color] ?? color}"><input type="radio" name="${escape(name)}" value="${color}" ${color === selected ? "checked" : ""}><span style="--label-color:${color}"></span><b>${COLOR_NAMES[color] ?? color}</b></label>`,
 	).join("")}</div>`;
 }
 
 function messages(total: number): string {
-	return `${total.toLocaleString()} ${total === 1 ? "message" : "messages"}`;
+	return plural(total, "{count} message", "{count} messages");
 }
 
 function nextColor(): string {
@@ -279,9 +280,9 @@ export function labelMenu(messageId: string, applied: ReadonlySet<string>, partl
 		})
 		.join("");
 	const create = editable
-		? `<form class="label-menu-create" data-form="label-create" data-message="${escape(messageId)}"${scope} novalidate><input name="label-name" maxlength="40" placeholder="New label" aria-label="New label name" autocomplete="off" value="${escape(draft(`create:${messageId}`, "", "").name)}"><input type="hidden" name="label-color" value="${nextColor()}"><button type="submit" class="icon-button" aria-label="Create label and apply it" title="Create and apply" ${labelState.busy ? "disabled" : ""}>${icon("plus", 14)}</button></form>`
+		? `<form class="label-menu-create" data-form="label-create" data-message="${escape(messageId)}"${scope} novalidate><input name="label-name" maxlength="40" placeholder="${t("New label")}" aria-label="${t("New label name")}" autocomplete="off" value="${escape(draft(`create:${messageId}`, "", "").name)}"><input type="hidden" name="label-color" value="${nextColor()}"><button type="submit" class="icon-button" aria-label="${t("Create label and apply it")}" title="${t("Create and apply")}" ${labelState.busy ? "disabled" : ""}>${icon("plus", 14)}</button></form>`
 		: "";
-	return `<div class="reader-menu label-menu" role="menu" aria-label="Labels">${items || `<p class="label-empty">No labels yet</p>`}${create}</div>`;
+	return `<div class="reader-menu label-menu" role="menu" aria-label="${t("Labels")}">${items || `<p class="label-empty">${t("No labels yet")}</p>`}${create}</div>`;
 }
 
 export function labelSettingsSection(editable: boolean, count: (keyword: string) => number): string {
@@ -289,18 +290,18 @@ export function labelSettingsSection(editable: boolean, count: (keyword: string)
 		.map((item) => {
 			const fields = draft(`edit:${item.keyword}`, item.name, labelColor(item.keyword));
 			return editable
-				? `<form class="label-row" data-form="label-edit" data-keyword="${escape(item.keyword)}" novalidate><span class="label-dot" style="--label-color:${fields.color}"></span><input name="label-name" value="${escape(fields.name)}" maxlength="40" aria-label="Name of ${escape(item.name)}">${colorChoices("label-color", fields.color)}<span class="label-count">${messages(count(item.keyword))}</span><button type="submit" class="secondary-button" ${labelState.busy ? "disabled" : ""}>Save</button><button type="button" class="icon-button" data-action="label-delete" data-keyword="${escape(item.keyword)}" aria-label="Delete the label ${escape(item.name)}" title="Delete label" ${labelState.busy ? "disabled" : ""}>${icon("trash", 15)}</button></form>`
+				? `<form class="label-row" data-form="label-edit" data-keyword="${escape(item.keyword)}" novalidate><span class="label-dot" style="--label-color:${fields.color}"></span><input name="label-name" value="${escape(fields.name)}" maxlength="40" aria-label="${t("Name of {name}", { name: escape(item.name) })}">${colorChoices("label-color", fields.color)}<span class="label-count">${messages(count(item.keyword))}</span><button type="submit" class="secondary-button" ${labelState.busy ? "disabled" : ""}>${t("Save")}</button><button type="button" class="icon-button" data-action="label-delete" data-keyword="${escape(item.keyword)}" aria-label="${t("Delete the label {name}", { name: escape(item.name) })}" title="${t("Delete label")}" ${labelState.busy ? "disabled" : ""}>${icon("trash", 15)}</button></form>`
 				: `<div class="label-row"><span class="label-dot" style="--label-color:${labelColor(item.keyword)}"></span><strong>${escape(item.name)}</strong><span class="label-count">${messages(count(item.keyword))}</span></div>`;
 		})
 		.join("");
 	const fresh = draft("create:", "", nextColor());
 	const create = editable
-		? `<form class="label-row label-create" data-form="label-create" novalidate><span class="label-dot" style="--label-color:${fresh.color}"></span><input name="label-name" maxlength="40" placeholder="New label, for example Receipts" aria-label="New label name" autocomplete="off" value="${escape(fresh.name)}">${colorChoices("label-color", fresh.color)}<button type="submit" class="primary-button" ${labelState.busy ? "disabled" : ""}>Add label</button></form>`
+		? `<form class="label-row label-create" data-form="label-create" novalidate><span class="label-dot" style="--label-color:${fresh.color}"></span><input name="label-name" maxlength="40" placeholder="${t("New label, for example Receipts")}" aria-label="${t("New label name")}" autocomplete="off" value="${escape(fresh.name)}">${colorChoices("label-color", fresh.color)}<button type="submit" class="primary-button" ${labelState.busy ? "disabled" : ""}>${t("Add label")}</button></form>`
 		: "";
 	return `<section class="domain-section labels-settings" id="labels-settings">
-    <div class="domain-section-heading"><div><span class="eyebrow">Organize</span><h3>Labels</h3></div></div>
-    <p class="domain-help">A message lives in one folder but can have several labels. Labels are saved as IMAP keywords, so Thunderbird tags and labels set here show up in both. The server can read label names, the same way it can read folder names.</p>
-    <div class="label-rows">${rows || `<p class="label-empty">No labels yet.</p>`}</div>
+    <div class="domain-section-heading"><div><span class="eyebrow">${t("Organize")}</span><h3>${t("Labels")}</h3></div></div>
+    <p class="domain-help">${t("A message lives in one folder but can have several labels. Labels are saved as IMAP keywords, so Thunderbird tags and labels set here show up in both. The server can read label names, the same way it can read folder names.")}</p>
+    <div class="label-rows">${rows || `<p class="label-empty">${t("No labels yet.")}</p>`}</div>
     ${create}
   </section>`;
 }

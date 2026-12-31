@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import {
 	NotRecipientError,
 	certificateFor,
@@ -73,7 +74,7 @@ export interface SmimeDetails {
 }
 
 export interface OwnCertificateView extends CertificateFacts {
-	status: "Valid" | "Expired" | "Not valid yet";
+	status: string;
 	usable: boolean;
 	canSign: boolean;
 	canEncrypt: boolean;
@@ -82,7 +83,7 @@ export interface OwnCertificateView extends CertificateFacts {
 
 export interface ContactCertificateView extends CertificateFacts {
 	email: string;
-	status: "Trusted" | "Trusted by you" | "Issuer not trusted" | "Expired" | "Not valid yet" | "Cannot encrypt";
+	status: string;
 	usable: boolean;
 	source: "imported" | "message";
 	pinned: boolean;
@@ -114,7 +115,7 @@ const MAX_OWN = 20;
 const MAX_CONTACTS = 1000;
 const MAX_CHAIN = 3;
 const MAX_DEPTH = 4;
-const LOCKED = "Unlock your keys first";
+const LOCKED = t("Unlock your keys first");
 const encoder = new TextEncoder();
 const NO_SIGNATURE: SignatureState = { status: "none", signer: "" };
 
@@ -223,8 +224,8 @@ function facts(certificate: Certificate): CertificateFacts {
 	};
 }
 
-function validity(certificate: Certificate, at: Date): "Valid" | "Expired" | "Not valid yet" {
-	return at > certificate.notAfter ? "Expired" : at < certificate.notBefore ? "Not valid yet" : "Valid";
+function validity(certificate: Certificate, at: Date): string {
+	return at > certificate.notAfter ? t("Expired") : at < certificate.notBefore ? t("Not valid yet") : t("Valid");
 }
 
 function canEncryptTo(certificate: Certificate): boolean {
@@ -265,17 +266,17 @@ export async function refreshSmime(): Promise<void> {
 			dates !== "Valid"
 				? dates
 				: !canEncryptTo(contact.certificate)
-					? "Cannot encrypt"
+					? t("Cannot encrypt")
 					: contact.trusted
-						? "Trusted by you"
+						? t("Trusted by you")
 						: chain?.trusted
-							? "Trusted"
-							: "Issuer not trusted";
+							? t("Trusted")
+							: t("Issuer not trusted");
 		contactViews.push({
 			...facts(contact.certificate),
 			email: contact.email,
 			status,
-			usable: status === "Trusted" || status === "Trusted by you",
+			usable: status === t("Trusted") || status === t("Trusted by you"),
 			source: contact.source,
 			pinned: contact.trusted,
 			note: chain && !chain.trusted ? chain.reason : "",
@@ -309,7 +310,7 @@ export async function importOwnCertificate(file: Uint8Array, password: string): 
 	const now = new Date().toISOString();
 
 	for (const identity of identities) {
-		if (identity.certificate.emails.length === 0) throw new Error("The certificate does not name an email address, so it cannot be used for mail");
+		if (identity.certificate.emails.length === 0) throw new Error(t("The certificate does not name an email address, so it cannot be used for mail"));
 		emails.push(...identity.certificate.emails);
 		added.push({
 			key: toBase64(identity.key.pkcs8),
@@ -320,7 +321,7 @@ export async function importOwnCertificate(file: Uint8Array, password: string): 
 
 	const replaced = new Set(added.map((item) => item.certificates[0]));
 	const next = [...keyring.smime.filter((item) => !replaced.has(item.certificates[0])), ...added];
-	if (next.length > MAX_OWN) throw new Error(`You can keep up to ${MAX_OWN} certificates. Remove one you no longer use first`);
+	if (next.length > MAX_OWN) throw new Error(t("You can keep up to {limit} certificates. Remove one you no longer use first", { limit: MAX_OWN }));
 	await saveCertificateKeys(next);
 	await refreshSmime();
 	return [...new Set(emails)];
@@ -329,7 +330,7 @@ export async function importOwnCertificate(file: Uint8Array, password: string): 
 export async function removeOwnCertificate(fingerprint: string): Promise<void> {
 	const own = await ownCertificates();
 	const index = own.findIndex((item) => item.identity.certificate.fingerprint === fingerprint);
-	if (index < 0) throw new Error("The certificate was not found");
+	if (index < 0) throw new Error(t("The certificate was not found"));
 	const stored = keyring.smime.find((item) => item.certificates[0] === toBase64(own[index]!.identity.certificate.raw));
 	await saveCertificateKeys(keyring.smime.filter((item) => item !== stored));
 	await refreshSmime();
@@ -337,9 +338,9 @@ export async function removeOwnCertificate(fingerprint: string): Promise<void> {
 
 export async function exportOwnCertificate(fingerprint: string, password: string): Promise<Uint8Array<ArrayBuffer>> {
 	if (keyring.protection === "locked") throw new Error(LOCKED);
-	if (password.length < 8) throw new Error("Use a password of at least 8 characters to protect the file");
+	if (password.length < 8) throw new Error(t("Use a password of at least 8 characters to protect the file"));
 	const found = (await ownCertificates()).find((item) => item.identity.certificate.fingerprint === fingerprint);
-	if (!found) throw new Error("The certificate was not found");
+	if (!found) throw new Error(t("The certificate was not found"));
 	return writePkcs12(found.identity, password);
 }
 
@@ -350,7 +351,7 @@ function sameContact(left: StoredContactCertificate, email: string, certificate:
 export async function importContactCertificates(file: Uint8Array | string): Promise<string[]> {
 	const certificates = await readCertificates(file);
 	const leaves = certificates.filter((item) => !item.ca && item.emails.length > 0);
-	if (leaves.length === 0) throw new Error("No certificate with an email address was found");
+	if (leaves.length === 0) throw new Error(t("No certificate with an email address was found"));
 	const chain = certificates
 		.filter((item) => item.ca)
 		.slice(0, MAX_CHAIN)
@@ -380,7 +381,7 @@ export async function importContactCertificates(file: Uint8Array | string): Prom
 		}
 	}
 
-	if (next.length > MAX_CONTACTS) throw new Error("There are too many certificates. Remove some you no longer need first");
+	if (next.length > MAX_CONTACTS) throw new Error(t("There are too many certificates. Remove some you no longer need first"));
 	await saveContactCertificates(next);
 	await refreshSmime();
 	return [...new Set(emails)];
@@ -399,7 +400,7 @@ export async function setCertificateTrusted(fingerprint: string, trusted: boolea
 	const known = contacts.find((item) => item.certificate.fingerprint === fingerprint);
 	const fresh = seen.get(fingerprint);
 	const certificate = known?.certificate ?? fresh?.certificate;
-	if (!certificate) throw new Error("The certificate was not found. Open the message again");
+	if (!certificate) throw new Error(t("The certificate was not found. Open the message again"));
 	const encoded = toBase64(certificate.raw);
 	let next = keyring.certificates.map((item) => (item.certificate === encoded ? { ...item, trusted } : item));
 
@@ -426,13 +427,13 @@ export async function setCertificateTrusted(fingerprint: string, trusted: boolea
 
 export async function contactCertificateText(email: string, fingerprint: string): Promise<string> {
 	const found = (await contactCertificates()).find((item) => item.email === email && item.certificate.fingerprint === fingerprint);
-	if (!found) throw new Error("The certificate was not found");
+	if (!found) throw new Error(t("The certificate was not found"));
 	return pem(found.certificate);
 }
 
 export async function ownCertificateText(fingerprint: string): Promise<string> {
 	const found = (await ownCertificates()).find((item) => item.identity.certificate.fingerprint === fingerprint);
-	if (!found) throw new Error("The certificate was not found");
+	if (!found) throw new Error(t("The certificate was not found"));
 	return pem(found.identity.certificate);
 }
 
@@ -506,7 +507,8 @@ function micalg(identity: StoredIdentity): string {
 async function signedParts(draft: EncryptedDraft): Promise<{ content: string; signature: Uint8Array<ArrayBuffer>; algorithm: string }> {
 	if (keyring.protection === "locked") throw new Error(LOCKED);
 	const identity = await signingIdentity(draft.from.address.toLowerCase());
-	if (!identity) throw new Error(`You have no valid S/MIME certificate for ${draft.from.address}. Import one under Settings or turn off signing`);
+	if (!identity)
+		throw new Error(t("You have no valid S/MIME certificate for {address}. Import one under Settings or turn off signing", { address: draft.from.address }));
 	const mime = buildMime(draft);
 	const signature = await signData({ content: mime, identity, chain: identity.chain });
 	return { content: latin1(mime), signature, algorithm: micalg(identity) };
@@ -525,8 +527,8 @@ export async function encryptDraftSmime(draft: EncryptedDraft, options: { selfOn
 	if (!self) {
 		throw new Error(
 			keyring.smime.length > 0
-				? `You have no valid S/MIME certificate for ${draft.from.address} that can encrypt`
-				: "Import your S/MIME certificate under Settings before sending encrypted mail",
+				? t("You have no valid S/MIME certificate for {address} that can encrypt", { address: draft.from.address })
+				: t("Import your S/MIME certificate under Settings before sending encrypted mail"),
 		);
 	}
 
@@ -547,7 +549,9 @@ export async function encryptDraftSmime(draft: EncryptedDraft, options: { selfOn
 	}
 
 	if (missing.length > 0) {
-		throw new Error(`No S/MIME certificate was found for ${missing.join(", ")}. Add their certificate under Settings or turn off encryption`);
+		throw new Error(
+			t("No S/MIME certificate was found for {missing}. Add their certificate under Settings or turn off encryption", { missing: missing.join(", ") }),
+		);
 	}
 
 	let content: Uint8Array;
@@ -590,7 +594,7 @@ async function judge(result: SignedContent, sender: string, at: Date): Promise<{
 		};
 
 		if (!certificate || signer.valid === null) {
-			signers.push({ ...base, status: "unknown", reason: signer.reason ?? "The signature could not be checked", chain: [], trust: "none", canTrust: false });
+			signers.push({ ...base, status: "unknown", reason: signer.reason ?? t("The signature could not be checked"), chain: [], trust: "none", canTrust: false });
 			continue;
 		}
 
@@ -598,7 +602,7 @@ async function judge(result: SignedContent, sender: string, at: Date): Promise<{
 			signers.push({
 				...base,
 				status: "invalid",
-				reason: signer.reason ?? "The signature does not match the message",
+				reason: signer.reason ?? t("The signature does not match the message"),
 				chain: [],
 				trust: "none",
 				canTrust: false,
@@ -618,14 +622,14 @@ async function judge(result: SignedContent, sender: string, at: Date): Promise<{
 		const dates = validity(certificate, when);
 		const names = chain.chain.slice(1).map((item) => item.commonName || item.organization || item.subjectName);
 		const unusable = signer.weak
-			? "The signature uses SHA-1, which is no longer safe"
+			? t("The signature uses SHA-1, which is no longer safe")
 			: !canSignWith(certificate)
-				? "The certificate is not meant for signing mail"
+				? t("The certificate is not meant for signing mail")
 				: "";
 		const problem = unusable || (!chain.trusted && !(pinned && dates === "Valid") ? chain.reason : "");
 
 		if (problem) {
-			signers.push({ ...base, status: "untrusted", reason: problem, chain: names, trust: "none", canTrust: !unusable && dates === "Valid" && !pinned });
+			signers.push({ ...base, status: "untrusted", reason: problem, chain: names, trust: "none", canTrust: !unusable && dates === t("Valid") && !pinned });
 			continue;
 		}
 
@@ -633,7 +637,7 @@ async function judge(result: SignedContent, sender: string, at: Date): Promise<{
 		signers.push({
 			...base,
 			status: matches ? "verified" : "mismatch",
-			reason: matches ? "" : "The certificate belongs to a different address than the sender",
+			reason: matches ? "" : t("The certificate belongs to a different address than the sender"),
 			chain: names,
 			trust: chain.trusted ? "authority" : "you",
 			canTrust: false,
@@ -746,12 +750,12 @@ async function openEntity(raw: Uint8Array, sender: string, at: Date, depth: numb
 
 	if (kind !== "enveloped" && kind !== "auth-enveloped") return null;
 	const blank = { signature: NO_SIGNATURE, details: { signers: [] }, decrypted: false };
-	if (keyring.protection === "locked") return { ...blank, locked: { reason: "Unlock your keys to read this message", needsUnlock: true } };
+	if (keyring.protection === "locked") return { ...blank, locked: { reason: t("Unlock your keys to read this message"), needsUnlock: true } };
 	const own = await ownCertificates();
 	if (own.length === 0)
 		return {
 			...blank,
-			locked: { reason: "Import your S/MIME certificate under Settings to read this message", ...(keyring.deviceOnly && { needsKey: true }) },
+			locked: { reason: t("Import your S/MIME certificate under Settings to read this message"), ...(keyring.deviceOnly && { needsKey: true }) },
 		};
 
 	try {
@@ -773,10 +777,10 @@ async function openEntity(raw: Uint8Array, sender: string, at: Date, depth: numb
 	} catch (error) {
 		const reason =
 			error instanceof NotRecipientError
-				? "This message was encrypted for a certificate that is not on this device"
+				? t("This message was encrypted for a certificate that is not on this device")
 				: error instanceof Error
 					? error.message
-					: "The message could not be decrypted";
+					: t("The message could not be decrypted");
 		return { ...blank, locked: { reason, ...(error instanceof NotRecipientError && keyring.deviceOnly && { needsKey: true }) } };
 	}
 }

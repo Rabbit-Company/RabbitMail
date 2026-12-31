@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { calendarOccurrences, icalendarToJsEvents, jsEventsToICalendar } from "@rabbitmail/protocol";
 import type { CalendarEntry, CalendarSource, FoundCalendarEntry, StoredCalendarEntry } from "./api.ts";
 import type { CalendarBackend } from "./backends.ts";
@@ -11,17 +12,17 @@ const QUERY_PAGE = 1000;
 const CHANGES_PAGE = 500;
 const FRESH_MS = 20_000;
 const STORE_KEY = "jmap-calendars";
-const UNAVAILABLE = "Connect a calendar server in Settings to see your calendars here";
+const UNAVAILABLE = t("Connect a calendar server in Settings to see your calendars here");
 const SERVER_ONLY = ["id", "baseEventId", "calendarIds", "isOrigin", "utcStart", "utcEnd"];
 const NOT_SENT = new Set(["@type", "uid", "created", "updated", "prodId", "method", "iCalendar", ...SERVER_ONLY]);
 const REFUSALS: Record<string, string> = {
-	overQuota: "The calendar on the server is full",
-	tooLarge: "This event is too large for the server",
-	invalidProperties: "The server could not read this event",
-	forbidden: "The server does not allow changes to this event",
-	notFound: "Event not found",
-	stateMismatch: "This event changed on the server. It was reloaded, so try again",
-	noSupportedScheduleMethods: "The server cannot reach one of the guests",
+	overQuota: t("The calendar on the server is full"),
+	tooLarge: t("This event is too large for the server"),
+	invalidProperties: t("The server could not read this event"),
+	forbidden: t("The server does not allow changes to this event"),
+	notFound: t("Event not found"),
+	stateMismatch: t("This event changed on the server. It was reloaded, so try again"),
+	noSupportedScheduleMethods: t("The server cannot reach one of the guests"),
 };
 
 interface Account {
@@ -109,7 +110,7 @@ function refusal(result: Fields, key: string, id: string): void {
 
 	if (isFields(failed)) {
 		const type = text(failed.type) || "serverFail";
-		throw new JmapFailure(type, REFUSALS[type] ?? (text(failed.description) || "The server refused this event"));
+		throw new JmapFailure(type, REFUSALS[type] ?? (text(failed.description) || t("The server refused this event")));
 	}
 }
 
@@ -215,7 +216,7 @@ export class JmapCalendars implements CalendarBackend {
 			const data = this.#dataOf(resourceName);
 
 			if (!data) {
-				throw new Error("Event not found");
+				throw new Error(t("Event not found"));
 			}
 
 			return data;
@@ -224,14 +225,14 @@ export class JmapCalendars implements CalendarBackend {
 
 	async connectCalendar(input: { name: string; url: string; username: string; password: string }): Promise<CalendarSource> {
 		if (!this.connector) {
-			throw new Error("The calendars of this account come from its mail server");
+			throw new Error(t("The calendars of this account come from its mail server"));
 		}
 
 		return this.connector(input);
 	}
 
 	removeCalendar(): Promise<void> {
-		return Promise.reject(new Error("The calendars of this account are managed on its mail server"));
+		return Promise.reject(new Error(t("The calendars of this account are managed on its mail server")));
 	}
 
 	syncCalendar(): Promise<{ count: number; skipped: number }> {
@@ -258,7 +259,7 @@ export class JmapCalendars implements CalendarBackend {
 			const event = newEvent(calendarId, ical);
 
 			if (!event) {
-				throw new Error("Calendar event is invalid");
+				throw new Error(t("Calendar event is invalid"));
 			}
 
 			const existing = [...this.#events].find(([, known]) => known.uid === event.uid);
@@ -284,7 +285,7 @@ export class JmapCalendars implements CalendarBackend {
 			const created = isFields(result.created) && isFields(result.created.e) ? text(result.created.e.id) : "";
 
 			if (!created) {
-				throw new Error("The server did not confirm the new event");
+				throw new Error(t("The server did not confirm the new event"));
 			}
 
 			await this.#refresh(account, created, { ...event, id: created });
@@ -301,13 +302,13 @@ export class JmapCalendars implements CalendarBackend {
 			if (!current) {
 				this.#forget(resourceName);
 				await this.#persist();
-				throw new Error("Event not found");
+				throw new Error(t("Event not found"));
 			}
 
 			const patch = eventPatch(current, ical);
 
 			if (!patch) {
-				throw new Error("Calendar event is invalid");
+				throw new Error(t("Calendar event is invalid"));
 			}
 
 			if (Object.keys(patch).length === 0) {
@@ -489,7 +490,7 @@ export class JmapCalendars implements CalendarBackend {
 			.filter((calendar) => text(calendar.id) && (!isFields(calendar.myRights) || calendar.myRights.mayReadItems !== false))
 			.map((calendar, position) => ({
 				id: text(calendar.id),
-				name: text(calendar.name) || "Calendar",
+				name: text(calendar.name) || t("Calendar"),
 				first: calendar.isDefault === true ? 0 : 1,
 				order: typeof calendar.sortOrder === "number" ? calendar.sortOrder : 0,
 				position,

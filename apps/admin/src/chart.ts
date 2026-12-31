@@ -1,9 +1,11 @@
 import type { ActivityDay } from "./api.ts";
+import { downloadCsv, expand, expandedHeight, expandedView, fileName, setTool, toolButton } from "./chart-tools.ts";
 import { formatCount, formatDay } from "./format.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 const HEIGHT = 240;
 const NAVIGATOR_HEIGHT = 44;
+const LARGE_RESERVED = 310;
 const MARGIN = { top: 16, right: 28, bottom: 32, left: 48 };
 const DRAG_THRESHOLD = 6;
 const ZOOM_STEP = 0.6;
@@ -139,13 +141,14 @@ function createChart<T extends ChartDay>(
 	data: T[],
 	key: string,
 	onView: (first: number, last: number, zoomed: boolean) => void,
+	height: number,
 ): Chart {
 	const lines = spec.lines;
 	const count = data.length;
 	const lastIndex = Math.max(0, count - 1);
 	const zoomable = count >= 3;
 	const minimumSpan = Math.min(lastIndex, 4);
-	const innerHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
+	const innerHeight = height - MARGIN.top - MARGIN.bottom;
 	const clipId = `chart-clip-${(clipCounter += 1)}`;
 	let view: View = savedViews.get(key) ?? { start: 0, end: lastIndex };
 	let width = 0;
@@ -157,13 +160,13 @@ function createChart<T extends ChartDay>(
 	const touches = new Map<number, number>();
 
 	const root = svg("svg", {
-		height: HEIGHT,
+		height: height,
 		role: "img",
 		tabindex: 0,
 		class: zoomable ? "chart-main zoomable" : "chart-main",
 		"aria-label": `${spec.description}. Use the left and right arrow keys to read each day${zoomable ? ", plus and minus to zoom, and 0 to show the whole period" : ""}.`,
 	});
-	const clipRect = svg("rect", { x: MARGIN.left, y: 0, height: HEIGHT });
+	const clipRect = svg("rect", { x: MARGIN.left, y: 0, height: height });
 	const clip = svg("clipPath", { id: clipId });
 	clip.append(clipRect);
 	const defs = svg("defs", {});
@@ -360,7 +363,7 @@ function createChart<T extends ChartDay>(
 		const first = firstVisible();
 		const last = lastVisible();
 		maximum = niceMaximum(Math.max(0, ...data.slice(first, last + 1).flatMap((day) => lines.map((series) => value(day, series.key)))));
-		setAttributes(root, { width, viewBox: `0 0 ${width} ${HEIGHT}` });
+		setAttributes(root, { width, viewBox: `0 0 ${width} ${height}` });
 		setAttributes(clipRect, { width: innerWidth });
 		layer.replaceChildren();
 
@@ -388,7 +391,7 @@ function createChart<T extends ChartDay>(
 				continue;
 			}
 
-			const label = svg("text", { x: x(index), y: HEIGHT - 10, class: "chart-tick", "text-anchor": "middle" });
+			const label = svg("text", { x: x(index), y: height - 10, class: "chart-tick", "text-anchor": "middle" });
 			label.textContent = formatDay(data[index]!.day);
 			layer.append(label);
 		}
@@ -709,7 +712,8 @@ export function renderActivityChart(container: HTMLElement, data: ActivityDay[])
 	renderChart(container, MAIL_CHART, data);
 }
 
-export function renderChart<T extends ChartDay>(container: HTMLElement, spec: ChartSpec<T>, data: T[]): void {
+function fill<T extends ChartDay>(container: HTMLElement, tools: HTMLElement, spec: ChartSpec<T>, data: T[], title: string, large: boolean): void {
+	const key = `daily|${title}|${spec.description}`;
 	const header = element("div", "chart-header");
 	const figures = element("div", "chart-figures");
 	const columns = [...spec.lines, ...spec.extras];
@@ -728,9 +732,23 @@ export function renderChart<T extends ChartDay>(container: HTMLElement, spec: Ch
 	range.append(rangeLabel, reset);
 	range.hidden = true;
 
-	const toggle = element("button", "text-button", "Show as table");
-	toggle.type = "button";
-	header.append(figures, legend(spec), toggle);
+	const toggle = toolButton("table", "Show as table");
+	const download = toolButton("download", "Download as CSV");
+	const actions: HTMLElement[] = [toggle, download];
+	header.append(figures, legend(spec));
+
+	if (large) {
+		container.classList.add("is-daily");
+	} else {
+		const open = toolButton("expand", "Show full screen");
+		open.dataset.expand = key;
+		open.addEventListener("click", () => {
+			const view = expand(key, title);
+			fill(view.body, view.tools, spec, data, title, true);
+		});
+		actions.push(open);
+		header.append(tools);
+	}
 
 	const plot = element("div", "chart-plot");
 	const tableView = table(spec, data);
@@ -740,7 +758,13 @@ export function renderChart<T extends ChartDay>(container: HTMLElement, spec: Ch
 		tableView.hidden = !tableView.hidden;
 		plot.hidden = !tableView.hidden;
 		range.hidden = !tableView.hidden || range.dataset.zoomed !== "true";
-		toggle.textContent = tableView.hidden ? "Show as table" : "Show as chart";
+		setTool(toggle, tableView.hidden ? "table" : "chart", tableView.hidden ? "Show as table" : "Show as chart");
+	});
+	download.addEventListener("click", () => {
+		downloadCsv(fileName(spec.description), [
+			["Day", ...columns.map((column) => column.label)],
+			...data.map((day) => [day.day, ...columns.map((column) => value(day, column.key))]),
+		]);
 	});
 
 	const update = (first: number, last: number, zoomed: boolean) => {
@@ -760,12 +784,14 @@ export function renderChart<T extends ChartDay>(container: HTMLElement, spec: Ch
 	container.classList.remove("is-loading");
 
 	if (data.length === 0) {
+		tools.replaceChildren();
 		plot.replaceChildren(element("p", "muted", "No activity in this period"));
 		update(0, -1, false);
 		return;
 	}
 
-	const chart = createChart(plot, spec, data, `${spec.description}|${data[0]!.day}|${data.length}`, update);
+	tools.replaceChildren(...actions);
+	const chart = createChart(plot, spec, data, `${spec.description}|${data[0]!.day}|${data.length}`, update, large ? expandedHeight(LARGE_RESERVED) : HEIGHT);
 	reset.addEventListener("click", () => chart.reset());
 	chart.render();
 
@@ -782,4 +808,14 @@ export function renderChart<T extends ChartDay>(container: HTMLElement, spec: Ch
 		}
 	});
 	observer.observe(plot);
+}
+
+export function renderChart<T extends ChartDay>(container: HTMLElement, spec: ChartSpec<T>, data: T[]): void {
+	const title = container.closest(".card")?.querySelector("h2")?.textContent?.trim() || spec.description;
+	fill(container, element("div", "chart-tools"), spec, data, title, false);
+	const view = expandedView(`daily|${title}|${spec.description}`);
+
+	if (view) {
+		fill(view.body, view.tools, spec, data, title, true);
+	}
 }

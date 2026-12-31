@@ -155,6 +155,7 @@ A zero-access mailbox cannot be created for someone, because only they may know 
 | ------ | --------------------- | ----------------- | ------------------------------------------------------------- |
 | `GET`  | `/overview`           | `monitoring:read` |                                                               |
 | `GET`  | `/activity`           | `monitoring:read` | Query `scope` (`server`, `domain` or `mailbox`), `id`, `days` |
+| `GET`  | `/stats`              | `monitoring:read` | Query `range` (`24h`, `7d` or `30d`)                          |
 | `GET`  | `/audit-log`          | `monitoring:read` | Query `limit` and `before`                                    |
 | `GET`  | `/edges`              | `monitoring:read` | Edge servers, their status and traffic                        |
 | `GET`  | `/edges/:id/activity` | `monitoring:read` |                                                               |

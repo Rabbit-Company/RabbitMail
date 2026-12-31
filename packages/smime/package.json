@@ -1,6 +1,6 @@
 {
 	"name": "@rabbitmail/smime",
-	"version": "0.17.1",
+	"version": "0.18.0",
 	"description": "S/MIME for RabbitMail with X.509 certificates, CMS signatures and encryption and PKCS #12 files",
 	"private": true,
 	"author": "Rabbit Company <info@rabbit-company.com>",

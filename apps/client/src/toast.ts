@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export type ToastKind = "success" | "error" | "info";
 
 const DURATION: Record<ToastKind, number> = { success: 4500, info: 5000, error: 8000 };
@@ -11,7 +12,7 @@ function container(): HTMLElement {
 
 	stack = document.createElement("section");
 	stack.className = "toast-stack";
-	stack.setAttribute("aria-label", "Notifications");
+	stack.setAttribute("aria-label", t("Notifications"));
 	document.body.append(stack);
 	return stack;
 }
@@ -52,7 +53,7 @@ export function toast(text: string, kind: ToastKind = "info"): void {
 	const close = document.createElement("button");
 	close.type = "button";
 	close.className = "toast-close";
-	close.setAttribute("aria-label", "Dismiss notification");
+	close.setAttribute("aria-label", t("Dismiss notification"));
 	close.textContent = "×";
 	close.addEventListener("click", () => dismiss(element));
 	const progress = document.createElement("span");

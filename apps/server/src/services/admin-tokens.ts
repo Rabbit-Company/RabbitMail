@@ -48,6 +48,7 @@ export const ADMIN_TOKEN_ROUTES: readonly AdminTokenRoute[] = [
 
 	route("GET", `${ADMIN}/overview`, "monitoring:read"),
 	route("GET", `${ADMIN}/activity`, "monitoring:read"),
+	route("GET", `${ADMIN}/stats`, "monitoring:read"),
 	route("GET", `${ADMIN}/audit-log`, "monitoring:read"),
 	route("GET", `${ADMIN}/edges`, "monitoring:read"),
 	route("GET", `${ADMIN}/edges/:id/activity`, "monitoring:read"),

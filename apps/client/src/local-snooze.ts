@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { LocalEntry } from "./local-mail.ts";
 
 export interface SnoozeRecord {
@@ -96,7 +97,7 @@ export class LocalSnooze {
 			.filter((entry): entry is LocalEntry => entry !== undefined && entry.folder !== FOLDER && Boolean(entry.summary.messageId));
 
 		if (entries.length === 0) {
-			throw new Error("This message has no Message-ID, so it cannot be snoozed");
+			throw new Error(t("This message has no Message-ID, so it cannot be snoozed"));
 		}
 
 		if (!this.#host.pathOf(FOLDER)) {
@@ -104,7 +105,7 @@ export class LocalSnooze {
 		}
 
 		if (!this.#host.pathOf(FOLDER)) {
-			throw new Error("The Snoozed folder could not be created on the mail server");
+			throw new Error(t("The Snoozed folder could not be created on the mail server"));
 		}
 
 		const previous = this.records;

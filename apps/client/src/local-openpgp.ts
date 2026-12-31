@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { wkdHash } from "@rabbitmail/openpgp";
 import { invoke } from "@tauri-apps/api/core";
 import { fromBase64, LocalCache } from "./local-mail.ts";
@@ -22,7 +23,7 @@ async function open(id: string): Promise<{ cache: LocalCache; store: KeyStore }>
 	const cache = await LocalCache.open(id);
 
 	if (!cache) {
-		throw new Error("OpenPGP keys cannot be kept on this device, because its secure storage is not available");
+		throw new Error(t("OpenPGP keys cannot be kept on this device, because its secure storage is not available"));
 	}
 
 	return {

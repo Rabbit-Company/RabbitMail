@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export interface DialogOptions {
 	title: string;
 	message?: string;
@@ -100,7 +101,7 @@ function show(options: DialogOptions, field?: Omit<PromptOptions, keyof DialogOp
 	}
 
 	const actions = element("div", "app-dialog-actions");
-	const cancel = element("button", "secondary-button", options.cancel ?? "Cancel");
+	const cancel = element("button", "secondary-button", options.cancel ?? t("Cancel"));
 	const confirm = element("button", options.danger ? "danger-button" : "primary-button", options.confirm ?? "OK");
 	cancel.type = "button";
 	confirm.type = "button";

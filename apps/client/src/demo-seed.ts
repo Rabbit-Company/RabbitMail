@@ -632,6 +632,12 @@ export function demoPeople(): DemoPerson[] {
 	return [personal(), work(), support()];
 }
 
+export const DEMO_ORIGIN = "https://demo.rabbitmail.invalid";
+
+export function demoPeopleSlots(): Array<{ slot: string; email: string; accountId: string; shared: boolean }> {
+	return demoPeople().map((person) => ({ slot: person.slot, email: person.email, accountId: person.id, shared: Boolean(person.shared) }));
+}
+
 export function demoMessageId(key: string, domain: string): string {
 	return `<${key}.demo@${domain}>`;
 }

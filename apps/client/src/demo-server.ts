@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import {
 	encodeLocalStoredMailMessage,
 	encodeMailSummary,
@@ -26,13 +27,11 @@ import {
 	type StoredMessage,
 } from "./demo-http.ts";
 import { DEMO_SENDER_ICONS } from "./demo-icons.ts";
-import { demoMessageId, demoPeople, demoRaw, type DemoPerson } from "./demo-seed.ts";
+import { DEMO_ORIGIN, demoMessageId, demoPeople, demoRaw, type DemoPerson } from "./demo-seed.ts";
 import { composeMime } from "./mime-compose.ts";
 import { seedContacts, seedEvents } from "./demo-pim.ts";
 import { labelSummaries, seedLabels } from "./demo-labels.ts";
 import { seedSettings } from "./demo-settings.ts";
-
-export const DEMO_ORIGIN = "https://demo.rabbitmail.invalid";
 
 export interface DemoPersistence {
 	read(): string | null;
@@ -559,10 +558,6 @@ function load(): Promise<DemoState> {
 		return state;
 	})();
 	return loading;
-}
-
-export function demoPeopleSlots(): Array<{ slot: string; email: string; accountId: string; shared: boolean }> {
-	return demoPeople().map((person) => ({ slot: person.slot, email: person.email, accountId: person.id, shared: Boolean(person.shared) }));
 }
 
 function outgoing(value: Record<string, unknown> | null, account: DemoAccount): ScheduledMessageContent | string {

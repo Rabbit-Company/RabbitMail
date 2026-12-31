@@ -321,10 +321,10 @@
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
 							<h3>Administration console</h3>
 							<p>
-								Manage domains, mailboxes, limits and spam settings, with charts of mail received and sent per day for the server, each domain and each mailbox,
-								a mail trace that shows what happened to any recent message, an outgoing queue you can retry or clear, blocklist checks for your sending
-								addresses and domains, an audit log of every change, optional OpenMetrics for Prometheus and Grafana, and an API with scoped tokens for scripts
-								and hosting panels.
+								Manage domains, mailboxes, limits and spam settings, with a dashboard of mail, security and server health over the last day, week or month,
+								charts of mail received and sent per day for each domain and each mailbox, a mail trace that shows what happened to any recent message, an
+								outgoing queue you can retry or clear, blocklist checks for your sending addresses and domains, an audit log of every change, optional
+								OpenMetrics for Prometheus and Grafana, and an API with scoped tokens for scripts and hosting panels.
 							</p>
 						</article>
 						<article class="feature">
@@ -577,7 +577,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.17.0</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.18.0</small></th>
 									<th scope="col">Mailu<small>2024.06</small></th>
 									<th scope="col">Stalwart<small>1.3</small></th>
 									<th scope="col">mailcow<small>2026-12</small></th>
@@ -1984,7 +1984,7 @@ docker compose logs rabbitmail</code></pre>
 							<thead>
 								<tr>
 									<th scope="col"><span class="sr-only">Feature</span></th>
-									<th scope="col" class="ours">RabbitMail<small>0.17.0</small></th>
+									<th scope="col" class="ours">RabbitMail<small>0.18.0</small></th>
 									<th scope="col">Thunderbird<small>162.0</small></th>
 									<th scope="col">Thunderbird for Android<small>26.1</small></th>
 									<th scope="col">FairEmail<small>1.2345</small></th>
@@ -2137,8 +2137,8 @@ docker compose logs rabbitmail</code></pre>
 								<tr>
 									<th scope="row">Translated into other languages</th>
 									<td class="ours">
-										<span class="mark mark-no"><span class="sr-only">No</span></span
-										><small>English only</small>
+										<span class="mark mark-yes"><span class="sr-only">Yes</span></span
+										><small>English, German, French, Spanish and Slovenian</small>
 									</td>
 									<td>
 										<span class="mark mark-yes"><span class="sr-only">Yes</span></span>
@@ -2796,8 +2796,8 @@ docker compose logs rabbitmail</code></pre>
 					</div>
 					<div class="matrix-notes">
 						<p>
-							The RabbitMail apps may not fit you yet if you need an iPhone app, POP3 or an app in your own language. Thunderbird covers most of those on a
-							computer, and FairEmail on Android.
+							The RabbitMail apps may not fit you yet if you need an iPhone app, POP3 or a language other than English, German, French, Spanish and Slovenian.
+							Thunderbird covers most of those on a computer, and FairEmail on Android.
 						</p>
 						<p>
 							A feature counts when the app itself includes it, without an add-on or a second app. A note under a mark shows when it needs a paid plan or works

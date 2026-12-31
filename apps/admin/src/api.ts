@@ -1072,6 +1072,30 @@ export async function activity(serverUrl: string, scope: ActivityScope, days: nu
 	return response.activity;
 }
 
+export type StatsRange = "24h" | "7d" | "30d";
+
+export interface ServerStatsView {
+	range: StatsRange;
+	step: number;
+	start: number;
+	series: Record<string, Array<number | null>>;
+	totals: Record<string, number | null>;
+	previous: Record<string, number | null>;
+	now: { memoryBytes: number; heapBytes: number; uptimeSeconds: number };
+}
+
+export async function serverStats(serverUrl: string, range: StatsRange): Promise<ServerStatsView | null> {
+	try {
+		return (await request<{ stats: ServerStatsView | null }>(serverUrl, `/api/v1/admin/stats?range=${range}`)).stats;
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 404) {
+			return null;
+		}
+
+		throw error;
+	}
+}
+
 export async function mailboxes(serverUrl: string): Promise<AdminMailbox[]> {
 	const response = await request<{ mailboxes: AdminMailbox[] }>(serverUrl, "/api/v1/admin/mailboxes");
 	return response.mailboxes;

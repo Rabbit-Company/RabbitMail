@@ -3,6 +3,7 @@ import { ADMIN_TOKEN_AREAS, ADMIN_TOKEN_ROUTES } from "../services/admin-tokens.
 import { registerApiReferenceRoute } from "./api-docs.ts";
 import { MAX_WEBHOOKS } from "../database/webhook-repository.ts";
 import { ADMIN_WEBHOOK_EVENTS } from "../services/server-alerts.ts";
+import { STATS_SERIES } from "../services/server-stats.ts";
 
 export type Schema = Record<string, unknown>;
 
@@ -44,6 +45,7 @@ const id = string({ format: "uuid" });
 const email = string({ format: "email", maxLength: 320 });
 const bytes = integer({ minimum: 0, description: "Bytes" });
 const success = object({ success: { const: true } });
+const statValue: Schema = { type: ["number", "null"] };
 const limitValue = (description: string) => nullable(integer({ minimum: 0, description: `${description}. null uses the default` }));
 const domainPolicy = {
 	maxAccounts: integer({ minimum: 0, description: "Most mailboxes the domain can have" }),
@@ -300,6 +302,15 @@ const schemas: Record<string, Schema> = {
 		queuedDeliveries: integer(),
 	}),
 	ActivityDay: object({ day: string({ format: "date" }), received: integer(), junk: integer(), sent: integer() }),
+	Stats: object({
+		range: string({ enum: ["24h", "7d", "30d"] }),
+		step: integer({ description: "Seconds covered by each value of a series" }),
+		start: integer({ description: "Unix time in seconds at which the first value of every series starts" }),
+		series: object(Object.fromEntries(STATS_SERIES.map((name) => [name, array(statValue)]))),
+		totals: object(Object.fromEntries(STATS_SERIES.map((name) => [name, statValue]))),
+		previous: object(Object.fromEntries(STATS_SERIES.map((name) => [name, statValue]))),
+		now: object({ memoryBytes: bytes, heapBytes: bytes, uptimeSeconds: integer({ minimum: 0 }) }),
+	}),
 	AuditEntry: object({
 		id,
 		createdAt: time,
@@ -686,6 +697,13 @@ const OPERATIONS: Record<string, Operation> = {
 			{ name: "days", schema: days([7, 30, 90, 365], 30), description: "How many days back" },
 		],
 		response: object({ activity: array(ref("ActivityDay")) }),
+	},
+	"GET /api/v1/admin/stats": {
+		summary: "Recent history of mail, security and the server itself",
+		description:
+			"Every series has one value per step. Counts are totals for the step, memory, queue and storage are the highest value seen in it, and times are averages in milliseconds. A value is null when nothing was measured. totals covers the whole range and previous covers the range before it, for comparison.",
+		query: [{ name: "range", schema: string({ enum: ["24h", "7d", "30d"], default: "24h" }), description: "How far back" }],
+		response: object({ stats: nullable(ref("Stats")) }),
 	},
 	"GET /api/v1/admin/audit-log": {
 		summary: "Changes made by administrators, tokens and domain managers",

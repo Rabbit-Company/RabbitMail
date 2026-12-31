@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { previewText, summarizeMail, validMailSummary, type MailSummary, type StoredMailMessageMetadata } from "@rabbitmail/protocol";
 import PostalMime from "postal-mime";
@@ -147,9 +148,9 @@ export function groupedFingerprint(value: string): string {
 }
 
 export function localErrorText(error: unknown): string {
-	if (untrustedCertificate(error)) return "The mail server uses a certificate this device does not trust";
+	if (untrustedCertificate(error)) return t("The mail server uses a certificate this device does not trust");
 	if (error instanceof Error) return error.message;
-	return typeof error === "string" && error ? error : "The mail server could not be reached";
+	return typeof error === "string" && error ? error : t("The mail server could not be reached");
 }
 
 export function saveLocalAccount(
@@ -466,8 +467,8 @@ export class LocalCache {
 		transaction.objectStore("records").put({ iv, data }, name);
 		await new Promise<void>((resolve, reject) => {
 			transaction.oncomplete = () => resolve();
-			transaction.onerror = () => reject(transaction.error ?? new Error("This could not be saved on this device"));
-			transaction.onabort = () => reject(transaction.error ?? new Error("This could not be saved on this device"));
+			transaction.onerror = () => reject(transaction.error ?? new Error(t("This could not be saved on this device")));
+			transaction.onabort = () => reject(transaction.error ?? new Error(t("This could not be saved on this device")));
 		});
 	}
 
@@ -647,7 +648,7 @@ export class LocalMailbox {
 	}
 
 	async store(name: string, value: unknown): Promise<void> {
-		if (!this.#cache) throw new Error("This cannot be kept on this device, because its secure storage is not available");
+		if (!this.#cache) throw new Error(t("This cannot be kept on this device, because its secure storage is not available"));
 		await this.#cache.write(name, value);
 	}
 
@@ -859,7 +860,7 @@ export class LocalMailbox {
 
 	async raw(id: string): Promise<Uint8Array<ArrayBuffer>> {
 		const location = this.#locations.get(id);
-		if (!location) throw new Error("The message is no longer in this folder");
+		if (!location) throw new Error(t("The message is no longer in this folder"));
 		const bytes = await this.#call<ArrayBuffer>("local_fetch_message", { path: location.path, uid: location.uid });
 		return new Uint8Array(bytes);
 	}
@@ -913,7 +914,7 @@ export class LocalMailbox {
 
 	async move(ids: string[], folder: string): Promise<void> {
 		const target = this.pathOf(folder);
-		if (!target) throw new Error("This folder does not exist on the mail server");
+		if (!target) throw new Error(t("This folder does not exist on the mail server"));
 
 		for (const [path, uids] of this.#group(ids)) {
 			if (path === target) continue;

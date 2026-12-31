@@ -1,3 +1,4 @@
+import { plural, t } from "./i18n.ts";
 import type { ContactInput, ServerContact } from "./api.ts";
 import { deleteContact, listContacts, saveContact } from "./backends.ts";
 import { icon } from "./icons.ts";
@@ -71,7 +72,7 @@ export async function loadAddressBook(serverUrl: string, repaint: () => void, qu
 		book.items = await listContacts(serverUrl);
 		book.loaded = true;
 	} catch (error) {
-		if (!quiet) toast(error instanceof Error ? error.message : "Contacts could not be loaded.", "error");
+		if (!quiet) toast(error instanceof Error ? error.message : t("Contacts could not be loaded."), "error");
 	} finally {
 		book.loading = false;
 		repaint();
@@ -110,11 +111,11 @@ function row(contact: ServerContact): string {
 	const detail = [contact.organization, contact.phones[0]].filter(Boolean).join(" | ");
 	return `<article class="contact-row">
       <span class="contact-avatar" aria-hidden="true">${escape(initials(contact))}</span>
-      <div class="contact-text"><strong>${escape(contact.name || email || contact.phones[0] || "Contact")}</strong>${contact.emails.length > 0 ? `<span>${escape(contact.emails.join(", "))}</span>` : ""}${detail ? `<small>${escape(detail)}</small>` : ""}</div>
+      <div class="contact-text"><strong>${escape(contact.name || email || contact.phones[0] || t("Contact"))}</strong>${contact.emails.length > 0 ? `<span>${escape(contact.emails.join(", "))}</span>` : ""}${detail ? `<small>${escape(detail)}</small>` : ""}</div>
       <div class="contact-actions">
-        ${email ? `<button type="button" class="icon-button" data-action="write-to" data-address="${escape(email)}" title="Write to ${escape(email)}" aria-label="Write to ${escape(email)}">${icon("mail", 16)}</button>` : ""}
-        <button type="button" class="icon-button" data-action="contact-edit" data-id="${escape(contact.id)}" title="Edit contact" aria-label="Edit ${escape(contact.name || email || "contact")}">${icon("pen", 16)}</button>
-        <button type="button" class="icon-button" data-action="contact-delete" data-id="${escape(contact.id)}" title="Delete contact" aria-label="Delete ${escape(contact.name || email || "contact")}" ${book.busy ? "disabled" : ""}>${icon("trash", 16)}</button>
+        ${email ? `<button type="button" class="icon-button" data-action="write-to" data-address="${escape(email)}" title="${t("Write to {email}", { email: escape(email) })}" aria-label="${t("Write to {email}", { email: escape(email) })}">${icon("mail", 16)}</button>` : ""}
+        <button type="button" class="icon-button" data-action="contact-edit" data-id="${escape(contact.id)}" title="${t("Edit contact")}" aria-label="${t("Edit {name}", { name: escape(contact.name || email || "contact") })}">${icon("pen", 16)}</button>
+        <button type="button" class="icon-button" data-action="contact-delete" data-id="${escape(contact.id)}" title="${t("Delete contact")}" aria-label="${t("Delete {name}", { name: escape(contact.name || email || "contact") })}" ${book.busy ? "disabled" : ""}>${icon("trash", 16)}</button>
       </div>
     </article>`;
 }
@@ -126,30 +127,30 @@ function dialog(): string {
 		return "";
 	}
 
-	const title = draft.id ? "Edit contact" : "New contact";
+	const title = draft.id ? t("Edit contact") : t("New contact");
 	return `<div class="calendar-overlay"><section class="calendar-dialog" role="dialog" aria-modal="true" aria-label="${title}">
     <form data-form="contact" novalidate>
-      <header><h2>${title}</h2><button type="button" class="icon-button" data-action="contact-close" aria-label="Close">${icon("x", 18)}</button></header>
+      <header><h2>${title}</h2><button type="button" class="icon-button" data-action="contact-close" aria-label="${t("Close")}">${icon("x", 18)}</button></header>
       <div class="calendar-dialog-body">
         ${book.error ? `<p class="calendar-error" role="alert">${escape(book.error)}</p>` : ""}
-        <label>Name<input data-contact-field="name" maxlength="200" value="${escape(draft.name)}" autocomplete="off" placeholder="Ana Novak"></label>
-        <label>Email addresses<textarea data-contact-field="emails" rows="2" placeholder="One per line">${escape(draft.emails)}</textarea></label>
-        <label>Phone numbers<textarea data-contact-field="phones" rows="2" placeholder="One per line">${escape(draft.phones)}</textarea></label>
-        <label>Company<input data-contact-field="organization" maxlength="200" value="${escape(draft.organization)}" autocomplete="off"></label>
-        <label>Notes<textarea data-contact-field="note" maxlength="4000" rows="3">${escape(draft.note)}</textarea></label>
+        <label>${t("Name")}<input data-contact-field="name" maxlength="200" value="${escape(draft.name)}" autocomplete="off" placeholder="${t("Ana Novak")}"></label>
+        <label>${t("Email addresses")}<textarea data-contact-field="emails" rows="2" placeholder="${t("One per line")}">${escape(draft.emails)}</textarea></label>
+        <label>${t("Phone numbers")}<textarea data-contact-field="phones" rows="2" placeholder="${t("One per line")}">${escape(draft.phones)}</textarea></label>
+        <label>${t("Company")}<input data-contact-field="organization" maxlength="200" value="${escape(draft.organization)}" autocomplete="off"></label>
+        <label>${t("Notes")}<textarea data-contact-field="note" maxlength="4000" rows="3">${escape(draft.note)}</textarea></label>
       </div>
-      <footer><button type="button" class="secondary-button" data-action="contact-close">Cancel</button><button type="submit" class="primary-button" ${book.busy ? "disabled" : ""}>${book.busy ? "Saving" : "Save"}</button></footer>
+      <footer><button type="button" class="secondary-button" data-action="contact-close">${t("Cancel")}</button><button type="submit" class="primary-button" ${book.busy ? "disabled" : ""}>${book.busy ? t("Saving") : t("Save")}</button></footer>
     </form></section></div>`;
 }
 
 function listBody(): string {
 	const shown = book.items.filter((contact) => matches(contact, book.query));
 	return !book.loaded && book.loading
-		? `<div class="domain-loading"><span class="auth-spinner"></span><p>Loading contacts</p></div>`
+		? `<div class="domain-loading"><span class="auth-spinner"></span><p>${t("Loading contacts")}</p></div>`
 		: book.items.length === 0
-			? `<div class="scheduled-empty">${icon("contacts", 28)}<h3>No contacts yet</h3><p>Add people you write to, or choose Add to contacts in the menu of a message. Phones and other apps can use them through CardDAV.</p></div>`
+			? `<div class="scheduled-empty">${icon("contacts", 28)}<h3>${t("No contacts yet")}</h3><p>${t("Add people you write to, or choose Add to contacts in the menu of a message. Phones and other apps can use them through CardDAV.")}</p></div>`
 			: shown.length === 0
-				? `<div class="scheduled-empty">${icon("search", 28)}<h3>No matches</h3><p>No contact matches ${escape(book.query.trim())}.</p></div>`
+				? `<div class="scheduled-empty">${icon("search", 28)}<h3>${t("No matches")}</h3><p>${t("No contact matches {query}.", { query: escape(book.query.trim()) })}</p></div>`
 				: shown.map(row).join("");
 }
 
@@ -157,11 +158,11 @@ export function addressBookScreen(): string {
 	return `
     <section class="scheduled-pane contacts-pane">
       <div class="calendar-toolbar">
-        <button type="button" class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="Open navigation">${icon("menu", 20)}</button>
-        <div class="calendar-heading"><span class="eyebrow">${book.items.length === 1 ? "1 contact" : `${book.items.length} contacts`}</span><h2>Contacts</h2></div>
-        <button type="button" class="primary-button" data-action="contact-new">${icon("plus", 16)}<span>New contact</span></button>
+        <button type="button" class="mobile-menu icon-button" data-action="mobile-navigation" aria-label="${t("Open navigation")}">${icon("menu", 20)}</button>
+        <div class="calendar-heading"><span class="eyebrow">${plural(book.items.length, "{count} contact", "{count} contacts")}</span><h2>${t("Contacts")}</h2></div>
+        <button type="button" class="primary-button" data-action="contact-new">${icon("plus", 16)}<span>${t("New contact")}</span></button>
       </div>
-      ${book.items.length > 0 ? `<label class="contacts-search">${icon("search", 16)}<input type="search" data-contact-search value="${escape(book.query)}" placeholder="Search contacts" aria-label="Search contacts"></label>` : ""}
+      ${book.items.length > 0 ? `<label class="contacts-search">${icon("search", 16)}<input type="search" data-contact-search value="${escape(book.query)}" placeholder="${t("Search contacts")}" aria-label="${t("Search contacts")}"></label>` : ""}
       <div class="scheduled-list contacts-list">${listBody()}</div>
       ${dialog()}
     </section>`;
@@ -226,9 +227,9 @@ export function handleAddressBookAction(action: string, target: HTMLElement, ser
 
 		if (contact) {
 			void confirmDialog({
-				title: `Delete ${contact.name || contact.emails[0] || "this contact"}?`,
-				message: "It is also removed from apps that use your contacts through CardDAV.",
-				confirm: "Delete",
+				title: t("Delete {name}?", { name: contact.name || contact.emails[0] || t("this contact") }),
+				message: t("It is also removed from apps that use your contacts through CardDAV."),
+				confirm: t("Delete"),
 				danger: true,
 			}).then((confirmed) => {
 				if (confirmed) void remove(contact, serverUrl, repaint);
@@ -249,9 +250,9 @@ async function remove(contact: ServerContact, serverUrl: string, repaint: () => 
 	try {
 		await deleteContact(serverUrl, contact.id);
 		book.items = book.items.filter((item) => item.id !== contact.id);
-		toast(`${contact.name || contact.emails[0] || "The contact"} was deleted.`, "success");
+		toast(t("{name} was deleted.", { name: contact.name || contact.emails[0] || t("The contact") }), "success");
 	} catch (error) {
-		toast(error instanceof Error ? error.message : "The contact could not be deleted.", "error");
+		toast(error instanceof Error ? error.message : t("The contact could not be deleted."), "error");
 	} finally {
 		book.busy = false;
 		repaint();
@@ -279,13 +280,13 @@ export function submitContactForm(form: string, serverUrl: string, repaint: () =
 	const invalid = input.emails.find((address) => !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/u.test(address));
 
 	if (invalid) {
-		book.error = `${invalid} is not a valid email address.`;
+		book.error = t("{invalid} is not a valid email address.", { invalid });
 		repaint();
 		return true;
 	}
 
 	if (!input.name && input.emails.length === 0 && input.phones.length === 0 && !input.organization) {
-		book.error = "Add a name, an email address or a phone number.";
+		book.error = t("Add a name, an email address or a phone number.");
 		repaint();
 		return true;
 	}
@@ -301,9 +302,9 @@ export function submitContactForm(form: string, serverUrl: string, repaint: () =
 				(left.name || left.emails[0] || "").localeCompare(right.name || right.emails[0] || "", undefined, { sensitivity: "base" }),
 			);
 			book.draft = null;
-			toast(`${saved.name || saved.emails[0] || "The contact"} was saved.`, "success");
+			toast(t("{name} was saved.", { name: saved.name || saved.emails[0] || t("The contact") }), "success");
 		} catch (error) {
-			book.error = error instanceof Error ? error.message : "The contact could not be saved.";
+			book.error = error instanceof Error ? error.message : t("The contact could not be saved.");
 		} finally {
 			book.busy = false;
 			repaint();

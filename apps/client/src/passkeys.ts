@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { AuthenticationResponseJSON, CreationOptionsJSON, RegistrationResponseJSON, RequestOptionsJSON } from "@rabbit-company/webauthn";
 import { authenticateWithExtensions, registerWithExtensions } from "@rabbit-company/webauthn/browser";
 import { nativeApp } from "./native.ts";
@@ -45,14 +46,14 @@ function prfInput(salt: string): AuthenticationExtensionsClientInputs {
 
 function failure(error: unknown): Error {
 	if (error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "AbortError")) {
-		return new Error("The passkey request was cancelled or timed out");
+		return new Error(t("The passkey request was cancelled or timed out"));
 	}
 
 	if (error instanceof DOMException && error.name === "InvalidStateError") {
-		return new Error("This passkey is already registered");
+		return new Error(t("This passkey is already registered"));
 	}
 
-	return error instanceof Error ? error : new Error("The passkey could not be used");
+	return error instanceof Error ? error : new Error(t("The passkey could not be used"));
 }
 
 export function passkeysSupported(): boolean {
@@ -135,7 +136,7 @@ export async function evaluatePasskey(passkeys: StoredPasskey[]): Promise<{ cred
 	const first = (credential?.getClientExtensionResults() as PrfResults | undefined)?.prf?.results?.first;
 
 	if (!credential || !first) {
-		throw new Error("This passkey did not return the secret that unlocks the vault");
+		throw new Error(t("This passkey did not return the secret that unlocks the vault"));
 	}
 
 	return { credentialId: encode(new Uint8Array(credential.rawId)), prfOutput: new Uint8Array(first) };

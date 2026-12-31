@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { OfflineSource, ServerAccount } from "./api.ts";
 import { forgetOfflineDeviceKey, nativeApp, offlineDeviceKey, rememberOfflineDeviceKey } from "./native.ts";
 
@@ -261,7 +262,7 @@ export async function keepShell(): Promise<void> {
 				const response = await fetch(url, { cache: "no-cache" });
 
 				if (!response.ok) {
-					throw new Error("A file of the app could not be kept");
+					throw new Error(t("A file of the app could not be kept"));
 				}
 
 				await cache.put(url, response);
@@ -556,7 +557,7 @@ export class OfflineCopy implements OfflineSource {
 
 	async queue(id: string, text: string): Promise<void> {
 		if (this.#closed) {
-			throw new Error("The change could not be kept on this device");
+			throw new Error(t("The change could not be kept on this device"));
 		}
 
 		const name = `${QUEUE_PREFIX}${id}`;

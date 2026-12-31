@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { fetchSenderIcons, type SenderIconResult } from "./api.ts";
 import type { MailMessage } from "./data.ts";
 
@@ -260,16 +261,18 @@ function messageCheck(message: MailMessage): string {
 	const analysis = message.analysis;
 
 	if (!analysis) {
-		return "RabbitMail did not authenticate this message when it arrived. An earlier server may report DMARC in the message headers, but RabbitMail does not use those headers to verify the sender.";
+		return t(
+			"RabbitMail did not authenticate this message when it arrived. An earlier server may report DMARC in the message headers, but RabbitMail does not use those headers to verify the sender.",
+		);
 	}
 
 	if (analysis.rating === "suspicious") {
-		return "This message was rated suspicious.";
+		return t("This message was rated suspicious.");
 	}
 
 	return analysis.auth.dmarc === "pass"
-		? "This message passed DMARC, so it was sent by the domain in the From address."
-		: "This message did not pass DMARC, so the From address may be forged.";
+		? t("This message passed DMARC, so it was sent by the domain in the From address.")
+		: t("This message did not pass DMARC, so the From address may be forged.");
 }
 
 export function accountIcon(address: string): string | null {
@@ -303,14 +306,16 @@ export function senderIcon(message: MailMessage): SenderIconView | null {
 		const authenticated = message.analysis?.auth.dmarc === "pass" && rating !== "suspicious";
 		const certificate =
 			bimi.certificate === "valid"
-				? `The logo is certified for ${bimi.domain} by a trusted mark certificate authority.`
+				? t("The logo is certified for {domain} by a trusted mark certificate authority.", { domain: bimi.domain })
 				: bimi.certificate === "missing"
-					? `${bimi.domain} publishes this logo without a mark certificate, so nobody checked that it belongs to them.`
-					: `The mark certificate of ${bimi.domain} is not valid. ${bimi.problem ?? "It could not be checked"}.`;
-		const policy = bimi.enforced ? `${bimi.domain} enforces DMARC.` : `${bimi.domain} does not enforce DMARC, so others can send mail in its name.`;
+					? t("{domain} publishes this logo without a mark certificate, so nobody checked that it belongs to them.", { domain: bimi.domain })
+					: `${t("The mark certificate of {domain} is not valid.", { domain: bimi.domain })} ${bimi.problem ?? t("It could not be checked")}.`;
+		const policy = bimi.enforced
+			? t("{domain} enforces DMARC.", { domain: bimi.domain })
+			: t("{domain} does not enforce DMARC, so others can send mail in its name.", { domain: bimi.domain });
 
 		if (bimi.certificate === "valid" && bimi.enforced && authenticated) {
-			return { image: bimi.image, kind: "verified", heading: "Verified brand logo", details: [certificate, policy, check] };
+			return { image: bimi.image, kind: "verified", heading: t("Verified brand logo"), details: [certificate, policy, check] };
 		}
 
 		if (choice.unverified) {
@@ -318,7 +323,7 @@ export function senderIcon(message: MailMessage): SenderIconView | null {
 				image: bimi.image,
 				kind: "unverified",
 				certified: bimi.certificate === "valid",
-				heading: bimi.certificate === "valid" ? "Certified logo, sender not verified" : "Unverified brand logo",
+				heading: bimi.certificate === "valid" ? t("Certified logo, sender not verified") : t("Unverified brand logo"),
 				details: [certificate, policy, check],
 			};
 		}
@@ -329,10 +334,10 @@ export function senderIcon(message: MailMessage): SenderIconView | null {
 		? {
 				image: gravatar.image,
 				kind: "gravatar",
-				heading: "Gravatar picture, not a verified logo",
+				heading: t("Gravatar picture, not a verified logo"),
 				details: [
-					`The picture that ${address} registered at Gravatar.`,
-					"Anyone can upload any picture there, including a company logo, so it does not prove who the sender is.",
+					t("The picture that {address} registered at Gravatar.", { address }),
+					t("Anyone can upload any picture there, including a company logo, so it does not prove who the sender is."),
 					check,
 				],
 			}

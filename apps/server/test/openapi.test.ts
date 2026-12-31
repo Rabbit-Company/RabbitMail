@@ -1,3 +1,5 @@
+import { ServerStatsRepository } from "../src/database/server-stats-repository.ts";
+import { ServerStats } from "../src/services/server-stats.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SQL } from "bun";
 import packageJson from "../package.json";
@@ -211,6 +213,7 @@ describe("OpenAPI document against the server", () => {
 					deliver: async () => undefined,
 				}),
 				adminTokens: tokens,
+				serverStats: new ServerStats(new ServerStatsRepository(database)),
 				admin: new AdminRepository(database),
 				domains: new DomainRepository(database),
 				domainDns: { verifyOwnership: async () => false },
@@ -251,6 +254,7 @@ describe("OpenAPI document against the server", () => {
 		await matches("GET", "/api/v1/admin/session", await call("GET", "/api/v1/admin/session"));
 		await matches("GET", "/api/v1/admin/overview", await call("GET", "/api/v1/admin/overview"));
 		await matches("GET", "/api/v1/admin/activity", await call("GET", "/api/v1/admin/activity?days=7"));
+		await matches("GET", "/api/v1/admin/stats", await call("GET", "/api/v1/admin/stats?range=7d"));
 
 		const settings = await matches("GET", "/api/v1/admin/settings", await call("GET", "/api/v1/admin/settings"));
 		await matches("PUT", "/api/v1/admin/settings", await call("PUT", "/api/v1/admin/settings", { ...(settings.settings as object), hourlySendLimit: 50 }));

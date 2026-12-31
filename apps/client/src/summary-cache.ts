@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { validMailSummary, type MailSummary } from "@rabbitmail/protocol";
 
 const STORE = "summaries";
@@ -48,7 +49,7 @@ export class SummaryCache {
 				request.onupgradeneeded = () => request.result.createObjectStore(STORE);
 				request.onsuccess = () => resolve(request.result);
 				request.onerror = () => reject(request.error);
-				request.onblocked = () => reject(new Error("Summary cache is blocked"));
+				request.onblocked = () => reject(new Error(t("Summary cache is blocked")));
 			});
 			return new SummaryCache(database, key, keyId);
 		} catch {

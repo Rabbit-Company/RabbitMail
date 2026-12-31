@@ -38,6 +38,7 @@ import { registerAdminWebhookRoutes } from "./admin-webhooks.ts";
 import type { DeliveryTracking } from "../services/delivery-tracking.ts";
 import { serverAlertSources, type DomainDnsProblem, type MailboxReputation, type ServerAlertMonitor } from "../services/server-alerts.ts";
 import type { MetricsService } from "../services/metrics.ts";
+import { isStatsRange, type ServerStats } from "../services/server-stats.ts";
 import { registerMailAppsRoutes, registerWebCertificateRoutes } from "./mail-apps.ts";
 import type { WebCertificates } from "../services/web-certificates.ts";
 import type { MailApps } from "../services/mail-apps.ts";
@@ -133,6 +134,7 @@ export interface AdminServices {
 	serverAlerts?: ServerAlertMonitor;
 	deliveryTracking?: Pick<DeliveryTracking, "senders" | "reputation">;
 	metrics?: MetricsService;
+	serverStats?: ServerStats;
 	passkeys?: PasskeyService;
 	adminTokens?: AdminTokenService;
 }
@@ -623,6 +625,22 @@ export function registerAdminRoutes(app: Web, config: AdminRouteConfig, services
 			200,
 			{ "Cache-Control": "no-store" },
 		);
+	});
+
+	app.get("/api/v1/admin/stats", async (context) => {
+		const authorization = await authorizeAdmin(context, config, services);
+
+		if (authorization.response) {
+			return authorization.response;
+		}
+
+		const range = new URL(context.req.url).searchParams.get("range") ?? "24h";
+
+		if (!isStatsRange(range)) {
+			return context.json({ error: "Range must be 24h, 7d or 30d" }, 400);
+		}
+
+		return context.json({ stats: services.serverStats ? await services.serverStats.view(range) : null }, 200, { "Cache-Control": "no-store" });
 	});
 
 	app.get("/api/v1/admin/activity", async (context) => {

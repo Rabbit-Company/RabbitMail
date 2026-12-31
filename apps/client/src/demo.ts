@@ -2,7 +2,7 @@ const PARAMETER = "demo";
 const LOCAL_KEY = "rabbitmail.demo.local";
 const SESSION_KEY = "rabbitmail.demo.session";
 const SERVER_KEY = "rabbitmail.demo.server";
-const CARRIED_KEYS = ["rabbitmail.theme", "rabbitmail.dateFormat", "rabbitmail.timeFormat"];
+const CARRIED_KEYS = ["rabbitmail.theme", "rabbitmail.language", "rabbitmail.dateFormat", "rabbitmail.timeFormat"];
 
 export const demoMode = typeof window !== "undefined" && new URLSearchParams(window.location.search).has(PARAMETER);
 
@@ -98,12 +98,24 @@ function firstVisit(origin: string, people: Array<{ slot: string; email: string;
 
 const backing = typeof window !== "undefined" ? realSession() : null;
 
-async function boot(): Promise<void> {
-	const { DEMO_ORIGIN, demoPeopleSlots, installDemoServer } = await import("./demo-server.ts");
+export async function openDemoStorage(): Promise<void> {
+	if (!demoMode) {
+		return;
+	}
+
+	const { DEMO_ORIGIN, demoPeopleSlots } = await import("./demo-seed.ts");
 	const local = memoryStorage(backing, LOCAL_KEY, stored(backing, LOCAL_KEY) ?? firstVisit(DEMO_ORIGIN, demoPeopleSlots()));
 	const session = memoryStorage(backing, SESSION_KEY, stored(backing, SESSION_KEY) ?? {});
 	Object.defineProperty(window, "localStorage", { configurable: true, get: () => local });
 	Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => session });
+}
+
+export async function openDemoServer(): Promise<void> {
+	if (!demoMode) {
+		return;
+	}
+
+	const { installDemoServer } = await import("./demo-server.ts");
 	installDemoServer({
 		read: () => backing?.getItem(SERVER_KEY) ?? null,
 		write: (value) => {
@@ -127,8 +139,4 @@ export function leaveDemo(): void {
 	leaving = true;
 	forgetDemo();
 	window.location.assign(window.location.pathname);
-}
-
-if (demoMode) {
-	await boot();
 }

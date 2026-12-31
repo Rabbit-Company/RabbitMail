@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { FlagState, FolderCount, FolderStatus, LocalCapabilities, LocalFolder, LocalSendResult, RemoteSummary } from "./local-mail.ts";
 
 const CORE = "urn:ietf:params:jmap:core";
@@ -19,15 +20,15 @@ const SEALED = /^\s*(?:multipart\/encrypted|application\/(?:x-)?pkcs7-mime)/iu;
 const FLAG_OF: Record<string, string> = { $seen: "\\Seen", $flagged: "\\Flagged", $answered: "\\Answered", $draft: "\\Draft", $forwarded: "$Forwarded" };
 const KEYWORD_OF: Record<string, string> = { "\\seen": "$seen", "\\flagged": "$flagged", "\\answered": "$answered", "\\draft": "$draft" };
 const SEND_ERRORS: Record<string, string> = {
-	forbiddenFrom: "The server does not let this account send from that address",
-	forbiddenMailFrom: "The server does not let this account send from that address",
-	forbiddenToSend: "The server does not let this account send mail",
-	invalidRecipients: "The server refused one of the recipients",
-	noRecipients: "The message has no recipients",
-	tooManyRecipients: "The message has too many recipients for this server",
-	tooLarge: "The message is too large for this server",
-	invalidEmail: "The server could not read the message",
-	overQuota: "The account has no room left for this message",
+	forbiddenFrom: t("The server does not let this account send from that address"),
+	forbiddenMailFrom: t("The server does not let this account send from that address"),
+	forbiddenToSend: t("The server does not let this account send mail"),
+	invalidRecipients: t("The server refused one of the recipients"),
+	noRecipients: t("The message has no recipients"),
+	tooManyRecipients: t("The message has too many recipients for this server"),
+	tooLarge: t("The message is too large for this server"),
+	invalidEmail: t("The server could not read the message"),
+	overQuota: t("The account has no room left for this message"),
 };
 
 export type Fields = Record<string, unknown>;
@@ -194,7 +195,7 @@ function readSession(url: string, body: string): Session {
 	const upload = text(session.uploadUrl);
 
 	if (!account || !api || !download || !upload) {
-		throw new Error("The server sent an incomplete JMAP session");
+		throw new Error(t("The server sent an incomplete JMAP session"));
 	}
 
 	const capabilities = isFields(session.capabilities) ? session.capabilities : {};
@@ -226,10 +227,10 @@ export function pick(responses: Invocation[], tag: string, name: string): Fields
 
 	if (found?.[0] === "error") {
 		const type = text(found[1].type) || "serverFail";
-		throw new JmapFailure(type, text(found[1].description) || `The mail server refused the request (${type})`);
+		throw new JmapFailure(type, text(found[1].description) || t("The mail server refused the request ({type})", { type }));
 	}
 
-	throw new Error("The mail server did not answer the request");
+	throw new Error(t("The mail server did not answer the request"));
 }
 
 function refused(result: Fields, key: string, fallback: string): void {
@@ -312,7 +313,7 @@ export class JmapBridge {
 			case "local_create_folder":
 				return this.#createFolder(text(input.name));
 			default:
-				throw new Error("This is not available for a JMAP account");
+				throw new Error(t("This is not available for a JMAP account"));
 		}
 	}
 
@@ -367,12 +368,12 @@ export class JmapBridge {
 		});
 
 		if (answer.status === 401 || answer.status === 403) {
-			throw new Error("The server refused the user name or password");
+			throw new Error(t("The server refused the user name or password"));
 		}
 
 		if (answer.status !== 200) {
 			this.#session = undefined;
-			throw new Error(problem(answer.body) || `The mail server answered ${answer.status}`);
+			throw new Error(problem(answer.body) || t("The mail server answered {status}", { status: answer.status }));
 		}
 
 		let parsed: unknown;
@@ -384,7 +385,7 @@ export class JmapBridge {
 		}
 
 		if (!isFields(parsed) || !Array.isArray(parsed.methodResponses)) {
-			throw new Error("The mail server sent an answer that cannot be read");
+			throw new Error(t("The mail server sent an answer that cannot be read"));
 		}
 
 		if (typeof parsed.sessionState === "string" && parsed.sessionState !== session.state) {
@@ -457,7 +458,7 @@ export class JmapBridge {
 		const box = (await (this.#boxes ?? this.#loadBoxes())).get(path) ?? (await this.#loadBoxes(true)).get(path);
 
 		if (!box) {
-			throw new Error("This folder does not exist on the mail server");
+			throw new Error(t("This folder does not exist on the mail server"));
 		}
 
 		return box;
@@ -816,14 +817,14 @@ export class JmapBridge {
 		const id = this.#ids(index, [uid])[0]?.[1];
 
 		if (!id) {
-			throw new Error("The message is no longer in this folder");
+			throw new Error(t("The message is no longer in this folder"));
 		}
 
 		const session = await this.#open();
 		const blob = this.#blobs.get(id) ?? text((await this.#get([id], { properties: ["blobId"] }))[0]?.blobId);
 
 		if (!blob) {
-			throw new Error("The message is no longer on the server");
+			throw new Error(t("The message is no longer on the server"));
 		}
 
 		this.#blobs.set(id, blob);
@@ -851,8 +852,8 @@ export class JmapBridge {
 				],
 			]);
 			const result = pick(responses, "e", "Email/set");
-			refused(result, "notUpdated", "The mail server refused the change");
-			refused(result, "notDestroyed", "The mail server refused to delete the message");
+			refused(result, "notUpdated", t("The mail server refused the change"));
+			refused(result, "notDestroyed", t("The mail server refused to delete the message"));
 		}
 	}
 
@@ -926,11 +927,11 @@ export class JmapBridge {
 		});
 
 		if (answer.status === 413) {
-			throw new Error("The message is too large for this server");
+			throw new Error(t("The message is too large for this server"));
 		}
 
 		if (answer.status !== 200 && answer.status !== 201) {
-			throw new Error(problem(answer.body) || `The mail server answered ${answer.status}`);
+			throw new Error(problem(answer.body) || t("The mail server answered {status}", { status: answer.status }));
 		}
 
 		let parsed: unknown;
@@ -944,7 +945,7 @@ export class JmapBridge {
 		const blob = isFields(parsed) ? text(parsed.blobId) : "";
 
 		if (!blob) {
-			throw new Error("The mail server did not keep the message");
+			throw new Error(t("The mail server did not keep the message"));
 		}
 
 		return blob;
@@ -963,11 +964,11 @@ export class JmapBridge {
 			],
 		]);
 		const result = pick(responses, "i", "Email/import");
-		refused(result, "notCreated", "The mail server refused the message");
+		refused(result, "notCreated", t("The mail server refused the message"));
 		const created = isFields(result.created) && isFields(result.created.m) ? text(result.created.m.id) : "";
 
 		if (!created) {
-			throw new Error("The mail server did not keep the message");
+			throw new Error(t("The mail server did not keep the message"));
 		}
 
 		return created;
@@ -1002,7 +1003,7 @@ export class JmapBridge {
 		const id = text(found?.id);
 
 		if (!id) {
-			throw new Error("This mail server has no identity to send from");
+			throw new Error(t("This mail server has no identity to send from"));
 		}
 
 		return id;
@@ -1012,14 +1013,14 @@ export class JmapBridge {
 		const session = await this.#open();
 
 		if (!session.submission) {
-			throw new Error("This mail server does not send mail over JMAP");
+			throw new Error(t("This mail server does not send mail over JMAP"));
 		}
 
 		const boxes = [...(await this.#loadBoxes()).values()];
 		const holder = ["drafts", "sent", "trash", "inbox"].map((role) => boxes.find((box) => box.role === role)).find(Boolean) ?? boxes[0];
 
 		if (!holder) {
-			throw new Error("This account has no folder to keep the message in while it is sent");
+			throw new Error(t("This account has no folder to keep the message in while it is sent"));
 		}
 
 		const identity = await this.#identity(from);
@@ -1052,13 +1053,13 @@ export class JmapBridge {
 
 			if (failed) {
 				const type = text(failed.type);
-				throw new JmapFailure(type || "serverFail", SEND_ERRORS[type] ?? (text(failed.description) || "The mail server refused to send the message"));
+				throw new JmapFailure(type || "serverFail", SEND_ERRORS[type] ?? (text(failed.description) || t("The mail server refused to send the message")));
 			}
 
 			sent = isFields(result.created) && isFields(result.created.s);
 
 			if (!sent) {
-				throw new Error("The mail server did not confirm that the message was sent");
+				throw new Error(t("The mail server did not confirm that the message was sent"));
 			}
 		} finally {
 			if (!sent) await this.#update({}, [email]).catch(() => undefined);
@@ -1087,7 +1088,7 @@ export class JmapBridge {
 			.filter(Boolean);
 
 		if (parts.length === 0) {
-			throw new Error("Enter a name for the folder");
+			throw new Error(t("Enter a name for the folder"));
 		}
 
 		let boxes = [...(await this.#loadBoxes(true)).values()];
@@ -1101,13 +1102,13 @@ export class JmapBridge {
 			if (!found) {
 				const responses = await this.#call([["Mailbox/set", { accountId: session.account, create: { f: { name: part, parentId: parent } } }, "f"]]);
 				const result = pick(responses, "f", "Mailbox/set");
-				refused(result, "notCreated", "The mail server refused to create the folder");
+				refused(result, "notCreated", t("The mail server refused to create the folder"));
 				const id = isFields(result.created) && isFields(result.created.f) ? text(result.created.f.id) : "";
 				boxes = [...(await this.#loadBoxes(true)).values()];
 				found = boxes.find((box) => box.id === id);
 
 				if (!found) {
-					throw new Error("The mail server did not create the folder");
+					throw new Error(t("The mail server did not create the folder"));
 				}
 			}
 

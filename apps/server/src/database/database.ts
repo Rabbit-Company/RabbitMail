@@ -1684,6 +1684,17 @@ async function addSendClaims(database: SQL): Promise<void> {
   `;
 }
 
+async function addServerStats(database: SQL): Promise<void> {
+	await database`
+    CREATE TABLE IF NOT EXISTS rabbitmail_server_stats (
+      bucket BIGINT NOT NULL,
+      name VARCHAR(48) NOT NULL,
+      value BIGINT NOT NULL,
+      PRIMARY KEY (bucket, name)
+    )
+  `;
+}
+
 async function addJmapContacts(database: SQL): Promise<void> {
 	await database`ALTER TABLE rabbitmail_jmap_states ADD COLUMN contact_seq BIGINT NOT NULL DEFAULT 0`;
 }
@@ -1838,6 +1849,7 @@ export const MIGRATIONS: Migration[] = [
 	{ version: 47, name: "JMAP", apply: addJmap },
 	{ version: 48, name: "JMAP contacts", apply: addJmapContacts },
 	{ version: 49, name: "JMAP calendars", apply: addJmapCalendars },
+	{ version: 50, name: "server statistics", apply: addServerStats },
 ];
 
 export async function appliedSchemaVersions(database: SQL): Promise<number[]> {

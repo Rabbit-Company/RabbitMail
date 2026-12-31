@@ -1,3 +1,4 @@
+import { locale } from "./i18n.ts";
 export type DateFormatPreference = "system" | "yyyy-mm-dd" | "dd/mm/yyyy" | "mm/dd/yyyy" | "dd.mm.yyyy";
 export type TimeFormatPreference = "system" | "24-hour" | "12-hour";
 
@@ -68,7 +69,7 @@ export function twelveHourClock(): boolean {
 	}
 
 	try {
-		return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+		return new Intl.DateTimeFormat(locale(), { hour: "numeric" }).resolvedOptions().hour12 === true;
 	} catch {
 		return false;
 	}
@@ -76,7 +77,7 @@ export function twelveHourClock(): boolean {
 
 export function displayDate(date: Date, options: Intl.DateTimeFormatOptions = { dateStyle: "medium" }): string {
 	if (chosenDate === "system") {
-		return date.toLocaleDateString(undefined, options);
+		return date.toLocaleDateString(locale(), options);
 	}
 
 	const year = String(date.getFullYear()).padStart(4, "0");
@@ -91,12 +92,12 @@ export function displayDate(date: Date, options: Intl.DateTimeFormatOptions = { 
 					? `${month}/${day}/${year}`
 					: `${day}.${month}.${year}`;
 	const weekday = options.weekday ?? (options.dateStyle === "full" ? "long" : undefined);
-	return weekday ? `${date.toLocaleDateString(undefined, { weekday })}, ${value}` : value;
+	return weekday ? `${date.toLocaleDateString(locale(), { weekday })}, ${value}` : value;
 }
 
 export function displayTime(date: Date, options: Intl.DateTimeFormatOptions = { timeStyle: "short" }): string {
 	if (chosenTime === "system") {
-		return date.toLocaleTimeString(undefined, options);
+		return date.toLocaleTimeString(locale(), options);
 	}
 
 	if (chosenTime === "24-hour") {
@@ -108,7 +109,7 @@ export function displayTime(date: Date, options: Intl.DateTimeFormatOptions = { 
 
 export function displayDateTime(date: Date, options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" }): string {
 	if (chosenDate === "system" && chosenTime === "system") {
-		return date.toLocaleString(undefined, options);
+		return date.toLocaleString(locale(), options);
 	}
 
 	const dateOptions: Intl.DateTimeFormatOptions = options.dateStyle

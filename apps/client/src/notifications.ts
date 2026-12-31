@@ -1,3 +1,4 @@
+import { plural, t } from "./i18n.ts";
 import { pushPublicKey, removePushSubscription, savePushSubscription, testPushSubscription } from "./api.ts";
 import { notificationText } from "./notification-text.ts";
 import { androidPushStatus, nativeAndroid, nativeApp, registerAndroidPush, showDesktopNotification, unregisterAndroidPush } from "./native.ts";
@@ -131,7 +132,7 @@ function subscriptionTarget(subscription: PushSubscription): PushTarget {
 	const auth = json.keys?.auth;
 
 	if (!json.endpoint || !p256dh || !auth) {
-		throw new Error("The browser returned an incomplete push subscription.");
+		throw new Error(t("The browser returned an incomplete push subscription."));
 	}
 
 	return { endpoint: json.endpoint, p256dh, auth };
@@ -139,12 +140,12 @@ function subscriptionTarget(subscription: PushSubscription): PushTarget {
 
 async function webTarget(key: string, ask: boolean): Promise<PushTarget | null> {
 	if (Notification.permission === "denied") {
-		throw new Error("Notifications are blocked for this site in the browser settings.");
+		throw new Error(t("Notifications are blocked for this site in the browser settings."));
 	}
 
 	if (Notification.permission !== "granted") {
 		if (!ask || (await Notification.requestPermission()) !== "granted") {
-			if (ask) throw new Error("Notifications were not allowed.");
+			if (ask) throw new Error(t("Notifications were not allowed."));
 			return null;
 		}
 	}
@@ -186,7 +187,7 @@ async function androidTarget(key: string, register: boolean): Promise<PushTarget
 		}
 	}
 
-	throw new Error("The UnifiedPush app did not answer. Open it and check that it is connected.");
+	throw new Error(t("The UnifiedPush app did not answer. Open it and check that it is connected."));
 }
 
 function target(support: PushSupport, key: string, ask: boolean): Promise<PushTarget | null> {
@@ -197,19 +198,19 @@ export async function enablePush(serverUrl: string, slot: string, preview: boole
 	const support = pushSupport();
 
 	if (support !== "web" && support !== "android") {
-		throw new Error("This app cannot receive push notifications.");
+		throw new Error(t("This app cannot receive push notifications."));
 	}
 
 	const key = await pushPublicKey(serverUrl);
 
 	if (otherSettings(slot).some((item) => item.key !== key)) {
-		throw new Error("Notifications are already on for a mailbox on another server. One device can get notifications from one RabbitMail server.");
+		throw new Error(t("Notifications are already on for a mailbox on another server. One device can get notifications from one RabbitMail server."));
 	}
 
 	const found = await target(support, key, true);
 
 	if (!found) {
-		throw new Error("Notifications were not allowed.");
+		throw new Error(t("Notifications were not allowed."));
 	}
 
 	await savePushSubscription(serverUrl, { ...found, platform: support, preview });
@@ -281,7 +282,7 @@ export async function testPush(serverUrl: string, slot: string): Promise<void> {
 	const setting = pushSetting(slot);
 
 	if (!setting) {
-		throw new Error("Notifications are not turned on for this mailbox.");
+		throw new Error(t("Notifications are not turned on for this mailbox."));
 	}
 
 	await testPushSubscription(serverUrl, setting.endpoint);
@@ -309,6 +310,6 @@ export function noticeUnread(slot: string, mailbox: string, unread: number | nul
 		return;
 	}
 
-	const { title, body } = notificationText({ type: "mail", mailbox, count: unread - previous });
+	const { title, body } = notificationText({ type: "mail", mailbox, count: unread - previous }, { t, plural });
 	showDesktopNotification(title, body);
 }

@@ -138,6 +138,8 @@ import { MailApps, publicHostname } from "./services/mail-apps.ts";
 import { WebCertificates } from "./services/web-certificates.ts";
 import { WebListener } from "./services/web-listener.ts";
 import { MetricsService } from "./services/metrics.ts";
+import { ServerStats } from "./services/server-stats.ts";
+import { ServerStatsRepository } from "./database/server-stats-repository.ts";
 import { MetricsSettingsRepository } from "./database/metrics-settings-repository.ts";
 import { PasskeyRepository } from "./database/passkey-repository.ts";
 import { AdminTokenService } from "./services/admin-tokens.ts";
@@ -204,7 +206,17 @@ if (blobs instanceof S3BlobStore && config.storage.driver === "s3") {
 }
 const vaultObjects = new VaultObjectRepository(database);
 const openPgpKeys = new OpenPgpKeyRepository(database);
-const encryptedMessages = new EncryptedMessageStore(blobs);
+const serverStats = new ServerStats(
+	new ServerStatsRepository(database),
+	{
+		queue: () => new OutboundQueueRepository(database).stats(),
+		storage: () => new AdminRepository(database).overview(),
+		inboundRejections: () => inboundRateLimit.rejections,
+	},
+	{ log: (message) => console.warn(message) },
+);
+const timedBlobs = serverStats.timedBlobs(blobs);
+const encryptedMessages = new EncryptedMessageStore(timedBlobs);
 const invitations = new InvitationRepository(database);
 const administrators = new AdministratorRepository(database);
 const serverSettings = new ServerSettingsRepository(database, {
@@ -437,7 +449,7 @@ await outboundRelay.start();
 const outboundMail = config.smtpOutboundEnabled
 	? new OutboundMailService(
 			guarded(new OutboundQueueRepository(database)),
-			blobs,
+			timedBlobs,
 			new SecretCipher(credentialKey),
 			new HostedMailboxRepository(database),
 			dkimKeys,
@@ -546,6 +558,7 @@ const securityLog = new SecurityLog({
 	settings: () => serverSettings.get(settingDefaults),
 	accounts,
 	serverName: config.smtpHostname,
+	onFailure: (protocol) => serverStats.signInFailure(protocol),
 	deliver: async (recipient, raw) => {
 		const result = await inboundDelivery.deliver({ sender: "", recipients: [recipient], remoteAddress: "127.0.0.1", helo: "security-alert" }, raw);
 
@@ -614,7 +627,7 @@ const remoteChanges = new RemoteChangeScheduler({
 });
 const scheduledMail = new ScheduledMailService({
 	repository: new ScheduledMessageRepository(database),
-	blobs,
+	blobs: timedBlobs,
 	cipher: new SecretCipher(credentialKey),
 	accounts,
 	sending: () => (outboundMail ? { outboundMail, sentMessages, mailUsage, mailQuota: quota, suppressions } : undefined),
@@ -815,6 +828,7 @@ const app = createServerApp(config, {
 	suppressions,
 	admin: metricsAdmin,
 	metrics,
+	serverStats,
 	passkeys: new PasskeyService(new PasskeyRepository(database)),
 	sso: new SingleSignOn(new SsoRepository(database, new SecretCipher(credentialKey)), { publicUrl: config.publicUrl }),
 	adminTokens: new AdminTokenService(new AdminTokenRepository(database), { onFailure: (address) => securityLog.adminFailure(address) }),
@@ -876,6 +890,7 @@ if (!cluster) {
 reminders.start();
 calendarAlerts.start();
 securityLog.start();
+await serverStats.start();
 sharedMailboxes.start();
 webhooks.start();
 serverAlerts.webhooks.start();
@@ -1067,6 +1082,7 @@ async function shutdown(signal: string, code = 0): Promise<void> {
 			securityLog.stop(),
 			mailTrace.stop(),
 			Promise.resolve(metrics.stop()),
+			serverStats.stop(),
 			Promise.resolve(blocklists.stop()),
 			sharedMailboxes.stop(),
 			Bun.sleep(3000),

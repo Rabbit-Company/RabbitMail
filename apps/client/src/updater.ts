@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { nativeApp, openExternal } from "./native.ts";
 import { toast } from "./toast.ts";
@@ -22,7 +23,7 @@ let offered = "";
 
 export function desktopUpdateSettings(): string {
 	return supported
-		? `<section class="domain-section"><div class="domain-section-heading"><div><h3>Desktop updates</h3></div><button type="button" class="secondary-button" data-action="check-desktop-updates">Check for updates</button></div><p class="domain-help">RabbitMail checks for signed desktop updates twice a day and asks before installing one.</p></section>`
+		? `<section class="domain-section"><div class="domain-section-heading"><div><h3>${t("Desktop updates")}</h3></div><button type="button" class="secondary-button" data-action="check-desktop-updates">${t("Check for updates")}</button></div><p class="domain-help">${t("RabbitMail checks for signed desktop updates twice a day and asks before installing one.")}</p></section>`
 		: "";
 }
 
@@ -42,22 +43,22 @@ function showUpdate(update: FoundUpdate): void {
 	card.setAttribute("aria-labelledby", "desktop-update-title");
 	const title = document.createElement("h2");
 	title.id = "desktop-update-title";
-	title.textContent = `RabbitMail ${update.version} is available`;
+	title.textContent = t("RabbitMail {version} is available", { version: update.version });
 	const detail = document.createElement("p");
 	detail.textContent = update.installable
-		? `You have ${update.current}. Install the signed update and restart RabbitMail?`
-		: `You have ${update.current}. Download the new version and install it using your normal package method.`;
+		? t("You have {current}. Install the signed update and restart RabbitMail?", { current: update.current })
+		: t("You have {current}. Download the new version and install it using your normal package method.", { current: update.current });
 	const status = document.createElement("p");
 	status.className = "desktop-update-status";
 	status.setAttribute("aria-live", "polite");
 	const later = document.createElement("button");
 	later.className = "secondary-button";
 	later.type = "button";
-	later.textContent = "Later";
+	later.textContent = t("Later");
 	const install = document.createElement("button");
 	install.className = "primary-button";
 	install.type = "button";
-	install.textContent = update.installable ? "Install update" : "Open downloads";
+	install.textContent = update.installable ? t("Install update") : t("Open downloads");
 	let installing = false;
 	const close = () => {
 		if (installing) return;
@@ -77,16 +78,16 @@ function showUpdate(update: FoundUpdate): void {
 		installing = true;
 		later.disabled = true;
 		install.disabled = true;
-		status.textContent = "Downloading update...";
+		status.textContent = t("Downloading update...");
 		const progress = new Channel<Progress>();
 		progress.onmessage = ({ downloaded, total }) => {
-			status.textContent = total ? `Downloading update: ${Math.min(100, Math.floor((downloaded / total) * 100))}%` : "Downloading update...";
+			status.textContent = total ? t("Downloading update: {min}%", { min: Math.min(100, Math.floor((downloaded / total) * 100)) }) : t("Downloading update...");
 		};
 		try {
 			await invoke("update_install", { progress });
-			status.textContent = "Installing update...";
+			status.textContent = t("Installing update...");
 		} catch (error) {
-			status.textContent = `Update failed: ${error instanceof Error ? error.message : String(error)}`;
+			status.textContent = `${t("Update failed:")} ${error instanceof Error ? error.message : String(error)}`;
 			installing = false;
 			later.disabled = false;
 			install.disabled = false;
@@ -112,11 +113,11 @@ function showUpdate(update: FoundUpdate): void {
 export async function checkDesktopUpdates(manual = false): Promise<void> {
 	if (!supported || checking) return;
 	checking = true;
-	if (manual) toast("Checking for desktop updates...");
+	if (manual) toast(t("Checking for desktop updates..."));
 	try {
 		const update = await invoke<FoundUpdate | null>("update_check");
 		if (!update) {
-			if (manual) toast("RabbitMail is up to date.", "success");
+			if (manual) toast(t("RabbitMail is up to date."), "success");
 			return;
 		}
 		if (manual || offered !== update.version) {
@@ -124,7 +125,7 @@ export async function checkDesktopUpdates(manual = false): Promise<void> {
 			showUpdate(update);
 		}
 	} catch (error) {
-		if (manual) toast(`Could not check for updates: ${error instanceof Error ? error.message : String(error)}`, "error");
+		if (manual) toast(`${t("Could not check for updates:")} ${error instanceof Error ? error.message : String(error)}`, "error");
 	} finally {
 		checking = false;
 	}

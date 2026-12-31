@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { decodeMailSummary, type MailSummary } from "@rabbitmail/protocol";
 import { decryptVaultObject, deriveLocalStorageKey, unlockVaultWithKey, type UnlockedVault } from "@rabbitmail/vault";
 import { mailboxApi, type MailboxApi, type MailboxEntry } from "./api.ts";
@@ -76,9 +77,9 @@ export function unifiedRow(slot: string, id: string, summary: MailSummary | null
 	return {
 		slot,
 		id,
-		sender: summary?.from?.name || summary?.from?.address || (summary ? "Unknown sender" : "Not loaded yet"),
+		sender: summary?.from?.name || summary?.from?.address || (summary ? t("Unknown sender") : t("Not loaded yet")),
 		address: summary?.from?.address ?? "",
-		subject: summary ? summary.subject || "No subject" : "Open this mailbox to load the message",
+		subject: summary ? summary.subject || t("No subject") : t("Open this mailbox to load the message"),
 		preview: summary?.preview ?? "",
 		encrypted: summary?.encrypted ?? false,
 		attachment: (summary?.attachments.length ?? 0) > 0,

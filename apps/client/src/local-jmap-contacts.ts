@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { ContactInput, ServerContact } from "./api.ts";
 import type { ContactBackend } from "./backends.ts";
 import { JmapFailure, pick, type Fields, type Invocation, type JmapContactLink, type JmapStore } from "./local-jmap.ts";
@@ -8,14 +9,14 @@ const MAX_CONTACTS = 5000;
 const QUERY_PAGE = 1000;
 const CHANGES_PAGE = 500;
 const STORE_KEY = "jmap-contacts";
-const UNAVAILABLE = "Connect a contacts server in Settings to see your address book here";
+const UNAVAILABLE = t("Connect a contacts server in Settings to see your address book here");
 const REFUSALS: Record<string, string> = {
-	overQuota: "The address book on the server is full",
-	tooLarge: "This contact is too large for the server",
-	invalidProperties: "The server could not read this contact",
-	forbidden: "The server does not allow changes to this contact",
-	notFound: "Contact not found",
-	stateMismatch: "This contact changed on the server. It was reloaded, so try again",
+	overQuota: t("The address book on the server is full"),
+	tooLarge: t("This contact is too large for the server"),
+	invalidProperties: t("The server could not read this contact"),
+	forbidden: t("The server does not allow changes to this contact"),
+	notFound: t("Contact not found"),
+	stateMismatch: t("This contact changed on the server. It was reloaded, so try again"),
 };
 
 interface Account {
@@ -103,7 +104,7 @@ function view(card: Fields): ServerContact {
 	const organization = entries(card.organizations, "name")[0]?.value ?? "";
 	return {
 		id: text(card.id),
-		name: ownName(card) || organization || entries(card.nicknames, "name")[0]?.value || emails[0] || phones[0] || "Contact",
+		name: ownName(card) || organization || entries(card.nicknames, "name")[0]?.value || emails[0] || phones[0] || t("Contact"),
 		emails: [...new Set(emails)],
 		phones: [...new Set(phones)],
 		organization,
@@ -276,7 +277,7 @@ function refusal(result: Fields, key: string, id: string): void {
 
 	if (isFields(failed)) {
 		const type = text(failed.type) || "serverFail";
-		throw new JmapFailure(type, REFUSALS[type] ?? (text(failed.description) || "The server refused this contact"));
+		throw new JmapFailure(type, REFUSALS[type] ?? (text(failed.description) || t("The server refused this contact")));
 	}
 }
 
@@ -338,7 +339,7 @@ export class JmapContacts implements ContactBackend {
 				const created = isFields(result.created) && isFields(result.created.c) ? text(result.created.c.id) : "";
 
 				if (!created) {
-					throw new Error("The server did not confirm the new contact");
+					throw new Error(t("The server did not confirm the new contact"));
 				}
 
 				return view(await this.#refresh(account, created, { ...card, id: created }));
@@ -349,7 +350,7 @@ export class JmapContacts implements ContactBackend {
 			if (!current) {
 				this.#cards.delete(id);
 				await this.#persist();
-				throw new Error("Contact not found");
+				throw new Error(t("Contact not found"));
 			}
 
 			const patch = contactPatch(current, input);
@@ -464,7 +465,7 @@ export class JmapContacts implements ContactBackend {
 		const chosen = writable.find((book) => book.isDefault === true) ?? writable[0];
 
 		if (!chosen) {
-			throw new Error("No address book was found on your contacts server");
+			throw new Error(t("No address book was found on your contacts server"));
 		}
 
 		this.#book = text(chosen.id);

@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export const PROTECTED_MAX_PAYLOAD_BYTES = 25 * 1024 * 1024;
 export const PROTECTED_MAX_RECIPIENTS = 10;
 export const PROTECTED_DEFAULT_DAYS = 28;
@@ -65,19 +66,19 @@ function text(value: unknown, limit: number): string {
 
 export function decodeProtectedPayload(bytes: Uint8Array): ProtectedPayload {
 	if (bytes.byteLength < 4) {
-		throw new TypeError("The message is damaged");
+		throw new TypeError(t("The message is damaged"));
 	}
 
 	const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
 
 	if (length > bytes.byteLength - 4) {
-		throw new TypeError("The message is damaged");
+		throw new TypeError(t("The message is damaged"));
 	}
 
 	const header = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length))) as Partial<PayloadHeader>;
 
 	if (header.version !== 1 || !Array.isArray(header.attachments)) {
-		throw new TypeError("This message was made by a newer version of RabbitMail");
+		throw new TypeError(t("This message was made by a newer version of RabbitMail"));
 	}
 
 	let offset = 4 + length;
@@ -87,7 +88,7 @@ export function decodeProtectedPayload(bytes: Uint8Array): ProtectedPayload {
 		const size = typeof entry?.size === "number" && Number.isInteger(entry.size) && entry.size >= 0 ? entry.size : -1;
 
 		if (size < 0 || offset + size > bytes.byteLength) {
-			throw new TypeError("The message is damaged");
+			throw new TypeError(t("The message is damaged"));
 		}
 
 		attachments.push({

@@ -1,3 +1,4 @@
+import { locale, t } from "./i18n.ts";
 import { dayDate, localDay } from "./calendar-layout.ts";
 import { displayDate } from "./date-time-format.ts";
 
@@ -58,17 +59,17 @@ export function writeRepeat(repeat: Repeat, allDay: boolean, original: string | 
 
 export function repeatOptions(startDay: string, includeCustom: boolean): Array<{ value: RepeatChoice; label: string }> {
 	const start = dayDate(startDay);
-	const weekday = start.toLocaleDateString([], { weekday: "long" });
-	const date = start.toLocaleDateString([], { month: "long", day: "numeric" });
+	const weekday = start.toLocaleDateString(locale(), { weekday: "long" });
+	const date = start.toLocaleDateString(locale(), { month: "long", day: "numeric" });
 	return [
-		{ value: "none", label: "Does not repeat" },
-		{ value: "daily", label: "Every day" },
-		{ value: "weekdays", label: "Every weekday, Monday to Friday" },
-		{ value: "weekly", label: `Every week on ${weekday}` },
-		{ value: "fortnightly", label: `Every 2 weeks on ${weekday}` },
-		{ value: "monthly", label: `Every month on day ${start.getDate()}` },
-		{ value: "yearly", label: `Every year on ${date}` },
-		...(includeCustom ? [{ value: "custom" as const, label: "Custom schedule" }] : []),
+		{ value: "none", label: t("Does not repeat") },
+		{ value: "daily", label: t("Every day") },
+		{ value: "weekdays", label: t("Every weekday, Monday to Friday") },
+		{ value: "weekly", label: t("Every week on {weekday}", { weekday }) },
+		{ value: "fortnightly", label: t("Every 2 weeks on {weekday}", { weekday }) },
+		{ value: "monthly", label: t("Every month on day {day}", { day: start.getDate() }) },
+		{ value: "yearly", label: t("Every year on {date}", { date }) },
+		...(includeCustom ? [{ value: "custom" as const, label: t("Custom schedule") }] : []),
 	];
 }
 
@@ -76,5 +77,5 @@ export function describeRepeat(rule: string | null, startDay: string): string {
 	const repeat = readRepeat(rule, startDay);
 	if (repeat.choice === "none") return "";
 	const label = repeatOptions(startDay, true).find((option) => option.value === repeat.choice)!.label;
-	return repeat.until ? `${label}, until ${displayDate(dayDate(repeat.until), { dateStyle: "medium" })}` : label;
+	return repeat.until ? t("{repeat}, until {date}", { repeat: label, date: displayDate(dayDate(repeat.until), { dateStyle: "medium" }) }) : label;
 }

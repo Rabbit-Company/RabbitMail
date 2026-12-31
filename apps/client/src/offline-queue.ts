@@ -1,3 +1,4 @@
+import { plural, t } from "./i18n.ts";
 export const MAX_QUEUED_CHANGES = 2000;
 
 export type QueueScope = "mailbox" | "connected";
@@ -150,15 +151,15 @@ export function waitingText(queue: readonly QueuedChange[]): string {
 	const drafts = queue.filter((change) => change.kind === "draft").length;
 	const others = queue.filter((change) => change.kind === "flags" || change.kind === "move").length;
 	const parts = [
-		sends > 0 ? `${sends} ${sends === 1 ? "message" : "messages"} to send` : "",
-		drafts > 0 ? `${drafts} ${drafts === 1 ? "draft" : "drafts"} to save` : "",
-		others > 0 ? `${others} ${others === 1 ? "change" : "changes"} to your mail` : "",
+		sends > 0 ? plural(sends, "{count} message to send", "{count} messages to send") : "",
+		drafts > 0 ? plural(drafts, "{count} draft to save", "{count} drafts to save") : "",
+		others > 0 ? plural(others, "{count} change to your mail", "{count} changes to your mail") : "",
 	].filter(Boolean);
 
 	if (parts.length === 0) {
 		return "";
 	}
 
-	const list = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
-	return `${list} ${sends + drafts + others === 1 ? "waits" : "wait"} for the server`;
+	const list = parts.length === 1 ? parts[0]! : t("{items} and {last}", { items: parts.slice(0, -1).join(", "), last: parts.at(-1)! });
+	return plural(sends + drafts + others, "{list} waits for the server", "{list} wait for the server", { list });
 }
