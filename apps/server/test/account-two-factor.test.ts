@@ -64,7 +64,7 @@ describe("account two-factor sign-in", () => {
 		adminCookie = `rabbitmail_admin_session=${(await administratorSessions.create(bootstrap!.administrator.id)).token}`;
 		twoFactor = new AccountTwoFactorRepository(database, cipher);
 		app = createServerApp(
-			{ allowedOrigins: [origin] },
+			{ allowedOrigins: [origin], credentialRateLimit: 100 },
 			{
 				accounts,
 				sessions,
@@ -148,6 +148,17 @@ describe("account two-factor sign-in", () => {
 		await database`UPDATE rabbitmail_account_two_factor SET locked_until = ${new Date(Date.now() - 1000).toISOString()}`;
 		expect((await call("DELETE", "auth/account", { password, code: recoveryCodes[1] }, session)).status).toBe(200);
 		expect(await twoFactor.enabled(accountId)).toBe(false);
+	});
+
+	test("counts wrong codes that arrive at the same time one by one", async () => {
+		const { cookie } = await signIn();
+		const setup = (await (await call("POST", "auth/two-factor/setup", { password }, cookie)).json()) as { secret: string };
+		await call("POST", "auth/two-factor/confirm", { code: await codeAt(setup.secret) }, cookie);
+
+		const results = await Promise.all(Array.from({ length: 12 }, (_, index) => twoFactor.verify(accountId, String(100000 + index))));
+		expect(results).not.toContain("accepted");
+		expect(results.filter((result) => result === "locked").length).toBeGreaterThanOrEqual(8);
+		expect(await twoFactor.verify(accountId, await codeAt(setup.secret))).toBe("locked");
 	});
 
 	test("can be turned off by the owner or by an administrator", async () => {

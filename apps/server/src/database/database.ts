@@ -25,6 +25,9 @@ export async function createDatabase(databaseUrl: string): Promise<SQL> {
 	await database.connect();
 
 	if (filename || databaseUrl.endsWith(":memory:")) {
+		const begin = database.begin.bind(database) as (...parameters: unknown[]) => Promise<unknown>;
+		(database as unknown as { begin: (...parameters: unknown[]) => Promise<unknown> }).begin = async (...parameters: unknown[]) =>
+			typeof parameters[0] === "function" ? await begin("IMMEDIATE", parameters[0]) : await begin(...parameters);
 		await database.unsafe("PRAGMA journal_mode = WAL");
 		await database.unsafe("PRAGMA synchronous = NORMAL");
 		await database.unsafe("PRAGMA busy_timeout = 10000");

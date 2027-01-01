@@ -99,9 +99,7 @@ export function registerAliasRoutes(app: Web, config: AuthRouteConfig, services:
 			return response;
 		}
 
-		const address = decodeURIComponent(context.params.address ?? "")
-			.trim()
-			.toLowerCase();
+		const address = (context.params.address ?? "").trim().toLowerCase();
 		const body = partialRecord(await requestBody(context), ["enabled", "note"]);
 
 		if (!body || (body.enabled !== undefined && typeof body.enabled !== "boolean") || (body.enabled === undefined && body.note === undefined)) {
@@ -133,9 +131,7 @@ export function registerAliasRoutes(app: Web, config: AuthRouteConfig, services:
 			return response;
 		}
 
-		const address = decodeURIComponent(context.params.address ?? "")
-			.trim()
-			.toLowerCase();
+		const address = (context.params.address ?? "").trim().toLowerCase();
 		const alias = await services.aliases.find(account.id, address);
 
 		if (!alias) {

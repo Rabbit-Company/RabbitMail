@@ -225,7 +225,15 @@ export class TwoFactorRepository {
 			return "rejected";
 		}
 
-		if (row.locked_until && new Date(row.locked_until).valueOf() > now.valueOf()) {
+		const claimed = await this.#database`
+      UPDATE ${this.#database(this.#tables.secrets)}
+      SET locked_until = CASE WHEN failed_attempts + 1 >= ${MAX_FAILED_ATTEMPTS} THEN ${new Date(now.valueOf() + LOCK_DURATION_MS).toISOString()} ELSE NULL END,
+          failed_attempts = CASE WHEN failed_attempts + 1 >= ${MAX_FAILED_ATTEMPTS} THEN 0 ELSE failed_attempts + 1 END
+      WHERE ${this.#database(this.#tables.owner)} = ${ownerId}
+        AND (locked_until IS NULL OR locked_until <= ${now.toISOString()})
+    `;
+
+		if (claimed.count === 0) {
 			return "locked";
 		}
 
@@ -240,16 +248,8 @@ export class TwoFactorRepository {
 			return "accepted";
 		}
 
-		const failures = Number(row.failed_attempts) + 1;
-		const locked = failures >= MAX_FAILED_ATTEMPTS;
-
-		await this.#database`
-      UPDATE ${this.#database(this.#tables.secrets)}
-      SET failed_attempts = ${locked ? 0 : failures},
-          locked_until = ${locked ? new Date(now.valueOf() + LOCK_DURATION_MS).toISOString() : null}
-      WHERE ${this.#database(this.#tables.owner)} = ${ownerId}
-    `;
-		return locked ? "locked" : "rejected";
+		const after = await this.#row(ownerId);
+		return after?.locked_until && new Date(after.locked_until).valueOf() > now.valueOf() ? "locked" : "rejected";
 	}
 
 	async #claimCode(ownerId: string, row: TwoFactorRow, value: string, now: Date): Promise<boolean> {

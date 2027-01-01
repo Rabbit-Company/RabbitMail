@@ -125,6 +125,12 @@ function close(): void {
 
 function follow(open: OpenMenu): void {
 	if (open.anchor.isConnected) {
+		const options = shown(open.anchor);
+
+		if (options.length !== open.options.length || options.some((option, index) => option !== open.options[index])) {
+			close();
+		}
+
 		return;
 	}
 

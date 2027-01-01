@@ -19,11 +19,13 @@ import {
 export interface ImapIdentity {
 	accountId: string;
 	email: string;
+	passwordId?: string;
 }
 
 export interface ImapAccess {
 	authenticate(username: string, password: string, remoteAddress?: string): Promise<ImapIdentity | null>;
 	open(accountId: string): Promise<{ vault: UnlockedVault; registration: VaultRegistration } | null>;
+	stillAllowed?(identity: ImapIdentity): Promise<boolean>;
 }
 
 export interface ImapSessionTransport {
@@ -36,6 +38,7 @@ export interface ImapSessionOptions {
 	searchWindowDays?: number;
 	maxMessageBytes: number;
 	idlePollMs?: number;
+	accessCheckMs?: number;
 	memory?: MemoryBudget;
 }
 
@@ -146,6 +149,7 @@ export class ImapSession {
 	#registration: VaultRegistration | null = null;
 	#selected: Selected | null = null;
 	#authFailures = 0;
+	#accessCheckedAt = 0;
 	#idleTimer: ReturnType<typeof setInterval> | null = null;
 	#refreshQueue: Promise<void> = Promise.resolve();
 	#closed = false;
@@ -183,6 +187,26 @@ export class ImapSession {
 	#close(): void {
 		this.end();
 		this.#transport.close();
+	}
+
+	async #stillAllowed(): Promise<boolean> {
+		const identity = this.#identity;
+
+		if (!identity || !this.#access.stillAllowed || Date.now() - this.#accessCheckedAt < (this.#options.accessCheckMs ?? 30_000)) {
+			return true;
+		}
+
+		this.#accessCheckedAt = Date.now();
+
+		if (await this.#access.stillAllowed(identity).catch(() => true)) {
+			return true;
+		}
+
+		mailLog("imap.login", { remote: this.#options.remoteAddress ?? "", user: identity.email, result: "revoked" });
+		this.#identity = null;
+		this.#send("* BYE Sign-in is no longer valid");
+		this.#close();
+		return false;
 	}
 
 	async receive(data: Uint8Array): Promise<void> {
@@ -352,6 +376,10 @@ export class ImapSession {
 	}
 
 	async #dispatch(tag: string, name: string, args: ImapToken[], byUid: boolean): Promise<void> {
+		if (name !== "LOGOUT" && !(await this.#stillAllowed())) {
+			return;
+		}
+
 		if (name === "CAPABILITY") {
 			this.#send(`* CAPABILITY ${CAPABILITIES}${this.#identity ? "" : " AUTH=PLAIN"}`);
 			this.#send(`${tag} OK CAPABILITY completed`);
@@ -486,7 +514,9 @@ export class ImapSession {
 		if (name === "IDLE") {
 			this.#send("+ idling");
 			this.#idleTimer = setInterval(() => {
-				void this.#refresh().catch(() => undefined);
+				void this.#stillAllowed()
+					.then((allowed) => (allowed ? this.#refresh() : undefined))
+					.catch(() => undefined);
 			}, this.#options.idlePollMs ?? 15_000);
 			this.#continuation = async () => {
 				this.#stopIdle();
@@ -596,6 +626,7 @@ export class ImapSession {
 		}
 
 		this.#identity = identity;
+		this.#accessCheckedAt = Date.now();
 		this.#vault = opened.vault;
 		this.#registration = opened.registration;
 		await this.#store.sync(identity.accountId, opened.vault);

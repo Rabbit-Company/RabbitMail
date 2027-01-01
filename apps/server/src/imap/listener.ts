@@ -31,6 +31,10 @@ export class StandardMailboxAccess implements ImapAccess {
 		);
 	}
 
+	async stillAllowed(identity: ImapIdentity): Promise<boolean> {
+		return identity.passwordId === undefined || (await this.#appPasswords.active(identity.passwordId));
+	}
+
 	async open(accountId: string) {
 		const [vault, account] = await Promise.all([this.#vaultKeys.unlock(accountId), this.#accounts.findById(accountId)]);
 		return vault && account ? { vault, registration: account.vaultRegistration } : null;
@@ -47,6 +51,7 @@ export interface ImapListenerOptions {
 	maxConnectionsPerIp?: number;
 	idleTimeoutSeconds?: number;
 	idlePollMs?: number;
+	accessCheckMs?: number;
 	searchWindowDays?: number;
 	trustedProxy?: (address: string) => boolean;
 }
@@ -134,6 +139,7 @@ export async function startImapListener(access: ImapAccess, store: ImapMailboxSt
 				maxMessageBytes: options.maxMessageBytes,
 				...(options.memory && { memory: options.memory }),
 				...(options.idlePollMs !== undefined && { idlePollMs: options.idlePollMs }),
+				...(options.accessCheckMs !== undefined && { accessCheckMs: options.accessCheckMs }),
 				...(options.searchWindowDays !== undefined && {
 					searchWindowDays: options.searchWindowDays,
 				}),

@@ -294,4 +294,26 @@ describe("sign-in history and audit log", () => {
 		]);
 		expect((await request("GET", "/api/v1/admin/audit-log")).status).toBe(401);
 	});
+
+	test("records a change when its path is spelled another way", async () => {
+		const limits = { storageLimitBytes: null, monthlySendLimit: null, hourlySendLimit: null };
+
+		for (const path of [
+			`/api/v1/admin/mailboxes/${account.id}/limits/`,
+			`/api/v1/admin/mailboxes//${account.id}/limits`,
+			`/api/v1/admin/mailboxes/${account.id}/%6cimits`,
+		]) {
+			expect([path, (await request("PUT", path, { body: limits, headers: { Cookie: adminCookie } })).status]).toEqual([path, 200]);
+		}
+
+		now = new Date(now.valueOf() + 1000);
+		await securityLog.flush(true);
+		const page = await request("GET", "/api/v1/admin/audit-log", { headers: { Cookie: adminCookie } });
+		const body = (await page.json()) as { entries: Array<{ action: string; target: string }> };
+		expect(body.entries.filter((entry) => entry.action === "Changed mailbox limits").map((entry) => entry.target)).toEqual([
+			"info@example.com",
+			"info@example.com",
+			"info@example.com",
+		]);
+	});
 });

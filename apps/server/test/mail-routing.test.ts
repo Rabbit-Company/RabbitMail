@@ -29,7 +29,7 @@ class RecordingSender implements MailRuleSender {
 		return {};
 	}
 
-	async submitRaw(accountId: string, recipients: string[], raw: Uint8Array, id: string, _now?: Date, _from?: string, envelopeFrom?: string): Promise<string> {
+	async forwardRaw(accountId: string, recipients: string[], raw: Uint8Array, id: string, _now?: Date, envelopeFrom?: string): Promise<string> {
 		this.raws.push({ accountId, recipients, raw: new TextDecoder().decode(raw), id, ...(envelopeFrom !== undefined && { envelopeFrom }) });
 		return id;
 	}

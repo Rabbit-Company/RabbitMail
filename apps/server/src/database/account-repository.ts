@@ -12,7 +12,7 @@ interface AccountRow {
 	updated_at: string;
 }
 
-const DUMMY_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=2,p=1$tFq+9AVr1bfPxQdh6E8DQRhEXg/M/SqYCNu6gVdRRNs$GzJ8PuBi+K+BVojzPfS5mjnC8OpLGtv8KJqF99eP6a4";
+export const DUMMY_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=2,p=1$tFq+9AVr1bfPxQdh6E8DQRhEXg/M/SqYCNu6gVdRRNs$GzJ8PuBi+K+BVojzPfS5mjnC8OpLGtv8KJqF99eP6a4";
 
 export interface Account {
 	id: string;

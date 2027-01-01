@@ -1,5 +1,6 @@
 import type { SQL } from "bun";
 import { hashServerPassword, verifyServerPassword } from "../auth/password.ts";
+import { DUMMY_PASSWORD_HASH } from "./account-repository.ts";
 
 interface AdministratorRow {
 	id: string;
@@ -124,7 +125,12 @@ export class AdministratorRepository {
     `;
 		const row = rows[0];
 
-		if (!row || !(await verifyServerPassword(password, row.password_hash))) {
+		if (!row) {
+			await verifyServerPassword(password, DUMMY_PASSWORD_HASH);
+			return null;
+		}
+
+		if (!(await verifyServerPassword(password, row.password_hash))) {
 			return null;
 		}
 

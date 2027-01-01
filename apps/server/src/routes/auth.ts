@@ -16,6 +16,7 @@ import {
 	type DomainAccessRepository,
 } from "../database/domain-access-repository.ts";
 import { getClientIp } from "@rabbit-company/web-middleware/ip-extract";
+import { routedPath } from "../services/routed-path.ts";
 import type { SecurityLog } from "../services/security-log.ts";
 import type { SharedRole } from "../database/session-repository.ts";
 import type { SharedMailboxService } from "../services/shared-mailboxes.ts";
@@ -374,7 +375,7 @@ export async function currentAccess(context: Context, services: AuthServices): P
 		return null;
 	}
 
-	if (session.delegate && !delegatedRouteAllowed(context.req.method.toUpperCase(), new URL(context.req.url).pathname, session.delegate.role)) {
+	if (session.delegate && !delegatedRouteAllowed(context.req.method.toUpperCase(), routedPath(context.req), session.delegate.role)) {
 		return null;
 	}
 

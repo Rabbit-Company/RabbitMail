@@ -77,6 +77,7 @@ describe("IMAP server", () => {
 			maxMessageBytes: 150 * 1024,
 			tls: () => tls,
 			idlePollMs: 100,
+			accessCheckMs: 0,
 		});
 		secret = (await appPasswords.create(account.id, "Laptop")).secret;
 	});
@@ -372,6 +373,25 @@ describe("IMAP server", () => {
 		await appPasswords.delete(account.id, (await appPasswords.list(account.id))[0]!.id);
 		await expect(connect()).rejects.toThrow();
 		await client.logout();
+	});
+
+	test("closes an open session once its app password is removed or the mailbox is disabled", async () => {
+		const removed = await connect();
+		await removed.mailboxOpen("INBOX");
+		await removed.noop();
+		expect(removed.usable).toBe(true);
+		await appPasswords.delete(account.id, (await appPasswords.list(account.id))[0]!.id);
+		await removed.noop().catch(() => undefined);
+		await Bun.sleep(100);
+		expect(removed.usable).toBe(false);
+
+		const again = (await appPasswords.create(account.id, "Tablet")).secret;
+		const disabled = await connect(again);
+		await disabled.mailboxOpen("INBOX");
+		await database`UPDATE rabbitmail_account_status SET enabled = ${0} WHERE account_id = ${account.id}`;
+		await disabled.noop().catch(() => undefined);
+		await Bun.sleep(100);
+		expect(disabled.usable).toBe(false);
 	});
 
 	describe("raw protocol", () => {

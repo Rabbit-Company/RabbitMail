@@ -76,13 +76,7 @@ export function registerSuppressionRoutes(app: Web, config: AuthRouteConfig, ser
 			return response;
 		}
 
-		let email: string;
-
-		try {
-			email = decodeURIComponent(context.params.email ?? "");
-		} catch {
-			email = "";
-		}
+		const email = context.params.email ?? "";
 
 		return email.length > 0 && email.length <= 320 && (await services.suppressions.remove(account.id, email))
 			? new Response(null, { status: 204 })

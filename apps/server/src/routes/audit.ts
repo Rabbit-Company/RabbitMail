@@ -5,6 +5,7 @@ import type { AdministratorRepository, AdministratorSessionRepository } from "..
 import type { DomainRepository } from "../database/domain-repository.ts";
 import type { SessionRepository } from "../database/session-repository.ts";
 import type { AuditActorKind } from "../database/security-log-repository.ts";
+import { routedPath } from "../services/routed-path.ts";
 import type { SecurityLog } from "../services/security-log.ts";
 import { bearerToken, type AdminTokenService } from "../services/admin-tokens.ts";
 import { signedInAdministrator } from "./admin.ts";
@@ -165,7 +166,7 @@ function matching(rules: AuditRule[], method: string, path: string): { rule: Aud
 		const match = candidate.method === method ? candidate.pattern.exec(path) : null;
 
 		if (match) {
-			return { rule: candidate, params: match.slice(1).map((value) => decodeURIComponent(value)) };
+			return { rule: candidate, params: match.slice(1) };
 		}
 	}
 
@@ -199,8 +200,7 @@ export function registerAuditTrail(app: Web, services: AuditServices): void {
 	const trail =
 		(rules: AuditRule[], actorKind: AuditActorKind, actor: (context: Context) => Promise<string | null>) =>
 		async (context: Context, next: () => Promise<Response | void>) => {
-			const path = new URL(context.req.url).pathname;
-			const matched = matching(rules, context.req.method.toUpperCase(), path);
+			const matched = matching(rules, context.req.method.toUpperCase(), routedPath(context.req));
 
 			if (!matched) {
 				return next();
@@ -249,6 +249,7 @@ export function registerAuditTrail(app: Web, services: AuditServices): void {
 		"/api/v1/api-keys/*",
 		"/api/v1/auth/passkeys",
 		"/api/v1/auth/passkeys/*",
+		"/api/v1/auth/sso/identities/*",
 	]) {
 		app.use(path, trail(ACCOUNT_RULES, "account", accountActor));
 	}

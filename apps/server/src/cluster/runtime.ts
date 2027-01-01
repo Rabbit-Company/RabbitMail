@@ -717,7 +717,9 @@ export class ClusterRuntime {
 			await this.settle(mark);
 		} catch (error) {
 			console.warn("RabbitMail cluster could not confirm a change", error instanceof Error ? error.message : error);
-			return unavailable("The cluster could not confirm the change. Try again");
+			return unavailable(
+				"The other servers did not confirm the change in time. It is kept on this server and may still be applied, so check before you try again",
+			);
 		}
 		return response;
 	}

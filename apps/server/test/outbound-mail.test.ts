@@ -390,17 +390,41 @@ describe("native outbound mail", () => {
 		expect(bounce).not.toContain("Final-Recipient: rfc822; friend@remote.example");
 	});
 
+	test("signs mail a mailbox submits but never signs mail it only forwards", async () => {
+		const outbound = service();
+		const spoofed = new TextEncoder().encode("From: Boss <boss@example.com>\r\nTo: info@example.com\r\nSubject: Pay this\r\n\r\nHello\r\n");
+		await outbound.forwardRaw(
+			sender.id,
+			["friend@remote.example"],
+			spoofed,
+			"<spoofed@outside.example>",
+			new Date(),
+			srs.forward("stranger@outside.example", "example.com")!,
+		);
+		await outbound.submitRaw(
+			sender.id,
+			["friend@remote.example"],
+			new TextEncoder().encode("From: Info <info@example.com>\r\nTo: friend@remote.example\r\nSubject: Own\r\n\r\nHello\r\n"),
+			"<own@example.com>",
+		);
+		await outbound.runOnce();
+
+		const forwarded = transport.calls.find((call) => call.raw.includes("Subject: Pay this"));
+		const submitted = transport.calls.find((call) => call.raw.includes("Subject: Own"));
+		expect(forwarded?.raw.toLowerCase()).not.toContain("dkim-signature");
+		expect(submitted?.raw.toLowerCase()).toContain("dkim-signature");
+	});
+
 	test("returns failures of forwarded mail to the original sender with a null sender and never bounces those", async () => {
 		const outbound = service();
 		const forwardedFrom = srs.forward("Friend@Outside.example", "example.com")!;
 		transport.respond = (recipient) => (recipient === "gone@remote.example" ? "failed" : "delivered");
-		await outbound.submitRaw(
+		await outbound.forwardRaw(
 			sender.id,
 			["gone@remote.example"],
 			new TextEncoder().encode("From: Friend <friend@outside.example>\r\nTo: info@example.com\r\nSubject: Forwarded\r\n\r\nHello\r\n"),
 			"<forwarded@outside.example>",
 			new Date(),
-			undefined,
 			forwardedFrom,
 		);
 		await outbound.runOnce();

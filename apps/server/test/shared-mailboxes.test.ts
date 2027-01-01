@@ -20,6 +20,7 @@ import { SharedMailboxRepository } from "../src/database/shared-mailbox-reposito
 import { AdministratorTwoFactorRepository } from "../src/database/two-factor-repository.ts";
 import { VaultKeyRepository } from "../src/database/vault-key-repository.ts";
 import { delegatedRouteAllowed } from "../src/routes/auth.ts";
+import { routedPath } from "../src/services/routed-path.ts";
 import type { NewMailNotice } from "../src/services/push-notifier.ts";
 import { SecurityLog } from "../src/services/security-log.ts";
 import { senderName, sharedMailboxNotifier, SharedMailboxService } from "../src/services/shared-mailboxes.ts";
@@ -206,6 +207,14 @@ describe("shared mailboxes", () => {
 		expect(delegatedRouteAllowed("POST", "/api/v1/app-passwords", "manage")).toBe(false);
 		expect(delegatedRouteAllowed("POST", "/api/v1/auth/password", "manage")).toBe(false);
 		expect(delegatedRouteAllowed("GET", "/api/v1/mailboxx", "manage")).toBe(false);
+
+		for (const path of ["/api/v1/mailbox/delete/", "/api/v1/mailbox//delete", "/api/v1/mailbox/%64elete", "/api/v1/mailbox/empty-trash/"]) {
+			const routed = routedPath(new Request(`http://localhost${path}`));
+			expect([path, delegatedRouteAllowed("POST", routed, "read"), delegatedRouteAllowed("POST", routed, "reply")]).toEqual([path, false, true]);
+		}
+
+		expect((await delegated(opened.cookie, "GET", "/api/v1/auth//me/")).status).toBe(200);
+		expect((await delegated(opened.cookie, "GET", "/api/v1/auth/%6de")).status).toBe(200);
 
 		await admin("POST", `/api/v1/admin/shared-mailboxes/${support.id}/members`, { email: "ana@example.com", role: "manage" });
 		const upgraded = (await (await delegated(opened.cookie, "GET", "/api/v1/auth/me")).json()) as { account: { shared: { role: string } } };

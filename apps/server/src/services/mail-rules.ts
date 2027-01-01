@@ -13,15 +13,7 @@ const AUTOMATED_SENDERS = /^(?:mailer-daemon|postmaster|no-?reply|do-?not-?reply
 
 export interface MailRuleSender {
 	submit(accountId: string, message: OutgoingMailMessage, now?: Date): Promise<unknown>;
-	submitRaw(
-		accountId: string,
-		recipients: string[],
-		raw: Uint8Array,
-		headerMessageId: string,
-		now?: Date,
-		from?: string,
-		envelopeFrom?: string,
-	): Promise<string>;
+	forwardRaw(accountId: string, recipients: string[], raw: Uint8Array, headerMessageId: string, now?: Date, envelopeFrom?: string): Promise<string>;
 }
 
 export interface MailRulesOptions {
@@ -131,7 +123,7 @@ export class MailRules {
 
 		try {
 			const sent = await this.#withQuota(mail.mailbox.id, () =>
-				this.#options.sender.submitRaw(mail.mailbox.id, [target], forwarded, id, mail.receivedAt, undefined, envelopeFrom),
+				this.#options.sender.forwardRaw(mail.mailbox.id, [target], forwarded, id, mail.receivedAt, envelopeFrom),
 			);
 			mailLog("mail.forward", { mailbox: mail.mailbox.email, to: target, from: envelopeFrom ?? mail.mailbox.email, result: sent ? "queued" : "over-limit" });
 		} finally {

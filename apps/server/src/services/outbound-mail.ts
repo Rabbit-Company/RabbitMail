@@ -252,6 +252,23 @@ export class OutboundMailService implements NativeMailSubmitter {
 		}
 	}
 
+	async forwardRaw(
+		accountId: string,
+		recipients: string[],
+		raw: Uint8Array,
+		headerMessageId: string,
+		now = new Date(),
+		envelopeFrom?: string,
+	): Promise<string> {
+		const sender = await this.#mailboxes.findSender(accountId);
+
+		if (!sender) {
+			throw new NativeSenderUnavailableError();
+		}
+
+		return await this.#enqueue(sender, headerMessageId, recipients, raw, now, envelopeFrom);
+	}
+
 	async relayBounce(accountId: string, recipient: string, raw: Uint8Array, now = new Date()): Promise<string> {
 		const header = Buffer.from(raw.subarray(0, 64 * 1024))
 			.toString("latin1")

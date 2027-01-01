@@ -368,6 +368,7 @@ import {
 	submitCalendarForm,
 } from "./calendar.ts";
 import { installSelectMenus } from "./select-menu.ts";
+import { morph } from "./morph.ts";
 import { installDatePickers } from "./date-picker.ts";
 import { calendarInvitation } from "./calendar-invitation.ts";
 import { exportMailbox, safeName, type ExportFormat, type ExportItem, type ExportProgress, type ExportSink } from "./mailbox-export.ts";
@@ -3636,7 +3637,7 @@ function composeDialog(): string {
 
 	return `
     <div class="compose-overlay">
-      <div class="compose-card" role="dialog" aria-modal="true" aria-label="${t("New message")}">
+      <div class="compose-card" data-hold role="dialog" aria-modal="true" aria-label="${t("New message")}">
         <div class="compose-header"><div><span class="eyebrow">${t("New message")}</span><h2>${t("Write something thoughtful")}</h2></div><button class="icon-button" data-action="close-compose" aria-label="${t("Close compose")}" ${pending ? "disabled" : ""}>${icon("x", 19)}</button></div>
         <div class="compose-fields"${pending ? " inert" : ""}>
         <label class="compose-field" for="compose-account"><span>${t("From")}</span><select id="compose-account" name="compose-account" class="from-picker" data-input="compose-account" ${availableAccounts.length === 0 ? "disabled" : ""}>${accountOptions || `<option>${t("No sending account configured")}</option>`}</select></label>
@@ -8091,6 +8092,39 @@ function flushFeedback(): void {
 	}
 }
 
+let appDrawn = false;
+let quietRender = false;
+const watchedFrames = new Map<HTMLIFrameElement, number>();
+const frameWatcher = new ResizeObserver((entries) => {
+	for (const entry of entries) {
+		const frame = entry.target as HTMLIFrameElement;
+		const width = Math.round(entry.contentRect.width);
+		const known = watchedFrames.get(frame);
+
+		if (known === undefined || known === width) {
+			continue;
+		}
+
+		watchedFrames.set(frame, width);
+
+		if (known >= 0) {
+			measureFrame(frame);
+		}
+	}
+});
+
+function keptAttribute(element: Element, attribute: string): boolean {
+	return attribute === "data-menu-open" || (attribute === "srcdoc" && element.classList.contains("mail-frame"));
+}
+
+function typingIn(element: Element | null): element is HTMLElement {
+	return (
+		element instanceof HTMLElement &&
+		root.contains(element) &&
+		(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement || element.isContentEditable)
+	);
+}
+
 function render(): void {
 	flushFeedback();
 
@@ -8112,6 +8146,7 @@ function render(): void {
 	}
 
 	if (state.auth.stage !== "ready" && state.auth.stage !== "local") {
+		appDrawn = false;
 		root.innerHTML = authScreen();
 		scheduleAppBadge();
 		return;
@@ -8129,15 +8164,21 @@ function render(): void {
 	const openDialogs = new Set([...root.querySelectorAll(".compose-card")].map(dialogKey));
 	pendingFrames.clear();
 	hideIconTip();
-	suggestions.field = "";
-	suggestions.items = [];
+	const quiet = quietRender && appDrawn;
+	const focused = document.activeElement;
+	const typing = typingIn(focused);
+
+	if (!quiet || !state.compose.open) {
+		suggestions.field = "";
+		suggestions.items = [];
+	}
 
 	if (state.auth.stage === "ready") {
 		connectSenderIcons(state.auth.serverUrl, patchSenderIcons);
 	}
 
 	screenStale = false;
-	root.innerHTML = `
+	const page = `
     <main class="mail-app mobile-${state.mobileView}${state.view === "calendar" ? " calendar-mode" : ""}${entering ? " mailbox-entering" : ""}"${savedListWidth() ? ` style="--list-width:${savedListWidth()}px"` : ""}>
       ${profileRail()}
       ${navigation()}
@@ -8150,15 +8191,23 @@ function render(): void {
       ${reminderDialog()}
 			${storageDetailsDialog()}
     </main>`;
-	const list = root.querySelector(".message-list");
-	const article = root.querySelector(".message-reader");
-	restoreCalendarView(root);
+
+	if (appDrawn) {
+		morph(root, page, { quiet, keys: ["data-message", "data-frame", "data-slot"], keep: keptAttribute });
+	} else {
+		root.innerHTML = page;
+		appDrawn = true;
+	}
 
 	for (const card of root.querySelectorAll(".compose-card")) {
 		if (openDialogs.has(dialogKey(card))) {
 			card.classList.add("settled");
 		}
 	}
+
+	const list = root.querySelector(".message-list");
+	const article = root.querySelector(".message-reader");
+	restoreCalendarView(root);
 
 	if (list) {
 		list.scrollTop = listScroll;
@@ -8194,17 +8243,38 @@ function render(): void {
 	}
 
 	for (const frame of root.querySelectorAll<HTMLIFrameElement>("iframe.mail-frame")) {
-		const document = frameDocument(frame.dataset.frame ?? "");
+		const content = frameDocument(frame.dataset.frame ?? "");
 
-		if (document) {
-			frame.srcdoc = document;
+		if (content && frame.srcdoc !== content) {
+			frame.srcdoc = content;
 		}
 
+		if (watchedFrames.has(frame)) {
+			continue;
+		}
+
+		watchedFrames.set(frame, -1);
+		frameWatcher.observe(frame);
 		frame.addEventListener("load", () => {
 			routeExternalLinks(frame.contentDocument);
 			frame.contentDocument?.addEventListener("keydown", deleteOpenMessageOnKey);
 			measureFrame(frame);
 		});
+	}
+
+	for (const frame of watchedFrames.keys()) {
+		if (!frame.isConnected) {
+			frameWatcher.unobserve(frame);
+			watchedFrames.delete(frame);
+		}
+	}
+
+	const active = document.activeElement;
+
+	if (typing && focused.isConnected && (active === null || active === document.body)) {
+		focused.focus({ preventScroll: true });
+	} else if (!typing && active === focused && active instanceof HTMLElement && !(active instanceof HTMLIFrameElement) && root.contains(active)) {
+		active.blur();
 	}
 
 	catchUp();
@@ -10455,18 +10525,15 @@ function mailboxSignature(): string {
 }
 
 function quietRefreshAllowed(): boolean {
-	const active = document.activeElement;
 	return (
 		((state.auth.stage === "ready" && unlockedVault !== undefined) || localMode()) &&
 		state.sync.status !== "syncing" &&
 		document.visibilityState === "visible" &&
-		!state.compose.open &&
 		!state.mailAccountDraft.open &&
 		!state.domainManagement.open &&
 		!state.readerMenuOpen &&
 		!details.open &&
-		!(active instanceof HTMLInputElement) &&
-		!(active instanceof HTMLTextAreaElement)
+		!document.querySelector("[data-menu-open]")
 	);
 }
 
@@ -10482,7 +10549,13 @@ function catchUp(): void {
 		void refreshQuietly();
 	} else if (screenStale) {
 		screenStale = false;
-		render();
+		quietRender = true;
+
+		try {
+			render();
+		} finally {
+			quietRender = false;
+		}
 	}
 }
 

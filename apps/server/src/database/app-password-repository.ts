@@ -152,4 +152,17 @@ export class AppPasswordRepository {
     `;
 		return { accountId: row.account_id, email: row.email, passwordId: row.id, label: row.label };
 	}
+
+	async active(passwordId: string): Promise<boolean> {
+		const rows = await this.#database<Array<{ id: string }>>`
+      SELECT app_password.id
+      FROM rabbitmail_app_passwords app_password
+      JOIN rabbitmail_account_status status ON status.account_id = app_password.account_id
+      JOIN rabbitmail_account_vault_keys vault_key ON vault_key.account_id = app_password.account_id
+      WHERE app_password.id = ${passwordId}
+        AND status.enabled = 1
+      LIMIT 1
+    `;
+		return rows.length > 0;
+	}
 }
